@@ -1,6 +1,6 @@
 function report = robustness(model, data, scenarios, varargin)
 %ROBUSTNESS The errors of a model on DATA, as it is and after each change of its spectra.
-%   MODEL is a run, a session, a transfer, a .n4a file or a function handle.
+%   MODEL is the result of nirs4all.run, one of its models, a session, the path of a .n4a file or a function handle.
 %   Core selects the rows before calling the function. Rows without names have numbers
 %   within this dataset. Scans of the same sample contribute one calibration score.
 %   The function takes X and optionally info (sample_ids, numbered_rows, groups and metadata).
@@ -15,8 +15,9 @@ function report = robustness(model, data, scenarios, varargin)
 if nargin < 3, scenarios = {}; end
 o = nirs4all.internal.options(struct('mode', 'clean_frozen', 'slice_by', {{}}, 'calibration', [], 'training', [], 'training_ids', [], ...
     'selector', '', 'sources', {{}}, 'operands', [], 'random_state', 0), varargin);
-audit = nirs4all.internal.auditMembers(o.calibration, o.slice_by, o.training_ids);
+[audit, flags] = nirs4all.internal.auditMembers(o.calibration, o.slice_by, o.training_ids, struct());
+training = ''; if ~isempty(o.training), [training, flags] = nirs4all.internal.sent(o.training, flags); end
 report = nirs4all.internal.onDataset('robustness', model, data, o.selector, [{'mode', jsonencode(o.mode), 'random_state', nirs4all.internal.toJSON(o.random_state), 'scenarios', ...
     nirs4all.internal.scenarioList(scenarios), 'sources', nirs4all.internal.optional(o.sources, @nirs4all.internal.list), 'operands', nirs4all.internal.optional(o.operands), ...
-    'training', nirs4all.internal.optional(o.training, @nirs4all.internal.datasetText)} audit], '');
+    'training', training} audit], '', flags);
 end

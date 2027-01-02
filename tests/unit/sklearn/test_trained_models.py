@@ -54,10 +54,13 @@ def test_the_package_shap_explains_its_predictions(regression):
 
 
 def test_a_clone_and_a_copy_predict_as_the_trained_model(regression):
-    model = NIRSPipeline.from_result(regression)
-    expected = model.predict(X)
-    for other in (clone(model), copy.deepcopy(model)):
-        np.testing.assert_array_equal(other.predict(X), expected)
+    for model in (NIRSPipeline.from_result(regression), NIRSPipeline.from_result(regression, regression.best)):
+        expected = model.predict(X)
+        for other in (clone(model), copy.deepcopy(model)):
+            np.testing.assert_array_equal(other.predict(X), expected)
+    with copy.deepcopy(regression) as other:
+        assert other.best.id == regression.best.id
+    np.testing.assert_array_equal(regression.predict(X).predicted, expected)  # Only the copy is closed.
 
 
 def test_a_classification_model_gives_the_probability_of_each_class():
@@ -104,7 +107,7 @@ def test_the_text_of_an_estimator_names_its_model_and_classes(regression):
 def test_a_closed_run_and_an_unknown_parameter_are_refused(kind):
     with _train(Ridge(), X[:, 0]) as closed:
         pass
-    with pytest.raises(ValueError, match="no predictions"):
+    with pytest.raises(ValueError, match="are closed"):
         kind.from_result(closed)
     with pytest.raises(ValueError, match="'depth'"):
         kind().set_params(depth=3)

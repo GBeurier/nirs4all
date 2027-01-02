@@ -1,0 +1,100 @@
+{
+ "provenance": {
+  "tool": "tools/derive_result_scenarios.py",
+  "method": "scikit-learn 'Ridge' on the declared folds, scores by definition"
+ },
+ "answers": {
+  "ranked": {
+   "params.alpha": [
+    0.5,
+    60.0
+   ],
+   "rank": [
+    1,
+    2
+   ],
+   "chosen": [
+    true,
+    false
+   ],
+   "cv.rmse": [
+    0.7346176649311572,
+    4.178197275642604
+   ],
+   "cv_mean.rmse": [
+    0.6707294650655133,
+    3.8564483836625656
+   ],
+   "test.rmse": [
+    5.245543396934621,
+    null
+   ],
+   "train.rmse": [
+    0.617022257234169,
+    null
+   ]
+  },
+  "best_test": 5.245543396934621,
+  "first": {
+   "params.alpha": [
+    0.5
+   ]
+  },
+  "strong": {
+   "params.alpha": [
+    60.0
+   ],
+   "cv.rmse": [
+    4.178197275642604
+   ]
+  },
+  "test_rows": {
+   "sample_ids": [
+    "k11",
+    "k09",
+    "k03",
+    "k12"
+   ],
+   "measured": [
+    0.5,
+    4.3,
+    -2.7,
+    0.5
+   ],
+   "predicted": [
+    -0.4338708285377084,
+    4.454966921504802,
+    -3.587763552867244,
+    -9.910506640867377
+   ]
+  },
+  "two_rows_rmse": 0.6372357776208688,
+  "equal_rows_r2": null,
+  "new_rows": {
+   "sample_ids": [
+    "new2",
+    "new1"
+   ],
+   "predicted": [
+    3.413720587343299,
+    -5.660549742005632
+   ]
+  },
+  "measured_later": {
+   "sample_ids": [
+    "new2",
+    "new1"
+   ],
+   "measured": [
+    4.0,
+    -5.0
+   ]
+  },
+  "measured_later_rmse": 0.6245196199355121,
+  "by_plot": {
+   "test.rmse": [
+    3.6826357197484927
+   ]
+  }
+ }
+}

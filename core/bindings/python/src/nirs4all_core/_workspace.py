@@ -1,19 +1,20 @@
-"""Closeable Python handles over Core's native project and snapshot protocol."""
+"""A folder that keeps runs, recipes, records and predictions."""
 from __future__ import annotations
 
 import json
 import re
-import tempfile
 import warnings
 from collections.abc import Mapping, Sequence
-from copy import deepcopy
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Self
 
-from ._native_pipeline import _cells, _library, _rows
+from ._frame import as_table
 from ._native_workspace import native_workspace
-from ._results import Experiment, open_experiment
-from ._run_result import Predictions, _model_row
+from ._predictions import Predictions
+from ._question import Question, given
+from ._results import Results
+from ._sdk import Sdk
 from .host import installed_host
 
 
@@ -44,39 +45,48 @@ def _in_words(pipeline: Any) -> Any:
     return written
 
 
-class Workspace:
-    """Pin one local project revision. A write of this handle moves its pin; reopen after
-    another writer.
+def _lines(records: Sequence[Mapping[str, Any]]) -> Any:
+    """A table with one line for each record."""
+    names = dict.fromkeys(name for record in records for name in record)
+    return as_table({name: [record.get(name) for record in records] for name in names})
 
-    A backup retains the original workspace identity. The pin is a local
-    concurrency precondition, not an identity for the contents of two copies.
+
+class Workspace:
+    """A workspace, at the revision that it had when it was opened.
+
+    A write of this object moves it to its own revision. Every read fails with ``revision_conflict`` once another process
+    wrote: open the workspace again.
+
+    Example:
+        >>> with nirs4all.open_workspace("wheat") as workspace:
+        ...     workspace.results(dataset="corn").models.sort("cv.rmse").table()
+        ...     workspace.results(run=identifier).best.export("model.n4a")
     """
 
-    def __init__(self, path: Path, receipt: dict[str, Any], cli: str | Path | None, snapshot: bool = False):
+    def __init__(self, path: Path, receipt: Mapping[str, Any], cli: str | Path | None, snapshot: bool, sdk: Sdk) -> None:
         self.path = path
         self.workspace_id: str = receipt["workspace_id"]
-        self.project_id: str = receipt["project_id"]
         self.revision: int = receipt["revision"]
-        self._catalog = receipt["result"]
-        self._cli = cli
-        self._snapshot = snapshot
-        self._exports: tempfile.TemporaryDirectory[str] | None = None
-        self.closed = False
+        self._cli, self._snapshot, self._sdk = cli, snapshot, sdk
+        self._closed = False
 
     def _pin(self) -> dict[str, Any]:
-        if self.closed:
+        if self._closed:
             raise RuntimeError("workspace is closed")
         return {"opened_revision": self.revision, "expected_workspace_id": self.workspace_id, "snapshot": self._snapshot}
 
-    def _read(self, operation: str, **fields: Any) -> dict[str, Any]:
-        return native_workspace(self, operation, read_only=True, **fields)
+    def _seen(self) -> dict[str, Any]:
+        """The state of the workspace that results and predictions are read from."""
+        self._pin()
+        return {"expected_workspace_id": self.workspace_id, "at_revision" if self._snapshot else "expected_revision": self.revision}
+
+    def _read(self, operation: str, **fields: Any) -> Any:
+        return native_workspace(self, operation, read_only=True, **fields)["result"]
 
     def _write(self, operation: str, **fields: Any) -> Any:
-        """Change the catalog, then pin the new revision."""
+        """Change the workspace, then pin the new revision."""
         receipt = native_workspace(self, operation, **fields)
-        view = native_workspace(self.path, "list", read_only=True, cli=self._cli,
-                                expected_workspace_id=self.workspace_id, expected_revision=receipt["revision"])
-        self.revision, self._catalog = view["revision"], view["result"]
+        self.revision = receipt["revision"]
         return receipt["result"]
 
     def __enter__(self) -> Self:
@@ -86,210 +96,149 @@ class Workspace:
     def __exit__(self, *_: object) -> None:
         self.close()
 
+    def __repr__(self) -> str:
+        return f"Workspace({str(self.path)!r}, revision={self.revision})"
+
     def close(self) -> None:
-        """Invalidate child sessions and release any extracted native models."""
-        self.closed = True
-        if self._exports is not None:
-            self._exports.cleanup()
-            self._exports = None
+        """End the use of this workspace. The results that it gave stay open."""
+        self._closed = True
 
-    @property
-    def index(self) -> dict[str, Any]:
-        """Return the catalog at the pinned revision without loading fitted state."""
-        self._read("identity")
-        return deepcopy(self._catalog)
+    def results(self, run: str | Sequence[str] | None = None, dataset: str | Sequence[str] | None = None, status: str | Sequence[str] | None = None,
+                project: str | Sequence[str] | None = None, started: Mapping[str, str] | None = None) -> Results:
+        """The runs with these values, as one `Results`.
 
-    def runs(self) -> list[dict[str, Any]]:
-        """Return native run inventories, including retained model digests."""
-        self._read("identity")
-        return deepcopy(self._catalog["runs"])
-
-    def find_runs(self, dataset: str | None = None) -> list[dict[str, Any]]:
-        """Return the runs by date: name, `status` (`finished` or `failed`), dates, datasets, models and metrics.
-
-        A failed run has its `error`, and the finished `trials` of its search with `tuning`.
+        Args:
+            run: The identifier of a run, or several.
+            dataset: The name of a dataset, or several.
+            status: ``finished`` or ``failed``, or both. Without it, the finished runs.
+            project: The name of a project, or several.
+            started: The days of the runs, as ``{"min": "2027-01-01", "max": "2027-01-31"}``.
         """
-        return self._read("find_runs", dataset=dataset)["result"]
+        from ._native import ResultsHandle
 
-    def predictions(self, *run_ids: str) -> Predictions:
-        """The scored rows of these runs, or of every finished run, to rank and filter together."""
-        views = self._read("query", run_id=list(run_ids) or None)["result"]
-        return Predictions(views, self._cli, {view["manifest"]["run_id"]: self for view in views})
+        conditions = given(run=run, dataset=dataset, status=status, project=project, started=started)
+        pins = self._seen()
+        # Refuse a state that the workspace has no more.
+        native_workspace(self.path, "identity", read_only=True, cli=self._cli, **pins)
+        return Results(ResultsHandle.of_workspace(self.path, json.dumps(pins), json.dumps(conditions)), self._sdk)
 
-    def export_model(self, run_id: str | Mapping[str, Any], destination: str | Path) -> Path:
-        """Write the model of a run or a result row to a `.n4a` file, in the place of an older one."""
-        target = Path(destination).absolute()
-        row = _model_row(run_id) if isinstance(run_id, Mapping) else None
-        self._read("export_model", run_id=row["run_id"] if row else run_id, row=row, destination=str(target))
-        return target
+    def add(self, results: Results | str | Path, project: str | None = None) -> list[str]:
+        """Keep results, or the folder that `Results.save` wrote. The answer gives the identifiers of the runs."""
+        if isinstance(results, Results):
+            with TemporaryDirectory(prefix="nirs4all-results-") as folder:
+                return self.add(results.save(Path(folder) / "results"), project)
+        kept = self._write("add", results=str(Path(results).absolute()), **given(project=project))
+        return [run["run_id"] for run in kept["runs"]]
 
-    def remove_run(self, run_id: str) -> None:
-        """Remove a run, finished or failed. `backup` then makes a copy without its files."""
-        self._write("remove_run", run_id=run_id)
+    def remove_run(self, run: str | Sequence[str]) -> None:
+        """Remove runs, finished or failed. `backup` then makes a copy without their files."""
+        self._write("remove_run", run=run)
 
-    def merge(self, source: Workspace | str | Path) -> dict[str, Any]:
-        """Copy what another workspace has and this one does not. The answer counts the
-        entries that are `copied` and names those that are `left_out`, with the reason."""
-        folder = source.path if isinstance(source, Workspace) else Path(source).absolute()
-        return dict(self._write("merge", source=str(folder)))
+    def remove_predictions(self, run: str, models: str | Sequence[str], dry_run: bool = False) -> dict[str, Any]:
+        """Remove the predictions and the files of models. Their scores stay. The answer counts the bytes, and `dry_run` only counts them."""
+        return dict(self._write("remove_predictions", run=run, models=models, dry_run=dry_run))
 
-    def backup(self, destination: str | Path) -> Path:
-        """Copy this revision to a new folder, without the files that nothing uses."""
-        target = _new_path(destination).absolute()
-        self._read("backup", destination=str(target))
-        return target
+    def set_project(self, run: str | Sequence[str], project: str | None) -> None:
+        """Put runs in a project. None takes them out of their project."""
+        self._write("set_project", run=run, project=project)
 
-    def save_recipe(
-        self,
-        recipe_id: str,
-        pipeline: Mapping[str, Any] | Sequence[Any] | None = None,
-        *,
-        from_run: str | None = None,
-        category: str | None = None,
-        description: str | None = None,
-        tags: Sequence[str] = (),
-        replace: bool = False,
-    ) -> dict[str, Any]:
-        """Keep a recipe under a name: ``pipeline``, or the recipe of the run ``from_run``.
+    def projects(self) -> Any:
+        """A table of the projects with their number of runs."""
+        return _lines(self._read("projects"))
 
-        The objects of ``pipeline`` are written in words, as for a run. An object without words is refused.
+    def rename_project(self, project: str, name: str) -> None:
+        """Give another name to a project."""
+        self._write("rename_project", project=project, new_name=name)
+
+    def save_predictions(self, predictions: Predictions, name: str, metadata: Mapping[str, Any] | None = None) -> None:
+        """Keep the predictions of new samples under a name, with what `metadata` says about them."""
+        with TemporaryDirectory(prefix="nirs4all-predictions-") as folder:
+            target = Path(folder) / "predictions"
+            predictions._alone().save(target)
+            self._write("save_predictions", saved_as=name, predictions=str(target), **given(metadata=metadata))
+
+    def load_predictions(self, name: str) -> Predictions:
+        """The predictions that the workspace keeps under this name."""
+        from ._native import ResultsHandle
+
+        return Predictions(Question(ResultsHandle.saved_predictions(self.path, json.dumps(self._seen()), name), self._sdk))
+
+    def saved_predictions(self) -> Any:
+        """A table of the predictions that the workspace keeps."""
+        return _lines(self._read("saved_predictions"))
+
+    def save_recipe(self, name: str, recipe: Mapping[str, Any] | Sequence[Any] | None, **options: Any) -> str:
+        """Keep a recipe under a name, and return its identifier.
+
+        The objects of `recipe` are written in words, as for a run. An object without words is refused.
+
+        Args:
+            name: The identifier of the recipe.
+            recipe: The recipe, or None with ``from_run``.
+            **options: ``from_run``, a run that gives its recipe, ``category``, ``description``, ``tags``, and ``replace`` to take the place
+                of the recipe with this name.
         """
-        pipeline = None if pipeline is None else _in_words(pipeline)
-        return dict(self._write("save_recipe", recipe_id=recipe_id, pipeline=pipeline, from_run=from_run, category=category,
-                                description=description, tags=list(tags), replace=replace))
+        words = None if recipe is None else _in_words(recipe)
+        return str(self._write("save_recipe", recipe_id=name, recipe=words, **options)["recipe_id"])
 
     def recipe(self, recipe_id: str) -> dict[str, Any]:
-        """Return a named recipe: `pipeline` runs with `run_pipeline`."""
-        return self._read("read_recipe", recipe_id=recipe_id)["result"]
+        """A recipe with its description: ``recipe`` is what `run` takes."""
+        return dict(self._read("read_recipe", recipe_id=recipe_id))
 
-    def find_recipes(self, *, category: str | None = None, tags: Sequence[str] = (), text: str | None = None) -> list[dict[str, Any]]:
-        """Return the names and descriptions of the recipes of a category, with one of ``tags``, or with ``text``."""
-        return self._read("find_recipes", category=category, tags=list(tags), text=text)["result"]
+    def find_recipes(self, category: str | None = None, tags: Sequence[str] | None = None, text: str | None = None) -> Any:
+        """A table of the recipes of a category, with one of `tags`, or with `text`."""
+        return _lines(self._read("find_recipes", **given(category=category, tags=tags, text=text)))
 
     def remove_recipe(self, recipe_id: str) -> None:
+        """Remove a recipe."""
         self._write("remove_recipe", recipe_id=recipe_id)
 
     def record(self, profile: str, record_id: str) -> dict[str, Any] | None:
-        """Return a verified host record with its exact payload_json, or None."""
-        return self._read("read_record", profile=profile, record_id=record_id)["result"]
+        """A record of another program with its exact ``payload_json``, or None."""
+        return self._read("read_record", profile=profile, record_id=record_id)
 
-    def records(self, profile: str, *, offset: int = 0, limit: int | None = None) -> list[dict[str, Any]]:
-        """Read a profile's history, ordered by descending publication revision."""
-        return self._read("read_records", profile=profile, offset=offset, limit=limit)["result"]
+    def records(self, profile: str, offset: int = 0, limit: int | None = None) -> list[dict[str, Any]]:
+        """The records of a profile, the last one first."""
+        return list(self._read("read_records", profile=profile, offset=offset, limit=limit))
 
-    def _entry(self, run_id: str, *, session: bool = False) -> str | None:
-        try:
-            return self._read("experiment_entry", run_id=run_id, session=session)["result"]
-        except RuntimeError as error:
-            if str(error).endswith("unknown_entry"):
-                raise KeyError(run_id) from None
-            raise
+    def merge(self, source: Workspace | str | Path, dataset: str | Sequence[str] | None = None) -> dict[str, Any]:
+        """Copy what another workspace has and this one does not, or only what was made on `dataset`.
 
-    def _view(self, run_id: str) -> Experiment:
-        from . import _native
+        The answer counts the entries that are ``copied`` and names those that are ``left_out``, with the reason.
+        """
+        folder = source.path if isinstance(source, Workspace) else Path(source).absolute()
+        return dict(self._write("merge", source=str(folder), dataset=dataset))
 
-        receipt = self._read("query", run_id=run_id)
-        view = receipt["result"]
-        owner = _native.Experiment.from_workspace(self.path, run_id, view)
-        return Experiment(self.path, owner, view, receipt["workspace_id"], receipt["revision"])
-
-    def experiment(self, run_id: str) -> Experiment:
-        """Open a closed result, retaining a portable model until handle close."""
-        digest = self._entry(run_id)
-        if digest is None:
-            return self._view(run_id)
-        if self._exports is None:
-            self._exports = tempfile.TemporaryDirectory(prefix="nirs4all-models-")
-        path = Path(self._exports.name) / digest
-        if not path.exists():
-            self._read("export_run", run_id=run_id, experiment_sha256=digest, destination=str(path))
-        return open_experiment(path)
-
-    def query_predictions(self, run_id: str) -> list[dict[str, Any]]:
-        """Read the exact DAG prediction blocks without extracting a model."""
-        return self._view(run_id).predictions()
-
-    def read_prediction(self, prediction_id: str) -> dict[str, Any]:
-        """Read a typed point prediction and its provenance at this revision."""
-        return self._read("read_prediction", prediction_id=prediction_id)["result"]
-
-    def score_summaries(self, run_id: str) -> list[dict[str, Any]]:
-        """Read descriptive fold and final scores from a linked DAG experiment."""
-        return self._read("query_score_summaries", run_id=run_id)["result"]
-
-    def session(self, run_id: str, *, methods_library_path: str | Path | None = None, host: Any = None) -> WorkspaceSession:
-        """Bind prediction to a single native archive. ``host`` runs its operators: see ``run_pipeline``."""
-        self._entry(run_id, session=True)
-        return WorkspaceSession(self, run_id, methods_library_path, host)
-
-    def export(self, destination: str | Path) -> Path:
-        """Pack the complete revision, including opaque records and states."""
-        target = _new_path(destination)
-        self._read("pack", destination=str(target))
+    def backup(self, path: str | Path) -> Path:
+        """Copy the workspace to a new folder, without the files that nothing uses. The copy has the same identifier."""
+        target = _new_path(path).absolute()
+        self._read("backup", path=str(target))
         return target
 
+    def export(self, path: str | Path) -> Path:
+        """Write the workspace in one file, which `import_workspace` reads."""
+        target = _new_path(path)
+        self._read("pack", path=str(target))
+        return target
 
-class WorkspaceSession:
-    """Read-only matrix prediction over a retained native experiment."""
-
-    def __init__(self, workspace: Workspace, run_id: str, library: str | Path | None, host: Any = None):
-        self._workspace = workspace
-        self._host = host
-        self._run_id = run_id
-        self._library = library
-        self._closed = False
-
-    @property
-    def closed(self) -> bool:
-        return self._closed or self._workspace.closed
-
-    def close(self) -> None:
-        self._closed = True
-
-    def __enter__(self) -> Self:
-        if self.closed:
-            raise RuntimeError("workspace session is closed")
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        self.close()
-
-    def predict(
-        self, X: Any = None, *, sample_ids: Any = None, metadata: Mapping[str, Sequence[str]] | None = None, dataset: Any = None
-    ) -> dict[str, Any]:
-        """Return points, target and sample order, provenance and any intervals.
-
-        Without `sample_ids`, the names of the rows of `X` are `predict:1`, `predict:2`...
-        `metadata` gives the text columns that a branch by metadata reads. `dataset`, in place
-        of the others, has the rows with their sources, names and metadata. A model that reads
-        several sources or repetitions needs it.
-        """
-        if self.closed:
-            raise RuntimeError("workspace session is closed")
-        library = _library(self._library)
-        rows = _rows(_cells(X), dataset, sample_ids, metadata)
-        answer = self._workspace._read(
-            "predict_matrix", run_id=self._run_id, methods_library_path=library, host=self._host, **rows,
-        )["result"]
-        for text in answer["metadata"]["warnings"]:
-            warnings.warn(text, stacklevel=2)
-        return dict(answer)
+    def index(self) -> dict[str, Any]:
+        """All the entries of the workspace: runs, recipes, records and files."""
+        return dict(self._read("list"))
 
 
-def create_workspace(path: str | Path, *, project_id: str = "workspace", cli: str | Path | None = None) -> Workspace:
+def create_workspace(path: str | Path, *, name: str = "workspace", cli: str | Path | None = None, sdk: Sdk | None = None) -> Workspace:
     """Create an empty workspace in a folder, which can hold other files."""
     root = Path(path).absolute()
     root.parent.mkdir(parents=True, exist_ok=True)
-    native_workspace(root, "create", project_id=project_id, allow_existing_directory=True, cli=cli)
-    return open_workspace(root, cli=cli)
+    native_workspace(root, "create", project_id=name, allow_existing_directory=True, cli=cli)
+    return open_workspace(root, cli=cli, sdk=sdk)
 
 
-def open_workspace(path: str | Path, *, cli: str | Path | None = None, snapshot: bool = False) -> Workspace:
-    """Inspect one verified local Core catalog without an execution runtime.
+def open_workspace(path: str | Path, *, cli: str | Path | None = None, snapshot: bool = False, sdk: Sdk | None = None) -> Workspace:
+    """Open a workspace after a check of its files.
 
-    Every read fails with ``revision_conflict`` once another process wrote.
-    With ``snapshot=True`` reads keep returning the opened state, until a run
-    is removed. ``export`` needs the current revision in both cases.
+    Every read fails with ``revision_conflict`` once another process wrote. With ``snapshot=True`` results, recipes, records and saved
+    predictions stay those of the opened state, until a run is removed. ``export`` needs the current revision in both cases.
     A folder without a workspace raises ``FileNotFoundError``.
     """
     root = Path(path).absolute()
@@ -301,11 +250,11 @@ def open_workspace(path: str | Path, *, cli: str | Path | None = None, snapshot:
         raise
     if unsupported := receipt["result"].get("unsupported"):
         warnings.warn(f"{root} holds entries of another version of nirs4all that cannot be read: {unsupported}", stacklevel=2)
-    return Workspace(root, receipt, cli, snapshot)
+    return Workspace(root, receipt, cli, snapshot, sdk or Sdk(installed_host()))
 
 
-def import_workspace(archive: str | Path, path: str | Path) -> Workspace:
-    """Verify a .n4w snapshot and restore it in a new folder."""
+def import_workspace(archive: str | Path, path: str | Path, *, sdk: Sdk | None = None) -> Workspace:
+    """Restore the file of `Workspace.export` in a new folder."""
     target = _new_path(path)
     native_workspace(target, "unpack", archive=str(archive))
-    return open_workspace(target)
+    return open_workspace(target, sdk=sdk)

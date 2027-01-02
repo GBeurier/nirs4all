@@ -204,8 +204,32 @@ def declared(record, ids, train):
     return [[i for i in train if record["fold_ids"][i] == label] for label in labels]
 
 
+def repetitions(held, rows):
+    """The places of the folds of each cross-validation. One ends when its folds held out every row
+    once. Folds that do not, such as those of random splits, are all parts of one."""
+    rounds, covered = [[]], set()
+    for place, valid in enumerate(held):
+        if covered == set(rows):
+            rounds, covered = [*rounds, []], set()
+        if covered & set(valid):
+            return [list(range(len(held)))]
+        rounds[-1].append(place)
+        covered |= set(valid)
+    return rounds if covered == set(rows) else [list(range(len(held)))]
+
+
+def cv_rmse(held, predicted, y, train):
+    """The RMSE that ranks: of all the predictions of a repetition together, then the mean of the
+    repetitions. `predicted` has the predictions of each fold. With several targets, the RMSE of
+    each one is divided by the standard deviation of its training rows before the mean."""
+    errors = [np.asarray(values) - y[valid] for valid, values in zip(held, predicted, strict=True)]
+    rounds = [np.concatenate([errors[place] for place in part]) for part in repetitions(held, train)]
+    each = np.mean([np.sqrt(np.mean(error**2, axis=0)) for error in rounds], axis=0)
+    return float(np.mean(each / y[train].std(0)) if y.ndim > 1 else each)
+
+
 def native_anchor(record, query, steps, model, candidates, origin, *, held=None, refit=None, reference=True, alone=False, shares=None, **notes):
-    """OOF, pooled RMSE ranking, refit replay and filter removals of a linear pipeline.
+    """OOF, RMSE ranking, refit replay and filter removals of a linear pipeline.
 
     `alone` stores the values of the reference, still compared with the composition."""
     ids, x, y, train = parse(record)
@@ -217,21 +241,19 @@ def native_anchor(record, query, steps, model, candidates, origin, *, held=None,
         runs = []
         for patch in candidates:
             chosen = (model[0], {**model[1], **patch})
-            visits, removed = {}, {}
+            visits, removed, predicted = {}, {}, []
             for valid in held:
                 pool = [i for i in train if i not in valid]
                 values, gone = fit_predict(steps, chosen, x, y, x[valid], pool, mode)
+                predicted.append(values)
                 for i, value in zip(valid, values, strict=True):
                     visits.setdefault(i, []).append(value)
                 removed[min(ids[i] for i in valid)] = [[ids[i] for i in part] for part in gone]
-            # A row validated several times counts once, with the mean over its visits.
+            # The mean prediction of each row over the folds that held it out.
             oof = {ids[i]: one_or_row(np.mean(values, axis=0)) for i, values in visits.items()}
-            scored = list(visits)
-            error = np.array([np.asarray(oof[ids[i]]) - y[i] for i in scored])
             replay, gone = fit_predict(steps, chosen, x, y, qx, sorted(refit), mode)
             removed["refit"] = [[ids[i] for i in part] for part in gone]
-            # Several responses: the uniform mean of the RMSE of each response.
-            runs.append((float(np.mean(np.sqrt(np.mean(error**2, axis=0)))), patch, oof, [one_or_row(v) for v in replay], removed))
+            runs.append((cv_rmse(held, predicted, y, train), patch, oof, [one_or_row(v) for v in replay], removed))
         results[mode] = runs
     best = min(range(len(candidates)), key=lambda i: results[alone][i][0])
     checks = dict(notes)
@@ -277,9 +299,9 @@ def source(name, x, ids):
 def record(x, y, ids, folds, parts, *, names=("y",), task="regression", dtype="float64", groups=None, name="spectra-40x28"):
     y = np.asarray(y)
     return {
-        "schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": list(ids), "fold_ids": folds,
+        "schema": "nirs4all.dataset.v4", "schema_version": 4, "origin_ids": list(ids), "fold_ids": folds,
         "dataset": {
-            "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": name,
+            "name": name,
             "sample_ids": list(ids), "sources": [source("spectra", x, ids)],
             "y": {"dtype": dtype, "shape": list(y.shape), "values": y.tolist()},
             "groups": None if groups is None else {"dtype": "<U8", "shape": [len(ids)], "values": groups},
@@ -596,7 +618,8 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
     twice = [*declared(small, parse(small)[0], pool), pool[:6], pool[6:]]
     names = rec["dataset"]["sample_ids"]
     write(data / "native_dense_14x3.repeated_visits.folds.json", {"id": "repeated_visits", "sample_ids": [names[i] for i in pool], "partition_mode": "resampled", "folds": [
-        {"fold_id": f"visit{k}", "train_sample_ids": [names[i] for i in pool if i not in valid], "validation_sample_ids": [names[i] for i in valid]}
+        {"fold_id": f"visit{k}", "train_sample_ids": [names[i] for i in pool if i not in valid], "validation_sample_ids": [names[i] for i in valid],
+         **({"metadata": {"repetition": 1}} if k >= 2 else {})}
         for k, valid in enumerate(twice)
     ]})
     anchor("native.structural.repeated_visits", *scale_ridge, [{"alpha": 0.25}, {"alpha": 4.0}], "task item 3 (two visits of each row)", rec=rec, q=q3, held=twice, alone=True)

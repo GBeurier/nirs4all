@@ -156,6 +156,10 @@ impl Estimator {
     pub fn to_n4me(&self, _: &Context, allow: bool) -> Transport<Vec<u8>> {
         Ok(Uint8Array::new(&call("export", &[self.0.clone(), allow.into()])?).to_vec())
     }
+    pub fn contains_training_rows(&self) -> Transport<bool> {
+        let kept = call("containsTrainingRows", std::slice::from_ref(&self.0))?;
+        kept.as_bool().ok_or("missing answer".into())
+    }
     pub fn capabilities(&self) -> Transport<u64> {
         decode(call("capabilities", std::slice::from_ref(&self.0))?)
     }

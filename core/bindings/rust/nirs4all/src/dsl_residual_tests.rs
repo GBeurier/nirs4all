@@ -1,6 +1,7 @@
 //! A residual model against the same models fitted alone, one call for each fit.
 use super::*;
 use crate::test_results::numbers;
+use dag_ml_core::PredictionPartition;
 use dag_ml_results::store::ModelRole;
 
 pub(super) const ROWS: usize = 24;
@@ -50,13 +51,13 @@ pub(super) fn full_table() -> Value {
     table(&everything(), &y, Some(folds))
 }
 
-pub(super) fn predict_rows(record: &Value, rows: &[usize]) -> BTreeMap<usize, f64> {
+pub(super) fn predict_rows(model: &Trained, rows: &[usize]) -> BTreeMap<usize, f64> {
     let ids = rows.iter().copied().map(name).collect::<Vec<_>>();
     let x = rows.iter().copied().map(spectrum).collect::<Vec<_>>();
-    let stored = crate::native_pipeline_contract::read_pipeline(&record.to_string()).unwrap();
-    let request = json!({"model": stored, "sample_ids": ids, "x": x});
+    let stored = crate::native_pipeline_contract::read_pipeline(model).unwrap();
+    let asked = request(json!({"sample_ids": ids, "x": x}));
     let replay =
-        crate::pipeline_workflow::predict(&request, &library(), "residual-replay").unwrap();
+        crate::pipeline_workflow::predict(&stored, &asked, &library(), "residual-replay").unwrap();
     let block = &replay["outputs"][0]["predictions"][0];
     assert_eq!(block["sample_ids"], json!(ids));
     let values: Vec<Vec<f64>> = serde_json::from_value(block["values"].clone()).unwrap();
@@ -152,36 +153,32 @@ fn residual_dsl(options: Value) -> Value {
 }
 
 /// The out-of-fold rows of one variant, from its last node: the others are its parts.
-pub(super) fn oof_rows(record: &Value, variant: usize) -> BTreeMap<usize, f64> {
-    oof_cells(record, variant)
+pub(super) fn oof_rows(model: &Trained, variant: usize) -> BTreeMap<usize, f64> {
+    oof_cells(model, variant)
         .into_iter()
         .map(|(row, values)| (row, values[0]))
         .collect()
 }
 
-pub(super) fn oof_cells(record: &Value, variant: usize) -> BTreeMap<usize, Vec<f64>> {
-    let outcome = &record["training_outcome"];
-    let id = &outcome["effective_plan"]["variants"][variant]["variant_id"];
-    let mut others = outcome["variant_oof_averages"]
-        .as_array()
-        .into_iter()
-        .flatten();
+pub(super) fn oof_cells(model: &Trained, variant: usize) -> BTreeMap<usize, Vec<f64>> {
+    let outcome = outcome(model);
+    let id = &outcome.effective_plan.variants[variant].variant_id;
+    let mut others = outcome.variant_oof_averages.iter();
     let blocks = others
-        .find(|entry| entry["variant_id"] == *id)
-        .map_or(&outcome["oof_averages"], |entry| &entry["oof_averages"]);
-    let mut blocks = blocks.as_array().unwrap().iter().rev();
-    let block = &blocks
-        .find(|block| block["predictions"]["fold_id"] == "avg")
-        .unwrap()["predictions"];
-    let units = block["unit_ids"].as_array().unwrap().iter();
-    let values: Vec<Vec<f64>> = serde_json::from_value(block["values"].clone()).unwrap();
-    units
-        .map(|unit| {
-            let mut rows = everything().into_iter();
-            rows.find(|row| unit["id"] == json!(name(*row))).unwrap()
-        })
-        .zip(values)
-        .collect()
+        .find(|entry| entry.variant_id == *id)
+        .map_or(&outcome.oof_averages, |entry| &entry.oof_averages);
+    let mut blocks = blocks.iter().rev();
+    let average = |block: &&OofAverageBlock| {
+        let fold = block.predictions.fold_id.as_ref();
+        fold.is_some_and(|fold| fold.as_str() == "avg")
+    };
+    let block = blocks.find(average).unwrap();
+    let rows = averages(std::slice::from_ref(block)).into_iter();
+    rows.map(|(id, values)| {
+        let mut rows = everything().into_iter();
+        (rows.find(|row| id == name(*row)).unwrap(), values)
+    })
+    .collect()
 }
 
 #[test]
@@ -209,8 +206,8 @@ fn a_residual_model_equals_its_two_models_fitted_alone() {
         assert_close(&scored, &expected, "out of fold");
 
         // The stored model holds the scaling, both models and the gate.
-        let bundle = &record["package"]["execution_bundle"];
-        assert_eq!(bundle["refit_artifacts"].as_array().unwrap().len(), 3);
+        let bundle = &record.package().unwrap().execution_bundle;
+        assert_eq!(bundle.refit_artifacts.len(), 3);
         let new = (100..104).collect::<Vec<_>>();
         let weight = fixed.unwrap_or_else(|| gate(&everything()));
         assert!(weight > 0.0 && weight < 1.0, "{weight}");
@@ -218,7 +215,7 @@ fn a_residual_model_equals_its_two_models_fitted_alone() {
         assert_close(&predict_rows(&record, &new), &expected, "stored model");
 
         // Retraining fits the base, the learner and the gate again.
-        let request = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
+        let request = json!({"dataset": data, "pipeline": record.config["pipeline"]});
         let retrained =
             crate::test_results::run(&request, "spectra", &library(), "residual-retrain").unwrap();
         assert_eq!(oof_rows(&retrained, 0), oof_rows(&record, 0));
@@ -229,7 +226,7 @@ fn a_residual_model_equals_its_two_models_fitted_alone() {
         let first = everything()[..20].to_vec();
         let y = first.iter().copied().map(target).collect::<Vec<_>>();
         let request =
-            json!({"dataset": table(&first, &y, None), "pipeline": record["config"]["pipeline"]});
+            json!({"dataset": table(&first, &y, None), "pipeline": record.config["pipeline"]});
         let retrained =
             crate::test_results::run(&request, "spectra", &library(), "residual-other").unwrap();
         assert_eq!(gate(&first), 0.0, "the gate of these rows is another one");
@@ -254,15 +251,13 @@ fn a_stored_residual_model_gives_the_predictions_of_its_refit() {
     let record = run(residual_dsl(json!({})), &data).unwrap();
     let trained = oof_rows(&record, 0).into_keys().collect::<Vec<_>>();
     assert_eq!(trained.len(), ROWS - held.len());
-    let refit = &record["training_outcome"]["outputs"][0]["predictions"][0];
-    assert_eq!(refit["partition"], "final");
+    let refit = &outcome(&record).outputs[0].predictions[0];
+    assert_eq!(refit.partition, PredictionPartition::Final);
     let stored = predict_rows(&record, &trained);
-    let values = refit["values"].as_array().unwrap();
-    assert_eq!(values.len(), trained.len());
-    for (id, value) in refit["sample_ids"].as_array().unwrap().iter().zip(values) {
-        let row = trained.iter().find(|row| json!(name(**row)) == *id);
-        let value = value[0].as_f64().unwrap();
-        assert!((value - stored[row.unwrap()]).abs() < 1e-12);
+    assert_eq!(refit.sample_ids.len(), trained.len());
+    for (id, value) in refit.sample_ids.iter().zip(refit.values.iter()) {
+        let row = trained.iter().find(|row| name(**row) == id.as_str());
+        assert!((value[0] - stored[row.unwrap()]).abs() < 1e-12);
     }
     let weight = gate(&trained);
     let expected = by_hand(&trained, weight, &held);
@@ -378,6 +373,6 @@ fn a_residual_step_changes_no_other_request() {
         return;
     }
     let record = run(json!([{"model": learner()}]), &full_table()).unwrap();
-    let request = record["training_outcome"].to_string();
-    assert!(!request.contains("residual"), "{request}");
+    let whole = serde_json::to_string(outcome(&record)).unwrap();
+    assert!(!whole.contains("residual"), "{whole}");
 }

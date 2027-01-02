@@ -5,7 +5,7 @@ use crate::ask::{ask, Question, Results};
 use crate::conformal_rows::PredictionCalibration;
 use crate::given_results::Said;
 use crate::native_workspace::{self, Filter, Pins};
-use crate::open_model::Retrained;
+use crate::open_model::{model_path, Retrained};
 use crate::open_results::OpenResults;
 use crate::run_folder;
 use crate::run_output::RunOutput;
@@ -13,7 +13,8 @@ use dag_ml_results::store::RunStore;
 
 pub(super) fn options(command: &str) -> Option<&'static [&'static str]> {
     Some(match command {
-        "ask" => &["input", "output"],
+        "ask" => &["input", "output", "methods-library"],
+        "conformal_metrics" => &["input", "output"],
         "predictions" | "add_predictions" | "with_measured" | "predict_calibrated" => {
             &["input", "output", "destination"]
         }
@@ -21,6 +22,7 @@ pub(super) fn options(command: &str) -> Option<&'static [&'static str]> {
         "export" => &["input", "output", "destination", "archive", "model"],
         "run" => &[
             "input",
+            "data",
             "output",
             "destination",
             "source-id",
@@ -32,6 +34,7 @@ pub(super) fn options(command: &str) -> Option<&'static [&'static str]> {
         ],
         "retrain" => &[
             "input",
+            "data",
             "output",
             "destination",
             "archive",
@@ -43,58 +46,98 @@ pub(super) fn options(command: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-pub(super) fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
-    if command == "run" && !values.contains_key("run-id") {
-        return Err("missing --run-id, a name for this run, such as `--run-id first`".into());
+/// Where the predictions of a program are.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Predictions {
+    /// The folder that `predictions` or `predict` wrote.
+    Folder(PathBuf),
+    Saved(SavedPredictions),
+}
+
+/// The predictions that a workspace keeps under a name.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedPredictions {
+    workspace: PathBuf,
+    saved_predictions: String,
+    /// The state of the workspace that the reader saw.
+    #[serde(default)]
+    pins: Pins,
+}
+
+impl Predictions {
+    fn open(&self) -> std::result::Result<OpenResults, String> {
+        match self {
+            Self::Folder(path) => open_results(path),
+            Self::Saved(own) => {
+                OpenResults::of_saved_predictions(&own.workspace, &own.pins, &own.saved_predictions)
+            }
+        }
     }
-    if command == "predictions" || command == "with_measured" {
-        return of_table(command, values);
+}
+
+/// The results of a folder or of a file, or all the runs of a workspace.
+fn open_results(path: &Path) -> std::result::Result<OpenResults, String> {
+    match native_workspace::is_workspace(path) {
+        true => OpenResults::of_workspace(path, &Pins::default(), &Value::Null),
+        false => OpenResults::open(path),
     }
-    let text = read_json_transport(Path::new(required(values, "input")?))?;
-    let mut input: Value = serde_json::from_str(&text)
-        .map_err(|error| format!("--input of `{command}` is a JSON file: {error}"))?;
+}
+
+pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
+    match command {
+        "run" => return run(values),
+        "retrain" => return retrain(values),
+        "predictions" | "with_measured" => return of_table(command, values),
+        _ => {}
+    }
+    let input = match values.contains_key("input") || command != "export" {
+        true => {
+            let text = read_json_transport(Path::new(required(values, "input")?))?;
+            serde_json::from_str(&text)
+                .map_err(|error| format!("--input of `{command}` is a JSON file: {error}"))?
+        }
+        // The parts that the file has by default.
+        false => json!({}),
+    };
     match command {
         "ask" => answer(values, input),
-        "save" => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Saved {
-                /// Folders of results, which make one when there are several.
-                results: Vec<PathBuf>,
-            }
-            let asked: Saved = serde_json::from_value(input)?;
-            put(values, &opened(&asked.results)?)
-        }
+        "save" => put(values, &saved(input)?),
         "add_predictions" => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
             struct Added {
                 results: Vec<PathBuf>,
-                /// The folder that `predictions` wrote.
-                predictions: PathBuf,
+                predictions: Predictions,
                 #[serde(default)]
                 said: Said,
             }
             let asked: Added = serde_json::from_value(input)?;
-            let given = OpenResults::open(&asked.predictions)?;
+            let given = asked.predictions.open()?;
             let all = opened(&asked.results)?.add(&given, &asked.said)?;
             let added = all.results().stores.last().expect("the one that was added");
             put(values, &OpenResults::of_predictions(RunStore::clone(added)))
         }
-        "predict_calibrated" => {
+        "predict_calibrated" | "conformal_metrics" => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
             struct Calibrated {
                 /// The answer of a calibration, or the `.n4a` that holds it.
                 calibration: Value,
-                predictions: PathBuf,
+                predictions: Predictions,
             }
             let asked: Calibrated = serde_json::from_value(input)?;
             let calibration = PredictionCalibration::open(asked.calibration)?;
-            put(
-                values,
-                &OpenResults::open(&asked.predictions)?.calibrated(&calibration)?,
-            )
+            let predictions = asked.predictions.open()?;
+            if command == "predict_calibrated" {
+                return put(values, &predictions.calibrated(&calibration)?);
+            }
+            let [store] = &predictions.results().stores[..] else {
+                return Err("this needs the predictions of one model".into());
+            };
+            let metrics = crate::given_results::conformal_metrics(store, &calibration)?;
+            emit_json(values, &metrics)
         }
         "export" => {
             #[derive(Deserialize)]
@@ -104,50 +147,93 @@ pub(super) fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Res
                 contents: crate::model_contents::Contents,
             }
             let asked: Exported = serde_json::from_value(input)?;
-            let target = model_file(Path::new(required(values, "destination")?))?;
-            let receipt = super::models::open(values)?.export(&target, &asked.contents)?;
+            let target = Path::new(required(values, "destination")?);
+            let receipt = super::models::open(values)?.export(target, &asked.contents)?;
             emit_json(values, &receipt)
-        }
-        "run" => {
-            let library = Path::new(required(values, "methods-library")?);
-            let run_id = text_option(values, "run-id")?;
-            read_named_dataset(&mut input, false)?;
-            let source = match values.contains_key("source-id") {
-                true => text_option(values, "source-id")?,
-                false => "",
-            };
-            let run = || crate::pipeline_workflow::run(&input, source, library, run_id);
-            let output = match follower(values)? {
-                Some(follower) => crate::runs::watch(follower, run)?,
-                None => run()?,
-            };
-            written(values, &output)
-        }
-        "retrain" => {
-            read_named_dataset(&mut input, false)?;
-            crate::n4a_owner_native::model_fields("retrain", &input)?;
-            let library = Path::new(required(values, "methods-library")?);
-            let run_id = text_option(values, "run-id")?;
-            match super::models::open(values)?.retrain(input, library, run_id)? {
-                Retrained::Run(run) => {
-                    say(run
-                        .results()
-                        .stores
-                        .iter()
-                        .flat_map(|store| &store.run.warnings));
-                    put(values, &run)
-                }
-                // A transfer, or a model without folds, gives one fit without a score.
-                Retrained::Model(model, warnings) => {
-                    say(warnings.iter());
-                    let path = model_file(Path::new(required(values, "destination")?))?;
-                    crate::publication::publish_model(model.file()?.archive_bytes(), &path)?;
-                    emit_json(values, &json!({"model": path}))
-                }
-            }
         }
         _ => unreachable!("only these commands have options here"),
     }
+}
+
+fn run(values: &Values) -> Result<()> {
+    if !values.contains_key("run-id") {
+        return Err("missing --run-id, a name for this run, such as `--run-id first`".into());
+    }
+    let asked = request("run", values)?;
+    let library = Path::new(required(values, "methods-library")?);
+    let run_id = text_option(values, "run-id")?;
+    let source = match values.contains_key("source-id") {
+        true => text_option(values, "source-id")?,
+        false => "",
+    };
+    let run = || crate::pipeline_workflow::run(&asked, source, library, run_id);
+    let output = match follower(values)? {
+        Some(follower) => crate::runs::watch(follower, run)?,
+        None => run()?,
+    };
+    written(values, &output)
+}
+
+fn retrain(values: &Values) -> Result<()> {
+    let asked = request("retrain", values)?;
+    crate::n4a_owner_native::model_fields("retrain", &asked.fields)?;
+    let library = Path::new(required(values, "methods-library")?);
+    let run_id = text_option(values, "run-id")?;
+    match super::models::open(values)?.retrain(asked, library, run_id)? {
+        Retrained::Run(run) => {
+            say(run
+                .results()
+                .stores
+                .iter()
+                .flat_map(|store| &store.run.warnings));
+            put(values, &run)
+        }
+        // A transfer, or a model without folds, gives one fit without a score.
+        Retrained::Model(model, warnings) => {
+            say(warnings.iter());
+            let path = model_path(Path::new(required(values, "destination")?))?;
+            crate::publication::publish_model(model.file()?.archive_bytes(), &path)?;
+            emit_json(values, &json!({"model": path}))
+        }
+    }
+}
+
+/// The results that `save` copies.
+fn saved(input: Value) -> Result<OpenResults> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Saved {
+        /// Folders of results, which make one when there are several.
+        #[serde(default)]
+        results: Vec<PathBuf>,
+        /// The runs of a workspace that `filter` accepts, all of them when absent.
+        #[serde(default)]
+        workspace: Option<PathBuf>,
+        #[serde(default)]
+        filter: Value,
+        /// In place of the runs: the predictions that the workspace keeps under this name.
+        #[serde(default)]
+        saved_predictions: Option<String>,
+        /// The state of the workspace that the reader saw.
+        #[serde(default)]
+        pins: Pins,
+    }
+    let asked: Saved = serde_json::from_value(input)?;
+    let folders = opened(&asked.results)?;
+    let Some(root) = &asked.workspace else {
+        if asked.results.is_empty() {
+            return Err("give the `results` or the `workspace` to save".into());
+        }
+        return Ok(folders);
+    };
+    let own = match &asked.saved_predictions {
+        Some(name) => OpenResults::of_saved_predictions(root, &asked.pins, name)?,
+        None => OpenResults::of_workspace(root, &asked.pins, &asked.filter)?,
+    };
+    Ok(match asked.results.is_empty() {
+        true => own,
+        false => OpenResults::join(&[&folders, &own]),
+    })
 }
 
 /// The commands that read a table of predictions, as a frame.
@@ -158,18 +244,13 @@ fn of_table(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         let store = crate::given_results::of_frame(&given)?;
         return put(values, &OpenResults::of_predictions(store));
     }
-    let folder = given.record["predictions"].take();
-    let folder = folder
-        .as_str()
-        .ok_or("name the folder of the `predictions`")?;
-    put(
-        values,
-        &OpenResults::open(Path::new(folder))?.with_measured(&given)?,
-    )
+    let predictions = Predictions::deserialize(given.record["predictions"].take());
+    let predictions = predictions.map_err(|_| "name the folder of the `predictions`")?;
+    put(values, &predictions.open()?.with_measured(&given)?)
 }
 
 fn opened(folders: &[PathBuf]) -> Result<OpenResults> {
-    let parts = folders.iter().map(|path| OpenResults::open(path));
+    let parts = folders.iter().map(|path| open_results(path));
     let parts = parts.collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(OpenResults::join(&parts.iter().collect::<Vec<_>>()))
 }
@@ -222,27 +303,40 @@ fn answer(values: &BTreeMap<String, OsString>, input: Value) -> Result<()> {
             false => Results {
                 stores: [results.stores, own.stores].concat(),
                 call: None,
+                warnings: results.warnings,
             },
         };
     }
+    // The quantiles of a summary come from Methods.
+    let library = values.get("methods-library").map(Path::new);
+    let _runtime = library
+        .map(crate::methods::configure_methods_runtime_for_source)
+        .transpose()?;
     let answer = ask(&results, &asked.question)?;
     emit_bytes(values, &crate::ask::frame(&answer))
 }
 
-/// Write the folder of a run and say where it is. The error stream has the warnings.
+/// Write the folder of a run and say where it is, with the charts of the recipes and the rows after
+/// the steps of a recipe without a model. The error stream has the warnings.
 fn written(values: &BTreeMap<String, OsString>, output: &RunOutput) -> Result<()> {
-    let call = output.record["warnings"].as_array().into_iter().flatten();
-    let call = call.filter_map(|one| one.as_str().map(str::to_owned));
-    let call = call.collect::<Vec<_>>();
     let runs = output.stores.iter().flat_map(|store| &store.run.warnings);
-    say(call.iter().chain(runs));
-    if output.stores.is_empty() {
-        // A recipe without a model gives the rows after its steps.
-        return emit_json(values, &output.record);
-    }
+    say(output.warnings.iter().chain(runs));
     let folder = Path::new(required(values, "destination")?);
     run_folder::save(output, folder)?;
-    emit_json(values, &json!({"results": folder}))
+    let (mut charts, mut rows) = (Vec::new(), Vec::new());
+    for (run, store) in output.runs.iter().zip(&output.stores) {
+        let id = &store.run.id;
+        if !run.charts.is_empty() {
+            charts.push(json!({"run": id, "charts": run.charts}));
+        }
+        if let Some(made) = &run.rows {
+            rows.push(json!({"run": id, "rows": made}));
+        }
+    }
+    emit_json(
+        values,
+        &json!({"results": folder, "charts": charts, "rows": rows}),
+    )
 }
 
 #[cfg(test)]

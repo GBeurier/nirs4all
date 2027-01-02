@@ -19,9 +19,12 @@ recipe:
 expect:
   outcome: run
   anchor: anchors/host.sklearn.classifier.json
-  selection: {metric: balanced_accuracy, objective: maximize, scope: oof, atol: 1.0e-12}
+  selection: {score: cv.balanced_accuracy, atol: 1.0e-12}
   oof: {atol: 0.0}
   scores: {kind: classification, atol: 1.0e-12}
   probabilities: {atol: 1.0e-9}
   fit_scope: {folds: declared}
   replay: {atol: 0.0, probabilities: 1.0e-9}
+hosts:
+  browser:
+    pending: {refused: "needs a `python` host", gap: "A page has no Python"}

@@ -159,7 +159,9 @@ impl Record {
             } = dependency
             {
                 if let Some(path) = artifact.take() {
-                    let entry = super::stage_dataset(root, dataset_id, &path, true, Some(sha256))?;
+                    super::regular_file(&path)?;
+                    let given = super::GivenDataset::File(std::fs::read(&path)?);
+                    let entry = super::stage_dataset(root, dataset_id, given, true, Some(sha256))?;
                     datasets.push((dataset_id.clone(), entry));
                 }
             }
@@ -306,7 +308,7 @@ mod tests {
         assert_eq!(call(&root, write)?["revision"], 2);
         let listed = call(&root, json!({"name":"list"}))?;
         assert_eq!(listed["result"]["records"][0], first["result"]);
-        call(&root, json!({"name":"backup","destination":backup}))?;
+        call(&root, json!({"name":"backup","path":backup}))?;
         call(&backup, json!({"name":"verify_objects"}))?;
         assert_eq!(
             call(&backup, read.clone())?["result"]["payload_json"],

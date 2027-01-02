@@ -167,9 +167,9 @@ fn table(
     let first = first
         .map(|(row, id)| (id, row))
         .collect::<BTreeMap<&SampleId, _>>();
-    let row_values = |id: &SampleId| {
+    let mut values = Vec::with_capacity(rows.sample_ids.len() * sources.len());
+    let add_row = |id: &SampleId| {
         let first = *first.get(id)?;
-        let mut values = Vec::with_capacity(sources.len());
         for (source, input) in &sources {
             let row = source.row_indices.get(first).copied().unwrap_or(first);
             if input.sample_ids.get(row)? != id || row >= input.values.len() {
@@ -185,23 +185,22 @@ fn table(
                 values.push(f64::from(*presence.get(row)?));
             }
         }
-        Some(values)
+        Some(())
     };
-    let values = rows.sample_ids.iter().map(row_values);
-    let values = values.collect::<Option<Vec<_>>>();
+    let joined = rows.sample_ids.iter().try_for_each(add_row);
     let given = rows.sample_ids.iter().collect::<BTreeSet<_>>();
     let complete = first
         .keys()
         .all(|id| given.contains(id) || removed.contains(id));
-    let values = values.filter(|_| complete);
-    let values = values.ok_or_else(|| {
+    joined.filter(|()| complete).ok_or_else(|| {
         let detail = "reads predictions of other rows than those of the dataset";
         invalid(task, detail)
     })?;
+    let count = rows.sample_ids.len();
     let x = NumericMatrix {
-        rows: values.len(),
-        cols: values.first().map_or(0, Vec::len),
-        values: values.concat().into(),
+        rows: count,
+        cols: values.len().checked_div(count).unwrap_or(0),
+        values: values.into(),
     };
     x.validate("predictions of the branch models")?;
     Ok(Some(with_features(rows, x)))
@@ -210,12 +209,14 @@ fn table(
 /// The features of `rows`, then the columns of `table`, which has the same rows.
 fn beside(rows: &NumericView, table: NumericView) -> NumericView {
     let (features, predicted) = (&rows.x, &table.x);
-    let row = |matrix: &NumericMatrix, row: usize| {
-        matrix.values[row * matrix.cols..(row + 1) * matrix.cols].to_vec()
-    };
-    let values = (0..features.rows).flat_map(|at| [row(features, at), row(predicted, at)].concat());
+    let mut values = Vec::with_capacity(features.values.len() + predicted.values.len());
+    for row in 0..features.rows {
+        for matrix in [features, predicted] {
+            values.extend_from_slice(&matrix.values[row * matrix.cols..(row + 1) * matrix.cols]);
+        }
+    }
     let x = NumericMatrix {
-        values: values.collect(),
+        values: values.into(),
         rows: features.rows,
         cols: features.cols + predicted.cols,
     };

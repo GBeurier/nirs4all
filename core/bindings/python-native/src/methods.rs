@@ -31,56 +31,6 @@ pub(crate) fn serialize_json<T: Serialize>(value: &T) -> PyResult<String> {
     serde_json::to_string(value).map_err(py_serde_error)
 }
 
-/// Write each matrix of the caller where the request names it.
-pub(crate) fn fill_matrices(
-    py: Python<'_>,
-    request: &mut serde_json::Value,
-    matrices: &[pyo3::buffer::PyBuffer<f64>],
-) -> PyResult<()> {
-    let invalid = pyo3::exceptions::PyValueError::new_err::<&str>;
-    if let Some(items) = request.get_mut("datasets").and_then(Value::as_array_mut) {
-        for item in items {
-            fill_matrices(py, item, matrices)?;
-        }
-    }
-    let records = request.as_object_mut().into_iter();
-    let records = records.flat_map(|item| item.iter_mut());
-    let records = records.filter(|(name, _)| {
-        ["dataset", "score_data", "calibration_data", "test_data"].contains(&name.as_str())
-    });
-    let sources =
-        records.filter_map(|(_, record)| record.pointer_mut("/dataset/sources")?.as_array_mut());
-    for source in sources.flatten() {
-        let array = &source["array"];
-        let Some(number) = array["values"]["matrix"].as_u64() else {
-            continue;
-        };
-        let matrix = matrices.get(number as usize);
-        let matrix = matrix.ok_or_else(|| invalid("the request names an absent matrix"))?;
-        let [rows, columns] = matrix.shape() else {
-            return Err(invalid("a matrix has rows and columns"));
-        };
-        if array["shape"] != serde_json::json!([rows, columns]) || array["dtype"] != "float64" {
-            return Err(invalid(
-                "a matrix differs from the shape or the type of its source",
-            ));
-        }
-        let (rows, columns) = (*rows, *columns);
-        let cells = matrix.to_vec(py)?;
-        let infinite = cells.iter().filter(|cell| cell.is_infinite()).count();
-        if infinite > 0 {
-            let name = &source["name"];
-            return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                "the source {name} has {infinite} infinite value(s): replace them, or write NaN where a value is missing"
-            )));
-        }
-        // NaN is a missing value, which is null in a record.
-        let row = |at: usize| serde_json::json!(cells[at * columns..(at + 1) * columns]);
-        source["array"]["values"] = (0..rows).map(row).collect();
-    }
-    Ok(())
-}
-
 /// Reading a recipe for a run must leave the choice of the Methods library to the run.
 #[pyfunction]
 fn recipe_source<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
@@ -94,15 +44,6 @@ fn recipe_source<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>
 fn is_recipe_list(items: &Bound<'_, PyAny>) -> PyResult<bool> {
     let items: Vec<Value> = pythonize::depythonize(items)?;
     Ok(nirs4all::runs::is_recipe_list(&items))
-}
-
-/// Merge the inputs of a Python dataset with the domains that IO read.
-#[pyfunction]
-fn dataset_operands(current: &str, given: &str) -> PyResult<String> {
-    let mut item = serde_json::json!({"operands": parse_strict_value(current, "operands")?});
-    nirs4all::dataset_read::add_operands(&mut item, parse_strict_value(given, "operands")?)
-        .map_err(pyo3::exceptions::PyValueError::new_err)?;
-    serialize_json(&item["operands"])
 }
 
 #[pyfunction]
@@ -130,14 +71,16 @@ fn run_numerical_procedure_json(py: Python<'_>, request: &str, library: &str) ->
     serialize_json(&result)
 }
 
+/// The signal of a source. `info` is the answer of IO to the question `signal_info`, a frame.
 #[pyfunction]
 fn dataset_signal_json(
     py: Python<'_>,
-    info: &str,
+    info: &[u8],
     matrix: &[u8],
     library: &str,
 ) -> PyResult<String> {
-    let info = parse_strict_value(info, "signal detector")?;
+    let info = nirs4all_io_core::dataset::Message::read_from(info);
+    let info = info.map_err(pyo3::exceptions::PyValueError::new_err)?;
     runtime_from_source(library.as_ref()).map_err(py_core_error)?;
     let result = py
         .detach(|| nirs4all::dataset_read::dataset_signal(&info, matrix))
@@ -245,7 +188,6 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(run_numerical_procedure_json, module)?)?;
     module.add_function(wrap_pyfunction!(recipe_source, module)?)?;
     module.add_function(wrap_pyfunction!(is_recipe_list, module)?)?;
-    module.add_function(wrap_pyfunction!(dataset_operands, module)?)?;
     let unsupported = module.py().get_type::<crate::host::UnsupportedRecipe>();
     module.add("UnsupportedRecipe", unsupported)?;
     module.add_function(wrap_pyfunction!(explanation_figures, module)?)?;

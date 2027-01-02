@@ -17,7 +17,7 @@ with nirs4all.session(random_state=1, workspace_path="project", verbose=0) as sh
     first = nirs4all.run(recipe, "sample_data/regression.yaml", session=shared)
     second = nirs4all.run(forest, "sample_data/regression.yaml", session=shared, n_jobs=2)
 
-print(first.best_score, second.best_score)
+print(first.best.score("cv.rmse"), second.best.score("cv.rmse"))
 ```
 
 An option that you give to `run` replaces the one of the session. The results stay open after the `with` block.

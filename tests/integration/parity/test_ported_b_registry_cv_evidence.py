@@ -33,6 +33,7 @@ from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardSca
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from tests._core_reads import lines
 
 from ._datasets import dataset_path
 from ._registry import PipelineCase, all_cases
@@ -212,7 +213,7 @@ def _data(case: PipelineCase) -> DatasetConfigs:
     return DatasetConfigs(dataset_path(case.dataset_key), **case.dataset_kwargs)
 
 
-def _run(case: PipelineCase) -> nirs4all.RunResult:
+def _run(case: PipelineCase) -> nirs4all.Results:
     return nirs4all.run(case.pipeline, _data(case), save_artifacts=False, save_charts=False, verbose=0)
 
 
@@ -239,38 +240,38 @@ def _variants(rows: list[dict[str, Any]]) -> list[dict[tuple[str, str], dict[str
     groups: dict[tuple[Any, ...], dict[tuple[str, str], dict[str, Any]]] = {}
     occurrences: dict[tuple[Any, ...], int] = {}
     for row in rows:
-        slot = (row["partition"], str(row["fold_id"]))
-        identity = (row["variant_id"], row["model_name"], row["branch_name"])
+        slot = (row["partition"], str(row["fold"]))
+        identity = (row["variant"], row["name"], row["branch"])
         occurrence = occurrences.get((identity, slot), 0)
         occurrences[identity, slot] = occurrence + 1
         groups.setdefault((*identity, occurrence), {})[slot] = row
-    return [group for group in groups.values() if ("val", "fold0") in group]
+    return [group for group in groups.values() if ("cv", "fold0") in group]
 
 
-def _check_rows(variant: dict[tuple[str, str], dict[str, Any]], held_out: list[set[int]], targets: dict[int, float]) -> float:
+def _check_rows(variant: dict[tuple[str, str], dict[str, Any]], metric: str, held_out: list[set[int]], targets: dict[int, float]) -> float:
     """Check membership, targets and scores of one variant; return its average validation score."""
     pooled: dict[int, list[float]] = {}
     for fold, expected in enumerate(held_out):
-        row = variant["val", f"fold{fold}"]
-        samples = np.asarray(row["sample_indices"], dtype=int)
+        row = variant["cv", f"fold{fold}"]
+        samples = np.asarray(row["positions"], dtype=int)
         assert len(samples) == len(expected) and set(samples) == expected
-        np.testing.assert_allclose(np.ravel(row["y_true"]).astype(float), [targets[sample] for sample in samples], rtol=0, atol=1e-12)
-        predicted = np.ravel(row["y_pred"]).astype(float)
-        assert row["val_score"] == pytest.approx(_score(row["metric"], np.ravel(row["y_true"]), predicted), abs=1e-9)
+        np.testing.assert_allclose(np.ravel(row["measured"]).astype(float), [targets[sample] for sample in samples], rtol=0, atol=1e-12)
+        predicted = np.ravel(row["predicted"]).astype(float)
+        assert row["score"] == pytest.approx(_score(metric, np.ravel(row["measured"]), predicted), abs=1e-9)
         for sample, value in zip(samples, predicted, strict=True):
             pooled.setdefault(int(sample), []).append(float(value))
         training = variant.get(("train", f"fold{fold}"))
         if training is not None:
-            assert not set(training["sample_indices"]) & expected
+            assert not set(training["positions"]) & expected
     if len(held_out) == 1:
-        return float(variant["val", "fold0"]["val_score"])
-    average = variant["val", "avg"]
-    assert sorted(average["sample_indices"]) == sorted(pooled)
-    if average["metric"] == "rmse":
+        return float(variant["cv", "fold0"]["score"])
+    average = variant["cv", "folds"]
+    assert sorted(average["positions"]) == sorted(pooled)
+    if metric == "rmse":
         # A sample held out by several folds counts once, with its mean prediction.
         errors = [targets[sample] - np.mean(values) for sample, values in pooled.items()]
-        assert average["val_score"] == pytest.approx(np.sqrt(np.mean(np.square(errors))), abs=1e-9)
-    return float(average["val_score"])
+        assert average["score"] == pytest.approx(np.sqrt(np.mean(np.square(errors))), abs=1e-9)
+    return float(average["score"])
 
 
 def _score(metric: str, truth: np.ndarray, predicted: np.ndarray) -> float:
@@ -288,10 +289,10 @@ def _match_oracles(variants: list[Any], predictions: list[list[dict[int, float]]
         gaps = [max(
             abs(float(value) - fold[int(sample)])
             for index, fold in enumerate(candidate)
-            for sample, value in zip(variant["val", f"fold{index}"]["sample_indices"], np.ravel(variant["val", f"fold{index}"]["y_pred"]), strict=True)
+            for sample, value in zip(variant["cv", f"fold{index}"]["positions"], np.ravel(variant["cv", f"fold{index}"]["predicted"]), strict=True)
         ) for candidate in remaining]
         closest = int(np.argmin(gaps))
-        assert gaps[closest] <= _TOLERANCE, f"no declared variant explains {variant['val', 'fold0']['config_name']!r}: {gaps[closest]}"
+        assert gaps[closest] <= _TOLERANCE, f"no declared variant explains {variant['cv', 'fold0']['id']!r}: {gaps[closest]}"
         remaining.pop(closest)
 
 
@@ -308,10 +309,11 @@ def test_cross_validation_rows_and_scores_follow_the_declared_folds(name: str) -
     folds = _splits(case, x.astype(float), y, np.asarray(data.metadata_column(repetition, train)) if repetition else None)
 
     result = _run(case)
-    variants = _variants(result.predictions.filter_predictions())
+    variants = _variants(lines(result.models.score_on("scan")))
+    metric = "balanced_accuracy" if case.task == "classification" else "rmse"
     held_out = [set(samples[validation]) for _, validation in folds]
-    scores = [_check_rows(variant, held_out, dict(zip(samples, y, strict=True))) for variant in variants]
-    assert result.cv_best_score == pytest.approx(max(scores) if case.task == "classification" else min(scores), abs=1e-9)
+    scores = [_check_rows(variant, metric, held_out, dict(zip(samples, y, strict=True))) for variant in variants]
+    assert result.best.score_on("scan").score() == pytest.approx(max(scores) if case.task == "classification" else min(scores), abs=1e-9)
 
     if name in _ROWS_ONLY:
         return
@@ -335,6 +337,5 @@ def test_variants_before_a_target_transform_keep_their_configuration_name() -> N
     """Three variants with three scores need three names, or a reader cannot tell which one won."""
     case = _case("generator_or_preprocessing_yprocessing")
     result = _run(case)
-    rows = result.predictions.filter_predictions(partition="val", fold_id="avg")
-    assert len({row["config_name"] for row in rows}) == 3 and all(row["config_name"] for row in rows)
-    assert len({row["preprocessings"] for row in rows}) == 3
+    assert len({model.id for model in result.models}) == 3 and all(model.id for model in result.models)
+    assert len({tuple(model.preprocessings) for model in result.models}) == 3

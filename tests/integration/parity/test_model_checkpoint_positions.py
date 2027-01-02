@@ -14,6 +14,9 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines
+
+from ._reference import reference_lines
 
 # Measured SDK 1.10.0 final rows retain their historical branch order.
 _CHECKPOINT_REFERENCES = json.loads(Path(__file__).with_name("model_checkpoint_reference.json").read_text(encoding="utf-8"))
@@ -75,23 +78,23 @@ def test_two_model_checkpoints_preserve_final_predictions_and_archive(tmp_path, 
     native = nirs4all.run(_pipeline(stage), native_data,
                          workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
-        assert native.get_models() == historical["models"] == ["PLSRegression", "Ridge"]
-        native_rows = native.predictions.filter_predictions()
-        legacy_rows = historical["rows"]
+        assert sorted(model.name for model in native.models) == historical["models"] == ["PLSRegression", "Ridge"]
+        native_rows = lines(native)
+        legacy_rows = reference_lines(historical["rows"])
         for model in historical["models"]:
-            native_final = next(row for row in native_rows if row["model_name"] == model
-                                and row["partition"] == "test" and row["fold_id"] == "final")
-            legacy_final = next(row for row in legacy_rows if row["model_name"] == model
-                                and row["partition"] == "test" and row["fold_id"] == "final")
-            assert native_final["test_score"] == pytest.approx(legacy_final["test_score"], abs=1e-5)
-            np.testing.assert_allclose(np.asarray(native_final["y_pred"]).ravel(),
-                                       np.asarray(legacy_final["y_pred"]).ravel(), atol=1e-5)
-        selected_model = native.cv_best["model_name"]
-        selected_final = next(row for row in native_rows if row["model_name"] == selected_model
-                              and row["partition"] == "test" and row["fold_id"] == "final")
+            native_final = next(row for row in native_rows if row["name"] == model
+                                and row["partition"] == "test" and row["fold"] == "refit")
+            legacy_final = next(row for row in legacy_rows if row["name"] == model
+                                and row["partition"] == "test" and row["fold"] == "refit")
+            assert native_final["score"] == pytest.approx(legacy_final["score"], abs=1e-5)
+            np.testing.assert_allclose(np.asarray(native_final["predicted"]).ravel(),
+                                       np.asarray(legacy_final["predicted"]).ravel(), atol=1e-5)
+        selected_model = native.best.name
+        selected_final = next(row for row in native_rows if row["name"] == selected_model
+                              and row["partition"] == "test" and row["fold"] == "refit")
         archive = native.export(tmp_path / "checkpoint.n4a")
-        replay = np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel()
-        np.testing.assert_allclose(replay, np.asarray(selected_final["y_pred"]).ravel(), atol=1e-4)
+        replay = np.asarray(nirs4all.predict(archive, x_test).predicted).ravel()
+        np.testing.assert_allclose(replay, np.asarray(selected_final["predicted"]).ravel(), atol=1e-4)
     finally:
         native.close()
 
@@ -104,24 +107,24 @@ def test_exclusion_between_model_checkpoints_preserves_original_folds_and_refits
     native = nirs4all.run(_pipeline("exclude"), native_data,
                          workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
-        assert native.get_models() == historical["models"] == ["PLSRegression", "Ridge"]
-        native_rows = native.predictions.filter_predictions()
-        legacy_rows = historical["rows"]
+        assert sorted(model.name for model in native.models) == historical["models"] == ["PLSRegression", "Ridge"]
+        native_rows = lines(native)
+        legacy_rows = reference_lines(historical["rows"])
         for model in historical["models"]:
-            native_final = next(row for row in native_rows if row["model_name"] == model
-                                and row["partition"] == "test" and row["fold_id"] == "final")
-            legacy_final = next(row for row in legacy_rows if row["model_name"] == model
-                                and row["partition"] == "test" and row["fold_id"] == "final")
-            assert np.isfinite(native_final["test_score"])
-            assert native_final["test_score"] == pytest.approx(legacy_final["test_score"], abs=1e-5)
-            np.testing.assert_allclose(np.asarray(native_final["y_pred"]).ravel(),
-                                       np.asarray(legacy_final["y_pred"]).ravel(), atol=1e-5)
-        assert native.cv_best["model_name"] == "Ridge"
-        selected_final = next(row for row in native_rows if row["model_name"] == "Ridge"
-                              and row["partition"] == "test" and row["fold_id"] == "final")
+            native_final = next(row for row in native_rows if row["name"] == model
+                                and row["partition"] == "test" and row["fold"] == "refit")
+            legacy_final = next(row for row in legacy_rows if row["name"] == model
+                                and row["partition"] == "test" and row["fold"] == "refit")
+            assert np.isfinite(native_final["score"])
+            assert native_final["score"] == pytest.approx(legacy_final["score"], abs=1e-5)
+            np.testing.assert_allclose(np.asarray(native_final["predicted"]).ravel(),
+                                       np.asarray(legacy_final["predicted"]).ravel(), atol=1e-5)
+        assert native.best.name == "Ridge"
+        selected_final = next(row for row in native_rows if row["name"] == "Ridge"
+                              and row["partition"] == "test" and row["fold"] == "refit")
         archive = native.export(tmp_path / "checkpoint_exclude.n4a")
-        np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel(),
-                                   np.asarray(selected_final["y_pred"]).ravel(), atol=1e-4)
+        np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, x_test).predicted).ravel(),
+                                   np.asarray(selected_final["predicted"]).ravel(), atol=1e-4)
     finally:
         native.close()
 
@@ -145,40 +148,40 @@ def test_shared_branch_terminal_fits_and_replays_its_own_preprocessing(tmp_path,
     pipeline = [splitter, {"branch": branches}, {"model": Ridge(alpha=1.0)}]
     native = nirs4all.run(pipeline, dataset, workspace_path=tmp_path, save_artifacts=True, save_charts=False, verbose=0)
     try:
-        rows = native.predictions.filter_predictions()
-        assert {r["branch_name"] for r in rows} == set(transforms)
+        rows = lines(native)
+        assert {r["branch"] for r in rows} == set(transforms)
         finals = {}
         scores = {}
         for name, transform in transforms.items():
             oof: dict[int, list[float]] = {}
             for fold, (train, validation) in enumerate(splitter.split(x[:80])):
-                row, = [r for r in rows if r["branch_name"] == name and r["partition"] == "val" and str(r["fold_id"]) == f"fold{fold}"]
-                ids = np.asarray(row["sample_indices"])
+                row, = [r for r in rows if r["branch"] == name and r["partition"] == "cv" and str(r["fold"]) == f"fold{fold}"]
+                ids = np.asarray(row["positions"])
                 np.testing.assert_array_equal(np.sort(ids), np.sort(validation))
                 fitted = make_pipeline(transform(), Ridge(alpha=1.0)).fit(x[train], y[train])
                 expected_fold = fitted.predict(x[ids])
-                np.testing.assert_allclose(np.ravel(row["y_pred"]), expected_fold, rtol=2e-5, atol=2e-5)
+                np.testing.assert_allclose(np.ravel(row["predicted"]), expected_fold, rtol=2e-5, atol=2e-5)
                 for sample, prediction in zip(ids, expected_fold, strict=True):
                     oof.setdefault(int(sample), []).append(float(prediction))
             # A resampled validation row contributes once, using its mean OOF prediction.
             assert len(oof) == 28 and any(len(values) > 1 for values in oof.values())
             scores[name] = np.sqrt(np.mean([(y[sample] - np.mean(values)) ** 2 for sample, values in oof.items()]))
-            average, = [r for r in rows if r["branch_name"] == name and r["partition"] == "val" and r["fold_id"] == "avg"]
-            assert average["val_score"] == pytest.approx(scores[name], abs=1e-5)
-            final, = [r for r in rows if r["branch_name"] == name and r["partition"] == "test" and r["fold_id"] == "final"]
-            np.testing.assert_array_equal(final["sample_indices"], np.arange(80, 100))
+            average, = [r for r in rows if r["branch"] == name and r["partition"] == "cv" and r["fold"] == "folds"]
+            assert average["score"] == pytest.approx(scores[name], abs=1e-5)
+            final, = [r for r in rows if r["branch"] == name and r["partition"] == "test" and r["fold"] == "refit"]
+            np.testing.assert_array_equal(final["positions"], np.arange(80, 100))
             expected = make_pipeline(transform(), Ridge(alpha=1.0)).fit(x[:80], y[:80]).predict(x[80:])
-            finals[name] = np.ravel(final["y_pred"])
+            finals[name] = np.ravel(final["predicted"])
             np.testing.assert_allclose(finals[name], expected, rtol=2e-5, atol=2e-5)
             assert not np.allclose(finals[name], Ridge().fit(x[:80], y[:80]).predict(x[80:]))
         if named:
             assert not np.allclose(finals["z-range"], finals["a-scale"])
             assert scores["a-scale"] < scores["z-range"]
-        winner = native.cv_best["branch_name"]
+        (winner,) = native.best.branch
         assert winner == min(scores, key=scores.__getitem__)
         archive = native.export(tmp_path / "common-terminal.n4a")
         monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unexpected refit"))
-        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[80:]).y_pred), finals[winner], rtol=1e-8, atol=1e-9)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[80:]).predicted), finals[winner], rtol=1e-8, atol=1e-9)
     finally:
         native.close()
 
@@ -198,27 +201,27 @@ def test_model_before_a_feature_merge_is_an_extra_output(tmp_path) -> None:
     native = nirs4all.run(_pipeline("merge"), native_data,
                          workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
-        assert native.get_models() == ["PLSRegression", "Ridge"]
-        native_rows = native.predictions.filter_predictions()
-        actual = [row for row in native_rows if row["model_name"] == "PLSRegression" and row["partition"] == "test" and row["fold_id"] == "final"]
-        reference = [row for row in historical["rows"] if row["model_name"] == "PLSRegression" and row["partition"] == "test" and row["fold_id"] == "final"]
-        actual.sort(key=lambda row: row["branch_name"])
-        assert [row["branch_name"] for row in actual] == ["branch_0", "branch_1"]
+        assert {model.name for model in native.models} == {"PLSRegression", "Ridge"}
+        native_rows = lines(native)
+        actual = [row for row in native_rows if row["name"] == "PLSRegression" and row["partition"] == "test" and row["fold"] == "refit"]
+        reference = [row for row in reference_lines(historical["rows"]) if row["name"] == "PLSRegression" and row["partition"] == "test" and row["fold"] == "refit"]
+        actual.sort(key=lambda row: row["branch"])
+        assert [row["branch"] for row in actual] == ["branch_0", "branch_1"]
         for row, expected in zip(actual, reference, strict=True):
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), np.ravel(expected["y_pred"]), atol=1e-5)
-        ridge = {(row["partition"], str(row["fold_id"])): row for row in native_rows if row["model_name"] == "Ridge"}
+            np.testing.assert_allclose(np.ravel(row["predicted"]), np.ravel(expected["predicted"]), atol=1e-5)
+        ridge = {(row["partition"], str(row["fold"])): row for row in native_rows if row["name"] == "Ridge"}
         final = merged.fit(features, targets).predict(x_test)
-        np.testing.assert_allclose(np.ravel(ridge["test", "final"]["y_pred"]), final, atol=1e-5)
-        assert ridge["test", "final"]["test_score"] == pytest.approx(np.sqrt(np.mean((final - y_test) ** 2)), abs=1e-5)
+        np.testing.assert_allclose(np.ravel(ridge["test", "refit"]["predicted"]), final, atol=1e-5)
+        assert ridge["test", "refit"]["score"] == pytest.approx(np.sqrt(np.mean((final - y_test) ** 2)), abs=1e-5)
         for fold, (train, validation) in enumerate(_splitter().split(features)):
-            row = ridge["val", f"fold{fold}"]
+            row = ridge["cv", f"fold{fold}"]
             expected = dict(zip(validation, merged.fit(features[train], targets[train]).predict(features[validation]), strict=True))
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), [expected[int(sample)] for sample in row["sample_indices"]], atol=1e-5)
-        winner = native.cv_best
-        selected_final = next(row for row in native_rows if row["model_name"] == winner["model_name"]
-                              and row["partition"] == "test" and row["fold_id"] == "final")
+            np.testing.assert_allclose(np.ravel(row["predicted"]), [expected[int(sample)] for sample in row["positions"]], atol=1e-5)
+        winner = native.best
+        selected_final = next(row for row in native_rows if row["name"] == winner.name
+                              and row["partition"] == "test" and row["fold"] == "refit")
         archive = native.export(tmp_path / "checkpoint_merge.n4a")
-        replay = np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel()
-        np.testing.assert_allclose(replay, np.asarray(selected_final["y_pred"]).ravel(), atol=1e-4)
+        replay = np.asarray(nirs4all.predict(archive, x_test).predicted).ravel()
+        np.testing.assert_allclose(replay, np.asarray(selected_final["predicted"]).ravel(), atol=1e-4)
     finally:
         native.close()

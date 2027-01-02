@@ -39,9 +39,9 @@ def test_nested_transform_chain_runs_and_replays_like_flat_chain(tmp_path, wrapp
             pipeline, (x, y),
             workspace_path=tmp_path / f"dag-{shape}", save_charts=False, verbose=0,
         )
-        dag_scores.append(native.cv_best_score)
+        dag_scores.append(native.best.score())
         archive = native.export(tmp_path / f"{shape}.n4a")
-        predictions.append(np.asarray(nirs4all.predict(archive, x[:4]).y_pred))
+        predictions.append(np.asarray(nirs4all.predict(archive, x[:4]).predicted))
         native.close()
 
     assert np.isfinite(dag_scores).all()
@@ -69,9 +69,9 @@ def test_nested_model_choices_preserve_selection_and_replay(tmp_path, mixed: boo
             pipeline, (x, y),
             workspace_path=tmp_path / f"dag-{shape}", save_charts=False, verbose=0,
         )
-        dag_scores.append(native.cv_best_score)
+        dag_scores.append(native.best.score())
         archive = native.export(tmp_path / f"{shape}.n4a")
-        predictions.append(np.asarray(nirs4all.predict(archive, x[:4]).y_pred))
+        predictions.append(np.asarray(nirs4all.predict(archive, x[:4]).predicted))
         native.close()
 
     assert np.isfinite(dag_scores).all()
@@ -97,10 +97,10 @@ def test_nested_model_training_controls_stay_on_selected_model(tmp_path) -> None
             pipeline, (x, y),
             workspace_path=tmp_path / f"dag-{shape}", save_charts=False, verbose=0,
         )
-        assert native.best["model_name"] == "Ridge"
-        dag_scores.append(native.cv_best_score)
+        assert native.best.name == "Ridge"
+        dag_scores.append(native.best.score())
         archive = native.export(tmp_path / f"{shape}.n4a")
-        replay = np.asarray(nirs4all.predict(archive, x[:4]).y_pred).reshape(-1)
+        replay = np.asarray(nirs4all.predict(archive, x[:4]).predicted).reshape(-1)
         np.testing.assert_allclose(replay, Ridge(alpha=3.0).fit(x, y).predict(x[:4]), rtol=1e-6, atol=1e-6)
         native.close()
 

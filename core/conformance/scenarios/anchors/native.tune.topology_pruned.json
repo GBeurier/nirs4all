@@ -197,24 +197,23 @@
   },
   {
    "steps": [
-    "n4m:preprocessing.scaling.standard_scale",
     "n4m:models.regularized.ridge"
    ],
    "params": {
-    "alpha": 0.04352178477865353
+    "alpha": 0.13181897846745544
    },
-   "status": "scored",
-   "score": 0.4055765238901712
+   "status": "pruned"
   },
   {
    "steps": [
     "n4m:preprocessing.scaling.standard_scale",
-    "n4m:models.pls.pls_regression"
+    "n4m:models.regularized.ridge"
    ],
    "params": {
-    "n_components": 1
+    "alpha": 0.12835668167847372
    },
-   "status": "pruned"
+   "status": "scored",
+   "score": 0.40072452145818716
   }
  ],
  "best_trial": 15,

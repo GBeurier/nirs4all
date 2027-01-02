@@ -7,7 +7,7 @@ from sklearn.model_selection import KFold
 from sklearn.neighbors import KNeighborsRegressor
 from sklearn.preprocessing import StandardScaler
 
-from tests._core_reads import predict_stored, score_set
+from tests._core_reads import lines, predict_stored
 
 
 def _run(X, y):
@@ -17,7 +17,7 @@ def _run(X, y):
         [StandardScaler(), KFold(3), {"branch": {"low": [Ridge(0.1)], "high": [Ridge(100)]}}, {"merge": "predictions"}, Ridge(1)],
         (X, y), save_artifacts=False,
     )
-    assert score_set(result) is not None
+    assert np.isfinite(result.best.score())
     return result
 
 
@@ -29,13 +29,13 @@ def test_named_stacking_double_digit_branches_keep_numeric_identity():
     y = X @ np.array([1.0, 2.0, 3.0])
     branches = {f"alias-{index}": [Ridge(alpha=index + 0.1)] for index in range(11)}
     result = nirs4all.run([KFold(3), {"branch": branches}, {"merge": "predictions"}, Ridge()], (X, y), save_artifacts=False)
-    rows = result.predictions.filter_predictions()
-    assert {row["branch_name"] for row in rows} == {*branches, None}
+    rows = lines(result)
+    assert {row["branch"] for row in rows} == {*branches, None}
     for index in range(11):
-        own = [row for row in rows if row["branch_name"] == f"alias-{index}"]
-        assert {row["params"]["alpha"] for row in own} == {index + 0.1}
-        final, = [row for row in own if row["fold_id"] == "final"]
-        np.testing.assert_allclose(np.ravel(final["y_pred"]), Ridge(alpha=index + 0.1).fit(X, y).predict(X), atol=1e-10)
+        own = [row for row in rows if row["branch"] == f"alias-{index}"]
+        assert {row["model"].params["alpha"] for row in own} == {index + 0.1}
+        final, = [row for row in own if row["fold"] == "refit"]
+        np.testing.assert_allclose(np.ravel(final["predicted"]), Ridge(alpha=index + 0.1).fit(X, y).predict(X), atol=1e-10)
     result.close()
 
 
@@ -71,14 +71,14 @@ def test_every_view_of_a_run_holds_the_best_model_when_a_stack_is_involved(tmp_p
 
     data = (np.r_[X, new], np.r_[y, new[:, 0]], {"train": 60}) if tested else (X, y)
     with nirs4all.run(recipe, data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        assert (result.best["model_name"], result.best["fold_id"], result.best["partition"]) == (best, "final", "test" if tested else "train")
-        assert np.isfinite(result.best_score) == tested
-        run_id = result.best["run_id"]
+        assert result.best.name == best and result.best.refitted
+        assert np.isfinite(result.best.score(partition="test")) == tested
+        run_id = result.best.run
         archive = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, new).y_pred), expected, atol=1e-6)
-    np.testing.assert_allclose(np.ravel(predict_stored(tmp_path / "workspace", run_id, new).y_pred), expected, atol=1e-6)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, new).predicted), expected, atol=1e-6)
+    np.testing.assert_allclose(np.ravel(predict_stored(tmp_path / "workspace", run_id, new).predicted), expected, atol=1e-6)
     with nirs4all.retrain(archive, (X, y), verbose=0, save_charts=False) as again:
-        np.testing.assert_allclose(np.ravel(nirs4all.predict(again.export(tmp_path / "again.n4a"), new).y_pred), expected, atol=1e-6)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(again.export(tmp_path / "again.n4a"), new).predicted), expected, atol=1e-6)
 
 
 def test_a_stack_of_averages_is_exported_when_it_is_the_best_pipeline(tmp_path):
@@ -102,9 +102,9 @@ def test_a_stack_of_averages_is_exported_when_it_is_the_best_pipeline(tmp_path):
             oof[column, held_out] = model.fit(X[train], y[train]).predict(X[held_out])
     expected = Ridge(0.1).fit(inputs(oof), y).predict(inputs([model.fit(X, y).predict(new) for model in models]))
     with nirs4all.run([stack, [KFold(3), {"model": Ridge(1000.0), "name": "flat"}]], (X, y), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        assert result.best["model_name"] == "M"
+        assert result.best.name == "M"
         archive = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, new).y_pred), expected, atol=1e-6)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, new).predicted), expected, atol=1e-6)
 
 
 def test_the_best_cv_score_is_the_score_of_the_stack_and_not_of_its_best_branch() -> None:
@@ -116,11 +116,11 @@ def test_the_best_cv_score_is_the_score_of_the_stack_and_not_of_its_best_branch(
     branches = {"branch": {"a": [Ridge()], "b": [KNeighborsRegressor(3)]}}
     stack = [KFold(3), branches, {"merge": "predictions"}, Ridge(alpha=80.0)]
     result = nirs4all.run(stack, (x, y, {"train": 30}), verbose=0)
-    rows = result.predictions.filter_predictions(partition="val", fold_id="avg")
-    scores = {row["branch_name"]: row["val_score"] for row in rows}
+    rows = lines(result, partition="cv", fold="folds")
+    scores = {row["branch"]: row["score"] for row in rows}
     assert scores["a"] < scores[None]
-    assert result.cv_best_score == result.best["val_score"] == scores[None]
+    assert result.best.score() == scores[None]
     # The branch models stay in the results, and another pipeline is compared with the stack.
     assert min(scores, key=scores.get) == "a"
     both = nirs4all.run([stack, [KFold(3), Ridge(alpha=3.0)]], (x, y, {"train": 30}), verbose=0)
-    assert scores["a"] < both.cv_best_score == both.best["val_score"] < scores[None]
+    assert scores["a"] < both.best.score() < scores[None]

@@ -13,6 +13,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import interval
 
 pytestmark = pytest.mark.sklearn
 
@@ -49,40 +50,46 @@ def trained(cohorts, tmp_path_factory) -> Any:
 def _source(kind: str, trained: Any) -> dict[str, Any]:
     result, _, workspace = trained
     if kind == "archive" and not (workspace / "model.n4a").exists():
-        result.export(workspace / "model.n4a")
+        result.export(workspace / "model.n4a", contents="results")  # With the names of the samples.
     return {"model": {"run result": result, "prediction row": result.best, "archive": workspace / "model.n4a"}[kind]}
 
 
-def _calibrate(dataset: SpectroDataset, partition: Any, source: dict[str, Any], cohorts: Any) -> Any:
+def _calibrate(dataset: SpectroDataset, partition: Any, source: dict[str, Any], cohorts: Any) -> dict[str, Any]:
+    return nirs4all.calibrate(data=dataset, selector={"partition": partition}, coverages=0.9, **source)
+
+
+def _new(calibrated: dict[str, Any], cohorts: Any) -> nirs4all.Predictions:
     x, y = cohorts
     points = Ridge(1e-3).fit(x[:TRAIN], y[:TRAIN]).predict(x[-NEW:])
-    calibration = nirs4all.calibrate(data=dataset, selector={"partition": partition}, coverages=0.9, **source)
-    return nirs4all.predict_calibrated(calibration, points, [f"new_{row}" for row in range(NEW)])
+    return nirs4all.predict_calibrated(calibrated, nirs4all.predictions(points, [f"new_{row}" for row in range(NEW)]))
+
+
+def _later(calibrated: dict[str, Any]) -> nirs4all.Predictions:
+    return nirs4all.predict_calibrated(calibrated, nirs4all.predictions([0.0], ["later"]))
 
 
 def _coverage(calibrated: Any, cohorts: Any) -> float:
-    [result] = nirs4all.conformal_metrics(calibrated, cohorts[1][-NEW:])
+    [result] = nirs4all.conformal_metrics(_new(calibrated, cohorts), cohorts[1][-NEW:])
     return result["unit_coverage"]
 
 
-def _half_width(calibrated: Any) -> np.ndarray:
-    interval = calibrated.interval(0.9)
-    return (interval.upper - interval.lower) / 2
+def _half_width(calibrated: dict[str, Any]) -> np.ndarray:
+    limits = interval(_later(calibrated), 0.9)
+    return (limits.upper - limits.lower) / 2
 
 
 @pytest.mark.parametrize("kind", ["run result", "prediction row", "archive"])
 @pytest.mark.parametrize("partition", ["train", ["train", "test"]], ids=["training", "mixture"])
 def test_training_samples_invalidate_the_guarantee(kind, partition, trained, cohorts, tmp_path) -> None:
-    with pytest.warns(UserWarning, match=r"80 of (80|160) calibration samples were used to train or select this model: sample_0, sample_1"):
+    with pytest.warns(UserWarning, match=r"80 of (80|160) calibration samples were used to train or select this model") as caught:
         calibrated = _calibrate(trained[1], partition, _source(kind, trained), cohorts)
-    status = calibrated.conformal_guarantee_status
-    assert status["status"] == "invalidated"
+    assert any("the model knows already are sample_0, sample_1, " in str(entry.message) for entry in caught)
+    assert calibrated["guarantee"] == "invalidated"
     assert _coverage(calibrated, cohorts) < 0.8
 
-    nirs4all.save_workspace_calibrated_result(tmp_path / "workspace", calibrated.metadata["calibration"], conformal_id="overlap")
+    nirs4all.save_workspace_calibrated_result(tmp_path / "workspace", calibrated, conformal_id="overlap")
     stored = nirs4all.load_workspace_calibrated_result(tmp_path / "workspace", "overlap")
-    applied = nirs4all.predict_calibrated(stored, [0.0], ["later"])
-    assert applied.conformal_guarantee_status["status"] == "invalidated"
+    assert list(_later(stored).intervals["guarantee"]) == ["invalidated"]
 
 
 def test_a_predictor_without_training_samples_says_that_the_overlap_is_unknown(trained, cohorts) -> None:
@@ -94,9 +101,19 @@ def test_a_predictor_without_training_samples_says_that_the_overlap_is_unknown(t
     errors = np.sort(np.abs(y[TRAIN:TRAIN + HELD_OUT] - model.predict(x[TRAIN:TRAIN + HELD_OUT])))
     np.testing.assert_allclose(_half_width(calibrated), errors[72], rtol=1e-4)  # rank ceil(81 * 0.9) = 73
 
-    applied = nirs4all.predict_calibrated(calibrated.metadata["calibration"], [0.0], ["later"])
-    for status in (calibrated.conformal_guarantee_status, applied.conformal_guarantee_status):
-        assert (status["status"], status["training_overlap"]) == ("active", "not checked")
+    assert (calibrated["guarantee"], calibrated["training_overlap"]) == ("active", "not checked")
+    assert list(_later(calibrated).intervals["guarantee"]) == ["active"]
+
+
+def test_a_file_without_the_names_of_the_samples_says_that_the_overlap_is_unknown(trained, cohorts, tmp_path) -> None:
+    """A file holds no data of the laboratory unless the user asks for it. The names that the user gives are then compared."""
+    path = trained[0].export(tmp_path / "model.n4a")
+    with pytest.warns(UserWarning, match="nobody could check whether the calibration samples trained this model"):
+        unknown = _calibrate(trained[1], "train", {"model": path}, cohorts)
+    assert unknown["training_overlap"] == "not checked"
+    with pytest.warns(UserWarning, match="80 of 80 calibration samples were used to train or select this model"):
+        told = _calibrate(trained[1], "train", {"model": path, "training_ids": [f"sample_{row}" for row in range(TRAIN)]}, cohorts)
+    assert told["guarantee"] == "invalidated"
 
 
 @pytest.mark.parametrize("kind", ["run result", "prediction row", "archive"])
@@ -108,8 +125,8 @@ def test_unseen_samples_keep_the_guarantee(kind, own_dataset, trained, cohorts) 
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message=".*calibration samples")
         calibrated = _calibrate(dataset, partition, _source(kind, trained), cohorts)
-    assert calibrated.conformal_guarantee_status["status"] == "active"
-    assert calibrated.conformal_guarantee_status["training_overlap"] == "none"
+    assert calibrated["guarantee"] == "active"
+    assert calibrated["training_overlap"] == "none"
     assert _coverage(calibrated, cohorts) > 0.85
 
 
@@ -120,10 +137,11 @@ AUGMENTATION = {"sample_augmentation": {"transformers": [roles.GaussianNoise(sig
 def test_training_samples_of_an_augmented_recipe_invalidate_the_guarantee(steps, cohorts, tmp_path) -> None:
     dataset = _dataset(*cohorts, {"train": TRAIN, "test": HELD_OUT})
     with nirs4all.run([*steps, {"model": Ridge(1e-3)}], dataset, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        with pytest.warns(UserWarning, match="80 of 80 calibration samples were used to train or select this model: sample_0, sample_1"):
+        with pytest.warns(UserWarning, match="80 of 80 calibration samples were used to train or select this model") as caught:
             trained_on = _calibrate(dataset, "train", {"model": result}, cohorts)
         held_out = _calibrate(dataset, "test", {"model": result}, cohorts)
-    assert [trained_on.conformal_guarantee_status["status"], held_out.conformal_guarantee_status["status"]] == ["invalidated", "active"]
+    assert any("the model knows already are sample_0, sample_1, " in str(entry.message) for entry in caught)
+    assert [trained_on["guarantee"], held_out["guarantee"]] == ["invalidated", "active"]
     coverages = [_coverage(calibrated, cohorts) for calibrated in (trained_on, held_out)]
     assert coverages[0] < 0.8 and coverages[1] > 0.85
 
@@ -139,8 +157,8 @@ def test_test_rows_calibrate_the_only_model_of_a_run_without_folds(kind, cohorts
             warnings.filterwarnings("error", message=".*calibration samples")
             calibrated = _calibrate(dataset, "test", source, cohorts)
         with pytest.warns(UserWarning, match="80 of 80 calibration samples were used"):
-            assert _calibrate(dataset, "train", source, cohorts).conformal_guarantee_status["status"] == "invalidated"
-    assert calibrated.conformal_guarantee_status["status"] == "active"
+            assert _calibrate(dataset, "train", source, cohorts)["guarantee"] == "invalidated"
+    assert calibrated["guarantee"] == "active"
     errors = np.sort(np.abs(y[TRAIN:TRAIN + HELD_OUT] - Ridge(1e-3).fit(x[:TRAIN], y[:TRAIN]).predict(x[TRAIN:TRAIN + HELD_OUT])))
     np.testing.assert_allclose(_half_width(calibrated), errors[72], rtol=1e-4)  # rank ceil(81 * 0.9) = 73
     assert _coverage(calibrated, cohorts) > 0.85
@@ -161,9 +179,9 @@ def test_test_rows_calibrate_the_chosen_model_of_a_run_without_folds(pipeline, c
             warnings.filterwarnings("error", message=".*calibration samples")
             calibrated = _calibrate(dataset, "test", {"model": result.best}, cohorts)
         with pytest.warns(UserWarning, match="80 of 80 calibration samples were used"):
-            assert _calibrate(dataset, "train", {"model": result.best}, cohorts).conformal_guarantee_status["status"] == "invalidated"
-        points = np.ravel(nirs4all.predict(result, cohorts[0][-NEW:]).y_pred)
-    assert calibrated.conformal_guarantee_status["status"] == "active"
+            assert _calibrate(dataset, "train", {"model": result.best}, cohorts)["guarantee"] == "invalidated"
+        points = np.ravel(nirs4all.predict(result, cohorts[0][-NEW:]).predicted)
+    assert calibrated["guarantee"] == "active"
     assert np.mean(np.abs(points - cohorts[1][-NEW:]) <= _half_width(calibrated)[0]) > 0.85
 
 

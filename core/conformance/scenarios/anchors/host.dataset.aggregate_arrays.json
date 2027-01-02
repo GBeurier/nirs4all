@@ -30,6 +30,7 @@
   "scan-07": 2.209569071298011
  },
  "rmse": 1.2868434875289132,
+ "rmse_by_sample": 1.2865584153810738,
  "other_scores": {
   "folds_that_cut_the_leaves": 0.34706133432179886
  },

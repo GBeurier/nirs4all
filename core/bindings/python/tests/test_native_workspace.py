@@ -3,15 +3,19 @@
 import hashlib
 import json
 import os
+import shutil
 import signal
 import sqlite3
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
 import pytest
-from nirs4all_core._native_workspace import native_workspace
+from nirs4all_core._models import load_model
 from nirs4all_core._native_pipeline import command
+from nirs4all_core._native_workspace import native_workspace
+from nirs4all_core._sdk import Sdk
 from nirs4all_core._workspace import open_workspace
 from test_native_pipeline import fixture, pls_recipe, saved_run
 
@@ -41,6 +45,27 @@ def test_native_project_never_imports_or_reconstructs_an_sdk_store(tmp_path):
     assert {file.name: file.read_bytes() for file in source.iterdir()} == {
         "store.sqlite": b"private host data"
     }
+
+
+def _digest(folder):
+    """What a workspace calls the digest of a run: that of its `run.json` without the list of its model files."""
+    run = json.loads((folder / "run.json").read_bytes())
+    del run["model_files"]
+    return hashlib.sha256(json.dumps(run, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
+def _object(folder):
+    """The name of the file that holds the `run.json` of this folder in a workspace."""
+    return hashlib.sha256((folder / "run.json").read_bytes()).hexdigest()
+
+
+def _contents(folder):
+    return {file.relative_to(folder): file.read_bytes() for file in folder.rglob("*") if file.is_file()}
+
+
+def _objects(root):
+    """The files that a workspace keeps, without the one that its writers lock."""
+    return {path.name for path in (root / "objects").iterdir()} - {"lock"}
 
 
 def _wait_for_staged_objects(root, digests, writers):
@@ -100,22 +125,20 @@ def test_concurrent_append_snapshots_survive_relocation(tmp_path):
     """Each CLI reader or backup must see exactly the runs committed at its revision."""
     root = tmp_path / "project"
     native_workspace(root, "create", project_id="lab")
-    native_workspace(root, "save_recipe", recipe_id="one", pipeline=pls_recipe())
+    native_workspace(root, "save_recipe", recipe_id="one", recipe=pls_recipe())
     initial = native_workspace(root, "list", read_only=True)
     data = fixture()
     candidates = {}
     for index, run_id in enumerate(("left", "right", "left")):
         if index == 2:
             data["dataset"]["y"]["values"][0] += 1.0
-        saved_run(tmp_path / f"saved-{index}", run_id, data)
-        artifact = tmp_path / f"saved-{index}" / "experiment"
-        digest = hashlib.sha256((artifact / "experiment.json").read_bytes()).hexdigest()
-        candidates[digest] = {"run_id": run_id, "artifact": str(artifact)}
+        folder, _ = saved_run(tmp_path / f"saved-{index}", run_id, data)
+        candidates[_digest(folder)] = {"run_id": run_id, "folder": str(folder), "object": _object(folder)}
     assert len(candidates) == 3
 
     def backup(name):
         return native_workspace(
-            root, "backup", destination=str(tmp_path / name), read_only=True
+            root, "backup", path=str(tmp_path / name), read_only=True
         )
 
     # Each invocation launches an independent CLI. Keep all three writes pending
@@ -124,10 +147,10 @@ def test_concurrent_append_snapshots_survive_relocation(tmp_path):
         with sqlite3.connect(root / "catalog.sqlite") as db:
             db.execute("BEGIN IMMEDIATE")
             writers = {
-                digest: pool.submit(native_workspace, root, "import_experiment", artifact=request["artifact"])
+                digest: pool.submit(native_workspace, root, "add", results=request["folder"])
                 for digest, request in candidates.items()
             }
-            _wait_for_staged_objects(root, candidates, writers)
+            _wait_for_staged_objects(root, [request["object"] for request in candidates.values()], writers)
             assert native_workspace(root, "list", read_only=True) == initial
             staged = backup("staged")
             assert staged["revision"] == initial["revision"]
@@ -166,35 +189,31 @@ def test_concurrent_append_snapshots_survive_relocation(tmp_path):
         moved = (tmp_path / name).rename(tmp_path / f"moved-{name}")
         view = native_workspace(moved, "list", read_only=True)
         assert view == snapshot(receipt["revision"])
-        assert native_workspace(moved, "verify_objects", read_only=True)["result"]["object_count"] == len(
-            list((moved / "objects").iterdir())
-        )
+        assert native_workspace(moved, "verify_objects", read_only=True)["result"]["object_count"] == len(_objects(moved))
         for run in view["result"]["runs"]:
             output = tmp_path / f"{name}-{run['run_id']}"
-            native_workspace(moved, "export_run", run_id=run["run_id"], destination=str(output), read_only=True)
-            assert hashlib.sha256((output / "experiment.json").read_bytes()).hexdigest() == run["sha256"]
+            native_workspace(moved, "export_run", run=run["run_id"], destination=str(output), read_only=True)
+            assert _digest(output) == run["sha256"]
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX process group interruption")
 def test_interrupted_publication(tmp_path):
     root = tmp_path / "project"
     native_workspace(root, "create", project_id="test")
-    for name in ("previous", "pending"):
-        saved_run(tmp_path / name, name)
-    native_workspace(root, "import_experiment", artifact=str(tmp_path / "previous" / "experiment"))
-    before = native_workspace(root, "query", run_id="previous")
+    previous, pending = (saved_run(tmp_path / name, name)[0] for name in ("previous", "pending"))
+    native_workspace(root, "add", results=str(previous))
+    before = native_workspace(root, "find_runs", run="previous")
     stored = native_workspace(root, "verify_objects", read_only=True)["result"]
-    artifact = tmp_path / "pending" / "experiment"
     inp = tmp_path / "request.json"
     inp.write_text(
         json.dumps(
             {
                 "schema": "nirs4all.native-workspace.v1",
-                "operation": {"name": "import_experiment", "artifact": str(artifact)},
+                "operation": {"name": "add", "results": str(pending)},
             }
         )
     )
-    digest = hashlib.sha256((artifact / "experiment.json").read_bytes()).hexdigest()
+    digest = _object(pending)
     # Block the catalog commit but allow reads and immutable object publication.
     with sqlite3.connect(root / "catalog.sqlite") as db:
         db.execute("BEGIN IMMEDIATE")
@@ -218,22 +237,22 @@ def test_interrupted_publication(tmp_path):
             assert child.poll() is None
             # The staged object is visible on disk but absent from this snapshot.
             saved = tmp_path / "saved"
-            receipt = native_workspace(root, "backup", destination=str(saved))
+            receipt = native_workspace(root, "backup", path=str(saved))
             assert receipt["revision"] == before["revision"]
             assert not (saved / "objects" / digest).exists()
             checked = native_workspace(root, "verify_objects", read_only=True)
             assert checked["revision"] == receipt["revision"]
             assert checked["result"] == stored
-            assert native_workspace(saved, "query", run_id="previous") == before
+            assert native_workspace(saved, "find_runs", run="previous") == before
         finally:
             if child.poll() is None and os.getpgid(child.pid) == child.pid:
                 os.killpg(child.pid, signal.SIGKILL)
             child.wait()
     db.close()
-    assert native_workspace(root, "query", run_id="previous") == before
+    assert native_workspace(root, "find_runs", run="previous") == before
     with pytest.raises(RuntimeError, match="unknown_entry"):
-        native_workspace(root, "query", run_id="pending")
-    assert native_workspace(root, "import_experiment", artifact=str(artifact))["revision"] == 2
+        native_workspace(root, "find_runs", run="pending")
+    assert native_workspace(root, "add", results=str(pending))["revision"] == 2
 
 
 def test_opaque_state_backup(tmp_path):
@@ -277,17 +296,17 @@ def test_opaque_state_backup(tmp_path):
     assert checked["result"] == {"object_count": 1, "total_bytes": len(payload)}
     assert str(tmp_path) not in json.dumps(view)
     backup = tmp_path / "saved"
-    native_workspace(root, "backup", destination=str(backup), read_only=True)
+    native_workspace(root, "backup", path=str(backup), read_only=True)
     with pytest.raises(RuntimeError, match="cannot reserve"):
-        native_workspace(root, "backup", destination=str(backup))
+        native_workspace(root, "backup", path=str(backup))
     with pytest.raises(RuntimeError, match="inside_workspace"):
-        native_workspace(root, "backup", destination=str(root / "nested"))
+        native_workspace(root, "backup", path=str(root / "nested"))
     retained = root / "objects" / digest
     retained.write_bytes(b"!" * len(payload))
     with pytest.raises(RuntimeError, match="object_integrity"):
         native_workspace(root, "verify_objects", read_only=True)
     with pytest.raises(RuntimeError, match="object_integrity"):
-        native_workspace(root, "backup", destination=str(tmp_path / "invalid"))
+        native_workspace(root, "backup", path=str(tmp_path / "invalid"))
     assert not (tmp_path / "invalid").exists()
     retained.unlink()
     with pytest.raises(RuntimeError, match=digest):
@@ -310,87 +329,56 @@ def test_opaque_state_backup(tmp_path):
     assert output.read_bytes() == payload
 
 
-def test_import_experiment_keeps_model_optional_and_owner_bytes(tmp_path):
-    from nirs4all_core._results import open_experiment, save_experiment
-
-    triple, archive = saved_run(tmp_path / "native", "run:dense")
-    manifest = json.loads((triple / "manifest.json").read_bytes())
-    run_id = manifest["run_id"]
+def test_a_run_is_kept_with_or_without_its_model(tmp_path):
     for with_model in (False, True):
         base = tmp_path / str(with_model)
-        source = base / "source"
-        original = save_experiment(
-            triple,
-            source,
-            run_id=run_id,
-            winner_variant_id=manifest["selected_variant_id"],
-            model_archive=archive if with_model else None,
-        )
+        source, _ = saved_run(base, "run:dense")
+        (model,) = (source / "models").iterdir()
+        if not with_model:
+            model.unlink()
         root = base / "workspace"
         native_workspace(root, "create", project_id="dense")
         for _ in range(2):
-            receipt = native_workspace(root, "import_experiment", artifact=str(source))
+            receipt = native_workspace(root, "add", results=str(source))
             assert receipt["revision"] == 1
-        [entry] = native_workspace(root, "list")["result"]["runs"]
-        assert entry["profile"] == "nirs4all.experiment.v2"
-        assert entry["run_id"] == run_id
-        assert entry["model_retained"] is with_model
-        assert entry["winner_variant_id"] == manifest["selected_variant_id"]
-        files = {
-            f.relative_to(source): f.read_bytes()
-            for f in source.rglob("*")
-            if f.is_file()
-        }
-        (source / "results" / "predictions.parquet").write_bytes(b"corrupt")
-        with pytest.raises(RuntimeError, match="hash mismatch"):
-            native_workspace(root, "import_experiment", artifact=str(source))
+        (entry,) = native_workspace(root, "list")["result"]["runs"]
+        assert entry["run_id"] == "run:dense"
+        assert entry["sha256"] == _digest(source)
+        assert (f"models/{model.name}" in entry["members"]) is with_model
+        files = _contents(source)
+        (source / "predictions.parquet").write_bytes(b"corrupt")
+        with pytest.raises(RuntimeError, match="predictions.parquet"):
+            native_workspace(root, "add", results=str(source))
+        assert native_workspace(root, "list")["revision"] == 1
         snapshot = base / "backup"
-        native_workspace(root, "backup", destination=str(snapshot))
-        retained = list((snapshot / "objects").iterdir())
+        native_workspace(root, "backup", path=str(snapshot))
+        retained = _objects(snapshot)
         assert native_workspace(root, "verify_objects", read_only=True)["result"] == {
             "object_count": len(retained),
-            "total_bytes": sum(path.stat().st_size for path in retained),
+            "total_bytes": sum((snapshot / "objects" / name).stat().st_size for name in retained),
         }
-        assert (
-            native_workspace(snapshot, "query", run_id=run_id)["result"]
-            == original.view
-        )
         target = base / "exported"
-        native_workspace(snapshot, "export_run", run_id=run_id, destination=str(target))
-        assert {
-            f.relative_to(target): f.read_bytes()
-            for f in target.rglob("*")
-            if f.is_file()
-        } == files
-        assert (
-            open_experiment(target).summary()["validation_level"]
-            == original.summary()["validation_level"]
-        )
+        native_workspace(snapshot, "export_run", run="run:dense", destination=str(target))
+        assert _contents(target) == files
 
 
-def test_unknown_run_profile_never_exports_an_incomplete_backup(tmp_path):
+def test_an_unknown_entry_never_exports_an_incomplete_backup(tmp_path):
     root = tmp_path / "source"
     native_workspace(root, "create", project_id="lab")
-    future = {"profile": "future.v1", "run_id": "unavailable", "sha256": "a" * 64}
     with sqlite3.connect(root / "catalog.sqlite") as db:
-        db.execute(
-            "INSERT INTO entries(revision,id,kind,metadata) VALUES(1,'unavailable','run',?)",
-            [json.dumps(future)],
-        )
+        db.execute("INSERT INTO entries(revision,id,kind,metadata) VALUES(1,'unavailable','future',?)", [json.dumps({"sha256": "a" * 64})])
     db.close()
-    assert native_workspace(root, "list")["result"]["runs"] == [future]
-    with pytest.warns(UserWarning, match="another version of nirs4all.*future.v1"), open_workspace(root) as opened:
-        assert opened.runs() == [future]
-    with pytest.raises(RuntimeError, match="unsupported_run_profile"):
+    assert native_workspace(root, "list")["result"]["unsupported"] == [{"id": "unavailable", "kind": "future"}]
+    with pytest.warns(UserWarning, match="another version of nirs4all.*future"), open_workspace(root) as opened:
+        assert len(opened.results().runs) == 0
+    with pytest.raises(RuntimeError, match="unsupported_entry"):
         native_workspace(root, "verify_objects", read_only=True)
-    with pytest.raises(RuntimeError, match="unsupported_run_profile"):
-        native_workspace(root, "backup", destination=str(tmp_path / "saved"))
+    with pytest.raises(RuntimeError, match="unsupported_entry"):
+        native_workspace(root, "backup", path=str(tmp_path / "saved"))
     assert not (tmp_path / "saved").exists()
 
 
 def test_companion_identity_conflict_rolls_back_new_run(tmp_path):
-    from nirs4all_core._results import save_experiment
-
     root = tmp_path / "workspace"
     native_workspace(root, "create", project_id="lab")
     record = {
@@ -399,249 +387,125 @@ def test_companion_identity_conflict_rolls_back_new_run(tmp_path):
     }
     for index in (1, 2):
         run_id = f"run:copy:{index}"
-        triple, _ = saved_run(tmp_path / f"triple{index}", run_id)
-        manifest = json.loads((triple / "manifest.json").read_bytes())
-        artifact = tmp_path / f"experiment{index}"
-        save_experiment(
-            triple,
-            artifact,
-            run_id=run_id,
-            winner_variant_id=manifest["selected_variant_id"],
-        )
-        digest = hashlib.sha256((artifact / "experiment.json").read_bytes()).hexdigest()
-        companion = {**record, "references": [{"kind": "run", "run_id": run_id, "sha256": digest}]}
-        request = {"artifact": str(artifact), "companion": companion}
+        folder, _ = saved_run(tmp_path / f"saved{index}", run_id)
+        reference = {"kind": "run", "run_id": run_id, "sha256": _digest(folder)}
+        companion = {**record, "references": [reference]}
+        request = {"results": str(folder), "record": companion}
         if index == 1:
-            with pytest.raises(RuntimeError, match="companion_run_mismatch"):
-                native_workspace(root, "import_experiment", artifact=str(artifact), companion=record)
+            with pytest.raises(RuntimeError, match="record_reference_mismatch"):
+                native_workspace(root, "add", results=str(folder), record={**record, "references": [{**reference, "sha256": "0" * 64}]})
             assert native_workspace(root, "list")["revision"] == 0
-            committed = native_workspace(root, "import_experiment", expected_revision=0, **request)
+            committed = native_workspace(root, "add", expected_revision=0, **request)
             before = native_workspace(root, "list")
             assert committed["revision"] == before["revision"] == 1
-            assert before["result"]["records"] == [committed["result"]]
-            assert committed["result"]["references"] == companion["references"]
-            assert native_workspace(root, "import_experiment", **request) == committed
+            assert before["result"]["records"] == [committed["result"]["record"]]
+            assert committed["result"]["record"]["references"] == companion["references"]
+            assert native_workspace(root, "add", **request) == committed
             assert native_workspace(root, "list") == before
             # Adding a companion later is a new transaction, even if the
-            # identical experiment is already present and keeps its revision.
+            # identical run is already present and keeps its revision.
             second = tmp_path / "existing"
             native_workspace(second, "create", project_id="existing")
-            native_workspace(second, "import_experiment", artifact=str(artifact))
-            second_commit = native_workspace(second, "import_experiment", expected_revision=1, **request)
+            native_workspace(second, "add", results=str(folder))
+            second_commit = native_workspace(second, "add", expected_revision=1, **request)
             assert second_commit["revision"] == 2
-            assert native_workspace(second, "import_experiment", **request) == second_commit
+            assert native_workspace(second, "add", **request) == second_commit
             assert native_workspace(second, "list")["result"] == before["result"]
         else:
             with pytest.raises(RuntimeError, match="revision_conflict"):
-                native_workspace(
-                    root, "import_experiment", expected_revision=0, **request
-                )
+                native_workspace(root, "add", expected_revision=0, **request)
             with pytest.raises(RuntimeError, match="identity_conflict"):
-                native_workspace(root, "import_experiment", **request)
+                native_workspace(root, "add", **request)
             assert native_workspace(root, "list") == before
 
     # A tombstone preserves the referenced identity and digest. A new record
-    # cannot bind a deleted experiment as if it were still live.
+    # cannot bind a deleted run as if it were still live.
     entry = before["result"]["runs"][0]
     native_workspace(root, "remove_run", workspace_id=before["workspace_id"],
-                     run_id=entry["run_id"], expected_revision=before["revision"])
+                     run=entry["run_id"], expected_revision=before["revision"])
     after = native_workspace(root, "list")
     assert after["revision"] == 2
     assert after["result"]["removed_runs"][0]["sha256"] == entry["sha256"]
     assert after["result"]["records"] == before["result"]["records"]
     with pytest.raises(RuntimeError, match="unknown_entry"):
         native_workspace(root, "append_record", **{**record, "record_id":"later"},
-                         references=committed["result"]["references"])
+                         references=committed["result"]["record"]["references"])
 
 
-def _check_prediction_source(root, retained, reports_only):
-    """Only the retained variant can be named as the source of a cold prediction."""
-    catalog = native_workspace(root, "list", read_only=True)
-    pin = {"expected_workspace_id": catalog["workspace_id"], "expected_revision": catalog["revision"]}
-    source = {"run_id": retained["run_id"], "sha256": retained["sha256"]}
-    request = {
-        "prediction_id": "standalone.cold",
-        "prediction": {"schema_version": 1, "points": [[1.0], [3.0]], "sample_labels": ["lot-B", "lot-A"]},
-        "source_run": source,
-    }
-    for missing in pin:
-        with pytest.raises(RuntimeError, match="prediction_source_pin_required"):
-            native_workspace(root, "append_prediction", **request, **{k: v for k, v in pin.items() if k != missing})
-    for digest in (reports_only["sha256"], "0" * 64):
-        wrong = {**request, "source_run": {**source, "sha256": digest}}
-        with pytest.raises(RuntimeError, match="prediction_source_mismatch"):
-            native_workspace(root, "append_prediction", **wrong, **pin)
-    assert native_workspace(root, "list", read_only=True) == catalog
-    receipt = native_workspace(root, "append_prediction", **request, **pin)
-    assert receipt["result"]["source_run"] == source
-    assert receipt["result"]["validation_level"] == "host_declared"
-    with pytest.raises(RuntimeError, match="revision_conflict"):
-        native_workspace(root, "append_prediction", **request, **pin)
-    [original] = native_workspace(root, "read_predictions", read_only=True)["result"]
-    assert original["source_run"] == source
-    assert original["prediction"]["sample_labels"] == ["lot-B", "lot-A"]
-    native_workspace(root, "remove_run", run_id=source["run_id"], workspace_id=catalog["workspace_id"],
-                     expected_revision=receipt["revision"])
-    restored = native_workspace(root, "read_prediction", prediction_id=request["prediction_id"], read_only=True)
-    assert restored["result"] == original
-
-
-def test_experiment_model_is_an_explicit_export_choice(tmp_path):
-    from nirs4all_core._fitted_model import load_model
-    from nirs4all_core._workspace import open_workspace
-    from nirs4all_core._results import save_experiment
-
+def test_a_run_gets_the_model_that_it_misses_and_its_id_stays_taken(tmp_path):
     run_id = "run:paired"
-    triple, archive = saved_run(tmp_path / "triple", run_id)
-    manifest = json.loads((triple / "manifest.json").read_bytes())
-    sources = {}
-    for with_model in (False, True):
-        source = tmp_path / f"source{with_model}"
-        save_experiment(
-            triple,
-            source,
-            run_id=run_id,
-            winner_variant_id=manifest["selected_variant_id"],
-            model_archive=archive if with_model else None,
-        )
-        digest = hashlib.sha256((source / "experiment.json").read_bytes()).hexdigest()
-        sources[digest] = source
-
+    complete, model = saved_run(tmp_path / "run", run_id)
+    reports = tmp_path / "reports"
+    shutil.copytree(complete, reports)
+    (name,) = (path.name for path in (complete / "models").iterdir())
+    (reports / "models" / name).unlink()
     changed = fixture()
     changed["dataset"]["y"]["values"][0] += 3
-    foreign, other = saved_run(tmp_path / "different", run_id, changed)
-    other_manifest = json.loads((foreign / "manifest.json").read_bytes())
-    conflict = tmp_path / "conflict"
-    save_experiment(
-        foreign,
-        conflict,
-        run_id=run_id,
-        winner_variant_id=other_manifest["selected_variant_id"],
-        model_archive=other,
-    )
+    conflict, _ = saved_run(tmp_path / "different", run_id, changed)
+    data = fixture("new.")["dataset"]
+    x, ids = np.array(data["sources"][0]["array"]["values"]), data["sample_ids"]
+    expected = load_model(model, Sdk()).predict(x, ids)
 
-    for order, pair in enumerate((list(sources), list(reversed(sources)))):
+    for order, pair in enumerate(((reports, complete), (complete, reports))):
         root = tmp_path / f"project{order}"
         native_workspace(root, "create", project_id="paired")
-        for _ in range(2):
-            for revision, digest in enumerate(pair, 1):
-                receipt = native_workspace(
-                    root, "import_experiment", artifact=str(sources[digest])
-                )
-                assert receipt["revision"] == revision
-                if revision == 1:
-                    before = native_workspace(root, "list")
-                    with pytest.raises(RuntimeError, match="identity_conflict"):
-                        native_workspace(
-                            root, "import_experiment", artifact=str(conflict)
-                        )
-                    assert native_workspace(root, "list") == before
+        # The model makes a new revision. The results without it add nothing.
+        last = 2 if order == 0 else 1
+        for revision, folder in zip((1, last, last), (*pair, pair[0]), strict=True):
+            assert native_workspace(root, "add", results=str(folder))["revision"] == revision
+            before = native_workspace(root, "list")
+            with pytest.raises(RuntimeError, match="identity_conflict"):
+                native_workspace(root, "add", results=str(conflict))
+            assert native_workspace(root, "list") == before
         backup = tmp_path / f"backup{order}"
-        native_workspace(root, "backup", destination=str(backup))
-        catalog = native_workspace(backup, "list")["result"]
-        [first] = catalog["runs"]
-        [second] = catalog["experiment_variants"]
-        assert [first["sha256"], second["sha256"]] == pair
-        assert first["run_id"] == second["run_id"] == run_id
-        assert first["model_retained"] != second["model_retained"]
-        linked = tmp_path / f"prediction-source-{order}"
-        native_workspace(backup, "backup", destination=str(linked))
-        retained, reports_only = (first, second) if first["model_retained"] else (second, first)
-        _check_prediction_source(linked, retained, reports_only)
-        data = fixture("new.")["dataset"]
-        x, ids = data["sources"][0]["array"]["values"], data["sample_ids"]
-        expected = load_model(archive).predict(x, sample_ids=ids)["outputs"][0]["predictions"][0]
+        native_workspace(root, "backup", path=str(backup))
+        (entry,) = native_workspace(backup, "list")["result"]["runs"]
+        assert (entry["run_id"], entry["sha256"]) == (run_id, _digest(complete))
         with open_workspace(backup) as handle:
-            assert handle.experiment(run_id).model_archive.read_bytes() == archive.read_bytes()
-            with handle.session(run_id) as session:
-                replay = session.predict(x, sample_ids=ids)
-            assert replay["sample_ids"] == ids
-            assert replay["y_pred"] == expected["values"]
-        for fields, reason in [
-            ({}, "experiment_choice_required"),
-            ({"experiment_sha256": "0" * 64}, "unknown_experiment"),
-        ]:
-            with pytest.raises(RuntimeError, match=reason):
-                native_workspace(
-                    backup,
-                    "export_run",
-                    run_id=run_id,
-                    destination=str(tmp_path / "refused"),
-                    **fields,
-                )
-            assert not (tmp_path / "refused").exists()
-        for digest, source in sources.items():
-            dest = tmp_path / f"export{order}-{digest}"
-            native_workspace(
-                backup,
-                "export_run",
-                run_id=run_id,
-                destination=str(dest),
-                experiment_sha256=digest,
-            )
-            assert {
-                f.relative_to(dest): f.read_bytes()
-                for f in dest.rglob("*")
-                if f.is_file()
-            } == {
-                f.relative_to(source): f.read_bytes()
-                for f in source.rglob("*")
-                if f.is_file()
-            }
+            new = handle.results(run=run_id).best.predict(x, ids)
+            assert new.sample_ids.tolist() == ids
+            np.testing.assert_array_equal(new.predicted, expected.predicted)
+        with pytest.raises(RuntimeError, match="unknown_entry"):
+            native_workspace(backup, "export_run", run="run:other", destination=str(tmp_path / "refused"))
+        assert not (tmp_path / "refused").exists()
+        exported = tmp_path / f"export{order}"
+        native_workspace(backup, "export_run", run=run_id, destination=str(exported))
+        assert _contents(exported) == _contents(complete)
 
-        # Both retention choices belong to one run. Its second index holds
-        # the highest revision and removing it must not recycle that revision.
+        # The removal of a run does not give its revision to another entry.
         view = native_workspace(root, "list", read_only=True)
-        args = {"run_id": run_id, "workspace_id": view["workspace_id"]}
+        args = {"run": run_id, "workspace_id": view["workspace_id"]}
         with pytest.raises(RuntimeError, match="revision_required"):
             native_workspace(root, "remove_run", **args)
         with pytest.raises(RuntimeError, match="read_only"):
-            native_workspace(
-                root, "remove_run", expected_revision=2, read_only=True, **args
-            )
+            native_workspace(root, "remove_run", expected_revision=last, read_only=True, **args)
         with pytest.raises(RuntimeError, match="workspace_identity_mismatch"):
-            native_workspace(
-                root,
-                "remove_run",
-                run_id=run_id,
-                workspace_id="other",
-                expected_revision=2,
-            )
+            native_workspace(root, "remove_run", run=run_id, workspace_id="other", expected_revision=last)
         with pytest.raises(RuntimeError, match="revision_conflict"):
-            native_workspace(root, "remove_run", expected_revision=1, **args)
+            native_workspace(root, "remove_run", expected_revision=last - 1, **args)
         assert native_workspace(root, "list") == view
 
-        stored = {path.name for path in (root / "objects").iterdir()}
-        removed = native_workspace(root, "remove_run", expected_revision=2, **args)
-        assert removed["revision"] == 3
-        assert removed["result"] == {
-            "run_id": run_id,
-            "profile": first["profile"],
-            "sha256": pair[0],
-            "variant_sha256": pair[1],
-            "removed_revision": 3,
-        }
-        assert {path.name for path in (root / "objects").iterdir()} == stored
-        assert (
-            native_workspace(root, "remove_run", expected_revision=3, **args) == removed
-        )
+        stored = _objects(root)
+        removed = native_workspace(root, "remove_run", expected_revision=last, **args)
+        assert removed["revision"] == last + 1
+        assert removed["result"] == {"run_id": run_id, "sha256": entry["sha256"], "removed_revision": last + 1}
+        assert _objects(root) == stored
+        assert native_workspace(root, "remove_run", expected_revision=last + 1, **args) == removed
         current = native_workspace(root, "list", read_only=True)
         assert current["result"]["runs"] == []
-        assert "experiment_variants" not in current["result"]
         assert current["result"]["removed_runs"] == [removed["result"]]
         with pytest.raises(RuntimeError, match="unknown_entry"):
-            native_workspace(root, "query", run_id=run_id)
-        for digest in pair:
+            native_workspace(root, "find_runs", run=run_id)
+        for folder in pair:
             with pytest.raises(RuntimeError, match="identity_conflict"):
-                native_workspace(
-                    root, "import_experiment", artifact=str(sources[digest])
-                )
+                native_workspace(root, "add", results=str(folder))
         compact = tmp_path / f"compact{order}"
-        native_workspace(root, "backup", destination=str(compact), expected_revision=3)
+        native_workspace(root, "backup", path=str(compact), expected_revision=last + 1)
         assert native_workspace(compact, "list", read_only=True) == current
-        assert not list((compact / "objects").iterdir())
+        assert not _objects(compact)
         assert native_workspace(backup, "list", read_only=True) == view
-        assert native_workspace(backup, "query", run_id=run_id)["result"]["predictions"]
+        with open_workspace(backup) as handle:
+            assert len(handle.results(run=run_id).best.predictions("cv"))
 
 
 def test_record_retains_an_io_dataset_in_one_revision(tmp_path):
@@ -706,7 +570,7 @@ def test_record_retains_an_io_dataset_in_one_revision(tmp_path):
 
     archive = tmp_path / "portable.n4w"
     copy = tmp_path / "copy"
-    native_workspace(root, "pack", destination=str(archive))
+    native_workspace(root, "pack", path=str(archive))
     native_workspace(copy, "unpack", archive=str(archive))
     observed = native_workspace(
         copy, "read_record", profile="analysis.v1", record_id="study"
@@ -732,7 +596,7 @@ def test_dataset_reference_and_opt_in_copy(tmp_path):
     )
     assert reference["revision"] == 1
     assert set(reference["result"]) == {"dataset_id", "input_content_fingerprint"}
-    assert not list((root / "objects").iterdir())
+    assert not _objects(root)
     with pytest.raises(RuntimeError, match="dataset_not_retained"):
         native_workspace(
             root,
@@ -775,7 +639,7 @@ def test_dataset_reference_and_opt_in_copy(tmp_path):
     view = native_workspace(root, "list")["result"]
     assert view["datasets"] == [reference["result"], retained["result"]]
     backup = tmp_path / "backup"
-    native_workspace(root, "backup", destination=str(backup))
+    native_workspace(root, "backup", path=str(backup))
     assert native_workspace(backup, "verify_objects")["result"]["object_count"] == 1
     output = tmp_path / "recovered"
     native_workspace(

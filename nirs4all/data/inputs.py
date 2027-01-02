@@ -1,6 +1,6 @@
 """Read what a user gives as a dataset: files, a configuration, arrays or a dataset of nirs4all.
 
-This module only says what the user gave: the rows of `nirs4all_io.dataset_item`, and one matrix for each source.
+This module only says what the user gave: what is declared about the rows, and one matrix for each source.
 """
 
 from __future__ import annotations
@@ -24,8 +24,8 @@ class CatalogDataset(Protocol):
     def to_io_spec(self) -> Any: ...
 
 
-def rows_of(data: Any) -> Rows:
-    """What a user declared about the rows of one dataset, and the matrix of each source.
+def declared_dataset(data: Any) -> nio.Dataset:
+    """One dataset of the user, as a run reads it. A `SpectroDataset` and a `DatasetConfigs` keep it for the next call.
 
     Args:
         data: A `SpectroDataset`, a `DatasetConfigs`, a folder or a configuration file, a configuration, a dataset of nirs4all-datasets, or arrays: `X`, `(X, y)`,
@@ -35,15 +35,15 @@ def rows_of(data: Any) -> Rows:
         return data.declared()
     data = nio.as_matrix(data)
     if isinstance(data, (np.ndarray, pd.DataFrame, tuple)):
-        return _of_arrays(data)
-    return _configs(data).rows_at(0)
+        return nio.Dataset.of_rows(*_of_arrays(data))
+    return _configs(data).declared_at(0)
 
 
 def read_dataset(data: Any) -> SpectroDataset:
-    """The dataset that `data` names, as in `rows_of`, for reading its rows."""
+    """The dataset that `data` names, as in `declared_dataset`, for reading its rows."""
     data = nio.as_matrix(data)
     if isinstance(data, (np.ndarray, pd.DataFrame, tuple)):
-        dataset: SpectroDataset = view(*rows_of(data))
+        dataset: SpectroDataset = view(*_of_arrays(data))
     else:
         dataset = data if isinstance(data, SpectroDataset) else _configs(data).get_dataset_at(0)
     dataset.check_row_counts()

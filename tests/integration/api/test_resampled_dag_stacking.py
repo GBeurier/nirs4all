@@ -7,7 +7,7 @@ from sklearn.model_selection import ShuffleSplit
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from tests._core_reads import score_set
+from tests._core_reads import lines
 
 
 def _run(X, y, named=True):
@@ -18,7 +18,7 @@ def _run(X, y, named=True):
         StandardScaler(), ShuffleSplit(n_splits=3, test_size=.25, random_state=42),
         {"branch": branches if named else list(branches.values())}, {"merge": "predictions"}, Ridge(),
     ], (X, y), save_artifacts=False)
-    assert score_set(result) is not None
+    assert np.isfinite(result.best.score())
     return result
 
 
@@ -50,32 +50,31 @@ def test_resampled_stacking_refit_coverage_is_separate_and_exportable(tmp_path, 
     X = rng.normal(size=(36, 5))
     y = X @ np.arange(1., 6.)
     result = _run(X, y, named)
-    meta = result.top(1)[0]["model_name"]
-    outer = result.predictions.filter_predictions(model_name=meta, partition="val")
-    assert {row["fold_id"] for row in outer if ".inner." not in row["fold_id"]} == {"fold0", "fold1", "fold2", "avg", "w_avg"}
-    # The final stack learns from one held-out prediction for each training row and base model. These folds give no score.
-    inner = [row for row in result.predictions.filter_predictions() if row["fold_id"].startswith("stacking.refit.inner.")]
-    assert len({row["branch_name"] for row in inner} - {None}) == 2
-    for branch in {row["branch_name"] for row in inner}:
-        parts = [row["sample_indices"] for row in inner if row["branch_name"] == branch]
-        assert len(parts) == 2 and sorted(np.concatenate(parts)) == list(range(36))
-    assert all(row["val_score"] is None for row in inner)
+    meta = result.best.name
+    outer = lines(result, name=meta, partition="cv")
+    assert {row["fold"] for row in outer} == {"fold0", "fold1", "fold2", "folds", "average"}
+    assert len(result.best.inputs) == 2
     occurrences = {}
     for fold, (training, validation) in enumerate(ShuffleSplit(n_splits=3, test_size=.25, random_state=42).split(X)):
         expected = _independent_nested_prediction(X, y, training, validation)
-        actual, = [row for row in result.predictions.filter_predictions(model_name=meta, fold_id=f"fold{fold}", partition="val") if not row["branch_name"]]
+        actual, = [row for row in lines(result, name=meta, fold=f"fold{fold}", partition="cv") if not row["branch"]]
         by_id = dict(zip(validation, expected, strict=True))
-        np.testing.assert_allclose(actual["y_pred"], [by_id[index] for index in actual["sample_indices"]], rtol=1e-6, atol=1e-6)
+        np.testing.assert_allclose(actual["predicted"], [by_id[index] for index in actual["positions"]], rtol=1e-6, atol=1e-6)
         for index, value in by_id.items():
             occurrences.setdefault(index, []).append(value)
-    average, = [row for row in outer if row["fold_id"] == "avg" and not row["branch_name"]]
-    assert sorted(average["sample_indices"]) == sorted(occurrences) and len(occurrences) < 36
+    average, = [row for row in outer if row["fold"] == "average" and not row["branch"]]
+    assert sorted(average["positions"]) == sorted(occurrences) and len(occurrences) < 36
     expected_rmse = np.sqrt(np.mean([(np.mean(values) - y[index]) ** 2 for index, values in occurrences.items()]))
-    assert result.cv_best_score == pytest.approx(expected_rmse, rel=1e-6, abs=1e-6)
+    assert average["score"] == pytest.approx(expected_rmse, rel=1e-6, abs=1e-6)
+    # The score that chooses counts each prediction of a fold once.
+    together, = [row for row in outer if row["fold"] == "folds" and not row["branch"]]
+    assert sorted(together["positions"]) == sorted(index for index, values in occurrences.items() for _ in values)
+    pooled = np.sqrt(np.mean([(value - y[index]) ** 2 for index, values in occurrences.items() for value in values]))
+    assert result.best.score() == together["score"] == pytest.approx(pooled, rel=1e-6, abs=1e-6)
     expected_final = _independent_nested_prediction(X, y, list(range(36)), list(range(36)))
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("export or predict fitted"))
     archive = result.export(tmp_path / "resampled.n4a")
-    predicted = nirs4all.predict(archive, X).y_pred
+    predicted = nirs4all.predict(archive, X).predicted
     assert predicted.shape == (36,)
     assert np.isfinite(predicted).all()
     np.testing.assert_allclose(predicted, expected_final, rtol=1e-6, atol=1e-6)
@@ -91,12 +90,12 @@ def test_resampled_stacking_outer_target_poison_does_not_enter_its_model():
     poisoned = y.copy()
     poisoned[first_validation] += 10000
     after = _run(X, poisoned)
-    left, right = (result.predictions.filter_predictions(fold_id="fold0", partition="val") for result in (before, after))
-    assert {row["branch_name"] for row in left} == {"low", "high", None}
+    left, right = (lines(result, fold="fold0", partition="cv") for result in (before, after))
+    assert {row["branch"] for row in left} == {"low", "high", None}
     for clean, other in zip(left, right, strict=True):
-        assert clean["branch_name"] == other["branch_name"]
-        assert set(clean["sample_indices"]) == set(first_validation)
-        np.testing.assert_array_equal(clean["y_pred"], other["y_pred"])
+        assert clean["branch"] == other["branch"]
+        assert set(clean["positions"]) == set(first_validation)
+        np.testing.assert_array_equal(clean["predicted"], other["predicted"])
     before.close()
     after.close()
 
@@ -115,16 +114,12 @@ def test_a_stack_and_a_model_are_compared_when_validation_rows_repeat(tmp_path):
         return nirs4all.run([splitter, *steps], (X, y), workspace_path=tmp_path / name, save_charts=False, verbose=0)
 
     with run(stack, "alone") as alone, run([{"branch": {"a": stack, "b": [{"model": Ridge(5.0), "name": "plain"}]}}], "both") as result:
-        total, count = np.zeros(45), np.zeros(45)
-        for train, held_out in splitter.split(X):
-            total[held_out] += Ridge(5.0).fit(X[train], y[train]).predict(X[held_out])
-            count[held_out] += 1
-        seen = count > 0
-        plain = np.sqrt(np.mean(np.square(total[seen] / count[seen] - y[seen])))
-        scores = {row["model_name"]: row["val_score"] for row in result.predictions.filter_predictions(partition="val", fold_id="avg")}
-        assert scores["plain"] == pytest.approx(plain) and scores["stack"] == pytest.approx(alone.cv_best_score)
-        assert result.cv_best_score == min(scores.values()) and result.best["model_name"] == min(scores, key=scores.get)
+        # A row that several folds hold out counts once for each of its predictions.
+        plain = np.sqrt(np.mean(np.concatenate([(Ridge(5.0).fit(X[train], y[train]).predict(X[held_out]) - y[held_out]) ** 2 for train, held_out in splitter.split(X)])))
+        scores = {row["name"]: row["score"] for row in lines(result, partition="cv", fold="folds")}
+        assert scores["plain"] == pytest.approx(plain) and scores["stack"] == pytest.approx(alone.best.score())
+        assert result.best.score() == min(scores.values()) and result.best.name == min(scores, key=scores.get)
         archive = result.export(tmp_path / "model.n4a")
         reference = alone.export(tmp_path / "alone.n4a")
     if min(scores, key=scores.get) == "stack":
-        np.testing.assert_allclose(nirs4all.predict(archive, X).y_pred, nirs4all.predict(reference, X).y_pred)
+        np.testing.assert_allclose(nirs4all.predict(archive, X).predicted, nirs4all.predict(reference, X).predicted)

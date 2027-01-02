@@ -14,6 +14,7 @@ from sklearn.cross_decomposition import PLSRegression
 import nirs4all
 from nirs4all import open_workspace
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
 
 SCENARIO_ID = "e2e-multimodal-python-r-wasm-roundtrip"
 PIPELINE_NAME = "multimodal_portable_roundtrip"
@@ -382,15 +383,15 @@ def test_generate_oracle(artifacts_dir: Path) -> None:
         verbose=0, save_charts=False, save_artifacts=True, workspace_path=workspace_dir,
         random_state=42, refit=True,
     ) as result:
-        validation_rows = result.predictions.filter_predictions(partition="val", fold_id="fold0")
+        validation_rows = lines(result, partition="cv", fold="fold0")
         assert len(validation_rows) == len(expected)
         matched = set()
         for row in validation_rows:
-            indices = list(row["sample_indices"])
+            indices = list(row["positions"])
             assert len(indices) == len(validation) and set(indices) == set(validation.tolist())
             order = [by_validation_id[index] for index in indices]
-            actual = np.asarray(row["y_pred"]).ravel()
-            np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel(), targets[indices])
+            actual = np.asarray(row["predicted"]).ravel()
+            np.testing.assert_array_equal(np.asarray(row["measured"]).ravel(), targets[indices])
             matches = [
                 n for n, values in expected.items()
                 if np.allclose(actual, values[order], atol=PREDICTION_TOLERANCE, rtol=0)
@@ -402,31 +403,31 @@ def test_generate_oracle(artifacts_dir: Path) -> None:
 
         winner = min(expected, key=lambda n: np.mean((expected[n] - targets[validation]) ** 2))
         rmse = np.sqrt(np.mean((expected[winner] - targets[validation]) ** 2))
-        np.testing.assert_allclose(result.cv_best_score, rmse, rtol=0, atol=PREDICTION_TOLERANCE)
+        np.testing.assert_allclose(result.best.score(), rmse, rtol=0, atol=PREDICTION_TOLERANCE)
         assert winner == oracle["selected"]["n_components"]
         exported = result.export(export_path)
-        run_id = result.run_id
+        run_id = result.best.run
         run_summary = {
             "status": "passed",
             "workspace_path": str(workspace_dir),
             "workspace_exists": workspace_dir.exists(),
-            "num_predictions": int(result.num_predictions),
-            "best_rmse": _finite_or_none(result.best_rmse),
-            "best_r2": _finite_or_none(result.best_r2),
+            "num_predictions": int(len(result.models)),
+            "best_rmse": _finite_or_none(result.best.score("test.rmse")),
+            "best_r2": _finite_or_none(result.best.score("test.r2")),
             "export": {"status": "created", "path": exported.name, "sha256": _file_hash(exported)},
         }
 
     with open_workspace(workspace_dir) as workspace:
-        stored, = workspace.predictions(run_id).filter_predictions(partition="train", fold_id="final")
+        stored, = lines(workspace.results(run=run_id), partition="train", fold="refit")
     replay_model = PLSRegression(n_components=winner).fit(features, targets)
-    positions, ids = np.asarray(stored["sample_indices"]), list(stored["sample_ids"])
+    positions, ids = np.asarray(stored["positions"]), list(stored["sample_ids"])
     assert positions.tolist() == list(range(len(features)))
-    np.testing.assert_array_equal(np.ravel(stored["y_true"]), targets[positions])
+    np.testing.assert_array_equal(np.ravel(stored["measured"]), targets[positions])
     refit_expected = replay_model.predict(features[positions]).ravel()
-    np.testing.assert_allclose(np.ravel(stored["y_pred"]), refit_expected, rtol=0, atol=PREDICTION_TOLERANCE)
+    np.testing.assert_allclose(np.ravel(stored["predicted"]), refit_expected, rtol=0, atol=PREDICTION_TOLERANCE)
     restored = nirs4all.predict(exported, {"X": features[positions][::-1], "sample_ids": ids[::-1]})
-    assert restored.sample_ids == ids[::-1]
-    np.testing.assert_allclose(np.ravel(restored.y_pred), refit_expected[::-1], rtol=0, atol=PREDICTION_TOLERANCE)
+    assert list(restored.sample_ids) == ids[::-1]
+    np.testing.assert_allclose(np.ravel(restored.predicted), refit_expected[::-1], rtol=0, atol=PREDICTION_TOLERANCE)
 
     evidence = {
         "scenario_id": SCENARIO_ID,

@@ -113,14 +113,13 @@ result = nirs4all.run(
     verbose=1
 )
 
-print(f"\nPrediction rows: {result.num_predictions}")
-print(f"Best RMSE: {result.best_score:.4f}")
+print(f"\nModels compared: {len(result.models)}")
+print(f"Test RMSE: {result.best.score('test.rmse'):.4f}")
 
 # Show all results
 print("\nAll results (ranked by RMSE):")
-for i, pred in enumerate(result.top(10), 1):
-    model_name = pred.get('model_name', 'Unknown')
-    print(f"   {i}. {model_name}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
+for i, model in enumerate(result.models.top(10), 1):
+    print(f"   {i}. {model.name}: RMSE={model.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 3: Using _or_ Generator Syntax
@@ -158,11 +157,11 @@ result_or = nirs4all.run(
     verbose=1
 )
 
-print(f"\nPrediction rows: {result_or.num_predictions}")
-print(f"Best RMSE: {result_or.best_score:.4f}")
+print(f"\nModels compared: {len(result_or.models)}")
+print(f"Test RMSE: {result_or.best.score('test.rmse'):.4f}")
 
-for pred in result_or.top(5):
-    print(f"   {pred.get('model_name', 'Unknown')}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
+for model in result_or.models.top(5):
+    print(f"   {model.name}: RMSE={model.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 4: Comprehensive Model Comparison
@@ -214,14 +213,13 @@ result_comp = nirs4all.run(
     verbose=1
 )
 
-print(f"\nPrediction rows: {result_comp.num_predictions}")
-print(f"Best RMSE: {result_comp.best_score:.4f}")
+print(f"\nModels compared: {len(result_comp.models)}")
+print(f"Test RMSE: {result_comp.best.score('test.rmse'):.4f}")
 
 # Show top 10
 print("\nTop 10 configurations:")
-for i, pred in enumerate(result_comp.top(10), 1):
-    model_name = pred.get('model_name', 'Unknown')
-    print(f"   {i}. {model_name}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
+for i, model in enumerate(result_comp.models.top(10), 1):
+    print(f"   {i}. {model.name}: RMSE={model.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 5: Combined Model + Preprocessing Search
@@ -261,15 +259,13 @@ result_combined = nirs4all.run(
     verbose=1
 )
 
-print(f"\nPrediction rows: {result_combined.num_predictions}")
-print(f"Best RMSE: {result_combined.best_score:.4f}")
+print(f"\nModels compared: {len(result_combined.models)}")
+print(f"Test RMSE: {result_combined.best.score('test.rmse'):.4f}")
 
 # Show top results with preprocessing info
 print("\nTop 10 configurations (preprocessing + model):")
-for i, pred in enumerate(result_combined.top(10), 1):
-    preproc = pred.get('preprocessings', 'N/A')
-    model = pred.get('model_name', 'Unknown')
-    print(f"   {i}. {preproc} + {model}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
+for i, model in enumerate(result_combined.models.top(10), 1):
+    print(f"   {i}. {model.preprocessings} + {model.name}: RMSE={model.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 6: Classification Multi-Model
@@ -308,11 +304,10 @@ result_classif = nirs4all.run(
 )
 
 print("\nClassification results:")
-for i, pred in enumerate(result_classif.top(5), 1):
-    model_name = pred.get('model_name', 'Unknown')
-    accuracy = pred['scores']['val'].get('accuracy', 0) * 100
-    bal_acc = pred['scores']['val'].get('balanced_accuracy', 0) * 100
-    print(f"   {i}. {model_name}: Accuracy={accuracy:.1f}%, Balanced Accuracy={bal_acc:.1f}%")
+for i, model in enumerate(result_classif.models.top(5), 1):
+    accuracy = model.score('cv.accuracy') * 100
+    bal_acc = model.score('cv.balanced_accuracy') * 100
+    print(f"   {i}. {model.name}: Accuracy={accuracy:.1f}%, Balanced Accuracy={bal_acc:.1f}%")
 
 # =============================================================================
 # Summary
@@ -346,9 +341,9 @@ Common Model Families for NIRS:
     SVR, KNeighbors   - Can capture local patterns
 
 Result Analysis:
-    result.top(n)       # Get top n configurations
-    result.best_score    # Best RMSE achieved
-    result.num_predictions  # Number of prediction rows
+    result.models.top(n).table()          # The n best models in cross-validation
+    result.best.score("cv.rmse")          # The error that chose the best model
+    result.best.score("test.rmse")        # Its error on the test rows
 
 Next: U02_hyperparameter_tuning.py - Automated hyperparameter search
 """)

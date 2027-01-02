@@ -12,8 +12,9 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all import RunResult
+from nirs4all import Results
 from nirs4all.operators.models import MetaModel
+from tests._core_reads import lines
 
 
 def test_mixed_cv_aligns_processed_features_by_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -35,9 +36,9 @@ def test_mixed_cv_aligns_processed_features_by_identity(tmp_path: Path, monkeypa
                    "output_as": "features"}}, {"model": Ridge()},
     ]
     run = nirs4all.run(pipeline, (x, y), refit=False, workspace_path=tmp_path, verbose=0)
-    assert isinstance(run, RunResult)
+    assert isinstance(run, Results)
     try:
-        assert not any(row["fold_id"] == "final" for row in run.predictions.filter_predictions())
+        assert not any(row["fold"] == "refit" for row in lines(run))
         for (train, _), (matrix, targets) in zip(KFold(3).split(x), captured, strict=True):
             ordered = np.asarray(sorted(train, key=lambda i: f"s{i}"))
             predicted = np.empty(len(train))
@@ -72,10 +73,10 @@ def test_a_search_finds_the_named_steps_of_a_branch(named: str) -> None:
     options: dict[str, Any] = {"verbose": 0, "save_artifacts": False}
     found = nirs4all.run(recipe(), (x, y), tuning={"sampler": "grid", "space": space}, **options)
     scores = {
-        (size, alpha): nirs4all.run(recipe(size, alpha), (x, y), **options).cv_best_score
+        (size, alpha): nirs4all.run(recipe(size, alpha), (x, y), **options).best.score()
         for size in space["pca.n_components"]
         for alpha in space["last.alpha"]
     }
     size, alpha = min(scores, key=lambda key: scores[key])
-    assert found.tuning_best_params == {"pca.n_components": size, "last.alpha": alpha}
-    assert found.cv_best_score == pytest.approx(scores[size, alpha], rel=1e-9)
+    assert found.best.search["params"] == {"pca.n_components": size, "last.alpha": alpha}
+    assert found.best.score() == pytest.approx(scores[size, alpha], rel=1e-9)

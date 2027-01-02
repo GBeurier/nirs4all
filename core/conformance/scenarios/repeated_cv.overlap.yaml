@@ -14,4 +14,4 @@ recipe: {method_id: models.pls.pls_regression, params: {n_components: 2, solver:
 expect:
   outcome:
     refused:
-      default: "has train/validation overlap at sample"
+      default: "in its training and in its validation"

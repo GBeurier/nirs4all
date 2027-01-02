@@ -16,7 +16,7 @@ import nirs4all
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.models.meta import MetaModel
 from nirs4all.operators.models.selection import DiversitySelector, ExplicitModelSelector, TopKByMetricSelector
-from tests._core_reads import assert_validation_rows
+from tests._core_reads import assert_validation_rows, lines
 
 from ._datasets import dataset_path
 
@@ -86,12 +86,12 @@ def test_a_metamodel_reads_all_the_models_before_it(tmp_path):
     ]
     with nirs4all.run(pipeline, _data(), refit=False,
                       workspace_path=tmp_path / "default", save_artifacts=False, save_charts=False, verbose=0) as result:
-        assert np.isfinite(result.cv_best_score)
-        folds = [row for row in result.predictions.filter_predictions(partition="val")
-                 if row["fold_id"] in {"fold0", "fold1"} and row["model_id"] == result.cv_best["model_id"]]
+        assert np.isfinite(result.best.score())
+        folds = [row for row in lines(result, partition="cv")
+                 if row["fold"] in {"fold0", "fold1"} and row["id"] == result.best.id]
         assert len(folds) == 2
-        assert sorted(sample for row in folds for sample in row["sample_indices"]) == list(range(48))
-        assert all(np.isfinite(row["y_pred"]).all() for row in folds)
+        assert sorted(sample for row in folds for sample in row["positions"]) == list(range(48))
+        assert all(np.isfinite(row["predicted"]).all() for row in folds)
 
 
 def test_sequential_metamodel_selects_named_source(tmp_path):
@@ -107,8 +107,8 @@ def test_sequential_metamodel_selects_named_source(tmp_path):
                              workspace_path=tmp_path / source,
                              save_artifacts=False, save_charts=False, verbose=0)
         try:
-            meta_by_source[source] = {row["fold_id"]: row["y_pred"] for row in native.predictions.filter_predictions(partition="val")
-                                      if row["model_name"].startswith("MetaModel") and ".inner." not in row["fold_id"]}
+            meta_by_source[source] = {row["fold"]: row["predicted"] for row in lines(native, partition="cv")
+                                      if row["name"].startswith("MetaModel") and ".inner." not in row["fold"]}
         finally:
             native.close()
     assert meta_by_source["PLSRegression"].keys() == meta_by_source["Ridge"].keys()
@@ -135,10 +135,10 @@ def test_public_meta_selector_uses_native_producer_and_archive(tmp_path):
         dataset = DatasetConfigs(path).get_dataset_at(0)
         x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
         y_test = np.asarray(dataset.y({"partition": "test"})).ravel()
-        replay = np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel()
+        replay = np.asarray(nirs4all.predict(archive, x_test).predicted).ravel()
         expected = _stacked([PLSRegression(n_components=2)], Ridge(alpha=1), dataset)
         np.testing.assert_allclose(replay, expected, rtol=1e-6)
-        assert np.sqrt(np.mean((y_test - replay) ** 2)) == pytest.approx(native.best_rmse, rel=1e-6, abs=1e-6)
+        assert np.sqrt(np.mean((y_test - replay) ** 2)) == pytest.approx(native.best.score("test.rmse"), rel=1e-6, abs=1e-6)
     finally:
         native.close()
 
@@ -164,13 +164,13 @@ def test_public_diversity_meta_selector_uses_native_classes_and_archive(tmp_path
         dataset = DatasetConfigs(path).get_dataset_at(0)
         x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
         y_test = np.asarray(dataset.y({"partition": "test"})).ravel()
-        replay = np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel()
+        replay = np.asarray(nirs4all.predict(archive, x_test).predicted).ravel()
         # One model of each class: the PLS, and the Ridge with the lowest validation error.
         x, y = np.asarray(dataset.x({"partition": "train"}, layout="2d")), np.ravel(dataset.y({"partition": "train"}))
         ridge = min((Ridge(alpha=1), Ridge(alpha=100)), key=lambda model: root_mean_squared_error(
             y, cross_val_predict(model, x, y, cv=KFold(3, shuffle=True, random_state=42))))
         np.testing.assert_allclose(replay, _stacked([PLSRegression(n_components=2), ridge], Ridge(alpha=1), dataset), rtol=1e-6)
-        assert np.sqrt(np.mean((y_test - replay) ** 2)) == pytest.approx(native.best_rmse, rel=1e-6, abs=1e-6)
+        assert np.sqrt(np.mean((y_test - replay) ** 2)) == pytest.approx(native.best.score("test.rmse"), rel=1e-6, abs=1e-6)
     finally:
         native.close()
 
@@ -191,9 +191,9 @@ def test_selected_source_archive_matches_native_final_test(tmp_path):
         dataset = DatasetConfigs(path).get_dataset_at(0)
         x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
         y_test = np.asarray(dataset.y({"partition": "test"})).ravel()
-        replay = np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel()
+        replay = np.asarray(nirs4all.predict(archive, x_test).predicted).ravel()
         assert replay.shape == y_test.shape
-        assert np.sqrt(np.mean((y_test - replay) ** 2)) == pytest.approx(native.best_rmse, rel=1e-6, abs=1e-6)
+        assert np.sqrt(np.mean((y_test - replay) ** 2)) == pytest.approx(native.best.score("test.rmse"), rel=1e-6, abs=1e-6)
     finally:
         native.close()
 
@@ -218,10 +218,10 @@ def test_branch_numeric_prediction_aggregation(tmp_path):
                              save_artifacts=False, save_charts=False, verbose=0)
         try:
             assert_validation_rows(native)
-            assert native.cv_best_score == pytest.approx(expected_rmse, rel=1e-6, abs=1e-5)
-            row = native.cv_best
-            assert row["fold_id"] == "avg" and sorted(row["sample_indices"]) == list(range(len(expected)))
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), expected[row["sample_indices"]], rtol=1e-6, atol=1e-5)
+            assert native.best.score() == pytest.approx(expected_rmse, rel=1e-6, abs=1e-5)
+            row = native.best
+            assert sorted(row.predictions("cv").positions) == list(range(len(expected)))
+            np.testing.assert_allclose(np.ravel(row.predictions("cv").predicted), expected[row.predictions("cv").positions], rtol=1e-6, atol=1e-5)
         finally:
             native.close()
 
@@ -247,10 +247,10 @@ def test_branch_model_selection_feeds_native_stacking(tmp_path, selection):
     )
     try:
         assert_validation_rows(native)
-        assert native.cv_best_score == pytest.approx(expected_rmse, rel=1e-6, abs=1e-5)
-        row = native.cv_best
-        assert row["fold_id"] == "avg" and sorted(row["sample_indices"]) == list(range(len(expected)))
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), expected[row["sample_indices"]], rtol=1e-6, atol=1e-5)
+        assert native.best.score() == pytest.approx(expected_rmse, rel=1e-6, abs=1e-5)
+        row = native.best
+        assert sorted(row.predictions("cv").positions) == list(range(len(expected)))
+        np.testing.assert_allclose(np.ravel(row.predictions("cv").predicted), expected[row.predictions("cv").positions], rtol=1e-6, atol=1e-5)
     finally:
         native.close()
 
@@ -278,9 +278,9 @@ def test_best_branch_selection_archive_replays_fitted_meta_features(tmp_path):
         dataset = DatasetConfigs(path).get_dataset_at(0)
         x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
         y_test = np.asarray(dataset.y({"partition": "test"})).ravel()
-        replay = np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel()
+        replay = np.asarray(nirs4all.predict(archive, x_test).predicted).ravel()
         assert replay.shape == y_test.shape
-        assert np.sqrt(np.mean((y_test - replay) ** 2)) == pytest.approx(native.best_rmse, rel=1e-6, abs=1e-6)
+        assert np.sqrt(np.mean((y_test - replay) ** 2)) == pytest.approx(native.best.score("test.rmse"), rel=1e-6, abs=1e-6)
     finally:
         native.close()
 
@@ -307,9 +307,9 @@ def test_weighted_branch_archive_matches_native_final_test(tmp_path):
         dataset = DatasetConfigs(path).get_dataset_at(0)
         x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
         y_test = np.asarray(dataset.y({"partition": "test"})).ravel()
-        replay = np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel()
+        replay = np.asarray(nirs4all.predict(archive, x_test).predicted).ravel()
         assert replay.shape == y_test.shape
-        assert np.sqrt(np.mean((y_test - replay) ** 2)) == pytest.approx(native.best_rmse, rel=1e-6, abs=1e-6)
+        assert np.sqrt(np.mean((y_test - replay) ** 2)) == pytest.approx(native.best.score("test.rmse"), rel=1e-6, abs=1e-6)
     finally:
         native.close()
 
@@ -337,10 +337,10 @@ def test_explicit_branch_model_names_and_archive_replay(tmp_path):
         dataset = DatasetConfigs(path).get_dataset_at(0)
         x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
         y_test = np.asarray(dataset.y({"partition": "test"})).ravel()
-        replay = np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel()
+        replay = np.asarray(nirs4all.predict(archive, x_test).predicted).ravel()
         expected = _stacked([make_pipeline(StandardScaler(), PLSRegression(n_components=2)), DecisionTreeRegressor(max_depth=3, random_state=42)], Ridge(alpha=0.1), dataset)
         np.testing.assert_allclose(replay, expected, rtol=1e-6)
-        assert np.sqrt(np.mean((y_test - replay) ** 2)) == pytest.approx(native.best_rmse, rel=1e-6, abs=1e-6)
+        assert np.sqrt(np.mean((y_test - replay) ** 2)) == pytest.approx(native.best.score("test.rmse"), rel=1e-6, abs=1e-6)
     finally:
         native.close()
 
@@ -368,9 +368,9 @@ def test_explicit_merge_model_order_survives_native_fit_and_archive(tmp_path):
         dataset = DatasetConfigs(path).get_dataset_at(0)
         x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
         y_test = np.asarray(dataset.y({"partition": "test"})).ravel()
-        replay = np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel()
+        replay = np.asarray(nirs4all.predict(archive, x_test).predicted).ravel()
         bases = [Ridge(alpha=10000), PLSRegression(n_components=2), DecisionTreeRegressor(max_depth=3, random_state=42)]
         np.testing.assert_allclose(replay, _stacked(bases, Ridge(alpha=0.1), dataset), rtol=1e-6)
-        assert np.sqrt(np.mean((y_test - replay) ** 2)) == pytest.approx(native.best_rmse, rel=1e-6, abs=1e-6)
+        assert np.sqrt(np.mean((y_test - replay) ** 2)) == pytest.approx(native.best.score("test.rmse"), rel=1e-6, abs=1e-6)
     finally:
         native.close()

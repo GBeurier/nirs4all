@@ -20,8 +20,9 @@ fn the_results_name_the_charts_of_a_recipe() {
         {"keyword": "y_chart", "chart": "targets", "column": null},
     ]);
     assert_eq!(drawn.store().run.extra["charts"], expected);
-    assert_eq!(drawn["charts"][0]["description"]["renderer"], "toy:lines");
-    assert_eq!(drawn["config"], plain["config"]);
+    let first = &drawn.0.runs[0].charts[0];
+    assert_eq!(first["description"]["renderer"], "toy:lines");
+    assert_eq!(drawn.config, plain.config);
     let without = run(charts, &data).unwrap();
     assert!(!without.store().run.extra.contains_key("charts"));
     for record in [&drawn, &without] {
@@ -69,7 +70,7 @@ fn a_run_reads_the_recipe_and_the_options_of_its_author() {
     let rest = json!({"refit": {"top_k": 2}, "charts": false});
     for (recipe, options) in [(&steps, &options), (&whole, &json!({})), (&half, &rest)] {
         let made = ask(recipe, options).unwrap();
-        assert_eq!(made["config"], expected["config"]);
+        assert_eq!(made.config, expected.config);
         assert_eq!(oof(&made), oof(&expected));
         assert_eq!(predict(&made), predict(&expected));
     }
@@ -85,9 +86,21 @@ fn a_run_reads_the_recipe_and_the_options_of_its_author() {
     several["datasets"] = json!([{"dataset": data}]);
     several["pipelines"] = json!([steps, half]);
     let runs = crate::test_results::run(&several, "spectra", &library(), "dsl-test").unwrap();
-    for made in runs["runs"].as_array().unwrap() {
-        assert_eq!(oof(made), oof(&expected));
+    assert_eq!(runs.0.runs.len(), 2);
+    for made in &runs.0.runs {
+        assert_eq!(oof(&made.models[0]), oof(&expected));
     }
+}
+
+/// The training and the validation rows of the first fold.
+fn sides(model: &Trained) -> (BTreeSet<String>, BTreeSet<String>) {
+    let set = outcome(model).effective_plan.fold_set.as_ref().unwrap();
+    let names = |ids: &[SampleId]| ids.iter().map(ToString::to_string).collect();
+    let fold = &set.folds[0];
+    (
+        names(&fold.train_sample_ids),
+        names(&fold.validation_sample_ids),
+    )
 }
 
 fn model(options: Value) -> Value {
@@ -149,13 +162,7 @@ fn no_fold_separates_a_group_of_a_metadata_column() {
         step.as_object_mut().unwrap().extend(options);
         json!([step, {"model": {"class": RIDGE}}])
     };
-    let held_of = |options: Value, data: &Value| {
-        let outcome = run(recipe(options), data).unwrap()["training_outcome"].clone();
-        let fold = outcome["effective_plan"]["fold_set"]["folds"][0].clone();
-        let held = fold["validation_sample_ids"].as_array().unwrap().clone();
-        let held = held.iter().map(|id| id.as_str().unwrap().to_owned());
-        held.collect::<BTreeSet<_>>()
-    };
+    let held_of = |options: Value, data: &Value| sides(&run(recipe(options), data).unwrap()).1;
     let held = |options: Value| held_of(options, &data);
     let names = data["dataset"]["sample_ids"].as_array().unwrap();
     let position = |id: &str| names.iter().position(|name| name == id).unwrap();
@@ -170,15 +177,14 @@ fn no_fold_separates_a_group_of_a_metadata_column() {
         "{error}"
     );
     let result = run(json!([{"split": split, "group_by": "batch"}, ridge]), &data).unwrap();
-    let folds = result["training_outcome"]["effective_plan"]["fold_set"]["folds"]
-        .as_array()
-        .unwrap();
-    assert_eq!(folds.len(), 3);
-    for fold in folds {
-        let held = fold["validation_sample_ids"].as_array().unwrap();
-        for id in held {
-            let other = (position(id.as_str().unwrap()) + 6) % 12;
-            assert!(held.contains(&names[other]), "{held:?}");
+    let folds = outcome(&result).effective_plan.fold_set.as_ref().unwrap();
+    assert_eq!(folds.folds.len(), 3);
+    for fold in &folds.folds {
+        let held = fold.validation_sample_ids.iter();
+        let held = held.map(|id| id.as_str()).collect::<Vec<_>>();
+        for id in &held {
+            let other = (position(id) + 6) % 12;
+            assert!(held.contains(&names[other].as_str().unwrap()), "{held:?}");
         }
     }
 
@@ -238,11 +244,8 @@ fn no_fold_separates_a_group_of_a_metadata_column() {
     let mut declared = data.clone();
     declared["dataset"]["groups"] = json!({"dtype": "<U5", "shape": [12], "values": batch});
     let told = |options: Value, data: &Value| {
-        let outcome = run(recipe(options), data).unwrap()["training_outcome"].clone();
-        let fold = &outcome["effective_plan"]["fold_set"]["folds"][0];
-        let held: BTreeSet<String> =
-            serde_json::from_value(fold["validation_sample_ids"].clone()).unwrap();
-        (held, outcome["warnings"].to_string())
+        let run = run(recipe(options), data).unwrap();
+        (sides(&run).1, warnings(&run).join("\n"))
     };
     let (held, warnings) = told(json!({}), &declared);
     assert_eq!(held, rows);
@@ -250,7 +253,7 @@ fn no_fold_separates_a_group_of_a_metadata_column() {
         .contains("The 6 'groups' of the dataset are not used for the folds: kennard_stone"));
     for name in ["groups", "batch"] {
         let (held, warnings) = told(json!({"group_by": name}), &declared);
-        assert_eq!((held, warnings.as_str()), (grouped.clone(), "[]"));
+        assert_eq!((held, warnings.as_str()), (grouped.clone(), ""));
     }
     // The rows without a group are one group.
     let mut empty = data.clone();
@@ -320,9 +323,10 @@ fn the_samples_of_a_reference_partition_are_in_no_other_partition() {
         let model = json!({"class": "n4m:models.transfer.di_pls", "params": {"n_components": 2}});
         let split = json!({"split": "kfold", "n_splits": 3});
         let step = json!({"model": model, "fit_inputs": {"target_partition": "other"}});
-        let mut request = dataset;
-        request["pipeline"] = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [split, step]});
-        crate::test_results::run(&request, "", &library(), "run:reference")
+        let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [split, step]});
+        let fields = serde_json::Map::from_iter([("pipeline".into(), recipe)]);
+        let request = crate::request::Request::on(fields, &dataset);
+        crate::pipeline_workflow::run(&request, "", &library(), "run:reference")
             .map_err(|error| error.to_string())
     };
     let mut names = (0..16).map(|row| format!("row{row}")).collect::<Vec<_>>();
@@ -396,7 +400,7 @@ fn the_rows_of_a_named_partition_reach_every_fit() {
         "{error}"
     );
     let unread = run(&[], "", 1.0).unwrap();
-    let warnings = unread["training_outcome"]["warnings"].to_string();
+    let warnings = warnings(&unread).join("\n");
     assert!(warnings.contains("The 5 rows of the partition `new instrument` are not used"));
 }
 
@@ -473,7 +477,7 @@ fn a_step_that_needs_the_wavelengths_reads_those_of_the_spectra() {
         steps.push(json!({"model": {"class": RIDGE}}));
         run(json!(steps), &data)
     };
-    let same = |one: &Value, other: &Value| {
+    let same = |one: &Trained, other: &Trained| {
         for (one, other) in oof(one).iter().zip(oof(other)) {
             for (row, values) in one {
                 assert!((values[0] - other[row][0]).abs() < 1e-8, "{row}");
@@ -539,12 +543,12 @@ fn a_split_reads_the_folds_of_a_file() {
     let by_hand = crate::test_results::run(&request, "spectra", &library(), "listed").unwrap();
     assert_eq!(oof(&record), oof(&by_hand));
     assert_eq!(predict(&record), predict(&by_hand));
-    let warnings = record["training_outcome"]["warnings"].to_string();
+    let warnings = warnings(&record).join("\n");
     assert!(
         warnings.contains("2 of 12 training rows are in no fold"),
         "{warnings}"
     );
-    assert_eq!(record["config"]["pipeline"]["dsl"], recipe);
+    assert_eq!(record.config["pipeline"]["dsl"], recipe);
 
     // One scan of every specimen on each side of a file holdout.
     let mut scans = repetitions::declared_scans();
@@ -611,7 +615,7 @@ fn a_few_unknown_rows_of_a_fold_file_are_left_out() {
     let mut stale = clean.clone();
     stale[0]["train"].as_array_mut().unwrap().push(json!(999));
     let clean = run(recipe(clean), &data).unwrap();
-    let validated = |record: &Value| oof(record)[0].keys().cloned().collect::<BTreeSet<_>>();
+    let validated = |model: &Trained| oof(model)[0].keys().cloned().collect::<BTreeSet<_>>();
     let names = data["dataset"]["sample_ids"].as_array().unwrap()[2..].iter();
     let names = names.map(|id| id.as_str().unwrap().to_string());
     assert_eq!(validated(&clean), names.collect::<BTreeSet<_>>());
@@ -720,19 +724,11 @@ fn a_splitter_reads_the_spectra_after_the_steps_before_it() {
     let split =
         json!({"split": {"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.3}}});
     let ridge = json!({"model": {"class": RIDGE, "params": {"alpha": 1.0}}});
-    let folds = |record: &Value| {
-        let fold = record["training_outcome"]["effective_plan"]["fold_set"]["folds"][0].clone();
-        let ids = |name: &str| serde_json::from_value::<BTreeSet<String>>(fold[name].clone());
-        (
-            ids("train_sample_ids").unwrap(),
-            ids("validation_sample_ids").unwrap(),
-        )
-    };
     let record = run(json!([{"class": SCALE}, split, ridge]), &data).unwrap();
     let by_hand = run(json!([split, ridge]), &scaled).unwrap();
-    assert_eq!(folds(&record), folds(&by_hand));
+    assert_eq!(sides(&record), sides(&by_hand));
     let raw = run(json!([split, {"class": SCALE}, ridge]), &data).unwrap();
-    assert_ne!(folds(&record), folds(&raw));
+    assert_ne!(sides(&record), sides(&raw));
     // The scaling of all the rows is for the distances alone.
     assert_ne!(oof(&record), oof(&by_hand));
 
@@ -789,14 +785,29 @@ fn listed_folds_that_separate_groups_run_with_the_numbers() {
     );
 }
 
-/// Only a model that keeps training rows in its state reads the consent to store them.
+/// The fitted state says whether it keeps training rows: an outlier filter does with some of its
+/// methods only. Every method takes the consent to store them.
 #[test]
-fn a_consent_that_no_model_reads_is_refused() {
+fn a_fitted_state_with_training_rows_needs_a_consent() {
     if !crate::methods::test_runtime::available() {
         return;
     }
     let model = json!({"model": {"class": RIDGE}, "allow_training_rows_in_artifact": true});
-    let refused = run(json!([model]), &data()).unwrap_err();
-    let expected = "does not read `allow_training_rows_in_artifact`";
+    run(json!([model]), &data()).unwrap();
+    let tagged = |method: &str, consent: bool| {
+        let mut tag = json!({"class": "n4m:filters.x_outlier", "params": {"method": method}});
+        if method == "lof" {
+            tag["params"]["lof_n_neighbors"] = json!(3);
+        }
+        if consent {
+            tag["params"]["allow_training_rows_in_artifact"] = json!(true);
+        }
+        run(super::by_filter(tag, json!([SCALE]), json!([SNV])), &data())
+    };
+    let refused = tagged("lof", false).unwrap_err();
+    let expected =
+        "filters.x_outlier retains training rows; write `allow_training_rows_in_artifact: true`";
     assert!(refused.contains(expected), "{refused}");
+    tagged("lof", true).unwrap();
+    tagged("mahalanobis", false).unwrap();
 }

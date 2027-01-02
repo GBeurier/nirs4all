@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use dag_ml_core::{MetricObjective, Undefined};
+use dag_ml_results::files::Part;
 use dag_ml_results::store::{Basis, Partition, Predictor, RunStore, Score, Unit};
 use serde_json::Value;
 
@@ -40,6 +41,8 @@ pub struct Group {
     /// The fields of [`Order::each`], with the value of this group.
     pub each: Vec<(String, Value)>,
     pub score: ScoreName,
+    /// What one prediction is made for, when it is not the unit of the other scores.
+    pub unit: Option<Unit>,
     pub descending: bool,
     /// Best first. Equal scores keep the order of the recipe.
     pub ranked: Vec<Ranked>,
@@ -52,6 +55,8 @@ pub struct Group {
 pub struct CommonRows {
     /// The names of the rows for each target of the score.
     pub targets: Vec<(Option<u32>, BTreeSet<String>)>,
+    /// See [`Group::unit`].
+    pub unit: Option<Unit>,
     /// The models that predict these rows and no other one.
     whole: HashSet<Place>,
 }
@@ -183,10 +188,11 @@ fn ranked_group(
             "{reason}. Rank the models of each run, with `top(n, each=\"run\")`"
         ));
     }
+    let unit = unit_of_choice(selected, &places, &score);
     let mut excluded = Vec::new();
     let mut scored = Vec::new();
     for place in places {
-        let own = selected.own_score(place, &score);
+        let own = selected.score_by_unit(place, &score, unit);
         match &own.value {
             Ok(_) => scored.push((place, own)),
             Err(Undefined(reason)) => {
@@ -198,7 +204,7 @@ fn ranked_group(
     }
     let compared = scored.iter().map(|(place, _)| *place).collect::<Vec<_>>();
     let mut common = None;
-    if let Some((rows, others)) = common_rows(selected, &compared, &score)? {
+    if let Some((rows, others)) = common_rows_by(selected, &compared, &score, unit)? {
         let left = others.iter().map(|one| one.place).collect::<HashSet<_>>();
         scored.retain(|(place, _)| !left.contains(place));
         excluded.extend(others);
@@ -233,11 +239,30 @@ fn ranked_group(
     Ok(Group {
         each: Vec::new(),
         score,
+        unit,
         descending,
         ranked,
         excluded,
         common,
     })
+}
+
+/// The unit in which the runs chose these models, when the question asks for their choice without
+/// a unit and the run declares another one for its scores.
+fn unit_of_choice(selected: &Selected, places: &[Place], score: &ScoreName) -> Option<Unit> {
+    if selected.scoring.unit.is_some() || selected.scoring.joining.is_some() {
+        return None;
+    }
+    let units = places.iter().filter_map(|place| {
+        let store = selected.store(*place);
+        let chose = store.selection.as_ref()?;
+        (chose.score == score.to_string()).then_some((chose.unit, store.unit()))
+    });
+    let units = units.collect::<BTreeSet<_>>();
+    let (chose, _) = *units.first()?;
+    let same = units.iter().all(|(own, _)| *own == chose);
+    let declared = units.iter().all(|(_, declared)| *declared == chose);
+    (same && !declared).then_some(chose)
 }
 
 /// Why the run itself left a model out of its choice.
@@ -283,7 +308,46 @@ fn notes(selected: &Selected, order: &Order, groups: &[Group], inputs: usize) ->
             .push("each dataset has its own ranking: scores of two datasets do not compare".into());
     }
     for group in groups {
+        let Some(first) = group.ranked.first() else {
+            continue;
+        };
+        let (store, score) = (selected.store(first.place), &group.score);
+        let shown = selected.scoring.unit(store);
+        let text = match (&store.selection, group.unit) {
+            (_, Some(unit)) => format!(
+                "ordered by `{score}` by {}, as the run chose its models. Its other scores are by \
+                 {}: `score_on(unit=\"{1}\")` orders by them",
+                unit_name(unit),
+                unit_name(shown),
+            ),
+            (Some(chose), None) if chose.score == score.to_string() && chose.unit != shown => {
+                format!(
+                    "the run chose its models by {}: this order, by {}, is another one",
+                    unit_name(chose.unit),
+                    unit_name(shown),
+                )
+            }
+            _ => continue,
+        };
+        if !notes.contains(&text) {
+            notes.push(text);
+        }
+    }
+    for group in groups {
         let Some(common) = &group.common else {
+            // Without the predictions, only their number says that the rows are others.
+            let counts = group.ranked.iter().map(|one| one.count);
+            let mut stores = group.ranked.iter().map(|one| selected.store(one.place));
+            if counts.clone().min() != counts.max()
+                && stores.any(|store| store.left_out(Part::Predictions))
+            {
+                notes.push(format!(
+                    "the ranked models do not predict the same rows, and the file does not say \
+                     which ones: each `{}` is on the rows of its model. Export it again with the \
+                     part `predictions` to compare them on the rows that they share",
+                    group.score
+                ));
+            }
             continue;
         };
         let counts = common.targets.iter().map(|(_, rows)| rows.len());
@@ -293,7 +357,10 @@ fn notes(selected: &Selected, order: &Order, groups: &[Group], inputs: usize) ->
             (least, most) => format!("{least} to {most}"),
         };
         let store = group.ranked.first().map(|one| selected.store(one.place));
-        let unit = store.map_or(Unit::Scan, |store| selected.scoring.unit(store));
+        let unit = group
+            .unit
+            .or(store.map(|store| selected.scoring.unit(store)));
+        let unit = unit.unwrap_or(Unit::Scan);
         notes.push(format!(
             "the ranked models do not predict the same rows: their `{}` and their order come from \
              the {counts} {}s that all of them predict",
@@ -335,6 +402,16 @@ pub fn common_rows(
     places: &[Place],
     score: &ScoreName,
 ) -> Result<Option<(CommonRows, Vec<Excluded>)>, String> {
+    common_rows_by(selected, places, score, None)
+}
+
+/// [`common_rows`] with the unit of [`Group::unit`].
+fn common_rows_by(
+    selected: &Selected,
+    places: &[Place],
+    score: &ScoreName,
+    unit: Option<Unit>,
+) -> Result<Option<(CommonRows, Vec<Excluded>)>, String> {
     let mut classes = same_rows(selected, places, score);
     if classes.len() < 2 {
         return Ok(None);
@@ -361,7 +438,8 @@ pub fn common_rows(
     // One model stands for all those with its rows.
     let read = |classes: &[Vec<Place>]| -> Result<Vec<(&RunStore, Wanted)>, String> {
         let models = classes.iter().map(|class| {
-            let wanted = selected.wanted(class[0], score.partition, predictor(score))?;
+            let predictor = predictor(score);
+            let wanted = selected.wanted_by(class[0], score.partition, predictor, unit)?;
             Ok((selected.store(class[0]), wanted))
         });
         models.collect()
@@ -412,6 +490,7 @@ pub fn common_rows(
     }
     let common = CommonRows {
         targets: common,
+        unit,
         whole,
     };
     Ok(Some((common, excluded)))
@@ -473,8 +552,8 @@ pub fn score_on(selected: &Selected, place: Place, score: &ScoreName, rows: &Com
 struct OnRows<'s, 'a> {
     selected: &'s Selected<'a>,
     rows: &'s CommonRows,
-    /// What reads the rows of each target in each store.
-    readers: HashMap<(usize, usize), Reader<'a>>,
+    /// What reads the rows in each store.
+    readers: HashMap<usize, Reader<'a>>,
 }
 
 impl<'s, 'a> OnRows<'s, 'a> {
@@ -487,36 +566,30 @@ impl<'s, 'a> OnRows<'s, 'a> {
     }
 
     fn score(&mut self, place: Place, score: &ScoreName) -> Score {
-        let own = self.selected.own_score(place, score);
+        let own = self.selected.score_by_unit(place, score, self.rows.unit);
         if self.rows.whole.contains(&place) || own.value.is_err() {
             return own;
         }
-        let Ok(wanted) = self.selected.wanted(place, score.partition, None) else {
+        let wanted = self
+            .selected
+            .wanted_by(place, score.partition, None, self.rows.unit);
+        let Ok(wanted) = wanted else {
             return own;
         };
-        let mut scores = Vec::with_capacity(self.rows.targets.len());
-        for (at, (target, names)) in self.rows.targets.iter().enumerate() {
-            let reader = self.readers.entry((place.store, at)).or_insert_with(|| {
-                let store = self.selected.store(place);
-                let reader = store.reader(&wanted.scans);
-                let mut reader = reader.expect("the own score has read these rows");
-                reader.keep(&names.iter().map(String::as_str).collect());
-                reader
-            });
-            scores.push(reader.score(&wanted, score.basis, &score.metric, *target));
-        }
-        // Several targets together are the mean of their scores, as in the own score.
-        let values = scores.iter().map(|score| score.value.clone());
-        let values = values.collect::<Result<Vec<_>, _>>();
-        Score {
-            value: values.map(|values| values.iter().sum::<f64>() / values.len() as f64),
-            count: scores
-                .iter()
-                .map(|score| score.count)
-                .max()
-                .unwrap_or_default(),
-            ..own
-        }
+        let reader = self.readers.entry(place.store).or_insert_with(|| {
+            let reader = self.selected.store(place).reader(&wanted.scans);
+            let mut reader = reader.expect("the own score has read these rows");
+            for (target, names) in &self.rows.targets {
+                reader.keep_for(*target, &names.iter().map(String::as_str).collect());
+            }
+            reader
+        });
+        // One target alone, or all of them with the rows of each one.
+        let target = match &self.rows.targets[..] {
+            [(target, _)] => *target,
+            _ => None,
+        };
+        reader.score(&wanted, score.basis, &score.metric, target)
     }
 }
 
@@ -579,11 +652,15 @@ fn same_classes(one: &RunStore, other: &RunStore) -> Result<(), String> {
 }
 
 fn same_dataset(one: &RunStore, other: &RunStore) -> Result<(), String> {
-    if one.run.dataset_id == other.run.dataset_id {
-        return Ok(());
-    }
     let name = &one.run.dataset;
-    Err(format!(
-        "the dataset `{name}` does not have the same content in the two runs"
-    ))
+    match dag_ml_results::common::same_dataset(one, other) {
+        Some(true) => Ok(()),
+        Some(false) => Err(format!(
+            "the dataset `{name}` does not have the same content in the two runs"
+        )),
+        None => Err(format!(
+            "one of the files does not say which content its dataset `{name}` has: export it again \
+             with the part `identity`"
+        )),
+    }
 }

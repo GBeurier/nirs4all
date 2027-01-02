@@ -18,6 +18,7 @@ from sklearn.model_selection import KFold, StratifiedKFold
 
 import nirs4all
 from nirs4all.data import DatasetConfigs, SpectroDataset
+from tests._core_reads import lines, numbers
 
 pytestmark = pytest.mark.sklearn
 
@@ -58,27 +59,27 @@ def _check(data: Any, tmp_path: Path, *, y: np.ndarray = PROTEIN, missing: int |
     observed = np.array([row for row in range(train) if row != missing])
     held_out = np.array([row for row in range(train, train + test) if row != missing])
     with nirs4all.run([KFold(3), model()], data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions()
-        validation = {str(row["fold_id"]): row for row in rows if row["partition"] == "val"}
+        rows = lines(result)
+        validation = {str(row["fold"]): row for row in rows if row["partition"] == "cv"}
         errors = []
         for fold, (fit, held) in enumerate(KFold(3).split(observed)):
             expected = np.squeeze(model().fit(X[observed[fit]], y[observed[fit]]).predict(X[observed[held]]))
-            np.testing.assert_array_equal(np.squeeze(validation[f"fold{fold}"]["y_true"]), y[observed[held]])
-            np.testing.assert_allclose(np.squeeze(validation[f"fold{fold}"]["y_pred"]), expected, rtol=1e-4)
-            assert validation[f"fold{fold}"]["metric"] == "rmse"
+            np.testing.assert_array_equal(np.squeeze(validation[f"fold{fold}"]["measured"]), y[observed[held]])
+            np.testing.assert_allclose(np.squeeze(validation[f"fold{fold}"]["predicted"]), expected, rtol=1e-4)
+            assert validation[f"fold{fold}"]["model"].task == "regression"
             errors.append(y[observed[held]] - expected)
-        assert result.cv_best_score == pytest.approx(np.mean(np.sqrt(np.mean(np.square(np.concatenate(errors)), axis=0))), rel=1e-4)
-        final = next(row for row in rows if row["partition"] == "test" and str(row["fold_id"]) == "final")
+        assert result.best.score("cv.rmse") == pytest.approx(np.mean(np.sqrt(np.mean(np.square(np.concatenate(errors)), axis=0))), rel=1e-4)
+        final = next(row for row in rows if row["partition"] == "test" and str(row["fold"]) == "refit")
         reference = model().fit(X[observed], y[observed])
         # A test row without a target has a prediction and no score.
         tested, measured = np.arange(train, train + test), np.isin(np.arange(train, train + test), held_out)
-        np.testing.assert_array_equal(np.squeeze(final["y_true"])[measured], y[held_out])
-        assert np.isnan(np.reshape(final["y_true"], (test, -1))[~measured]).any(axis=1).all()
-        np.testing.assert_allclose(np.squeeze(final["y_pred"]), np.squeeze(reference.predict(X[tested])), rtol=1e-4)
-        assert result.best_score == pytest.approx(np.mean(np.sqrt(np.mean(np.square(y[held_out] - np.squeeze(reference.predict(X[held_out]))), axis=0))), rel=1e-4)
+        np.testing.assert_array_equal(np.squeeze(final["measured"])[measured], y[held_out])
+        assert np.isnan(np.reshape(final["measured"], (test, -1))[~measured]).any(axis=1).all()
+        np.testing.assert_allclose(np.squeeze(final["predicted"]), np.squeeze(reference.predict(X[tested])), rtol=1e-4)
+        assert result.best.score("test.rmse") == pytest.approx(np.mean(np.sqrt(np.mean(np.square(y[held_out] - np.squeeze(reference.predict(X[held_out]))), axis=0))), rel=1e-4)
         archive = result.export(tmp_path / "model.n4a")
     new = X[60:70]
-    np.testing.assert_allclose(np.squeeze(nirs4all.predict(archive, new).y_pred), np.squeeze(reference.predict(new)), rtol=1e-4)
+    np.testing.assert_allclose(np.squeeze(nirs4all.predict(archive, new).predicted), np.squeeze(reference.predict(new)), rtol=1e-4)
 
 
 NUMBERS = {
@@ -162,7 +163,7 @@ def test_a_classifier_accepts_labels_with_commas(tmp_path: Path) -> None:
     labels = np.array(["1,2", "1,3", "2,3"])[GRADE]
     with nirs4all.run([StratifiedKFold(3), LogisticRegression()], _dataset(labels), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         archive = result.export(tmp_path / "model.n4a")
-    np.testing.assert_array_equal(np.ravel(nirs4all.predict(archive, X[48:60]).y_pred), LogisticRegression().fit(X[:48], labels[:48]).predict(X[48:60]))
+    np.testing.assert_array_equal(np.ravel(numbers(nirs4all.predict(archive, X[48:60]).predicted)), LogisticRegression().fit(X[:48], labels[:48]).predict(X[48:60]))
 
 
 def test_abort_refuses_a_text_cell(tmp_path: Path) -> None:
@@ -179,7 +180,7 @@ def test_a_classifier_keeps_text_labels(labels: np.ndarray, tmp_path: Path) -> N
         with nirs4all.run([folds, LogisticRegression()], _dataset(labels), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
             archive = result.export(tmp_path / "model.n4a")
     reference = LogisticRegression().fit(X[:48], labels[:48])
-    np.testing.assert_array_equal(np.ravel(nirs4all.predict(archive, X[48:60]).y_pred), reference.predict(X[48:60]))
+    np.testing.assert_array_equal(np.ravel(nirs4all.predict(archive, X[48:60]).predicted), reference.predict(X[48:60]))
 
 
 def test_a_classifier_accepts_true_and_false(tmp_path: Path) -> None:
@@ -187,7 +188,7 @@ def test_a_classifier_accepts_true_and_false(tmp_path: Path) -> None:
     with nirs4all.run([StratifiedKFold(3), LogisticRegression()], _dataset(labels), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         archive = result.export(tmp_path / "model.n4a")
     reference = LogisticRegression().fit(X[:48], labels[:48])
-    np.testing.assert_array_equal(np.ravel(nirs4all.predict(archive, X[48:60]).y_pred), reference.predict(X[48:60]))
+    np.testing.assert_array_equal(np.ravel(numbers(nirs4all.predict(archive, X[48:60]).predicted)), reference.predict(X[48:60]))
 
 
 @pytest.mark.parametrize("source", ["array", "file"])

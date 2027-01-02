@@ -9,17 +9,17 @@ the radius and the errors again here, so a wrong answer of Core is not written.
 from __future__ import annotations
 
 import json
-import os
 import tempfile
 import warnings
 from pathlib import Path
 
-import nirs4all
-from nirs4all_core import _conformal, _fitted_model, _native_pipeline, _robustness, _run_result, _training_columns
 import numpy as np
+from nirs4all_core import _conformal, _robustness, _training_columns
 from nirs4all_core._generator import generate_variants
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
+
+import nirs4all
 
 HERE = Path(__file__).parent
 RIDGE = "n4m:models.regularized.ridge"
@@ -43,7 +43,7 @@ def record(prefix: str, x, y, partition: str, folds=None, nanometers=(1100, 1200
     # Names that are not in the order of the alphabet: a sorted answer is a wrong one.
     ids = [f"{prefix}{(7 * row) % len(x):02d}" for row in range(len(x))]
     dataset = {
-        "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": prefix, "sample_ids": ids,
+        "name": prefix, "sample_ids": ids,
         "sources": [{"name": "nir", "sample_ids": ids, "representation_id": "signal_1d", "axes": ["sample", "wavelength"],
                      "feature_names": None, "axis_units": {"wavelength": "nm"},
                      "axis_coordinates": {"wavelength": list(nanometers)},
@@ -54,11 +54,7 @@ def record(prefix: str, x, y, partition: str, folds=None, nanometers=(1100, 1200
         "partitions": {"dtype": "<U7", "shape": [len(ids)], "values": [partition] * len(ids)},
     }
     folds = [f"fold{row % 3}" for row in range(len(ids))] if folds else [None] * len(ids)
-    return {"schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids, "fold_ids": folds, "dataset": dataset}
-
-
-def values(answer: dict) -> list:
-    return [row[0] for row in answer["outputs"][0]["predictions"][0]["values"]]
+    return {"schema": "nirs4all.dataset.v4", "schema_version": 4, "origin_ids": ids, "fold_ids": folds, "dataset": dataset}
 
 
 def rmse(case: dict) -> float:
@@ -78,24 +74,28 @@ def main() -> None:
     data = {
         "train": record("t", *train, "train", folds=True), "calibration": record("c", *calibration, "train"),
         "new": record("n", *new, "test"),
-        # The bands of `new` in another order, with one more.
-        "wide": record("n", np.column_stack([new[0][:, 3], new[1], new[0][:, :3]]), new[1], "test",
-                       nanometers=(1400, 1500, 1100, 1200, 1300)),
+        # The bands of `new` from the highest, with one more.
+        "wide": record("n", np.column_stack([new[1], new[0][:, ::-1]]), new[1], "test",
+                       nanometers=(1500, 1400, 1300, 1200, 1100)),
     }
     for name, content in data.items():
         (HERE / f"{name}.json").write_text(json.dumps(content) + "\n")
 
-    runs = _native_pipeline.run_pipelines([{"dataset": data["train"]}], [RECIPES["search"], RECIPES["failing"]])
-    result = _run_result.RunResult(runs)
-    top = result.top(None)
-    best, second = (result.model_of(row) for row in top)
+    result = nirs4all.run([RECIPES["search"], RECIPES["failing"]], data["train"], save_artifacts=False, save_charts=False, verbose=0)
+    models = result.models.sort()
+    best, second = models
+    made = models.provenance()
+    variants = dict(zip(made["model"], made["variant"], strict=True))
     ids = data["new"]["dataset"]["sample_ids"]
-    predict = {name: values(model.predict(new[0], sample_ids=ids)) for name, model in (("best", best), ("second", second))}
+    def values(model, x=new[0]) -> list:
+        return (model.predict(x, sample_ids=ids) if x is new[0] else model.predict(x)).predicted.tolist()
+
+    predict = {"best": values(best), "second": values(second)}
     scaler = StandardScaler().fit(train[0])
-    for name, row in (("best", top[0]), ("second", top[1])):
-        fitted = Ridge(alpha=row["params"]["alpha"]).fit(scaler.transform(train[0]), train[1])
+    for name, model in (("best", best), ("second", second)):
+        fitted = Ridge(alpha=model.params["alpha"]).fit(scaler.transform(train[0]), train[1])
         np.testing.assert_allclose(predict[name], fitted.predict(scaler.transform(new[0])), rtol=1e-9)
-    fitted = Ridge(alpha=top[0]["params"]["alpha"]).fit(scaler.transform(train[0]), train[1])
+    fitted = Ridge(alpha=best.params["alpha"]).fit(scaler.transform(train[0]), train[1])
 
     options = {"coverages": 0.8, "group_by": "site"}
     calibrated = _conformal.calibrate_pipeline(best, data["calibration"], **options)
@@ -103,8 +103,8 @@ def main() -> None:
     errors = np.abs(calibration[1] - fitted.predict(scaler.transform(calibration[0])))
     for name, first in (('["south"]', 0), ('["north"]', 1)):
         np.testing.assert_allclose(radii[name], np.sort(errors[first::2])[int(np.ceil(11 * 0.8)) - 1], rtol=1e-9)
-    intervals = nirs4all.command("calibrate", {"methods_library": os.environ["N4M_LIBRARY_PATH"], "run_id": "run:predict"},
-                                 {"model": best.to_dict(), "dataset": data["new"], "calibration": calibrated})["results"][0]
+    intervals = nirs4all.predict_calibrated(calibrated, best.predict(data["new"])).intervals
+    intervals = {"cells": [[{"lower": lower, "upper": upper}] for lower, upper in zip(intervals["lower"], intervals["upper"], strict=True)]}
 
     audit = {"mode": "clean_frozen", "slice_by": "site"}
     report = _robustness.pipeline_robustness(best, data["new"], SCENARIOS, **audit)
@@ -114,35 +114,36 @@ def main() -> None:
     outside = {"scenario": None, "points": {"sample_ids": ids, "values": [[value] for value in predict["second"]]}}
     alone = _robustness.robustness_report(data["new"], outside, [outside | {"scenario": SCENARIOS[0]}])
 
-    moved_model = _fitted_model.retrain_model(best, data["calibration"], mode="transfer")
-    other_model = _fitted_model.retrain_model(best, data["calibration"], mode="transfer", new_model=ridge(2.0))
-    for model, alpha in ((moved_model, top[0]["params"]["alpha"]), (other_model, 2.0)):
+    moved_model = best.retrain(data["calibration"], mode="transfer")
+    other_model = best.retrain(data["calibration"], mode="transfer", new_model=ridge(2.0))
+    for model, alpha in ((moved_model, best.params["alpha"]), (other_model, 2.0)):
         again = Ridge(alpha=alpha).fit(scaler.transform(calibration[0]), calibration[1])
-        np.testing.assert_allclose(values(model.predict(new[0], sample_ids=ids)), again.predict(scaler.transform(new[0])), rtol=1e-9)
+        np.testing.assert_allclose(values(model), again.predict(scaler.transform(new[0])), rtol=1e-9)
     with tempfile.TemporaryDirectory() as folder:
         stored = best.export(Path(folder) / "best.n4a")
-        explained = _fitted_model.load_model(stored).explain(new[0], sample_ids=ids, method="linear")
+        explained = nirs4all.load_session(stored).model.explain(new[0], method="linear")
     explained = [[cell[0] for cell in row] for row in explained["attributions"]]
     moves = fitted.coef_ / scaler.scale_ * (new[0] - new[0].mean(axis=0))
     np.testing.assert_allclose(explained, moves, atol=1e-9)
 
     recipe = [SCALE, {"_or_": [ridge(0.1), ridge(5.0)]}, {"_range_": [1, 5, 2], "param": "alpha", **ridge(1.0)}]
     expected = {
-        "top": [{name: row[name] for name in ("model_name", "variant_id", "rank_score", "params", "best_params")} for row in top],
-        "best": result.best["model_name"], "best_variant": result.best["variant_id"],
-        "failed": [{name: item[name] for name in ("pipeline", "dataset", "error")} for item in result.failed_recipes],
-        "warnings": result.warnings, "notices": result.notices, "seed": result.random_state["seed"],
+        "top": [{"model_name": model.name, "variant_id": variants[model.id], "rank_score": model.score("cv.rmse"),
+                 "params": {**model.params, "method_id": RIDGE.removeprefix("n4m:")}} for model in (best, second)],
+        "best": result.best.name, "best_variant": variants[result.best.id],
+        "failed": [{"error": message} for message in result.failures["message"]],
+        "warnings": result.warnings, "notices": result.notices, "seed": result.random_state,
         "predict": predict, "explain": explained,
         "calibrate": {"options": options, "radii": radii},
         "intervals": intervals,
         "robustness": {"options": audit, "reference": rmse(report["reference"]), "scenarios": [rmse(case) for case in report["scenarios"]],
                        "slice": rmse(report["scenarios"][0]["slices"][0])},
-        "changed": [item["dataset"]["sources"][0]["array"]["values"] for item in changed],
+        "changed": [item.to_dict()["dataset"]["sources"][0]["array"]["values"] for item in changed],
         "report": {"reference": rmse(alone["reference"]), "trained_samples": alone["reference"]["trained_samples"]},
-        "transfer": values(moved_model.predict(new[0], sample_ids=ids)),
-        "transfer_new_model": values(other_model.predict(dataset=data["new"])),
-        "retrain_fit": values(moved_model.retrain(data["train"]).predict(new[0], sample_ids=ids)),
-        "trained_on": {"train": best.trained_on(data["train"]), "calibration": best.trained_on(data["calibration"])},
+        "transfer": values(moved_model),
+        "transfer_new_model": values(other_model, data["new"]),
+        "retrain_fit": values(moved_model.retrain(data["train"]).best),
+        "trained_on": {name: nirs4all.trained_on(best, data[name]) for name in ("train", "calibration")},
         "columns_from_zero": [columns.tolist() for columns in _training_columns.training_columns(data["wide"], best)],
         "expanded": generate_variants(recipe[:2]),
     }

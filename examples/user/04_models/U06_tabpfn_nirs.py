@@ -122,8 +122,8 @@ result = nirs4all.run(
     random_state=42,
     name="U06_TabPFN_NIRS",
 )
-print(f"  best RMSE = {result.best_rmse:.4f}")
-print(f"  best R^2  = {result.best_r2:.4f}")
+print(f"  best RMSE = {result.best.score('test.rmse'):.4f}")
+print(f"  best R^2  = {result.best.score('test.r2'):.4f}")
 
 
 # =============================================================================

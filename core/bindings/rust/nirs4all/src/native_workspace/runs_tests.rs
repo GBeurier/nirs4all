@@ -260,6 +260,8 @@ fn runs_are_listed_and_ranked_without_a_file() {
     assert_eq!(ids(&root, days), ["c", "b"]);
     let hours = json!({"started": {"min": "2026-12-03T08:00:01Z"}});
     assert_eq!(ids(&root, hours), ["e", "d"]);
+    let both = find(&root, json!({"status": ["failed", "finished"]}));
+    assert_eq!(both, find(&root, json!({})));
     let failed = find(&root, json!({"status": "failed"}));
     assert_eq!(failed.len(), 1);
     assert_eq!(
@@ -283,9 +285,9 @@ fn the_highest_accuracy_is_the_best() {
     let temp = tempfile::tempdir().unwrap();
     let root = create(temp.path(), "project");
     let classes = |values: &[f64]| Matrix::new(values.to_vec(), values.len()).unwrap();
-    for (id, predicted) in [
-        ("weak", [0.0, 1.0, 1.0, 0.0]),
-        ("good", [0.0, 1.0, 0.0, 1.0]),
+    for (id, predicted, score) in [
+        ("weak", [0.0, 1.0, 1.0, 0.0], 0.5),
+        ("good", [0.0, 1.0, 0.0, 1.0], 1.0),
     ] {
         let mut run = store(id, "corn", 1, &[0.0]);
         run.run.task = Task::Classification;
@@ -298,6 +300,7 @@ fn the_highest_accuracy_is_the_best() {
         let selection = run.selection.as_mut().unwrap();
         selection.score = "test.balanced_accuracy".into();
         selection.objective = Some(MetricObjective::Maximize);
+        selection.ranked[0].value = score;
         run.seal();
         save(&root, &files(&run, &[])).unwrap();
     }
@@ -331,7 +334,7 @@ fn a_folder_of_one_run_or_of_a_call_is_added() {
     all.push(("call.json".into(), names.into_bytes()));
     crate::run_folder::write(&folder, &all).unwrap();
 
-    let add = json!({"name": "add", "folder": folder});
+    let add = json!({"name": "add", "results": folder});
     let added = call(&root, add.clone()).unwrap();
     assert_eq!(added["revision"], 2);
     assert_eq!(added["result"]["runs"][1]["run_id"], "run:b");
@@ -349,7 +352,7 @@ fn a_folder_of_one_run_or_of_a_call_is_added() {
     assert_eq!(call(&root, add).unwrap()["revision"], 2);
     let alone = temp.path().join("alone");
     write(&alone, &second, &["model", "other"]);
-    let add = json!({"name": "add", "folder": alone});
+    let add = json!({"name": "add", "results": alone});
     let again = call(&root, add.clone()).unwrap();
     assert_eq!(again["revision"], 3);
     assert!(again["result"]["runs"][0]["members"]["models/run-b-1.n4a"].is_string());
@@ -365,6 +368,72 @@ fn a_folder_of_one_run_or_of_a_call_is_added() {
 }
 
 #[test]
+fn a_run_is_added_with_its_project_and_the_models_that_it_wrote() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = create(temp.path(), "project");
+    let run = store("a", "corn", 1, &[0.5, 1.0]);
+    let folder = temp.path().join("run");
+    // `run.json` names the model files, as a saved run does.
+    let write_known = |models: &[&str]| {
+        let mut all = files(&run, models);
+        let known = (0..).zip(models).map(|(at, text)| {
+            let name = model_file(&format!("a-{at}"));
+            (name, json!(digest(&archive(text))))
+        });
+        let known = known.collect::<serde_json::Map<_, _>>();
+        let (_, text) = all.iter_mut().find(|(name, _)| name == RUN).unwrap();
+        let mut told: Value = serde_json::from_slice(text).unwrap();
+        told["model_files"] = known.into();
+        *text = serde_json::to_vec_pretty(&told).unwrap();
+        crate::run_folder::write(&folder, &all).unwrap();
+    };
+    let add = json!({"name": "add", "results": folder, "project": "harvest"});
+    write_known(&["first"]);
+    let added = call(&root, add.clone()).unwrap();
+    assert_eq!(added["result"]["runs"][0]["project"], "harvest");
+    // A model that was fitted later belongs to the same run, which keeps its project.
+    write_known(&["first", "second"]);
+    let more = json!({"name": "add", "results": folder});
+    let more = call(&root, more).unwrap();
+    assert_eq!(more["revision"], 2);
+    let entry = &more["result"]["runs"][0];
+    assert_eq!(entry["project"], "harvest");
+    assert_eq!(entry["sha256"], added["result"]["runs"][0]["sha256"]);
+    let mut other = add.clone();
+    other["project"] = json!("trial");
+    assert_eq!(call(&root, other).unwrap()["revision"], 3);
+    assert_eq!(ids(&root, json!({"project": "trial"})), ["a"]);
+    let mut blank = add.clone();
+    blank["project"] = json!(" ");
+    refused(&root, blank, "give the project a name");
+    fs::write(folder.join(model_file("a-1")), archive("changed")).unwrap();
+    refused(&root, add, "is not the model file of this run");
+}
+
+#[test]
+fn damaged_predictions_do_not_replace_the_good_ones() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = create(temp.path(), "project");
+    let folder = temp.path().join("run");
+    write(&folder, &store("a", "corn", 1, &[0.5]), &[]);
+    let add = json!({"name": "add", "results": folder});
+    call(&root, add.clone()).unwrap();
+    let file = folder.join("predictions.parquet");
+    let mut bytes = fs::read(&file).unwrap();
+    let half = bytes.len() / 2;
+    bytes[4..half].fill(0);
+    fs::write(&file, bytes).unwrap();
+    refused(&root, add, "the predictions cannot be read");
+    let named = json!({"name": "save_predictions", "saved_as": "new", "predictions": folder});
+    refused(&root, named, "the predictions cannot be read");
+    assert_eq!(call(&root, json!({"name": "list"})).unwrap()["revision"], 1);
+    assert_eq!(
+        predicted(&opened(&root, "a"), 0).unwrap(),
+        [1.5, 2.5, 3.5, 5.5]
+    );
+}
+
+#[test]
 fn an_exported_run_is_the_same_in_another_workspace() {
     let temp = tempfile::tempdir().unwrap();
     let root = create(temp.path(), "project");
@@ -377,7 +446,7 @@ fn an_exported_run_is_the_same_in_another_workspace() {
     let record = json!({"profile": "note.v1", "record_id": "one", "fingerprint": "f",
         "payload_json": "{}", "references": [{"kind": "run", "run_id": "a",
             "sha256": find(&root, json!({}))[0]["sha256"]}]});
-    let add = json!({"name": "add", "folder": folder, "record": record});
+    let add = json!({"name": "add", "results": folder, "record": record});
     let added = call(&other, add).unwrap();
     assert_eq!(added["revision"], 1);
     assert_eq!(added["result"]["record"]["record_id"], "one");
@@ -486,7 +555,7 @@ fn a_crash_between_the_objects_and_the_catalogue_loses_no_run() {
     );
     // A copy of the workspace leaves the files that nobody uses.
     let copy = temp.path().join("copy");
-    call(&root, json!({"name": "backup", "destination": copy})).unwrap();
+    call(&root, json!({"name": "backup", "path": copy})).unwrap();
     call(&copy, verify).unwrap();
     let copied = objects(&copy);
     assert!(freed.objects.iter().all(|hash| !copied.contains_key(hash)));
@@ -566,7 +635,7 @@ fn runs_are_put_in_projects() {
     );
     let harvest = json!({"project": "2026 harvest", "status": "finished"});
     assert_eq!(ids(&root, harvest), ["b", "a"]);
-    let rename = json!({"name": "rename_project", "old": "trial", "new": "2026 harvest"});
+    let rename = json!({"name": "rename_project", "project": "trial", "new_name": "2026 harvest"});
     call(&root, rename.clone()).unwrap();
     assert_eq!(
         projects(),
@@ -623,7 +692,8 @@ fn the_predictions_of_new_samples_are_kept_under_a_name() {
 
     let folder = temp.path().join("predictions");
     write(&folder, &store("other", "plot 8", 2, &[0.25]), &[]);
-    let operation = json!({"name": "save_predictions", "predictions": "plot 8", "folder": folder});
+    let operation =
+        json!({"name": "save_predictions", "predictions": folder, "saved_as": "plot 8"});
     assert_eq!(call(&root, operation).unwrap()["revision"], 2);
     let saved = call(&root, json!({"name": "saved_predictions"})).unwrap()["result"].take();
     assert_eq!(saved[0]["predictions"], "plot 8");

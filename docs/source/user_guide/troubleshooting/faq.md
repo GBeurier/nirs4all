@@ -300,25 +300,23 @@ from nirs4all.operators.models.tensorflow.nicon import thin_nicon
 ```python
 result = nirs4all.run(pipeline, dataset)
 
-# Best score
-print(result.best_score)
+# The errors of the best model
+print(result.best.score("cv.rmse"), result.best.score("test.rmse"))
 
-# All prediction rows
-for pred in result.predictions.filter_predictions():
-    print(pred['model_name'], pred['fold_id'], pred['partition'], pred['val_score'])
+# Its predictions, as a table
+result.best.predictions("test").table()
 
-# Top 5 configurations
-for pred in result.top(5):
-    print(pred)
+# The five best models
+result.models.top(5).table()
 ```
+
+See {doc}`/user_guide/predictions/analyzing_results`.
 
 ### How do I visualize results?
 
 ```python
-from nirs4all import chart
-
-chart("top_models", result, k=10).save("top_models.svg")
-chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")
+result.models.chart("top_models", n=10, file="top_models.svg")
+result.models.chart("score_heatmap", x="name", y="preprocessings", file="heatmap.svg")
 ```
 
 ### How do I export my model for production?
@@ -463,6 +461,7 @@ Open an issue on GitHub with:
 
 - {doc}`/getting_started/installation` - Installation guide
 - {doc}`/getting_started/quickstart` - Quick start tutorial
+- {doc}`/migration/from_1_11` - From 1.11 to this version
 - {doc}`/migration/python_1_11` - Changes of version 1.11
 - {doc}`/migration/python_1_6` - Changes since version 1.6
 - {doc}`/user_guide/troubleshooting/dataset_troubleshooting` - Dataset troubleshooting

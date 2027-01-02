@@ -7,7 +7,6 @@ from sklearn.linear_model import LogisticRegression
 
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.filters.metadata import MetadataFilter
-from tests._core_reads import score_set
 
 
 def _metadata_dataset():
@@ -31,8 +30,7 @@ def test_public_dag_run_accepts_metadata_filters(keyword, tmp_path):
     result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path,
                           save_charts=False, save_artifacts=False, verbose=0)
     try:
-        assert np.isfinite(result.cv_best_score)
-        assert score_set(result) is not None
+        assert np.isfinite(result.best.score())
     finally:
         result.close()
 
@@ -48,7 +46,7 @@ def test_public_dag_run_accepts_integer_class_weights(tmp_path):
     result = nirs4all.run([StratifiedKFold(3), model], (X, y), workspace_path=tmp_path,
                           save_charts=False, save_artifacts=False, verbose=0)
     try:
-        assert np.isfinite(result.cv_best_score)
+        assert np.isfinite(result.best.score())
         assert model.class_weight == {0: 1.0, 1: 5.0}
     finally:
         result.close()

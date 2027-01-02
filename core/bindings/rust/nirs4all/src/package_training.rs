@@ -1,17 +1,17 @@
 //! Execute the projection with the Methods registry on the host's runtime.
 use crate::methods_library::configure_methods_runtime_for_source;
-use crate::DatasetPackageMethodsProvider;
+use crate::n4a_owner_portable::io_package_provider::RunProvider;
 use dag_ml_core::{
     BundleId, InMemoryArtifactStore, RunId, RuntimeControllerRegistry, TrainingExecutionInput,
-    TrainingOutcome, TrainingRequest,
+    TrainingOutcome, TrainingRequest, TrainingSupport,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The training of the winner, and the refits of the pipelines ranked second to `top_k`-th
-/// and of the best variant of each model that a recipe writes.
+/// and of the best variant of each model that a recipe writes. Nobody has signed them.
 pub(crate) fn execute_ranked_training(
-    provider: &DatasetPackageMethodsProvider,
+    provider: &RunProvider,
     training_request: &TrainingRequest,
     (outcome_id, run_id, bundle_id): (&str, RunId, BundleId),
     methods_library_path: &Path,
@@ -74,31 +74,28 @@ pub(crate) fn execute_ranked_training(
     let search = crate::pipeline_workflow::dsl_search::ScopeSearches::new(study);
     let search: Option<&dag_ml_core::ScopeOptimizer> = Some(&search);
     let trained = crate::run_options::supported(training_request, &runtime, |support| {
+        let projection = Some(&projection);
+        let support = TrainingSupport {
+            projection,
+            ..support
+        };
         dag_ml_core::execute_ranked_training(input, search, refit, support)
     });
     let (mut outcome, mut ranked) = trained?;
     // The controllers know only after the run which fits had no row of their own.
     let warnings = store.warnings().map_err(|error| error.to_string())?;
     let of_fold = store.fold_models().map_err(|error| error.to_string())?;
-    let changed = !warnings.is_empty() || of_fold.is_some();
-    if changed {
-        let of_fold = of_fold.map(|found| (crate::methods::FINAL_MODEL_OF_FOLD.into(), found));
-        outcome.diagnostics.extend(of_fold);
-        outcome.warnings.extend(warnings);
-        outcome.warnings.sort();
-    }
-    // Each final model keeps its own choices in the signed outcome.
+    let of_fold = of_fold.map(|found| (crate::methods::FINAL_MODEL_OF_FOLD.into(), found));
+    outcome.diagnostics.extend(of_fold);
+    outcome.warnings.extend(warnings);
+    outcome.warnings.sort();
+    // Each final model keeps its own choices.
     let others = ranked.iter_mut().map(|rank| &mut rank.outcome);
-    for (index, member) in std::iter::once(&mut outcome).chain(others).enumerate() {
+    for member in std::iter::once(&mut outcome).chain(others) {
         let choices = shown.choices(member);
         if !choices.is_empty() {
             member.diagnostics.insert("choices".into(), choices.into());
-        } else if index != 0 || !changed {
-            continue;
         }
-        member.outcome_fingerprint = member
-            .compute_fingerprint()
-            .map_err(|error| error.to_string())?;
     }
     Ok((outcome, ranked))
 }

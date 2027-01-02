@@ -28,7 +28,7 @@ pytestmark = [pytest.mark.parity]
 
 pytest.importorskip("dag_ml", reason="dag-ml not importable (core dependency; broken install?)")
 
-from tests._core_reads import predict_stored
+from tests._core_reads import lines, numbers, predict_stored
 
 _N_SPLITS = 3
 
@@ -76,9 +76,9 @@ def test_dagml_public_run_accepts_documented_pipeline_inputs(tmp_path, input_kin
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     x, y = np.asarray(dataset.x(train, layout="2d"), dtype=float), np.ravel(dataset.y(train))
     expected = np.ravel(cross_val_predict(make_pipeline(StandardScaler(), PLSRegression(n_components=2)), x, y, cv=KFold(3)))
-    row, = result.filter(partition="val", fold_id="avg")
-    np.testing.assert_allclose(np.ravel(row["y_pred"])[np.argsort(row["sample_indices"])], expected, rtol=1e-6)
-    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((expected - y) ** 2)), rel=1e-6)
+    row, = lines(result, partition="cv", fold="folds")
+    np.testing.assert_allclose(np.ravel(row["predicted"])[np.argsort(row["positions"])], expected, rtol=1e-6)
+    assert result.best.score() == pytest.approx(np.sqrt(np.mean((expected - y) ** 2)), rel=1e-6)
 
 
 def test_public_run_engine_dagml() -> None:
@@ -96,14 +96,14 @@ def test_public_run_engine_dagml() -> None:
     test_ints = dataset.index_column("sample", {"partition": "test"})
     folds = [([train[i] for i in tr], [train[i] for i in va]) for tr, va in KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42).split(train)]
 
-    # best_rmse == sklearn final-test (refit on full train, predict test)
+    # test RMSE == sklearn final-test (refit on full train, predict test)
     model = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
     model.fit(np.asarray(dataset.x({"sample": train}, layout="2d")), np.asarray(dataset.y({"sample": train}), dtype=float))
     test_pred = np.asarray(model.predict(np.asarray(dataset.x({"sample": test_ints}, layout="2d")))).ravel()
     sklearn_final_test = float(np.sqrt(mean_squared_error(np.asarray(dataset.y({"sample": test_ints}), dtype=float).ravel(), test_pred)))
-    assert abs(result.best_rmse - sklearn_final_test) < 1e-3
+    assert abs(result.best.score("test.rmse") - sklearn_final_test) < 1e-3
 
-    # cv_best_score == sklearn OOF-concat
+    # CV score == sklearn OOF-concat
     oof_pred: dict[int, float] = {}
     oof_true: dict[int, float] = {}
     for train_ints, val_ints in folds:
@@ -115,12 +115,12 @@ def test_public_run_engine_dagml() -> None:
             oof_pred[sample_int], oof_true[sample_int] = float(pred[position]), float(true[position])
     keys = sorted(oof_pred)
     sklearn_oof = float(np.sqrt(mean_squared_error([oof_true[k] for k in keys], [oof_pred[k] for k in keys])))
-    assert abs(result.cv_best_score - sklearn_oof) < 1e-3
+    assert abs(result.best.score() - sklearn_oof) < 1e-3
 
 
 def test_public_run_engine_dagml_shufflesplit() -> None:
     """engine="dag-ml" runs a NON-OOF (ShuffleSplit) CV: dag-ml relaxes the OOF check (Resampled
-    fold set) and natively scores it. best_rmse + the resampled OOF-average == sklearn (per-sample
+    fold set) and natively scores it. test RMSE + the resampled OOF-average == sklearn (per-sample
     aligned to dodge the storage-vs-request order trap)."""
     from sklearn.metrics import mean_squared_error
     from sklearn.model_selection import ShuffleSplit
@@ -143,13 +143,13 @@ def test_public_run_engine_dagml_shufflesplit() -> None:
     def true_one(sample_int: int) -> float:
         return float(np.asarray(dataset.y({"sample": [sample_int]}), dtype=float).ravel()[0])
 
-    # best_rmse == sklearn final-test (refit on full train)
+    # test RMSE == sklearn final-test (refit on full train)
     final = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
     final.fit(np.asarray(dataset.x({"sample": train}, layout="2d")), np.asarray(dataset.y({"sample": train}), dtype=float))
     sklearn_final_test = float(np.sqrt(mean_squared_error([true_one(i) for i in test_ints], [predict_one(final, i) for i in test_ints])))
-    assert abs(result.best_rmse - sklearn_final_test) < 1e-3
+    assert abs(result.best.score("test.rmse") - sklearn_final_test) < 1e-3
 
-    # cv_best_score == sklearn resampled OOF average (a sample validated in K folds is averaged)
+    # CV score == sklearn resampled OOF average (a sample validated in K folds is averaged)
     acc: dict[int, float] = {}
     cnt: dict[int, int] = {}
     tru: dict[int, float] = {}
@@ -162,14 +162,14 @@ def test_public_run_engine_dagml_shufflesplit() -> None:
             tru[sample_int] = true_one(sample_int)
     keys = sorted(acc)
     sklearn_oof = float(np.sqrt(mean_squared_error([tru[k] for k in keys], [acc[k] / cnt[k] for k in keys])))
-    assert abs(result.cv_best_score - sklearn_oof) < 1e-3
+    assert abs(result.best.score() - sklearn_oof) < 1e-3
 
 
 def test_public_run_engine_dagml_generator_or() -> None:
     """engine="dag-ml" expands a `_or_` generator, runs each variant, and selects the best by CV.
 
     Two preprocessings (SNV vs MinMaxScaler) → two variants; dag-ml runs both natively and the
-    backend returns the lower-CV one, with best_rmse = that variant's final-test (both == sklearn)."""
+    backend returns the lower-CV one, with test RMSE = that variant's final-test (both == sklearn)."""
     from sklearn.metrics import mean_squared_error
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import MinMaxScaler
@@ -209,15 +209,15 @@ def test_public_run_engine_dagml_generator_or() -> None:
     scored = {cls: variant_scores(cls) for cls in preprocessings}
     best_cls = min(scored, key=lambda cls: scored[cls][0])  # lowest CV wins
     best_cv, best_test = scored[best_cls]
-    assert abs(result.cv_best_score - best_cv) < 1e-3  # backend selected the best-CV variant
-    assert abs(result.best_rmse - best_test) < 1e-3  # and reports that variant's final-test
+    assert abs(result.best.score() - best_cv) < 1e-3  # backend selected the best-CV variant
+    assert abs(result.best.score("test.rmse") - best_test) < 1e-3  # and reports that variant's final-test
 
 
 def test_public_run_engine_dagml_param_sweep() -> None:
     """engine="dag-ml" applies sibling hyperparameters and sweeps them: `n_components: {_range_}`.
 
     Three n_components (3/9/15) → three variants; the sibling param is applied to the model (not the
-    default), and the backend selects the best-CV one with cv_best_score == sklearn for that value."""
+    default), and the backend selects the best-CV one with CV score == sklearn for that value."""
     from sklearn.metrics import mean_squared_error
     from sklearn.pipeline import make_pipeline
 
@@ -246,7 +246,7 @@ def test_public_run_engine_dagml_param_sweep() -> None:
         return float(np.sqrt(mean_squared_error([tru[k] for k in keys], [acc[k] / cnt[k] for k in keys])))
 
     best_cv = min(oof_cv(nc) for nc in components)  # the sweep must pick the best n_components
-    assert abs(result.cv_best_score - best_cv) < 1e-3
+    assert abs(result.best.score() - best_cv) < 1e-3
 
 
 def test_public_run_engine_dagml_grid_bare_class_with_sibling_param() -> None:
@@ -261,8 +261,8 @@ def test_public_run_engine_dagml_grid_bare_class_with_sibling_param() -> None:
 
     pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"_grid_": {"n_components": [5, 10]}, "model": _PLS, "max_iter": 600}]
     result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert np.isfinite(result.best_rmse)
-    assert {(row["params"]["n_components"], row["params"]["max_iter"]) for row in result.filter(partition="val", fold_id="avg")} == {(5, 600), (10, 600)}
+    assert np.isfinite(result.best.score("test.rmse"))
+    assert {(row["params"]["n_components"], row["params"]["max_iter"]) for row in lines(result, partition="cv", fold="folds")} == {(5, 600), (10, 600)}
 
 
 def test_public_run_engine_dagml_classification() -> None:
@@ -275,12 +275,12 @@ def test_public_run_engine_dagml_classification() -> None:
 
     pipeline = [KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": LogisticRegression(max_iter=500)}]
     result = nirs4all.run(pipeline, dataset_path("classification"))
-    assert result.best_accuracy == result.best_accuracy  # not NaN
+    assert result.best.score("test.accuracy") == result.best.score("test.accuracy")  # not NaN
 
     dataset = DatasetConfigs(dataset_path("classification")).get_dataset_at(0)
     (x, y), (x_test, y_test) = ((np.asarray(dataset.x({"partition": part}, layout="2d")), np.ravel(dataset.y({"partition": part})))
                                 for part in ("train", "test"))
-    assert result.best_accuracy == pytest.approx(LogisticRegression(max_iter=500).fit(x, y).score(x_test, y_test), abs=1e-12)
+    assert result.best.score("test.accuracy") == pytest.approx(LogisticRegression(max_iter=500).fit(x, y).score(x_test, y_test), abs=1e-12)
 
 
 def _excluded_train_ints(dataset, train: list[int], threshold: float) -> set[int]:
@@ -370,10 +370,9 @@ def test_public_run_engine_dagml_exclude_default_legacy_parity() -> None:
     dagml = nirs4all.run(pipeline(), dataset_path("regression"))
 
     # Training exclusions must preserve full validation coverage.
-    assert abs(dagml.cv_best_score - historical_cv_best_score) < 1e-3, (dagml.cv_best_score, historical_cv_best_score)
+    assert abs(dagml.best.score() - historical_cv_best_score) < 1e-3, (dagml.best.score(), historical_cv_best_score)
 
-    # best_rmse: the selected model's clean refit-on-kept test — both engines now agree
-    # (RunResult._selected_metric anchors best_rmse on the selected model; the old legacy get_best quirk was removed).
+    # The test RMSE is the one of the selected model, fitted again on the rows that the filter keeps.
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     train = dataset.index_column("sample", {"partition": "train"})
     test_ints = dataset.index_column("sample", {"partition": "test"})
@@ -382,7 +381,7 @@ def test_public_run_engine_dagml_exclude_default_legacy_parity() -> None:
     model.fit(np.asarray(dataset.x({"sample": kept}, layout="2d")), np.asarray(dataset.y({"sample": kept}), dtype=float))
     test_pred = np.asarray(model.predict(np.asarray(dataset.x({"sample": test_ints}, layout="2d")))).ravel()
     refit_test_rmse = float(np.sqrt(mean_squared_error(np.asarray(dataset.y({"sample": test_ints}), dtype=float).ravel(), test_pred)))
-    assert abs(dagml.best_rmse - refit_test_rmse) < 1e-3, (dagml.best_rmse, refit_test_rmse)
+    assert abs(dagml.best.score("test.rmse") - refit_test_rmse) < 1e-3, (dagml.best.score("test.rmse"), refit_test_rmse)
 
 
 def test_public_run_engine_dagml_exclude_x_outlier_direct_sklearn_parity() -> None:
@@ -405,8 +404,8 @@ def test_public_run_engine_dagml_exclude_x_outlier_direct_sklearn_parity() -> No
         {"model": PLSRegression(n_components=n_comp)},
     ]
     result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert abs(result.cv_best_score - cv_oof) < 1e-3, (result.cv_best_score, cv_oof)
-    assert abs(result.best_rmse - test_rmse) < 1e-3, (result.best_rmse, test_rmse)
+    assert abs(result.best.score() - cv_oof) < 1e-3, (result.best.score(), cv_oof)
+    assert abs(result.best.score("test.rmse") - test_rmse) < 1e-3, (result.best.score("test.rmse"), test_rmse)
 
 
 def test_public_run_engine_dagml_exclude_keep_in_oof(tmp_path) -> None:
@@ -415,7 +414,7 @@ def test_public_run_engine_dagml_exclude_keep_in_oof(tmp_path) -> None:
     Opt-in mode keeps every sample in its fold's VALIDATION (predicted in OOF) and refits the filter
     on each fold's TRAIN alone, dropping what it flags from that train. Asserts (a) the full-train
     excluded samples DO appear in the validation/OOF predictions and the OOF covers the FULL train
-    universe; (b) ``cv_best_score`` matches the default for learned filters; (c) it
+    universe; (b) the CV score matches the default for learned filters; (c) it
     equals the leakage-pure baseline (filter fitted per fold train, validation untouched).
     """
     from sklearn.metrics import mean_squared_error
@@ -435,7 +434,7 @@ def test_public_run_engine_dagml_exclude_keep_in_oof(tmp_path) -> None:
     optin = nirs4all.run(pipeline(True), dataset_path("regression"))
 
     # (b) A learned filter preserves validation coverage under either spelling.
-    assert optin.cv_best_score == default.cv_best_score
+    assert optin.best.score() == default.best.score()
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     train = dataset.index_column("sample", {"partition": "train"})
@@ -443,9 +442,9 @@ def test_public_run_engine_dagml_exclude_keep_in_oof(tmp_path) -> None:
     assert excluded, "the filter must exclude at least one sample for this test to be meaningful"
 
     # (a) The validation rows are those of the whole training set, the excluded ones included.
-    assert excluded <= set(optin.cv_best["sample_indices"]) == set(train)
+    assert excluded <= set(optin.best.predictions("cv").positions) == set(train)
 
-    # (c) cv_best_score == leakage-pure baseline (filter fitted per fold train, fold-val untouched).
+    # (c) CV score == leakage-pure baseline (filter fitted per fold train, fold-val untouched).
     x = np.asarray(dataset.x({"sample": train}, layout="2d"))
     y = np.asarray(dataset.y({"sample": train}), dtype=float).ravel()
     oof = np.empty(len(y))
@@ -453,7 +452,7 @@ def test_public_run_engine_dagml_exclude_keep_in_oof(tmp_path) -> None:
         low, high = np.percentile(y[fit], [25, 75])
         kept = fit[(y[fit] >= low - threshold * (high - low)) & (y[fit] <= high + threshold * (high - low))]
         oof[held] = make_pipeline(roles.SNV(), PLSRegression(n_components=n_comp)).fit(x[kept], y[kept]).predict(x[held]).ravel()
-    assert abs(optin.cv_best_score - np.sqrt(mean_squared_error(y, oof))) < 1e-3
+    assert abs(optin.best.score() - np.sqrt(mean_squared_error(y, oof))) < 1e-3
 
 
 def test_public_run_engine_dagml_exclude_keep_in_oof_ignores_validation_targets() -> None:
@@ -470,8 +469,8 @@ def test_public_run_engine_dagml_exclude_keep_in_oof_ignores_validation_targets(
     for target in (y, shifted):
         pipeline = [{"exclude": [roles.YOutlierFilter(threshold=0.5)], "keep_in_oof": True}, KFold(3), {"model": PLSRegression(n_components=2)}]
         result = nirs4all.run(pipeline, (X, target), verbose=0, save_artifacts=False, save_charts=False)
-        rows = [row for row in result.predictions.filter_predictions() if row.get("partition") in ("val", "validation") and str(row.get("fold_id")) == "fold0"]
-        fold0.append(np.asarray(rows[0]["y_pred"], dtype=float))
+        (row,) = lines(result, partition="cv", fold="fold0")
+        fold0.append(np.asarray(row["predicted"], dtype=float))
 
     np.testing.assert_array_equal(fold0[0], fold0[1])
 
@@ -481,7 +480,7 @@ def test_public_run_engine_dagml_exclude_sequential() -> None:
 
     Two `{"exclude": ...}` steps with different filters: each fits on the CURRENT kept train (the pool
     after earlier exclusions), exactly like legacy ExcludeController (which reads include_excluded=False).
-    Asserts engine="dag-ml" cv_best_score matches the legacy engine running the same two-exclude
+    Asserts engine="dag-ml" CV score matches the legacy engine running the same two-exclude
     pipeline — proving both excludes are consumed (a surviving second exclude would hit the bridge's
     raw-exclude NotImplementedError) and the progressive cleaning matches.
     """
@@ -499,7 +498,7 @@ def test_public_run_engine_dagml_exclude_sequential() -> None:
     # Released SDK 1.10.0 on the identical frozen recipe and dataset.
     historical_cv_best_score = 22.690030757225955
     dagml = nirs4all.run(pipeline(), dataset_path("regression"))
-    assert abs(dagml.cv_best_score - historical_cv_best_score) < 1e-3, (dagml.cv_best_score, historical_cv_best_score)
+    assert abs(dagml.best.score() - historical_cv_best_score) < 1e-3, (dagml.best.score(), historical_cv_best_score)
 
 
 def test_public_run_engine_dagml_separation_branch_by_metadata(tmp_path, monkeypatch) -> None:
@@ -507,7 +506,7 @@ def test_public_run_engine_dagml_separation_branch_by_metadata(tmp_path, monkeyp
 
     The native path fans the branch into one model node per distinct `group` value (discovered from
     the envelope relation metadata), runs per-partition FIT_CV, and the native concat-merge handler
-    reassembles a full-universe OOF. Asserts `cv_best_score` matches a DIRECT sklearn-per-partition
+    reassembles a full-universe OOF. Asserts the CV score matches a DIRECT sklearn-per-partition
     OOF baseline (one model per group, each CV'd on its partition's folds, OOF reassembled to the full
     universe, scored) within 1e-3.
 
@@ -517,9 +516,9 @@ def test_public_run_engine_dagml_separation_branch_by_metadata(tmp_path, monkeyp
     snapshot is scattered into a partition-sized slot). So the dag-ml native path is a CORRECTION, and
     the parity target is the direct sklearn computation.
 
-    `best_rmse` is now also native: each per-partition refit model predicts its partition's held-out
+    the test RMSE is now also native: each per-partition refit model predicts its partition's held-out
     TEST samples (`fold_id=None`), and dag-ml's off-fold concat handler reassembles those into one
-    full-universe `(test, fold_id=None)` block. Asserts `best_rmse` == a DIRECT sklearn-per-partition
+    full-universe `(test, fold_id=None)` block. Asserts the test RMSE == a DIRECT sklearn-per-partition
     TEST baseline (refit one PLS per group on its partition's full train, predict its partition's test
     samples, concat, score) within 1e-3.
     """
@@ -562,7 +561,7 @@ def test_public_run_engine_dagml_separation_branch_by_metadata(tmp_path, monkeyp
 
     keys = sorted(oof_pred)
     baseline = float(np.sqrt(mean_squared_error([oof_true[k] for k in keys], [oof_pred[k] for k in keys])))
-    assert abs(result.cv_best_score - baseline) < 1e-3, (result.cv_best_score, baseline)
+    assert abs(result.best.score() - baseline) < 1e-3, (result.best.score(), baseline)
 
     # DIRECT sklearn-per-partition TEST: one PLS per group refit on its partition's FULL train, predict
     # its partition's test samples; concat to the full test universe, score. This is what dag-ml's
@@ -583,23 +582,23 @@ def test_public_run_engine_dagml_separation_branch_by_metadata(tmp_path, monkeyp
             test_true[sample_int] = float(true[position])
     test_keys = [name for name in test if name in test_pred]
     test_baseline = float(np.sqrt(mean_squared_error([test_true[k] for k in test_keys], [test_pred[k] for k in test_keys])))
-    assert abs(result.best_rmse - test_baseline) < 1e-3, (result.best_rmse, test_baseline)
+    assert abs(result.best.score("test.rmse") - test_baseline) < 1e-3, (result.best.score("test.rmse"), test_baseline)
 
     stored = dataset.index_column("sample")
-    rows = result.predictions.filter_predictions()
-    for role, fold, reference in [("val", "avg", oof_pred), ("test", "final", test_pred)]:
-        row, = [r for r in rows if r["partition"] == role and r["fold_id"] == fold and r["branch_name"] is None]
-        names = [stored[i] for i in row["sample_indices"]]
+    rows = lines(result)
+    for role, fold, reference in [("cv", "folds", oof_pred), ("test", "refit", test_pred)]:
+        row, = [r for r in rows if r["partition"] == role and r["fold"] == fold and r["branch"] is None]
+        names = [stored[i] for i in row["positions"]]
         assert sorted(names) == sorted(reference)
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), [reference[name] for name in names], atol=1e-3, rtol=0)
+        np.testing.assert_allclose(np.ravel(row["predicted"]), [reference[name] for name in names], atol=1e-3, rtol=0)
 
     held = test_keys[::-1]
     query = {"X": np.asarray(dataset.x({"sample": test_keys}, layout="2d"))[::-1],
              "metadata": {"group": [group_of_test[i] for i in held]}}
     monkeypatch.setattr(PLSRegression, "fit", lambda *args, **kwargs: pytest.fail("a prediction does not fit"))
     # The model of the run, and the one that the workspace keeps.
-    for replay in (nirs4all.predict(result, query), predict_stored(tmp_path, result.run_id, query)):
-        np.testing.assert_allclose(np.ravel(replay.y_pred), [test_pred[i] for i in held], atol=1e-3, rtol=0)
+    for replay in (nirs4all.predict(result, query), predict_stored(tmp_path, result.best.run, query)):
+        np.testing.assert_allclose(np.ravel(numbers(replay.predicted)), [test_pred[i] for i in held], atol=1e-3, rtol=0)
     query["metadata"]["group"][0] = "unknown"
     with pytest.raises(ValueError, match="unknown"):
         nirs4all.predict(result, query)
@@ -618,7 +617,7 @@ def _host_split_oof_and_test(dataset, make_splitter, n_components: int = 5) -> t
 
     Mirrors `run_via_dagml`'s pipeline (SNV → PLS) per fold; every X/y read is by sample int via
     `x_rows`/re-keyed `y` so the baseline never falls into the storage-vs-request order trap. Returns
-    `(cv_oof_rmse, final_test_rmse)` — what dag-ml's native `cv_best_score`/`best_rmse` must reproduce.
+    `(cv_oof_rmse, final_test_rmse)` — what dag-ml's native the CV score/the test RMSE must reproduce.
     """
     import warnings
 
@@ -672,8 +671,8 @@ def test_public_run_engine_dagml_kennard_stone() -> None:
     """engine="dag-ml" runs a KennardStone (single train/val, X-distance) split == direct host OOF.
 
     KennardStone is a DISTANCE splitter — it selects the train subset by max-min spectral distance, so
-    the host must feed it the real spectra. The engine's native single-fold OOF (`cv_best_score`) and
-    final-test (`best_rmse`) match the direct host-split + sklearn baseline."""
+    the host must feed it the real spectra. The engine's native single-fold OOF (the CV score) and
+    final-test (the test RMSE) match the direct host-split + sklearn baseline."""
     import nirs4all
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
@@ -681,8 +680,8 @@ def test_public_run_engine_dagml_kennard_stone() -> None:
 
     pipeline = [roles.SNV(), roles.KennardStone(test_size=0.25), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert abs(result.cv_best_score - cv_oof) < 1e-3
-    assert abs(result.best_rmse - test_rmse) < 1e-3
+    assert abs(result.best.score() - cv_oof) < 1e-3
+    assert abs(result.best.score("test.rmse") - test_rmse) < 1e-3
 
 
 def test_public_run_engine_dagml_spxy() -> None:
@@ -690,7 +689,7 @@ def test_public_run_engine_dagml_spxy() -> None:
 
     SPXY is a SUPERVISED distance splitter — it partitions on joint feature+target distance, so the host
     must feed it real X AND y (the index-only feed raised "y required" before the fix). The engine's
-    native OOF (`cv_best_score`) and final-test (`best_rmse`) match the direct host-split baseline."""
+    native OOF (the CV score) and final-test (the test RMSE) match the direct host-split baseline."""
     import nirs4all
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
@@ -698,16 +697,16 @@ def test_public_run_engine_dagml_spxy() -> None:
 
     pipeline = [roles.SNV(), roles.SPXY(test_size=0.25), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert abs(result.cv_best_score - cv_oof) < 1e-3
-    assert abs(result.best_rmse - test_rmse) < 1e-3
+    assert abs(result.best.score() - cv_oof) < 1e-3
+    assert abs(result.best.score("test.rmse") - test_rmse) < 1e-3
 
 
 def test_public_run_engine_dagml_spxy_fold() -> None:
     """engine="dag-ml" runs an SPXYFold K-fold (joint X+Y distance, OOF partition) == direct host OOF.
 
     SPXYFold assigns each sample to one of K folds by joint X+Y distance — a clean OOF partition (so
-    dag-ml's cross-fold `avg` report scores it). The native cross-fold OOF average (`cv_best_score`) and
-    final-test (`best_rmse`) match the direct host-split + sklearn OOF baseline."""
+    dag-ml's cross-fold `avg` report scores it). The native cross-fold OOF average (the CV score) and
+    final-test (the test RMSE) match the direct host-split + sklearn OOF baseline."""
     import nirs4all
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
@@ -715,8 +714,8 @@ def test_public_run_engine_dagml_spxy_fold() -> None:
 
     pipeline = [roles.SNV(), roles.SPXYFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert abs(result.cv_best_score - cv_oof) < 1e-3
-    assert abs(result.best_rmse - test_rmse) < 1e-3
+    assert abs(result.best.score() - cv_oof) < 1e-3
+    assert abs(result.best.score("test.rmse") - test_rmse) < 1e-3
 
 
 # ---------------------------------------------------------------------------
@@ -745,8 +744,8 @@ def _transform_oof_and_test(dataset, make_transform, n_components: int = 5) -> t
     """Direct sklearn OOF + final-test for ``make_pipeline(transform, PLS)`` in dag-ml's row order.
 
     Per fold: fit ``make_pipeline(transform, PLS)`` on the fold-train rows, predict the fold-validation
-    rows; reassemble the OOF and score it (``cv_best_score``). Refit on the full-train pool (dag-ml's
-    fold-encounter order) and score the held-out test (``best_rmse``). Every X/y read is by sample int
+    rows; reassemble the OOF and score it (the CV score). Refit on the full-train pool (dag-ml's
+    fold-encounter order) and score the held-out test (the test RMSE). Every X/y read is by sample int
     via ``x_rows`` / re-keyed ``y`` so the baseline shares dag-ml's exact row order — required for the
     order-sensitive selectors. Returns ``(cv_oof_rmse, final_test_rmse)``.
     """
@@ -799,8 +798,8 @@ def test_supervised_transform_before_pls_matches_sklearn(make_transform) -> None
     cv_oof, test_rmse = _transform_oof_and_test(dataset, make_transform)
     pipeline = [make_transform(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert abs(result.cv_best_score - cv_oof) < 1e-3, (result.cv_best_score, cv_oof)
-    assert abs(result.best_rmse - test_rmse) < 1e-3, (result.best_rmse, test_rmse)
+    assert abs(result.best.score() - cv_oof) < 1e-3, (result.best.score(), cv_oof)
+    assert abs(result.best.score("test.rmse") - test_rmse) < 1e-3, (result.best.score("test.rmse"), test_rmse)
 
 
 # ---------------------------------------------------------------------------
@@ -832,7 +831,7 @@ def test_concat_transform_model_param_sweeps_run_natively() -> None:
     ]
 
     result = nirs4all.run(pipeline, DatasetConfigs(dataset_path("regression")), verbose=0)
-    assert np.isfinite(result.cv_best_score)
+    assert np.isfinite(result.best.score())
 
 
 def test_methods_step_before_concat_and_parameter_search_matches_independent_fits() -> None:
@@ -858,13 +857,10 @@ def test_methods_step_before_concat_and_parameter_search_matches_independent_fit
     pipeline = [roles.SNV(), {"concat_transform": [PCA(n_components=5, random_state=42), TruncatedSVD(n_components=3, random_state=42)]},
                 folds, {"model": Ridge(), "alpha": {"_range_": [0.001, 0.301, 0.1]}}]
     result = nirs4all.run(pipeline, (x, y, {"train": 48}), save_artifacts=False, save_charts=False, verbose=0)
-    measured = {row["config_name"]: [] for row in result.predictions.to_dicts() if row["partition"] == "val"}
-    for row in result.predictions.to_dicts():
-        if row["partition"] == "val" and row["fold_id"].startswith("fold"):
-            measured[row["config_name"]].append(row["val_score"])
-    np.testing.assert_allclose(sorted(np.mean(values) for values in measured.values()), sorted(scores), atol=1e-6)
-    final = next(row for row in result.predictions.to_dicts() if row["partition"] == "test" and row["fold_id"] == "final")
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), predict(alphas[int(np.argmin(scores))], np.arange(48), np.arange(48, 60)), atol=1e-6)
+    measured = [np.mean([line["score"] for line in lines(result, id=model.id, partition="cv") if line["fold"] != "folds"]) for model in result.models]
+    np.testing.assert_allclose(sorted(measured), sorted(scores), atol=1e-6)
+    final = next(row for row in lines(result) if row["partition"] == "test" and row["fold"] == "refit")
+    np.testing.assert_allclose(np.ravel(final["predicted"]), predict(alphas[int(np.argmin(scores))], np.arange(48), np.arange(48, 60)), atol=1e-6)
 
 
 # ---------------------------------------------------------------------------
@@ -916,12 +912,12 @@ def test_feature_augmentation_then_concat_transform_matches_direct_fits_and_repl
     for fit, held_out in folds.split(x):
         oof[held_out] = PLSRegression(n_components=3).fit(read(x[fit]), y[fit]).predict(read(x[held_out])).ravel()
     final = PLSRegression(n_components=3).fit(read(x), y).predict(read(test_x)).ravel()
-    assert native.cv_best_score == pytest.approx(np.sqrt(np.mean((oof - y) ** 2)), abs=1e-5)
-    assert native.best_rmse == pytest.approx(np.sqrt(np.mean((final - test_y) ** 2)), abs=1e-5)
+    assert native.best.score() == pytest.approx(np.sqrt(np.mean((oof - y) ** 2)), abs=1e-5)
+    assert native.best.score("test.rmse") == pytest.approx(np.sqrt(np.mean((final - test_y) ** 2)), abs=1e-5)
 
     archive = native.export(tmp_path / f"feature_concat_{action}.n4a")
     replay = nirs4all.predict(archive, test_x)
-    np.testing.assert_allclose(np.ravel(replay.y_pred), final, rtol=0, atol=1e-5)
+    np.testing.assert_allclose(np.ravel(numbers(replay.predicted)), final, rtol=0, atol=1e-5)
 
 
 # ---------------------------------------------------------------------------
@@ -972,14 +968,14 @@ def test_public_run_engine_dagml_duplication_branch_fusion() -> None:
 
     The native path runs each branch model on the full fold data (no fan-out, no branch_view — every model
     sees the full view), and dag-ml's fusion merge handler AVERAGES the branches' held-out Validation OOF
-    per sample (leakage-safe) into one full-universe OOF. Asserts `cv_best_score` == a DIRECT avg-ensemble
+    per sample (leakage-safe) into one full-universe OOF. Asserts the CV score == a DIRECT avg-ensemble
     sklearn baseline (per fold: fit each branch on fold-train, average their fold-val per-sample
     predictions; OOF reassembled, scored) within 1e-3, AND that the fused score DIFFERS from either branch
     alone (proves the merge averages, not passes through).
 
-    `best_rmse` is now also native: each branch's REFIT predicts the held-out TEST set (`fold_id=None`),
+    the test RMSE is now also native: each branch's REFIT predicts the held-out TEST set (`fold_id=None`),
     and dag-ml's off-fold fusion handler averages those base test predictions per sample into one scored
-    `(test, fold_id=None)` block under the merge node. Asserts `best_rmse` == a DIRECT avg-ensemble test
+    `(test, fold_id=None)` block under the merge node. Asserts the test RMSE == a DIRECT avg-ensemble test
     baseline (refit each branch on FULL train, average their test predictions, score) within 1e-3.
     """
     from sklearn.linear_model import Ridge
@@ -1024,14 +1020,14 @@ def test_public_run_engine_dagml_duplication_branch_fusion() -> None:
     rmse_avg = float(np.sqrt(mean_squared_error([true[k] for k in keys], [(pls_oof[k] + ridge_oof[k]) / 2 for k in keys])))
 
     # The fused OOF == the direct avg-ensemble OOF (the merge averages the branches' held-out predictions).
-    assert abs(result.cv_best_score - rmse_avg) < 1e-3, (result.cv_best_score, rmse_avg)
+    assert abs(result.best.score() - rmse_avg) < 1e-3, (result.best.score(), rmse_avg)
     # And it DIFFERS from either branch alone — proving the merge averages, not passes one branch through.
-    assert abs(result.cv_best_score - rmse_pls) > 1e-3, (result.cv_best_score, rmse_pls)
-    assert abs(result.cv_best_score - rmse_ridge) > 1e-3, (result.cv_best_score, rmse_ridge)
+    assert abs(result.best.score() - rmse_pls) > 1e-3, (result.best.score(), rmse_pls)
+    assert abs(result.best.score() - rmse_ridge) > 1e-3, (result.best.score(), rmse_ridge)
     # The two branches genuinely differ, so averaging is a real reduction (not a degenerate no-op).
     assert abs(rmse_pls - rmse_ridge) > 1e-3, (rmse_pls, rmse_ridge)
 
-    # best_rmse == a DIRECT avg-ensemble TEST baseline: refit each branch on the FULL train, average
+    # test RMSE == a DIRECT avg-ensemble TEST baseline: refit each branch on the FULL train, average
     # their held-out test predictions per sample, score. dag-ml's off-fold fusion handler reassembles
     # exactly that from the branches' `(test, fold_id=None)` REFIT blocks.
     def test_pred(model_factory) -> np.ndarray:  # noqa: ANN001
@@ -1042,7 +1038,7 @@ def test_public_run_engine_dagml_duplication_branch_fusion() -> None:
     y_test = np.asarray(dataset.y({"sample": test}), dtype=float).ravel()
     avg_test = (test_pred(lambda: PLSRegression(n_components=n_comp)) + test_pred(lambda: Ridge(alpha=alpha))) / 2
     rmse_avg_test = float(np.sqrt(mean_squared_error(y_test, avg_test)))
-    assert abs(result.best_rmse - rmse_avg_test) < 1e-3, (result.best_rmse, rmse_avg_test)
+    assert abs(result.best.score("test.rmse") - rmse_avg_test) < 1e-3, (result.best.score("test.rmse"), rmse_avg_test)
 
 
 # ---------------------------------------------------------------------------
@@ -1100,13 +1096,14 @@ def test_public_run_engine_dagml_multi_target() -> None:
     expected = np.empty_like(y)
     for fit, held in splitter.split(x):
         expected[held] = PLSRegression(n_components=5).fit(x[fit], y[fit]).predict(x[held])
-    (row,) = result.predictions.filter_predictions(partition="val", fold_id="avg")
-    order = [train.index(sample) for sample in row["sample_indices"]]
-    np.testing.assert_allclose(np.asarray(row["y_pred"]).reshape(len(order), -1), expected[order], rtol=0, atol=1e-6)
+    (row,) = lines(result, partition="cv", fold="folds")
+    order = [train.index(sample) for sample in row["positions"]]
+    np.testing.assert_allclose(np.asarray(row["predicted"]).reshape(len(order), -1), expected[order], rtol=0, atol=1e-6)
     per_target = np.sqrt(np.mean((y - expected) ** 2, axis=0))
-    assert result.cv_best_score == pytest.approx(per_target.mean(), abs=1e-6)
-    assert row["target_width"] == 3 and row["target_names"] == ["y0", "y1", "y2"]
-    assert [row["scores"]["val"][f"rmse:{name}"] for name in row["target_names"]] == pytest.approx(per_target, abs=1e-6)
+    assert result.best.score() == pytest.approx(per_target.mean(), abs=1e-6)
+    names = [target["name"] for target in result.best.predictions("cv").targets]
+    assert names == ["y0", "y1", "y2"]
+    assert [result.best.score_on(target=name).score() for name in names] == pytest.approx(per_target, abs=1e-6)
     # The second target is 2 * y0 + 1.
     assert per_target[1] == pytest.approx(2 * per_target[0], rel=1e-9)
 
@@ -1138,13 +1135,13 @@ def test_snv_before_pls_reads_each_of_different_sources() -> None:
     def y(sample_ints: list[int]) -> np.ndarray:
         return np.asarray(dataset.y({"sample": sample_ints}), dtype=float)
 
-    # best_rmse == sklearn final-test on the joined matrix (refit on full train, predict test).
+    # test RMSE == sklearn final-test on the joined matrix (refit on full train, predict test).
     final = PLSRegression(n_components=5)
     final.fit(fused_x(train), y(train))
     sklearn_final_test = float(np.sqrt(mean_squared_error(y(test_ints).ravel(), np.asarray(final.predict(fused_x(test_ints))).ravel())))
-    assert abs(result.best_rmse - sklearn_final_test) < 1e-3, (result.best_rmse, sklearn_final_test)
+    assert abs(result.best.score("test.rmse") - sklearn_final_test) < 1e-3, (result.best.score("test.rmse"), sklearn_final_test)
 
-    # cv_best_score == sklearn OOF-concat on the joined matrix.
+    # CV score == sklearn OOF-concat on the joined matrix.
     oof_pred: dict[int, float] = {}
     oof_true: dict[int, float] = {}
     for train_ints, val_ints in folds:
@@ -1156,7 +1153,7 @@ def test_snv_before_pls_reads_each_of_different_sources() -> None:
             oof_pred[sample_int], oof_true[sample_int] = float(pred[position]), float(true[position])
     keys = sorted(oof_pred)
     sklearn_oof = float(np.sqrt(mean_squared_error([oof_true[k] for k in keys], [oof_pred[k] for k in keys])))
-    assert abs(result.cv_best_score - sklearn_oof) < 1e-3, (result.cv_best_score, sklearn_oof)
+    assert abs(result.best.score() - sklearn_oof) < 1e-3, (result.best.score(), sklearn_oof)
 
 
 def test_public_run_engine_dagml_mbpls_intermediate_fusion() -> None:
@@ -1164,7 +1161,7 @@ def test_public_run_engine_dagml_mbpls_intermediate_fusion() -> None:
     per-source blocks as a LIST (``concat_source=False``), applies the X-chain PER block, and MB-PLS
     fuses them internally (``MBPLS.fit([X1,X2,X3], y)``) — NOT the early-fusion concat.
 
-    SNV → MB-PLS on the 3-source `multi` corpus. ``cv_best_score`` + ``best_rmse`` == a direct MB-PLS
+    SNV → MB-PLS on the 3-source `multi` corpus. the CV score + the test RMSE == a direct MB-PLS
     run OUTSIDE the engine (per-source SNV fit on fold-train, ``MBPLS.fit([X1,X2,X3], y)``, per-fold
     OOF) within 1e-3 — proving the engine drives the genuine multi-block path. LEAKAGE: folds/OOF over
     SAMPLES (unchanged); the per-source blocks are sample-aligned; each block's SNV fits on fold-train
@@ -1205,11 +1202,11 @@ def test_public_run_engine_dagml_mbpls_intermediate_fusion() -> None:
         model.fit(np.hstack(x_train_t), y(train_ids), blocks=[block.shape[1] for block in x_train_t])
         return np.asarray(model.predict(np.hstack(x_pred_t))).ravel()
 
-    # best_rmse == direct MB-PLS final-test (refit on full train, predict test).
+    # test RMSE == direct MB-PLS final-test (refit on full train, predict test).
     direct_best = float(np.sqrt(mean_squared_error(y(test_ints), mbpls_predict(train, test_ints))))
-    assert abs(result.best_rmse - direct_best) < 1e-3, (result.best_rmse, direct_best)
+    assert abs(result.best.score("test.rmse") - direct_best) < 1e-3, (result.best.score("test.rmse"), direct_best)
 
-    # cv_best_score == direct MB-PLS per-fold OOF concat.
+    # CV score == direct MB-PLS per-fold OOF concat.
     oof_pred: dict[int, float] = {}
     oof_true: dict[int, float] = {}
     for train_ints, val_ints in folds:
@@ -1218,7 +1215,7 @@ def test_public_run_engine_dagml_mbpls_intermediate_fusion() -> None:
             oof_pred[sample_int], oof_true[sample_int] = float(value), float(target)
     keys = sorted(oof_pred)
     direct_oof = float(np.sqrt(mean_squared_error([oof_true[k] for k in keys], [oof_pred[k] for k in keys])))
-    assert abs(result.cv_best_score - direct_oof) < 1e-3, (result.cv_best_score, direct_oof)
+    assert abs(result.best.score() - direct_oof) < 1e-3, (result.best.score(), direct_oof)
 
 
 def _two_source_distinct_dataset():
@@ -1254,7 +1251,7 @@ def test_public_run_engine_dagml_by_source_fusion() -> None:
     model PER feature source (each fed ONLY that source's block), the per-source held-out predictions
     averaged per sample.
 
-    Shared-body by_source on the 3-source `multi` corpus. ``cv_best_score`` + ``best_rmse`` == a direct
+    Shared-body by_source on the 3-source `multi` corpus. the CV score + the test RMSE == a direct
     sklearn per-source baseline (per source: a PLS on that source's fold-train block, predict fold-val;
     average the per-source predictions per sample) within 1e-3. LEAKAGE: folds/OOF over SAMPLES (all
     branches see all samples, just different source columns); the fusion merge averages held-out
@@ -1305,7 +1302,7 @@ def test_public_run_engine_dagml_by_source_fusion() -> None:
             oof_true[sample_int] = float(yv[position])
     keys = sorted(oof_pred)
     baseline_oof = float(np.sqrt(mean_squared_error([oof_true[k] for k in keys], [oof_pred[k] for k in keys])))
-    assert abs(result.cv_best_score - baseline_oof) < 1e-3, (result.cv_best_score, baseline_oof)
+    assert abs(result.best.score() - baseline_oof) < 1e-3, (result.best.score(), baseline_oof)
 
     # DIRECT per-source TEST: per source, refit on the FULL train block, predict the test block; average.
     per_source_test = []
@@ -1314,7 +1311,7 @@ def test_public_run_engine_dagml_by_source_fusion() -> None:
         model.fit(block(train, source_index), y(train))
         per_source_test.append(np.asarray(model.predict(block(test, source_index))).ravel())
     baseline_test = float(np.sqrt(mean_squared_error(y(test), np.mean(per_source_test, axis=0))))
-    assert abs(result.best_rmse - baseline_test) < 1e-3, (result.best_rmse, baseline_test)
+    assert abs(result.best.score("test.rmse") - baseline_test) < 1e-3, (result.best.score("test.rmse"), baseline_test)
 
 
 def test_genuine_bug_propagates_through_public_run_not_swallowed_into_legacy() -> None:
@@ -1344,7 +1341,7 @@ def test_genuine_bug_propagates_through_public_run_not_swallowed_into_legacy() -
 # ---------------------------------------------------------------------------------------------------
 # Crash-path coverage gate (cutover-readiness #12): the generator `param:`-keyed dialect, the
 # `_cartesian_` / `_or_`+`pick` operator generators, and the multi-source baseline must NEVER crash on
-# engine="dag-ml" — each either RUNS (a finite best_rmse) or raises a clean NotImplementedError so the
+# engine="dag-ml" — each either RUNS (a finite test RMSE) or raises a clean NotImplementedError so the
 # try-dag-ml / except-NotImplementedError → legacy fallback can catch it. A bare crash is the only
 # unacceptable outcome (a crash is not a NotImplementedError, so the fallback would not catch it).
 #
@@ -1416,11 +1413,11 @@ def _variant_oof_and_test(dataset, folds, train, test, transforms, model) -> tup
 
 
 def _best_variant_test_rmse(dataset, variants) -> float:
-    """Final-test RMSE of the best-by-OOF-concat-CV variant — what dag-ml's best_rmse must reproduce.
+    """Final-test RMSE of the best-by-OOF-concat-CV variant — what dag-ml's test RMSE must reproduce.
 
     `variants` is a list of `(transforms, model_factory)` where `transforms` are zero-arg factories and
     `model_factory` builds the swept model instance; the lowest OOF-concat CV wins (the engine's SELECT),
-    and its full-train refit final-test RMSE is the headline `best_rmse`.
+    and its full-train refit final-test RMSE is the headline the test RMSE.
     """
     train, folds = _shuffle_folds(dataset)
     test = [int(s) for s in dataset.index_column("sample", {"partition": "test"})]
@@ -1441,11 +1438,11 @@ def test_public_run_engine_dagml_generator_range_param_keyed() -> None:
 
     pipeline = _gen_case("generator_range_n_components")
     result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
+    assert result.best.score("test.rmse") == result.best.score("test.rmse"), "must run (finite test RMSE), not crash"  # noqa: PLR0124
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     variants = [([roles.SNV], (lambda nc=nc: _PLS(n_components=nc))) for nc in (5, 10, 15, 20, 25)]
-    assert abs(result.best_rmse - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best_rmse
+    assert abs(result.best.score("test.rmse") - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best.score("test.rmse")
 
 
 def test_public_run_engine_dagml_generator_log_range_param_keyed() -> None:
@@ -1456,12 +1453,12 @@ def test_public_run_engine_dagml_generator_log_range_param_keyed() -> None:
 
     pipeline = _gen_case("generator_log_range_alpha")
     result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
+    assert result.best.score("test.rmse") == result.best.score("test.rmse"), "must run (finite test RMSE), not crash"  # noqa: PLR0124
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     alphas = [1e-4, 1e-3, 1e-2, 1e-1, 1e0]  # _log_range_ [1e-4, 1e0, 5] geometric, end-inclusive
     variants = [([roles.SNV], (lambda a=a: Ridge(alpha=a))) for a in alphas]
-    assert abs(result.best_rmse - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best_rmse
+    assert abs(result.best.score("test.rmse") - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best.score("test.rmse")
 
 
 def test_public_run_engine_dagml_generator_grid_param_keyed() -> None:
@@ -1474,11 +1471,11 @@ def test_public_run_engine_dagml_generator_grid_param_keyed() -> None:
 
     pipeline = _gen_case("generator_grid_n_components_scale")
     result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
+    assert result.best.score("test.rmse") == result.best.score("test.rmse"), "must run (finite test RMSE), not crash"  # noqa: PLR0124
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     variants = [([roles.SNV], (lambda nc=nc, sc=sc: _PLS(n_components=nc, scale=sc))) for nc, sc in product((5, 10, 15), (True, False))]
-    assert abs(result.best_rmse - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best_rmse
+    assert abs(result.best.score("test.rmse") - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best.score("test.rmse")
 
 
 def test_public_run_engine_dagml_generator_zip_param_keyed() -> None:
@@ -1489,27 +1486,27 @@ def test_public_run_engine_dagml_generator_zip_param_keyed() -> None:
 
     pipeline = _gen_case("generator_zip_paired")
     result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
+    assert result.best.score("test.rmse") == result.best.score("test.rmse"), "must run (finite test RMSE), not crash"  # noqa: PLR0124
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     pairs = list(zip((5, 10, 15), (True, False, True), strict=True))  # _zip_ pairs the columns by position
     variants = [([roles.SNV], (lambda nc=nc, sc=sc: _PLS(n_components=nc, scale=sc))) for nc, sc in pairs]
-    assert abs(result.best_rmse - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best_rmse
+    assert abs(result.best.score("test.rmse") - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best.score("test.rmse")
 
 
 def test_public_run_engine_dagml_generator_sample_param_keyed() -> None:
     """`{_sample_: {log_uniform…}, param: alpha, model: Ridge}` (CLASS model) runs, no crash.
 
     `_sample_` draws the swept values from an RNG-seeded distribution, so the exact variant set is not
-    fixed here — the guarantee that matters for the cutover is that it RUNS (a finite best_rmse) instead
+    fixed here — the guarantee that matters for the cutover is that it RUNS (a finite test RMSE) instead
     of crashing on `clone(<class>)`. A finite headline score means the sweep expanded, every variant ran
     natively, and the best was selected."""
     import nirs4all
 
     pipeline = _gen_case("generator_sample_log_uniform_alpha")
     result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert np.isfinite(result.best_rmse), "_sample_ sweep must run (finite best_rmse), not crash"
-    assert np.isfinite(result.cv_best_score)
+    assert np.isfinite(result.best.score("test.rmse")), "_sample_ sweep must run (finite test RMSE), not crash"
+    assert np.isfinite(result.best.score())
 
 
 def test_public_run_engine_dagml_generator_cartesian_stages() -> None:
@@ -1528,16 +1525,12 @@ def test_public_run_engine_dagml_generator_cartesian_stages() -> None:
 
     pipeline = _gen_case("generator_cartesian_stages")
     result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
+    assert result.best.score("test.rmse") == result.best.score("test.rmse"), "must run (finite test RMSE), not crash"  # noqa: PLR0124
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     variants = [([a, b], (lambda: _PLS(n_components=10))) for a, b in product((roles.SNV, roles.MSC), (roles.Detrend, FirstDerivative))]
-    # `best_rmse` describes the SELECTED variant (the lowest-OOF-CV stage combination), reading its refit
-    # final-test RMSE — same model `best_score` describes (RunResult._selected_metric anchors every scalar
-    # shortcut on the selected model). For a single-model sweep best_rmse == best_score == that variant's
-    # test; both agree across engines (legacy + dag-ml subprocess/in-process). The former #55-host quirk —
-    # best_rmse landing on a loser fold via per-metric get_best re-ranking — was removed by the fix.
-    assert abs(result.best_rmse - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best_rmse
+    # The test RMSE is the one of the selected combination of stages, which has the lowest error on the held-out rows, after its final fit.
+    assert abs(result.best.score("test.rmse") - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best.score("test.rmse")
 
 
 def test_public_run_engine_dagml_generator_or_with_pick() -> None:
@@ -1555,15 +1548,12 @@ def test_public_run_engine_dagml_generator_or_with_pick() -> None:
 
     pipeline = _gen_case("generator_or_with_pick")
     result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
+    assert result.best.score("test.rmse") == result.best.score("test.rmse"), "must run (finite test RMSE), not crash"  # noqa: PLR0124
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     variants = [(list(pair), (lambda: _PLS(n_components=10))) for pair in combinations((roles.SNV, roles.MSC, roles.Detrend, FirstDerivative), 2)]
-    # `best_rmse` describes the SELECTED pair (lowest-OOF-CV), reading its refit final-test RMSE — the same
-    # model `best_score` describes (RunResult._selected_metric anchors every shortcut on the selected
-    # model); for a single-model sweep best_rmse == best_score == that pair's test, agreeing across engines.
-    # The former #55-host quirk (best_rmse landing on a loser fold via per-metric get_best) was removed.
-    assert abs(result.best_rmse - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best_rmse
+    # The test RMSE is the one of the selected pair, which has the lowest error on the held-out rows, after its final fit.
+    assert abs(result.best.score("test.rmse") - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best.score("test.rmse")
 
 
 def test_snv_before_pls_reads_each_of_different_sources_with_a_shuffle_split() -> None:
@@ -1575,7 +1565,7 @@ def test_snv_before_pls_reads_each_of_different_sources_with_a_shuffle_split() -
     import nirs4all
 
     result = nirs4all.run(_gen_case("multi_source_baseline_snv_plsr", "multi"), dataset_path("multi_distinct"))
-    assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
+    assert result.best.score("test.rmse") == result.best.score("test.rmse"), "must run (finite test RMSE), not crash"  # noqa: PLR0124
 
     dataset = DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
     train = [int(s) for s in dataset.index_column("sample", {"partition": "train"})]
@@ -1603,4 +1593,4 @@ def test_snv_before_pls_reads_each_of_different_sources_with_a_shuffle_split() -
     final = _PLS(n_components=10)
     final.fit(fused(train), yof(train))
     baseline_test = float(np.sqrt(mean_squared_error(yof(test), np.asarray(final.predict(fused(test))).ravel())))
-    assert abs(result.best_rmse - baseline_test) < 1e-3, (result.best_rmse, baseline_test)
+    assert abs(result.best.score("test.rmse") - baseline_test) < 1e-3, (result.best.score("test.rmse"), baseline_test)

@@ -13,6 +13,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.parity
 
@@ -52,10 +53,10 @@ def test_selection_then_resampling_preserves_source_axis(tmp_path, selector):
     native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
     # Legacy selects once before CV; DAG-ML selects independently inside each
     # fold. The held-out refit uses the same full training rows in both paths.
-    assert np.isfinite(native.cv_best_score)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
+    assert np.isfinite(native.best.score())
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / f"selected_axis_{selector}.n4a")
-    assert np.asarray(nirs4all.predict(archive, held_out).y_pred).shape == (6,)
+    assert np.asarray(nirs4all.predict(archive, held_out).predicted).shape == (6,)
 
 
 def test_selection_then_resampling_uses_each_source_axis(tmp_path):
@@ -68,11 +69,11 @@ def test_selection_then_resampling_uses_each_source_axis(tmp_path):
     ]
     historical_rmse = 1.4241379556427356
     native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
-    assert np.isfinite(native.cv_best_score)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
+    assert np.isfinite(native.best.score())
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / "selected_source_axes.n4a")
-    (final,) = native.predictions.filter_predictions(partition="test", fold_id="final")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, dataset).y_pred)[-6:], np.ravel(final["y_pred"]), rtol=1e-9)
+    (final,) = lines(native, partition="test", fold="refit")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, dataset).predicted)[-6:], np.ravel(final["predicted"]), rtol=1e-9)
 
 
 def test_selection_then_resampling_without_cv_keeps_fitted_axis(tmp_path):
@@ -84,9 +85,9 @@ def test_selection_then_resampling_without_cv_keeps_fitted_axis(tmp_path):
     ]
     historical_rmse = 0.7288987121519366
     native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / "full_train_selected_axis.n4a")
-    assert np.asarray(nirs4all.predict(archive, held_out).y_pred).shape == (6,)
+    assert np.asarray(nirs4all.predict(archive, held_out).predicted).shape == (6,)
 
 
 def test_selection_accepts_mixed_numeric_and_index_source_axes(tmp_path):
@@ -105,10 +106,10 @@ def test_selection_accepts_mixed_numeric_and_index_source_axes(tmp_path):
     pipeline = [roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1), KFold(2), {"model": Ridge()}]
     historical_rmse = 1.0359908284403625
     native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / "mixed_selected_axes.n4a")
-    (final,) = native.predictions.filter_predictions(partition="test", fold_id="final")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, dataset).y_pred)[-6:], np.ravel(final["y_pred"]), rtol=1e-9)
+    (final,) = lines(native, partition="test", fold="refit")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, dataset).predicted)[-6:], np.ravel(final["predicted"]), rtol=1e-9)
 
 
 def test_selection_with_invalid_numeric_headers_uses_indices():
@@ -123,7 +124,7 @@ def test_selection_with_invalid_numeric_headers_uses_indices():
     pipeline = [roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1), KFold(2), {"model": Ridge()}]
     historical_rmse = 0.10762992565417263
     native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-5)
 
 
 @pytest.mark.parametrize("sequence", ["cars_mcuve", "mcuve_cars", "cars_resampler_mcuve"])
@@ -143,11 +144,11 @@ def test_multisource_selector_chains_preserve_refit_axis(tmp_path, sequence):
         "cars_resampler_mcuve": 1.4225263675599122,
     }[sequence]
     native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
-    assert np.isfinite(native.cv_best_score)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
+    assert np.isfinite(native.best.score())
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / f"{sequence}.n4a")
-    (final,) = native.predictions.filter_predictions(partition="test", fold_id="final")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, dataset).y_pred)[-6:], np.ravel(final["y_pred"]), rtol=1e-9)
+    (final,) = lines(native, partition="test", fold="refit")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, dataset).predicted)[-6:], np.ravel(final["predicted"]), rtol=1e-9)
 
 
 @pytest.mark.parametrize("selector", ["cars", "mcuve"])
@@ -166,9 +167,9 @@ def test_selector_after_feature_augmentation_handles_all_processings(tmp_path, s
     # For `mcuve`, 1.10.0 gave 0.28122: the columns that the raw view chose (2, 4, 9, 10) in both views. The SNV view chooses 6 too.
     historical_rmse = {"cars": 0.23900562152027274, "mcuve": 0.31604259258288464}[selector]
     native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-5)
     replay = nirs4all.predict(native.export(tmp_path / f"augmented_{selector}.n4a"), held_out)
-    assert np.asarray(replay.y_pred).shape == (6,)
+    assert np.asarray(replay.predicted).shape == (6,)
 
 
 @pytest.mark.parametrize("selector", ["cars", "mcuve"])
@@ -189,6 +190,6 @@ def test_resampler_after_augmented_selector_uses_selected_axis(tmp_path, selecto
     # and the SNV view alone keeps 6 too. The same steps by hand, with np.interp and Ridge, give the number below.
     historical_rmse = {"cars": 0.4682349395254639, "mcuve": 3.7383526058231706}[selector]
     native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-5)
     replay = nirs4all.predict(native.export(tmp_path / f"augmented_selected_{selector}.n4a"), held_out)
-    assert np.asarray(replay.y_pred).shape == (6,)
+    assert np.asarray(replay.predicted).shape == (6,)

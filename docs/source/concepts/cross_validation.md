@@ -58,8 +58,9 @@ When this pipeline is executed:
    - The model is fitted on the fold's train subset.
    - Predictions are made on val, test, and train.
 3. The validation predictions of the 5 folds are pooled. A sample that several
-   folds predicted, as with `ShuffleSplit`, counts once, with the average of its
-   predictions.
+   folds predicted, as with `ShuffleSplit`, counts once for each of its
+   predictions. With a repeated K-fold, each repetition has its score, and the
+   mean over the repetitions is taken.
 4. Metrics are computed on the pooled predictions.
 
 ---
@@ -170,28 +171,27 @@ the refit of stacking pipelines, and detailed score interpretation.
 
 ---
 
-## result.best vs result.final
+## Read the Two Errors
 
-The `RunResult` object distinguishes between CV results and refit results:
+```python
+best = result.best             # the model that the cross-validation chose
+best.score("cv.rmse")          # the error of the folds, which chose it
+best.score("test.rmse")        # the error of the refit on the test samples
+best.folds()                   # one line for each fold
+```
 
-| Property          | Scope                                         |
-|-------------------|-----------------------------------------------|
-| `result.best_score` | Primary `test_score` of the selected entry |
-| `result.cv_best_score` | Validation score of the best CV entry |
-| `result.cv_best`    | Best CV entry (all fold details)            |
-| `result.final`      | Refit entry (`fold_id="final"`)             |
-| `result.final_score`| Refit model's test score (RMSEP)            |
-| `result.top(n)`     | Best N rows, ranked by validation score     |
+| Score | Who predicts | What for |
+|-------|--------------|----------|
+| `cv.rmse` | Each training sample is predicted by the fold that did not learn from it | Compare recipes and choose one |
+| `cv_mean.rmse` | The same, as the mean of the errors of the folds | See it beside the spread of the folds |
+| `test.rmse` | The refit, on samples that no fit and no choice used | Report the error |
+| `test_average.rmse` | The mean of the models of the folds, on the test samples | Know if several models do better than one |
 
-`result.best` prefers the selected refit entry when available and otherwise
-returns the best CV entry. Its `best_score` reads that entry's `test_score`;
-use `result.cv_best_score` for the CV validation score instead. When
-several folds validate a sample, the CV score uses the mean of its predictions,
-so that each sample counts once.
+`result.models.sort("cv.rmse")` ranks the recipes. When several folds validate a sample, `cv.rmse` counts each of its
+predictions. `cv_average.rmse` is the error of the mean of its predictions, and each sample counts once.
 
-`result.final` identifies the refit entry. Read its scored partition and
-metadata to distinguish held-out evaluation from training resubstitution;
-its presence alone does not establish evaluation on fresh data.
+The test score is an error on new samples only if the test samples are independent of the training ones, and if you did not use this
+score to choose.
 
 ---
 

@@ -12,6 +12,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines
 
 ROWS = 30
 PLAIN = [f"s{i:02d}" for i in range(ROWS)]
@@ -52,10 +53,10 @@ def test_the_names_come_back_and_change_no_value(data: Any, tmp_path: Any) -> No
     for names in (PLAIN, FREE):
         cohort, recipe = data(names)
         with nirs4all.run(recipe, cohort, verbose=0, save_charts=False, random_state=0, workspace_path=tmp_path / names[0][:3]) as result:
-            row = next(row for row in result.predictions.top(20) if row["fold_id"] == "avg" and row["partition"] == "val")
+            row, = lines(result, partition="cv", fold="folds")
         ids = [str(name) for name in row["sample_ids"]]
         assert sorted(ids) == sorted(names)
         order = np.argsort([names.index(name) for name in ids])
-        rows.append((row["val_score"], np.ravel(row["y_pred"])[order]))
+        rows.append((row["score"], np.ravel(row["predicted"])[order]))
     assert rows[0][0] == rows[1][0]
     np.testing.assert_array_equal(rows[0][1], rows[1][1])

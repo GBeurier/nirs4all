@@ -199,7 +199,8 @@ fn a_file_without_a_target_says_how_to_name_it() {
         "1000;protein;1010\n1;5;2\n2;7;3\n3;9;4\n4;11;5\n5;13;6\n",
     )
     .unwrap();
-    let (mut record, _) = crate::dataset_read::read_dataset(json!({"input":path})).unwrap();
+    let (data, _) = crate::dataset_read::read_dataset(json!({"input":path})).unwrap();
+    let mut record = data.item();
     record["pipeline"] = json!({"schema":"dag-ml.pipeline-dsl.v1","dsl":[
         {"split":"kfold","n_splits":5},{"model":{"class":RIDGE}}
     ]});
@@ -230,13 +231,10 @@ fn a_training_row_without_a_target_is_in_no_fold_of_a_splitter() {
         fewer["dataset"]["partitions"]["values"][row] = json!("predict");
     }
     let (some, expected) = (fit(&without_target(&[0, 7])).unwrap(), fit(&fewer).unwrap());
-    assert_eq!(
-        some["training_outcome"]["oof_averages"],
-        expected["training_outcome"]["oof_averages"]
-    );
+    assert_eq!(outcome(&some).oof_averages, outcome(&expected).oof_averages);
     assert!(!predicted(&some).is_empty());
     assert_eq!(predicted(&some), predicted(&expected));
-    let told = some["training_outcome"]["warnings"].to_string();
+    let told = super::warnings(&some).join(" ");
     let text = "2 of 9 training rows take no part in the run: 2 without a target";
     assert!(told.contains(text), "{told}");
     let none = Vec::from_iter((0..12).filter(|row| !TEST.contains(row)));
@@ -291,19 +289,16 @@ fn a_training_row_with_one_of_two_targets_takes_no_part() {
         crate::test_results::run(&record, "spectra", library.as_ref(), "run:partial").unwrap()
     };
     let some = fit(&data);
-    let told = some["training_outcome"]["warnings"].to_string();
+    let told = super::warnings(&some).join(" ");
     let text =
         "1 of 9 training rows take no part in the run: 1 without a value for one of the targets";
     assert!(told.contains(text), "{told}");
     data["dataset"]["partitions"]["dtype"] = json!("<U7");
     data["dataset"]["partitions"]["values"][0] = json!("predict");
     let fewer = fit(&data);
-    for field in ["oof_averages", "ensemble_averages"] {
-        assert_eq!(
-            some["training_outcome"][field],
-            fewer["training_outcome"][field]
-        );
-    }
+    let [left, right] = [&some, &fewer].map(|run| outcome(run));
+    assert_eq!(left.oof_averages, right.oof_averages);
+    assert_eq!(left.ensemble_averages, right.ensemble_averages);
     assert!(!predicted(&some).is_empty());
     assert_eq!(predicted(&some), predicted(&fewer));
 }
@@ -317,7 +312,7 @@ fn a_class_that_only_test_rows_have_is_named() {
     let model = json!([{"model": {"class": "n4m:models.classification.pls_lda"}}]);
     let warnings = |data: &Value| {
         let record = run(model.clone(), data);
-        record["training_outcome"]["warnings"].to_string()
+        super::warnings(&record).join(" ")
     };
     let mut data = classes(&[]);
     let said = "which no training row has";

@@ -5,11 +5,13 @@ use dag_ml_results::table::Answer;
 use nirs4all::ask::frame;
 use nirs4all::native_workspace;
 use nirs4all::open_results::OpenResults;
+use nirs4all::request::{self, Request};
 use nirs4all::run_folder;
 use nirs4all::run_output::RunOutput;
 use serde_json::{json, Value};
 
 #[path = "../src/test_fixture.rs"]
+#[allow(dead_code)]
 mod test_fixture;
 
 const RUN: &str = "run:results:qualification";
@@ -21,12 +23,12 @@ fn library() -> PathBuf {
 
 /// A run of two PLS models, and its folder in `root`.
 fn trained(root: &Path) -> (RunOutput, PathBuf) {
-    let request = json!({"dataset": test_fixture::dense_training_record(),
+    let request = test_fixture::request(json!({"dataset": test_fixture::dense_training_record(),
     "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl":[
         {"model":{"class":"n4m:models.pls.pls_regression", "params":{
             "solver":"nipals", "scale_x":true, "scale_y":true, "n_components":{"_or_":[1,2]}
         }}}
-    ]}});
+    ]}}));
     let run = nirs4all::pipeline_workflow::run(&request, "spectra", &library(), RUN).unwrap();
     let folder = root.join("run");
     run_folder::save(&run, &folder).unwrap();
@@ -56,7 +58,7 @@ fn workspace(root: &Path, folder: &Path) -> impl Fn(Value) -> Result<Value, Stri
             .map_err(|error| error.to_string())
     };
     call(json!({"name": "create", "project_id": "results"})).unwrap();
-    call(json!({"name": "add", "folder": folder})).unwrap();
+    call(json!({"name": "add", "results": folder})).unwrap();
     call
 }
 
@@ -64,7 +66,7 @@ fn workspace(root: &Path, folder: &Path) -> impl Fn(Value) -> Result<Value, Stri
 fn a_folder_and_its_copy_have_the_results_of_the_run() {
     let root = tempfile::tempdir().unwrap();
     let (run, folder) = trained(root.path());
-    let live = OpenResults::of_run(run, Default::default());
+    let live = OpenResults::of_run(run);
     let expected = answers(&live).unwrap();
 
     let opened = OpenResults::open(&folder).unwrap();
@@ -94,7 +96,13 @@ fn a_workspace_answers_as_the_run_and_refuses_a_changed_byte() {
     let root = temp.path().join("project");
     let call = workspace(&root, &folder);
     let of_folder = || answers(&OpenResults::open(&folder)?);
-    let of_workspace = || answers(&OpenResults::of_workspace(&root, &json!({"run": RUN}))?);
+    let of_workspace = || {
+        answers(&OpenResults::of_workspace(
+            &root,
+            &Default::default(),
+            &json!({"run": RUN}),
+        )?)
+    };
     let expected = of_folder().unwrap();
     assert_eq!(of_workspace().unwrap(), expected);
 
@@ -142,7 +150,7 @@ fn a_workspace_predicts_rows_under_their_names() {
     let (file, _) = run_folder::model(&folder, None).unwrap();
     let bytes = std::fs::read(file).unwrap();
     let file = nirs4all::n4a::open_owned_n4a_bytes(bytes.into(), Default::default()).unwrap();
-    let rows = json!({"x": x, "sample_ids": ids});
+    let rows = Request::of_json(json!({"x": x, "sample_ids": ids})).unwrap();
     let read = nirs4all::n4a_owner_native::predict_rows(&file, &rows, &library(), "run:rows");
     let block = read.unwrap()["outputs"][0]["predictions"][0].take();
     assert_eq!(
@@ -182,30 +190,21 @@ fn sample_names_change_neither_the_default_folds_nor_the_scores() {
     for ids in &names {
         let record = thirty_rows(ids);
         let run = nirs4all::pipeline_workflow::run(
-            &json!({"dataset":record,"pipeline":recipe}),
+            &test_fixture::request(json!({"dataset":record,"pipeline":recipe})),
             "spectra",
             &library(),
             "run:rows:pipeline",
         )
         .unwrap();
-        let outcome = &run.record["training_outcome"];
-        for (fold, assignment) in outcome["effective_plan"]["fold_set"]["folds"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .enumerate()
-        {
-            let held: Vec<_> = ids.iter().skip(fold).step_by(2).collect();
-            assert_eq!(assignment["validation_sample_ids"], json!(held));
+        let outcome = run.runs[0].models[0].outcome.as_ref().unwrap();
+        let folds = &outcome.effective_plan.fold_set.as_ref().unwrap().folds;
+        assert_eq!(folds.len(), 2);
+        for (number, fold) in folds.iter().enumerate() {
+            let held = fold.validation_sample_ids.iter().map(|id| id.as_str());
+            assert!(held.eq(ids.iter().skip(number).step_by(2)));
         }
-        scores.push(
-            outcome["score_set"]["reports"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|report| report["metrics"]["rmse"].as_f64().unwrap())
-                .collect::<Vec<_>>(),
-        );
+        let reports = outcome.score_set.reports.iter();
+        scores.push(reports.map(|one| one.metrics["rmse"]).collect::<Vec<_>>());
     }
     assert_eq!(scores[0], scores[1]);
     assert_eq!(scores[0], scores[2]);

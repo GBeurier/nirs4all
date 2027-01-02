@@ -35,14 +35,14 @@ fn models() -> Value {
     ])
 }
 
-fn trials(record: &Value) -> &Vec<Value> {
-    record["training_outcome"]["variant_records"]
-        .as_array()
-        .unwrap()
+/// The trials, as the file of a search writes them.
+fn trials(model: &Trained) -> Vec<Value> {
+    let records = outcome(model).variant_records.iter();
+    records.map(|one| json!(one)).collect()
 }
 
-fn summary(record: &Value) -> &Value {
-    &record["training_outcome"]["diagnostics"]["tuning"]
+fn summary(model: &Trained) -> &Value {
+    &outcome(model).diagnostics["tuning"]
 }
 
 /// The class and the value of the searched parameters of the model of a trial.
@@ -60,11 +60,11 @@ fn model_of(trial: &Value) -> (&str, Value) {
 type Score = fn(&[(f64, f64)]) -> f64;
 
 /// The mean over the folds of `score`, from the out-of-fold rows of one run.
-fn fold_mean(record: &Value, data: &Value, score: Score) -> f64 {
-    let rows = oof(record).swap_remove(0);
+fn fold_mean(model: &Trained, data: &Value, score: Score) -> f64 {
+    let rows = oof(model).swap_remove(0);
     let ids = data["dataset"]["sample_ids"].as_array().unwrap();
     let truth = &data["dataset"]["y"]["values"];
-    let folds = folds(record).into_values().map(|held| {
+    let folds = folds(model).into_values().map(|held| {
         let of = |id: &String| ids.iter().position(|one| one == id).unwrap();
         let held = held.iter();
         let held = held.map(|id| (truth[of(id)].as_f64().unwrap(), rows[id][0]));
@@ -75,13 +75,12 @@ fn fold_mean(record: &Value, data: &Value, score: Score) -> f64 {
 }
 
 /// The held-out rows of each fold of a run.
-fn folds(record: &Value) -> BTreeMap<String, Vec<String>> {
-    let set = &record["training_outcome"]["effective_plan"]["fold_set"]["folds"];
-    let folds = set.as_array().unwrap().iter().map(|fold| {
-        (
-            fold["fold_id"].as_str().unwrap().to_string(),
-            serde_json::from_value(fold["validation_sample_ids"].clone()).unwrap(),
-        )
+fn folds(model: &Trained) -> BTreeMap<String, Vec<String>> {
+    let set = outcome(model).effective_plan.fold_set.as_ref().unwrap();
+    let folds = set.folds.iter().map(|fold| {
+        let held = fold.validation_sample_ids.iter();
+        let held = held.map(ToString::to_string).collect();
+        (fold.fold_id.to_string(), held)
     });
     folds.collect()
 }
@@ -107,7 +106,7 @@ fn balanced_accuracy(rows: &[(f64, f64)]) -> f64 {
 
 /// `fixed` writes the pipeline of one trial by hand. Every trial must have the
 /// score of that pipeline alone, and the winner its predictions.
-fn check(record: &Value, data: &Value, maximize: bool, fixed: &dyn Fn(&Value) -> Value) {
+fn check(record: &Trained, data: &Value, maximize: bool, fixed: &dyn Fn(&Value) -> Value) {
     let score: Score = if maximize { balanced_accuracy } else { rmse };
     let mut runs = BTreeMap::<String, Run>::new();
     let mut best: Option<(usize, f64, String)> = None;
@@ -153,16 +152,16 @@ fn whole_numbers_in_a_search_have_one_fingerprint() {
         tuned(&models(), &tuning, &data(), &json!({})).unwrap()
     };
     let (a, b) = (run(json!(8)), run(json!(8.0)));
-    for field in [
-        "training_request_fingerprint",
-        "effective_plan_fingerprint",
-        "selected_variant_fingerprint",
-    ] {
-        assert_eq!(
-            a["training_outcome"][field], b["training_outcome"][field],
-            "{field}"
-        );
-    }
+    let (a, b) = (outcome(&a), outcome(&b));
+    assert_eq!(
+        a.training_request_fingerprint,
+        b.training_request_fingerprint
+    );
+    assert_eq!(a.effective_plan_fingerprint, b.effective_plan_fingerprint);
+    assert_eq!(
+        a.selected_variant_fingerprint,
+        b.selected_variant_fingerprint
+    );
 }
 
 #[test]
@@ -198,8 +197,8 @@ fn a_search_over_structures_equals_each_pipeline_alone() {
 
     // The seed gives the trials again.
     let again = tuned(&models(), &tuning, &data, &json!({})).unwrap();
-    let outcome = |record: &Value| record["training_outcome"]["outcome_fingerprint"].clone();
-    assert_eq!(outcome(&again), outcome(&record));
+    let fingerprint = |model: &Trained| outcome(model).outcome_fingerprint.clone();
+    assert_eq!(fingerprint(&again), fingerprint(&record));
 }
 
 #[test]
@@ -237,7 +236,7 @@ fn a_grid_tunes_the_named_branches_and_the_last_model_together() {
     assert_eq!(folds(&record).len(), 3);
     for (a, last, score) in expected {
         let trial = trials(&record)
-            .iter()
+            .into_iter()
             .find(|t| t["params"]["a.alpha"] == a && t["params"]["last.alpha"] == last)
             .unwrap();
         assert_eq!(trial["params"]["b.alpha"], 1.0);
@@ -276,7 +275,7 @@ fn a_searched_value_reaches_each_copy_of_a_named_step() {
     let record = tuned(&recipe(3), &search, &data, &json!({})).unwrap();
     assert_eq!(trials(&record).len(), 2);
     let mut scores = Vec::new();
-    for trial in trials(&record) {
+    for trial in &trials(&record) {
         let window = trial["params"]["smooth.window_length"].clone();
         let plain = run(recipe(window.as_i64().unwrap()), &data).unwrap();
         let score = trial["score"].as_f64().unwrap();
@@ -379,7 +378,7 @@ fn a_classifier_search_equals_each_classifier_alone() {
         }
     });
     let scores = trials(&record)
-        .iter()
+        .into_iter()
         .map(|trial| trial["score"].to_string());
     assert!(scores.collect::<BTreeSet<_>>().len() > 1);
 }
@@ -405,11 +404,22 @@ fn a_search_ranks_by_any_metric_of_the_catalogue() {
     let record = tuned(&dsl, &tuning, &data, &json!({})).unwrap();
     assert_eq!(summary(&record)["metric"], "sep");
     let scores = trials(&record)
-        .iter()
+        .into_iter()
         .map(|trial| trial["score"].as_f64().unwrap());
     let least = scores.fold(f64::INFINITY, f64::min);
     assert_eq!(summary(&record)["best_value"], json!(least));
     assert!((fold_mean(&record, &data, sep) - least).abs() < 1e-12);
+    // The model of the run knows the search that gave its parameters.
+    let results = crate::open_results::OpenResults::of_run(record.0.clone());
+    let question = json!({"ask": {"what": "best"}});
+    let answer = results
+        .ask(&serde_json::from_value(question).unwrap())
+        .unwrap();
+    let search = &answer.record["models"][0]["search"];
+    assert_eq!(
+        (&search["score"], &search["n_trials"]),
+        (&json!(least), &json!(3))
+    );
 
     let search = json!({"n_trials": 3, "sampler": "grid", "metric": "sep",
         "model_params": {"alpha": [0.1, 10.0, 1000.0]}});
@@ -440,12 +450,12 @@ fn a_failed_trial_is_named_and_never_wins() {
     };
     let record = search(5).unwrap();
     let count = |status: &str| {
-        let trials = trials(&record).iter();
+        let trials = trials(&record).into_iter();
         trials.filter(|trial| trial["status"] == status).count()
     };
     let failed = count("failed");
     assert!(failed > 0 && count("scored") == 12 - failed);
-    for trial in trials(&record) {
+    for trial in &trials(&record) {
         // Seven bands: eight components cannot be fitted.
         let possible = model_of(trial).1["n_components"].as_i64().unwrap() < 8;
         assert_eq!(trial["status"] == "scored", possible);
@@ -477,7 +487,8 @@ fn hyperband_stops_a_trial_by_its_folds_whatever_the_number_of_trials() {
             "n_trials": count, "space": {"model.alpha": alpha}});
         let steps = json!([{"model": {"class": RIDGE}}]);
         let record = tuned(&steps, &tuning, &data, &json!({})).unwrap();
-        let trials = trials(&record).iter().map(|trial| trial["status"].clone());
+        let trials = trials(&record).into_iter();
+        let trials = trials.map(|trial| trial["status"].clone());
         trials.collect::<Vec<_>>()
     };
     let (few, many) = (search(12), search(40));
@@ -502,8 +513,8 @@ fn test_rows_change_no_trial() {
         json!([1e6, -1e6, 3.0, 9.0, 1e5, 2.0, 0.0]);
     rows["dataset"]["y"]["values"][9] = json!(-1e7);
     let second = tuned(&models(), &tuning, &rows, &json!({})).unwrap();
-    let told = |record: &Value| {
-        let trials = trials(record).iter();
+    let told = |model: &Trained| {
+        let trials = trials(model).into_iter();
         trials
             .map(|trial| {
                 (
@@ -534,7 +545,7 @@ fn a_retrain_searches_again_on_its_rows() {
         rows["dataset"]["y"]["values"][i] = json!(row[1] * row[3] - 3.0 * row[5]);
     }
     let retrained = crate::test_results::run(
-        &json!({"dataset": rows, "pipeline": record["config"]["pipeline"]}),
+        &json!({"dataset": rows, "pipeline": record.config["pipeline"]}),
         "spectra",
         &library(),
         "search-retrain",
@@ -548,9 +559,10 @@ fn a_retrain_searches_again_on_its_rows() {
     );
     assert_eq!(predict(&retrained), predict(&fresh));
 
-    let mut forged = (*record).clone();
-    forged["config"]["pipeline"]["tuning"]["seed"] = json!(6);
-    assert!(validate_pipeline(&forged).unwrap_err().contains("signed"));
+    let mut forged = Value::clone(&record.config);
+    forged["pipeline"]["tuning"]["seed"] = json!(6);
+    let error = validate_package(&forged, record.package().unwrap()).unwrap_err();
+    assert!(error.contains("signed"), "{error}");
 }
 
 #[test]
@@ -559,15 +571,18 @@ fn one_fold_that_chose_the_winner_gives_no_independent_score() {
         return;
     }
     let data = no_labels(data());
-    let holdout = |record: &Value| record["training_outcome"]["holdout"].clone();
+    let independent = |model: &Trained| {
+        let holdout = outcome(model).holdout.as_ref();
+        holdout.unwrap().independent_test
+    };
     let split = json!({"class": "n4m:splitters.kennard_stone", "test_size": 0.25});
     let split = json!({"id": "split:rows", "params": split, "refit_scope": "holdout_train"});
     let dsl = json!({"split_invocation": split, "pipeline": [{"model": {"class": RIDGE}}]});
     let tuning = json!({"n_trials": 3, "space": {"model.alpha": [0.125, 8]}});
     let record = tuned(&dsl, &tuning, &data, &json!({})).unwrap();
     let plain = run(dsl, &data).unwrap();
-    assert_eq!(holdout(&record)["independent_test"], false);
-    assert_eq!(holdout(&plain)["independent_test"], true);
+    assert!(!independent(&record));
+    assert!(independent(&plain));
 }
 
 #[test]
@@ -606,10 +621,10 @@ fn finetuned(mut dsl: Value, search: Value, data: &Value) -> Result<Run, String>
     run(dsl, data)
 }
 
-fn searches(record: &Value) -> &Vec<Value> {
-    record["training_outcome"]["fold_searches"]
-        .as_array()
-        .unwrap()
+/// The searches of `finetune_params`, as a file writes them.
+fn searches(model: &Trained) -> Vec<Value> {
+    let searches = outcome(model).fold_searches.iter();
+    searches.map(|one| json!(one)).collect()
 }
 
 /// `data` where the rows `held` left the training rows.
@@ -672,7 +687,7 @@ fn each_fold_searches_as_the_methods_optimiser_on_its_own_rows() {
             .add_float("model.alpha", 0.001, 10.0, 0.0, true)
             .unwrap();
         let winners = searches(&record)
-            .iter()
+            .into_iter()
             .map(|one| one["params"].to_string());
         assert!(winners.collect::<BTreeSet<_>>().len() > 1);
         for (found, (fold, held)) in searches(&record).iter().zip(scopes).step_by(3) {
@@ -711,8 +726,8 @@ fn each_fold_searches_as_the_methods_optimiser_on_its_own_rows() {
         }
 
         let again = finetuned(fixed(None), search, &data).unwrap();
-        let outcome = |record: &Value| record["training_outcome"]["outcome_fingerprint"].clone();
-        assert_eq!(outcome(&again), outcome(&record));
+        let fingerprint = |model: &Trained| outcome(model).outcome_fingerprint.clone();
+        assert_eq!(fingerprint(&again), fingerprint(&record));
     }
 }
 
@@ -766,12 +781,12 @@ fn a_model_below_other_models_searches_on_the_rows_of_each_fit() {
     let branch = json!({"branch": [[scale, model], [pls]]});
     let stack = json!([splitter, branch, {"merge": "predictions"}, last]);
     let stack = run(stack, &data).unwrap();
-    let set = &stack["training_outcome"]["effective_plan"]["fold_set"]["folds"];
+    let plan = &outcome(&stack).effective_plan;
     let mut scopes = Vec::new();
     let mut inside = Vec::new();
-    for fold in set.as_array().unwrap() {
-        let [train, held] = ["train_sample_ids", "validation_sample_ids"]
-            .map(|key| serde_json::from_value::<Vec<String>>(fold[key].clone()).unwrap());
+    for fold in &plan.fold_set.as_ref().unwrap().folds {
+        let [train, held] = [&fold.train_sample_ids, &fold.validation_sample_ids]
+            .map(|ids| ids.iter().map(ToString::to_string).collect::<Vec<_>>());
         scopes.push(held.clone());
         // Two inner folds alternate over the training rows, in the order of their names.
         let sorted = Vec::from_iter(BTreeSet::from_iter(train));
@@ -793,23 +808,18 @@ fn a_model_below_other_models_searches_on_the_rows_of_each_fit() {
         }
     }
     assert!(winners.len() > 1);
-    let last = &stack["training_outcome"]["effective_plan"]["node_plans"];
-    let last = last
-        .as_object()
-        .unwrap()
-        .values()
-        .filter(|node| node["params"].get("scale_x").is_some());
-    let chosen = &searches(&stack).last().unwrap()["params"]["alpha"];
-    assert!(last
-        .into_iter()
-        .any(|node| &node["params"]["alpha"] == chosen));
+    let chosen = &outcome(&stack).fold_searches.last().unwrap().params["alpha"];
+    let mut nodes = plan.node_plans.values();
+    assert!(
+        nodes.any(|node| node.params.contains_key("scale_x") && node.params["alpha"] == *chosen)
+    );
     predict(&stack);
 
     // The mean has the searches of the model alone, and the mean of the two models.
     let mean = run(json!([splitter, branch, {"merge": "mean"}]), &data).unwrap();
     let single = run(alone.clone(), &data).unwrap();
     let other = run(json!([splitter, pls]), &data).unwrap();
-    let of = |record: &Value| searches(record).iter().map(found).collect::<Vec<_>>();
+    let of = |model: &Trained| searches(model).iter().map(found).collect::<Vec<_>>();
     assert_eq!(of(&mean), of(&single));
     let [mean, single, other] = [mean, single, other].map(|record| stack::held_out(&record));
     for (id, value) in &mean {
@@ -921,8 +931,8 @@ fn rows_outside_a_fold_change_none_of_its_trials() {
         rows["dataset"]["y"]["values"][i] = json!(-1e7 * i as f64);
     }
     let second = finetuned(recipe, search, &rows).unwrap();
-    let told = |record: &Value, index: usize| {
-        let mut search = searches(record)[index].clone();
+    let told = |model: &Trained, index: usize| {
+        let mut search = searches(model).swap_remove(index);
         for trial in search["trials"].as_array_mut().unwrap() {
             trial.as_object_mut().unwrap().remove("elapsed_ns");
         }
@@ -982,7 +992,7 @@ fn a_complete_search_in_each_fold_gives_the_values_of_scikit_learn() {
     let search = json!({"engine": "n4m", "sampler": "sobol", "n_trials": 14,
         "model_params": {"n_components": {"type": "int", "low": 1, "high": 7}}});
     let record = finetuned(recipe, search, &data).unwrap();
-    let winners = searches(&record).iter().map(|one| {
+    let winners = searches(&record).into_iter().map(|one| {
         let tried = one["trials"].as_array().unwrap().iter();
         let tried = tried.map(|trial| model_of(trial).1["n_components"].as_i64());
         assert_eq!(tried.collect::<BTreeSet<_>>().len(), 7);
@@ -1034,7 +1044,7 @@ fn the_winner_of_a_scope_can_lack_a_conditional_parameter() {
             "scale_x": {"values": [true, false], "when": {"alpha": [0.01, 1.0]}},
         }});
         let record = finetuned(recipe.clone(), search, &data()).unwrap();
-        let has = searches(&record).iter().map(|search| {
+        let has = searches(&record).into_iter().map(|search| {
             let params = &search["params"];
             let active = [json!(0.01), json!(1.0)].contains(&params["alpha"]);
             assert_eq!(params.get("scale_x").is_some(), active, "{params}");
@@ -1154,10 +1164,10 @@ fn a_search_continues_the_trials_of_its_checkpoint() {
                 "model.n_components": [1, 2, 3]}});
         tuned(&models(), &tuning, &data, extra)
     };
-    let known = |record: &Value| {
-        let trials = trials(record).iter();
+    let known = |model: &Trained| {
+        let trials = trials(model).into_iter();
         let trials = trials.map(|one| json!([one["params"], one["status"], one["score"]]));
-        (trials.collect::<Vec<_>>(), summary(record).clone())
+        (trials.collect::<Vec<_>>(), summary(model).clone())
     };
     let whole = search(24, &json!({})).unwrap();
     search(13, &file).unwrap();
@@ -1166,7 +1176,7 @@ fn a_search_continues_the_trials_of_its_checkpoint() {
     assert_eq!(oof(&resumed), oof(&whole));
     // The finished trials have no fit in the second run, so no time.
     let timed = trials(&resumed)
-        .iter()
+        .into_iter()
         .map(|one| one["elapsed_ns"].is_number());
     assert_eq!(timed.filter(|timed| *timed).count(), 11);
 
@@ -1242,18 +1252,18 @@ fn the_searches_of_the_folds_continue_their_trials() {
     let search = |data: &Value, n_trials: u32, resume: Option<bool>| {
         named(data, n_trials, resume.map(|resume| (Some("ridge"), resume)))
     };
-    let known = |record: &Value| {
-        let searches = searches(record).iter().map(|one| {
+    let known = |model: &Trained| {
+        let searches = searches(model).into_iter().map(|one| {
             let trials = one["trials"].as_array().unwrap().iter();
             let trials = trials.map(|trial| json!([trial["params"], trial["score"]]));
             json!([one["fold_id"], one["params"], trials.collect::<Value>()])
         });
         searches.collect::<Vec<_>>()
     };
-    let timed = |record: &Value| {
-        let trials = searches(record).iter();
-        let trials = trials.flat_map(|one| one["trials"].as_array().unwrap());
-        trials.filter(|one| one["elapsed_ns"].is_number()).count()
+    let timed = |model: &Trained| {
+        let trials = outcome(model).fold_searches.iter();
+        let trials = trials.flat_map(|one| &one.trials);
+        trials.filter(|one| one.elapsed_ns.is_some()).count()
     };
     let whole = search(&data, 14, None).unwrap();
     search(&data, 11, Some(false)).unwrap();
@@ -1404,7 +1414,7 @@ fn a_study_uses_the_local_folder_named_by_a_file_uri() {
     } else {
         format!("file://{path}")
     };
-    let (study, _) = dsl_search::KeptStudy::open(&json!({"storage": storage})).unwrap();
+    let (study, _) = KeptStudy::open(&json!({"storage": storage})).unwrap();
     assert_eq!(study.trials_file().unwrap(), folder.join("study.json"));
     assert!(folder.is_dir());
 }
@@ -1436,9 +1446,9 @@ fn a_study_keeps_the_names_of_the_user_and_its_file() {
         assert!(trial.params.keys().eq(["ridge__alpha"]));
     }
     // Another spelling of the same parameter is the same search.
-    let timed = |record: &Value| {
-        let trials = trials(record).iter();
-        trials.filter(|one| one["elapsed_ns"].is_number()).count()
+    let timed = |model: &Trained| {
+        let trials = outcome(model).variant_records.iter();
+        trials.filter(|one| one.elapsed_ns.is_some()).count()
     };
     let address = format!("file://{}", path.replace(' ', "%20"));
     let resumed = search("model.alpha", 6, study(true, address)).unwrap();
@@ -1613,7 +1623,7 @@ fn the_width_of_the_intervals_chooses_the_parameters() {
 /// calibration of its final model, which knows that these rows chose its parameters.
 #[test]
 fn the_intervals_of_a_search_have_one_score_for_each_unit() {
-    use crate::pipeline_uncertainty::calibrate;
+    use crate::pipeline_uncertainty::{calibrate, ModelAt};
     if !crate::methods::test_runtime::available() {
         return;
     }
@@ -1649,15 +1659,16 @@ fn the_intervals_of_a_search_have_one_score_for_each_unit() {
         let width = summary(&record)["best_value"].as_f64().unwrap();
 
         // The final model never saw these rows, so its calibration on them has the same width.
-        let mut request = json!({"model": record, "dataset": data, "selector": {"partition": "test"}, "options":
+        let mut asked = json!({"dataset": data, "selector": {"partition": "test"}, "options":
             {"coverages": [0.6], "multi_target_policy": "marginal", "small_sample_policy": "error"}});
-        request["dataset"]["dataset"]["partitions"]["values"] =
+        asked["dataset"]["dataset"]["partitions"]["values"] =
             column(&|i| if calibrates(i) { "test" } else { "train" }.into());
         if grouped {
-            request["options"]["unit"] = json!("plot");
+            asked["options"]["unit"] = json!("plot");
         }
         let budget = crate::n4a::N4aMemoryBudget::host_allocator();
-        let made = calibrate(&request.to_string(), None, None, &library(), "c", budget);
+        let model = ModelAt::from(&*record);
+        let made = calibrate(model, &request(asked), None, &library(), "c", budget);
         let made = made.unwrap();
         let scores = made["calibrators"][0]["[]"]["scores"].as_array().unwrap();
         assert_eq!(scores.len(), units);
@@ -1711,7 +1722,7 @@ fn a_conditional_parameter_is_in_the_trials_that_use_it() {
     let data = data();
     let record = tuned(&recipe, &tuning, &data, &json!({})).unwrap();
     let mut seen = BTreeSet::new();
-    for trial in trials(&record) {
+    for trial in &trials(&record) {
         let params = &trial["params"];
         let std = params["scaler.with_std"].as_bool().unwrap();
         assert_eq!(params.get("model.alpha").is_none(), std);

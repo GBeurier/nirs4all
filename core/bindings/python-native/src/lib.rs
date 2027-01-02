@@ -3,6 +3,7 @@
 
 #![allow(clippy::useless_conversion)] // PyO3's exported-function wrapper converts PyErr to itself.
 
+mod frames;
 mod generation;
 mod host;
 mod methods;
@@ -17,8 +18,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError, RwLock};
 
 use nirs4all::n4a::{
-    open_owned_n4a_bytes, parse_n4a_manifest, write_n4a_bytes, N4aError, N4aMemberInput,
-    N4aMemoryBudget, N4aWriteRequest, OwnedN4a,
+    parse_n4a_manifest, write_n4a_bytes, N4aError, N4aMemberInput, N4aMemoryBudget, N4aWriteRequest,
 };
 use nirs4all::n4a_file::{
     open_n4a_file as core_open_n4a_file, write_n4a_file as core_write_n4a_file, N4aFile,
@@ -77,18 +77,6 @@ fn materialize<'py>(
         buffer.copy_from_slice(data);
         Ok(())
     })
-}
-
-/// Copy caller-supplied archive bytes into an owned buffer (admitted, fallible)
-/// and let the owner validate it once.
-fn open_caller_bytes(bytes: &[u8], budget: N4aMemoryBudget) -> Result<OwnedN4a, N4aError> {
-    budget.admit(bytes.len() as u64)?;
-    let mut copy = Vec::new();
-    copy.try_reserve_exact(bytes.len()).map_err(|error| {
-        N4aError::Memory(format!("cannot allocate {} bytes: {error}", bytes.len()))
-    })?;
-    copy.extend_from_slice(bytes);
-    open_owned_n4a_bytes(copy.into_boxed_slice(), budget)
 }
 
 fn member_reader(file: &N4aFile, path: &str) -> PyResult<N4aMemberReader> {
@@ -221,23 +209,28 @@ fn payload<'a>(item: &'a Bound<'_, PyAny>) -> PyResult<Payload<'a>> {
         .map_err(|_| PyTypeError::new_err("a member must be bytes or an os.PathLike"))
 }
 
-/// The format and bytes of a chart description or picture.
+/// The format and bytes of a chart description or picture. `results` are those of a run on the
+/// dataset of the chart.
 #[pyfunction]
-#[pyo3(signature = (input, format, methods_library_path=None, hosts=Vec::new()))]
+#[pyo3(signature = (input, format, methods_library_path=None, hosts=Vec::new(), datasets=Vec::new(), results=None))]
 fn chart_json<'py>(
     py: Python<'py>,
     input: &str,
     format: &str,
     methods_library_path: Option<&str>,
     hosts: Vec<Bound<'_, PyAny>>,
+    datasets: Vec<frames::FrameOf>,
+    results: Option<&Bound<'_, results::ResultsHandle>>,
 ) -> PyResult<(String, Bound<'py, PyBytes>)> {
+    let request = frames::request(input, "chart request", datasets)?;
+    let results = results.map(|results| results.get().0.results());
     let library = methods_library_path.map(Path::new);
     let _runtime = library
         .map(nirs4all::methods::configure_methods_runtime_for_source)
         .transpose()
         .map_err(|error| PyValueError::new_err(error.to_string()))?;
     let (kind, chart) = host::run_with(py, hosts, || {
-        nirs4all::charts::chart_output(input, None, format).map_err(Into::into)
+        nirs4all::charts::chart_output(&request, results, format).map_err(Into::into)
     })?;
     Ok((kind, PyBytes::new(py, &chart)))
 }

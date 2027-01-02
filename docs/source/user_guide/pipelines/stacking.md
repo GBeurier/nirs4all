@@ -89,9 +89,11 @@ see [Pattern 2](#pattern-2-top-k-selection).
 
 ### The rows that the meta-model learns from
 
-The meta-model never learns from a missing prediction. The out-of-fold predictions of the base models come from inner folds, which cover every row that the meta-model learns from.
+The meta-model never learns from a missing prediction, nor from the prediction of a base model that saw the row.
 
-There are always two inner folds, whatever the splitter of the recipe. The rows go to them in turn, by class for a classification, in the order of their row numbers sorted as text (0, 1, 10, 11, ...). They keep repetitions and groups together. If you declare the folds yourself, for example one plant in each fold, the outer score is right: no base model sees the plant that it predicts. But the inner folds mix the plants, so the meta-model weighs the base models for known plants. To separate the plants there too, name their column: `{"split": PredefinedSplit(folds), "group_by": "plant"}`.
+The refitted meta-model learns from the predictions that the base models gave in the folds of the recipe. The cross-validation score needs more: in each fold of the recipe, a second meta-model learns from the training rows of this fold alone. The base models predict these rows in inner folds.
+
+There are always two inner folds, whatever the splitter of the recipe. The rows go to them in turn, by class for a classification, in the order of their sample names sorted as text (`s0`, `s1`, `s10`, `s11`, ... for rows without names). They keep repetitions and groups together. If you declare the folds yourself, for example one plant in each fold, the outer score is right: no base model sees the plant that it predicts. But the inner folds mix the plants, so the meta-model weighs the base models for known plants. To separate the plants there too, name their column: `{"split": PredefinedSplit(folds), "group_by": "plant"}`.
 
 The outer folds can still leave training rows without validation. `ShuffleSplit(n_splits=5, test_size=0.2, random_state=42)` validates about two thirds of them, and the cross-validation score then covers only these rows. Use a k-fold splitter to validate every row.
 
@@ -292,15 +294,13 @@ Use the names of the base models in `source_models`. To validate every row, use 
 1. **Check result properties**:
    ```python
    result = nirs4all.run(pipeline, "path/to/data/", name="Stacking")
-   print(f"Best RMSE: {result.best_rmse:.4f}")
-   print(f"Best R²: {result.best_r2:.4f}")
+   print(result.best.score("cv.rmse"), result.best.score("test.rmse"))
    ```
 
-2. **Inspect top models**:
+2. **Look at the base models**:
    ```python
-   # After run
-   for entry in result.top(5):
-       print(f"{entry['model_name']}, fold {entry['fold_id']}: {entry['val_score']:.4f}")
+   for base in result.best.inputs:
+       print(base.name, base.score("cv.rmse"))
    ```
 
 3. **Export best model**:

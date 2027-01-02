@@ -36,7 +36,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all import chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U02 Basic Regression Example')
@@ -126,8 +125,8 @@ result = nirs4all.run(
 )
 
 print("\n📊 Training complete!")
-print(f"   Generated {result.num_predictions} predictions")
-print(f"   Best Score (RMSE): {result.best_score:.4f}")
+print(f"   Compared models: {len(result.models)}")
+print(f"   Best RMSE in cross-validation: {result.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 4: Display Top Models
@@ -136,14 +135,9 @@ print("\n" + "-" * 60)
 print("Top 5 Models")
 print("-" * 60)
 
-# Use display_metrics to get RMSE and R² values
-for i, pred in enumerate(result.top(n=5), 1):
-    model_name = pred.get('model_name', 'unknown')
-    preproc = pred.get('preprocessings', 'N/A')
-    rmse = pred['scores']['val'].get('rmse', 0)
-    r2 = pred['scores']['val'].get('r2', 0)
-    print(f"{i}. {model_name} | RMSE: {rmse:.4f} | R²: {r2:.4f}")
-    print(f"   Preprocessing: {preproc}")
+for i, model in enumerate(result.models.top(5), 1):
+    print(f"{i}. {model.name} | RMSE: {model.score('cv.rmse'):.4f} | R²: {model.score('cv.r2'):.4f}")
+    print(f"   Preprocessing: {model.preprocessings}")
 
 # =============================================================================
 # Section 5: Visualize Results
@@ -153,9 +147,9 @@ print("Creating Visualizations")
 print("-" * 60)
 
 charts = {
-    "top_models": chart("top_models", result, k=3),
-    "models_and_steps": chart("score_heatmap", result, x="model", y="steps", partition="val", aggregate="best"),
-    "validation_scores": chart("score_distribution", result, partition="val"),
+    "top_models": result.models.chart("top_models", n=3),
+    "models_and_steps": result.models.chart("score_heatmap", x="name", y="preprocessings", cell="best"),
+    "validation_scores": result.models.chart("score_distribution", score="cv.rmse"),
 }
 for name, drawn in charts.items():
     if args.plots:
@@ -197,9 +191,9 @@ Key preprocessing options:
   SavitzkyGolay/Gaussian - Smoothing
 
 Key visualizations:
-  chart("top_models", result)         - Compare top K models
-  chart("score_heatmap", result)      - 2D comparison
-  chart("score_distribution", result) - Score distribution
+  result.models.chart("top_models", n=3)   - Predicted against measured values of the best models
+  result.models.chart("score_heatmap")     - One score for each pair of models and steps
+  result.models.chart("score_distribution") - How the scores are spread
 
 Next: U03_basic_classification.py - Classification with Random Forest
 """)

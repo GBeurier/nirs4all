@@ -13,12 +13,13 @@ from sklearn.model_selection import StratifiedKFold
 
 import nirs4all
 from nirs4all.operators.models import MetaModel
+from tests._core_reads import lines, numbers
 
 
 def _out_of_fold(result, model: str) -> np.ndarray:
     """The validation probabilities of the second class, in the order of the data."""
-    (row,) = result.filter(model_name=model, partition="val", fold_id="avg")
-    return np.asarray(row["y_proba"], float)[np.argsort(row["sample_indices"]), 1]
+    (row,) = lines(result, name=model, partition="cv", fold="folds")
+    return np.asarray(row["probabilities"], float)[np.argsort(row["positions"]), 1]
 
 
 @pytest.mark.parity
@@ -52,22 +53,22 @@ def test_second_named_meta_reuses_base_probability_columns(
         np.testing.assert_array_equal(historical["y_true"], np.asarray(targets[indices], dtype=np.float32))
         assert balanced_accuracy_score(historical["y_true"], historical["y_pred"]) == pytest.approx(historical["val_score"])
         assert historical["val_score"] == pytest.approx(0.9166666666666667 if first_probability else 0.8333333333333334)
-        assert np.isfinite(native.cv_best_score)
+        assert np.isfinite(native.best.score())
         # Independently check the active nested-CV observations against
         # their outer split and report the score at the same sample grain.
-        validation = {str(row["fold_id"]): row for row in native.predictions.filter_predictions(partition="val") if ".inner." not in row["fold_id"]}
+        validation = {row["fold"]: row for row in lines(native, partition="cv")}
         folds = list(StratifiedKFold(3, shuffle=True, random_state=11).split(features, targets))
-        assert set(validation) == {"fold0", "fold1", "fold2", "avg", "w_avg"}
+        assert set(validation) == {"fold0", "fold1", "fold2", "folds"}
         for label, row in validation.items():
-            samples = row["sample_indices"]
+            samples = row["positions"]
             expected_ids = folds[int(label.removeprefix("fold"))][1] if label.removeprefix("fold").isdigit() else range(len(targets))
             assert sorted(samples) == sorted(expected_ids)
             assert len(set(row["sample_ids"])) == len(samples)
-            truth = np.asarray(row["y_true"]).ravel()
-            predicted = np.asarray(row["y_pred"]).ravel()
+            truth = np.asarray(row["measured"]).ravel()
+            predicted = np.asarray(row["predicted"]).ravel()
             np.testing.assert_array_equal(truth, np.asarray(targets[samples], dtype=np.float32))
             assert np.isfinite(predicted).all()
-            assert row["val_score"] == pytest.approx(balanced_accuracy_score(truth, predicted), abs=1e-6)
+            assert row["score"] == pytest.approx(balanced_accuracy_score(truth, predicted), abs=1e-6)
         x = features[:7]
         bases = [LogisticRegression(max_iter=300).fit(features, targets), RandomForestClassifier(n_estimators=12, random_state=11).fit(features, targets)]
         first = LogisticRegression(max_iter=300).fit(
@@ -84,7 +85,7 @@ def test_second_named_meta_reuses_base_probability_columns(
             for model in (LogisticRegression, RandomForestClassifier):
                 no_fit.setattr(model, "fit", forbid_fit)
             replayed = nirs4all.predict(archive, x)
-        np.testing.assert_array_equal(np.ravel(replayed.y_pred), expected.argmax(axis=1))
-        np.testing.assert_allclose(replayed.y_proba, expected, rtol=0, atol=1e-6)
+        np.testing.assert_array_equal(np.ravel(numbers(replayed.predicted)), expected.argmax(axis=1))
+        np.testing.assert_allclose(replayed.probabilities, expected, rtol=0, atol=1e-6)
     finally:
         native.close()

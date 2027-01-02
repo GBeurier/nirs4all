@@ -16,6 +16,7 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.data.inputs import read_dataset
+from tests._core_reads import searches
 
 RNG = np.random.default_rng(6)
 X = RNG.normal(size=(48, 5)) + 3
@@ -76,7 +77,7 @@ def test_columns_of_the_scored_rows_alone_are_not_given_to_the_training(more, tm
     tuning = {"metric": "rmse", "sampler": "grid", "space": {"model.alpha": [1.]}, "score_data": {"X": X[32:], "y": Y[32:], **more}}
     result = nirs4all.run([{"model": Grouped()}], (X[:32], Y[:32]), tuning=tuning, workspace_path=tmp_path, **QUIET)
     expected = np.sqrt(np.mean((Ridge().fit(X[:32], Y[:32]).predict(X[32:]) - Y[32:]) ** 2))
-    assert result.tuning_best_value == pytest.approx(expected, rel=1e-6)
+    assert result.best.search["score"] == pytest.approx(expected, rel=1e-6)
 
 
 class Stopped(Ridge):
@@ -100,7 +101,7 @@ def _rmse(truth, predicted):
 
 
 def _scores(result):
-    return {tuple(trial["params"].values()): trial.get("score") for trial in result.searches[0]["trials"]}
+    return {tuple(trial["params"].values()): trial.get("score") for trial in searches(result)[0]["trials"]}
 
 
 def test_a_prediction_reads_the_groups_and_the_metadata_of_its_rows(tmp_path):
@@ -149,11 +150,11 @@ def test_an_operator_can_end_its_trial(tmp_path, engine):
         whole = nirs4all.run([KFold(3), {"model": Stopped()}], (X, Y), tuning={**options, "metric": "rmse", "space": {"model.alpha": values}}, workspace_path=tmp_path, **QUIET)
         inner = nirs4all.run([KFold(3), {"model": Stopped(), "finetune_params": {**options, "model_params": {"alpha": values}}}], (X, Y), workspace_path=tmp_path, **QUIET)
     for result in (whole, inner):
-        for search in result.searches:
+        for search in searches(result):
             trials = {trial["params"].get("alpha", trial["params"].get("model.alpha")): trial for trial in search["trials"]}
-            assert {alpha: trial["status"] for alpha, trial in trials.items()} == {10.: "pruned", 50.: "pruned", .1: "scored", 1.: "scored"}
-            assert not any("score" in trials[alpha] and trials[alpha]["score"] is not None for alpha in (10., 50.))
-    assert {alpha: score for (alpha,), score in _scores(whole).items() if score is not None} == pytest.approx(expected)
+            assert {alpha: trial["state"] for alpha, trial in trials.items()} == {10.: "pruned", 50.: "pruned", .1: "completed", 1.: "completed"}
+            assert all(np.isnan(trials[alpha]["score"]) for alpha in (10., 50.))
+    assert {alpha: score for (alpha,), score in _scores(whole).items() if not np.isnan(score)} == pytest.approx(expected)
 
 
 def _scored(score_data, train=slice(0, 32), model=Ridge):
@@ -271,7 +272,7 @@ def test_a_search_keeps_the_parameters_that_the_recipe_wrote():
         scores[alpha,] = np.mean([_rmse(Y[test], model.fit(X[train], Y[train]).predict(X[test])) for train, test in KFold(3).split(X)])
     assert _scores(result) == pytest.approx(scores)
     model = make_pipeline(StandardScaler(with_mean=False), Ridge(min(scores, key=scores.get)[0], fit_intercept=False)).fit(X, Y)
-    np.testing.assert_allclose(np.ravel(result.final["y_pred"]), model.predict(X), rtol=1e-8)
+    np.testing.assert_allclose(np.ravel(result.best.predictions("train").predicted), model.predict(X), rtol=1e-8)
 
 
 def test_the_settings_of_a_search_stay_as_the_user_wrote_them():

@@ -10,6 +10,7 @@ from sklearn.naive_bayes import GaussianNB
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.models import MetaModel
+from tests._core_reads import lines
 
 TRAIN = 60
 
@@ -54,10 +55,10 @@ def test_float32_probabilities_equal_scikit_learn(splitter, tmp_path):
     X, classes, expected = _spectra()
     with nirs4all.run([splitter, {"model": SinglePrecisionNB()}], _dataset(X, classes), verbose=0, save_charts=False,
                       random_state=0, workspace_path=tmp_path / "run") as result:
-        row = next(item for item in result.predictions.filter_predictions(partition="test")
-                   if str(item["fold_id"]) == "final")
-        np.testing.assert_allclose(row["y_proba"], expected, rtol=0, atol=1e-12)
-        np.testing.assert_array_equal(np.ravel(row["y_pred"]), expected.argmax(axis=1))
+        row = next(item for item in lines(result, partition="test")
+                   if str(item["fold"]) == "refit")
+        np.testing.assert_allclose(row["probabilities"], expected, rtol=0, atol=1e-12)
+        np.testing.assert_array_equal(np.ravel(row["predicted"]), expected.argmax(axis=1))
 
 
 def test_float32_probabilities_feed_a_stack(tmp_path):
@@ -65,7 +66,7 @@ def test_float32_probabilities_feed_a_stack(tmp_path):
     pipeline = [StratifiedKFold(4), {"model": SinglePrecisionNB()}, {"model": MetaModel(LogisticRegression(), use_proba=True)}]
     with nirs4all.run(pipeline, _dataset(X, classes), verbose=0, save_charts=False, random_state=0,
                       workspace_path=tmp_path / "run") as result:
-        assert 0.4 < result.best_score <= 1
+        assert 0.4 < result.best.score(partition="test") <= 1
 
 
 @pytest.mark.parametrize("model", [SinglePrecisionNB, lambda: LogisticRegression(max_iter=1000)], ids=["naive_bayes", "logistic"])
@@ -87,4 +88,4 @@ def test_float32_classifiers_of_a_partial_source_feed_a_stack(model, tmp_path):
                                            "steps": {"nir": [model()], "lab": [model()]}}},
                 {"merge": "predictions"}, LogisticRegression(max_iter=1000)]
     with nirs4all.run(pipeline, cohort, verbose=0, save_charts=False, random_state=0, workspace_path=tmp_path / "run") as result:
-        assert 0.4 < result.best_score <= 1
+        assert 0.4 < result.best.score(partition="test") <= 1

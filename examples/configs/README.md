@@ -32,9 +32,8 @@ from nirs4all.data import DatasetConfigs
 dataset = DatasetConfigs("examples/configs/datasets/regression_basic.yaml")
 
 with nirs4all.run("examples/configs/pipelines/simple_pls.yaml", dataset, name="simple_pls", workspace_path="workspace", verbose=1) as result:
-    print(result.best["model_name"])
-    test, = result.predictions.filter_predictions(partition="test", fold_id="final")
-    print(test["y_pred"].shape)  # (60,)
+    print(result.best.name)
+    print(len(result.best.predictions("test")))  # 60
 ```
 
 ## Configuration Validation

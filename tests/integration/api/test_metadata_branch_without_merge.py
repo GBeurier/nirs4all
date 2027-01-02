@@ -13,6 +13,7 @@ from sklearn.neighbors import KNeighborsClassifier
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines, numbers
 
 pytestmark = pytest.mark.sklearn
 
@@ -58,8 +59,8 @@ def test_the_headline_scores_cover_the_rows_of_all_groups(tmp_path: Path, merge:
     tested = _by_group(Ridge(), x, y, site, train, test)
     recipe = [KFold(4), {"branch": {"by_metadata": "site", "steps": [{"model": Ridge()}]}}, *merge]
     with nirs4all.run(recipe, data, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        assert (result.cv_best_score, result.best_score) == pytest.approx((_rmse(held_out, y[train]), _rmse(tested, y[test])), abs=2e-6)
-        by_name = {row["branch_name"]: row["val_score"] for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["branch_name"]}
+        assert (result.best.score(), result.best.score(partition="test")) == pytest.approx((_rmse(held_out, y[train]), _rmse(tested, y[test])), abs=2e-6)
+        by_name = {row["branch"]: row["score"] for row in lines(result, partition="cv", fold="folds") if row["branch"]}
     if not merge:
         # Each group keeps its own score. SDK 1.10.0 gave the lowest one as the score of the run.
         assert by_name == pytest.approx({name: _rmse(held_out[site[train] == name], y[train][site[train] == name]) for name in ("north", "south", "west")}, abs=2e-6)
@@ -79,7 +80,7 @@ def test_test_rows_of_an_unknown_group_are_named_in_a_warning(tmp_path: Path, me
     with pytest.warns(UserWarning, match="4 of 25 test rows have no prediction.*of the `site` `mars`, which no training row has"):
         result = nirs4all.run(recipe, _sites_dataset(x, y, values), workspace_path=tmp_path, save_charts=False, verbose=0)
     with result:
-        assert result.best_score == pytest.approx(_rmse(_by_group(Ridge(), x, y, site, np.arange(80), test), y[test]), abs=2e-6)
+        assert result.best.score(partition="test") == pytest.approx(_rmse(_by_group(Ridge(), x, y, site, np.arange(80), test), y[test]), abs=2e-6)
 
 
 @pytest.mark.parametrize("split", [[KFold(4)], []], ids=["cv", "no-splitter"])
@@ -95,11 +96,11 @@ def test_rows_without_a_value_take_no_part(tmp_path: Path, merge: list[Any], spl
     with pytest.warns(UserWarning, match="12 of 80 training rows take no part in the run.*12 without a `site`"):
         result = nirs4all.run(recipe, _sites_dataset(x, y, values), workspace_path=tmp_path, save_charts=False, verbose=0)
     with result:
-        assert result.best_score == pytest.approx(_rmse(_by_group(Ridge(), x, y, site, train, test), y[test]), abs=2e-6)
+        assert result.best.score(partition="test") == pytest.approx(_rmse(_by_group(Ridge(), x, y, site, train, test), y[test]), abs=2e-6)
         if split:
             folds = [(train[fit], train[rows]) for fit, rows in KFold(4).split(train)]
             held_out = np.concatenate([_by_group(Ridge(), x, y, site, fit, rows) for fit, rows in folds])
-            assert result.cv_best_score == pytest.approx(_rmse(held_out, y[train]), abs=2e-6)
+            assert result.best.score() == pytest.approx(_rmse(held_out, y[train]), abs=2e-6)
 
 
 @pytest.mark.filterwarnings("ignore:The workspace keeps the scores")
@@ -114,13 +115,13 @@ def test_a_group_that_no_fold_can_score_keeps_its_final_model(tmp_path: Path) ->
         result = nirs4all.run(recipe, _sites_dataset(x, y, site), workspace_path=tmp_path, save_charts=False, verbose=0)
     with result:
         tested = _by_group(Ridge(), x, y, site, train, test)
-        assert result.best_score == pytest.approx(_rmse(tested, y[test]), abs=2e-6)
-        row, = [row for row in result.predictions.filter_predictions(partition="test", fold_id="final") if row["branch_name"] == "west"]
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), tested[site[test] == "west"], rtol=0, atol=2e-6)
+        assert result.best.score(partition="test") == pytest.approx(_rmse(tested, y[test]), abs=2e-6)
+        row, = [row for row in lines(result, partition="test", fold="refit") if row["branch"] == "west"]
+        np.testing.assert_allclose(np.ravel(row["predicted"]), tested[site[test] == "west"], rtol=0, atol=2e-6)
         held_out = np.concatenate([_by_group(Ridge(), x, y, site, fit, rows) for fit, rows in KFold(5).split(train)])
         scored = np.isfinite(held_out)
         assert scored.sum() == 64
-        assert result.cv_best_score == pytest.approx(_rmse(held_out[scored], y[train][scored]), abs=2e-6)
+        assert result.best.score() == pytest.approx(_rmse(held_out[scored], y[train][scored]), abs=2e-6)
 
 
 @pytest.mark.parametrize("branch_first", [False, True])
@@ -150,13 +151,13 @@ def test_recipes_are_ranked_on_the_rows_that_both_predict(tmp_path: Path, branch
     common = np.arange(16, 48)
     np.testing.assert_array_equal(np.flatnonzero(np.isfinite(parts)), common)
     assert _rmse(parts[common], y[common]) < _rmse(whole[common], y[common]) < _rmse(whole, y[:48])
-    first, second = result.top(2)
-    assert first["val_score"] == pytest.approx(_rmse(parts[common], y[common]), abs=2e-5)
-    assert second["val_score"] == pytest.approx(_rmse(whole, y[:48]), abs=2e-5)
-    assert result.cv_best_score == first["val_score"]
-    assert any("their order comes from the 32 rows that all of them predict" in notice for notice in result.notices)
+    with pytest.warns(UserWarning, match="their order come from the 32 scans that all of them predict"):
+        first, second = result.models.top(2)
+    assert first.score() == pytest.approx(_rmse(parts[common], y[common]), abs=2e-5)
+    assert second.score() == pytest.approx(_rmse(whole, y[:48]), abs=2e-5)
+    assert result.best.score() == first.score()
     expected = _by_group(Ridge(), x, y, site, np.arange(48), np.arange(48, 60))
-    assert result.best_score == pytest.approx(_rmse(expected, y[48:]), abs=2e-5)
+    assert result.best.score(partition="test") == pytest.approx(_rmse(expected, y[48:]), abs=2e-5)
 
 
 @pytest.mark.parametrize("merge", [[], [{"merge": "concat"}]], ids=["no-merge", "concat"])
@@ -173,11 +174,11 @@ def test_a_group_with_a_single_class_is_classified(tmp_path: Path, merge: list[A
     data = _sites_dataset(x, label, site, "binary_classification")
     with nirs4all.run(recipe, data, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         expected = balanced_accuracy_score(label[train], held_out), balanced_accuracy_score(label[test], tested)
-        assert (result.cv_best_score, result.best_score) == pytest.approx(expected, abs=1e-12)
-        rows = result.predictions.filter_predictions(partition="test", fold_id="final")
+        assert (result.best.score(), result.best.score(partition="test")) == pytest.approx(expected, abs=1e-12)
+        rows = lines(result, partition="test", fold="refit")
     if not merge:
-        west, = [row for row in rows if row["branch_name"] == "west"]
-        np.testing.assert_array_equal(np.reshape(west["y_proba"], (-1, 2)), np.tile([0.0, 1.0], (5, 1)))
+        west, = [row for row in rows if row["branch"] == "west"]
+        np.testing.assert_array_equal(np.reshape(west["probabilities"], (-1, 2)), np.tile([0.0, 1.0], (5, 1)))
 
 
 @pytest.mark.parametrize("batch", ["datasets", "pipelines"])
@@ -204,17 +205,20 @@ def test_a_batch_exports_the_run_of_the_given_row(tmp_path: Path, batch: str) ->
     expected = [_by_group(Ridge(alpha), x, target, site, train, test) for alpha, target in zip(alphas, measured, strict=True)]
     assert not np.allclose(*expected, atol=0.01)
 
-    def check(name: str, run: int, **source: Any) -> None:
-        archive = result.export(tmp_path / f"{name}.n4a", **source)
-        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, query).y_pred), expected[run], rtol=0, atol=1e-5)
+    def check(name: str, run: int, model: Any) -> None:
+        archive = model.export(tmp_path / f"{name}.n4a")
+        np.testing.assert_allclose(numbers(nirs4all.predict(archive, query).predicted), expected[run], rtol=0, atol=1e-5)
 
     with result:
-        check("default", 0)
-        check("best", 0, source=result.best)
-        check("cv_best", 0, source=result.cv_best)
-        for run, child in enumerate(result.runs):
-            for row in child.predictions.filter_predictions(partition="test", fold_id="final"):
-                check(f"{run}-{row['branch_name']}", run, source=row)
+        if batch == "datasets":  # The errors on two datasets do not compare.
+            with pytest.raises(ValueError, match="did not choose a model together|no single ranking"):
+                _ = result.best
+        else:
+            check("results", 0, result)
+            check("best", 0, result.best)
+        for run, name in enumerate(result.runs["run"]):
+            for row in lines(result, run=name, partition="test", fold="refit"):
+                check(f"{run}-{row['branch']}", run, row["model"])
 
 
 @pytest.mark.parametrize("merge", [[], [{"merge": "concat"}]], ids=["no-merge", "concat"])
@@ -237,7 +241,7 @@ def test_a_nan_beside_text_is_an_empty_cell(tmp_path: Path) -> None:
     with nirs4all.run(recipe, {"X": x, "y": y, "metadata": {"site": site}}, workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
         archive = result.export(tmp_path / "model.n4a")
     rows = np.flatnonzero(group[:9] != "nan")
-    predicted = np.ravel(nirs4all.predict(archive, {"X": x[rows], "metadata": {"site": site[rows]}}).y_pred)
+    predicted = numbers(nirs4all.predict(archive, {"X": x[rows], "metadata": {"site": site[rows]}}).predicted)
     expected = [Ridge().fit(x[group == group[row]], y[group == group[row]]).predict(x[[row]])[0] for row in rows]
     np.testing.assert_allclose(predicted, expected, rtol=1e-4, atol=1e-4)
     with pytest.raises(Exception, match="has no group for 2 row.*The groups of the training rows are `north`, `south`"):

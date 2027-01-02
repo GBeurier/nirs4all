@@ -38,7 +38,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all import chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U02 Hyperparameter Tuning Example')
@@ -122,10 +121,10 @@ result_grid = nirs4all.run(
     verbose=1
 )
 
-print(f"\nBest RMSE: {result_grid.best_score:.4f}")
+print(f"\nTest RMSE: {result_grid.best.score('test.rmse'):.4f}")
 print("Top configurations:")
-for pred in result_grid.top(3):
-    print(f"   {pred.get('model_name', 'Unknown')}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
+for model in result_grid.models.top(3):
+    print(f"   {model.name}: RMSE={model.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 3: Bayesian Optimization (TPE)
@@ -167,7 +166,7 @@ result_tpe = nirs4all.run(
     verbose=1
 )
 
-print(f"\nBest RMSE: {result_tpe.best_score:.4f}")
+print(f"\nTest RMSE: {result_tpe.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Section 4: Log-Scale Parameters
@@ -212,7 +211,7 @@ result_log = nirs4all.run(
     verbose=1
 )
 
-print(f"\nBest RMSE: {result_log.best_score:.4f}")
+print(f"\nTest RMSE: {result_log.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Section 5: Pruning and Seed Support
@@ -262,7 +261,7 @@ result_pruning = nirs4all.run(
     verbose=1
 )
 
-print(f"\nBest RMSE: {result_pruning.best_score:.4f}")
+print(f"\nTest RMSE: {result_pruning.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Section 5b: Custom Metric and Direction
@@ -311,7 +310,7 @@ result_metric = nirs4all.run(
     verbose=1
 )
 
-print(f"\nBest R2-optimized score: {result_metric.best_score:.4f}")
+print(f"\nBest R2 in cross-validation: {result_metric.best.score('cv.r2'):.4f}")
 
 # =============================================================================
 # Section 6: Ranking a Trial
@@ -357,7 +356,7 @@ result_grid_mean = nirs4all.run(
     verbose=1
 )
 
-print(f"\nGrid search - Best RMSE: {result_grid_mean.best_score:.4f}")
+print(f"\nGrid search - Test RMSE: {result_grid_mean.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Section 7: Combined Preprocessing + Model Tuning
@@ -402,15 +401,13 @@ result_combined = nirs4all.run(
     verbose=1
 )
 
-print(f"\nPrediction rows: {result_combined.num_predictions}")
-print(f"Best RMSE: {result_combined.best_score:.4f}")
+print(f"\nModels compared: {len(result_combined.models)}")
+print(f"Test RMSE: {result_combined.best.score('test.rmse'):.4f}")
 
 # Show top results
 print("\nTop 5 configurations:")
-for i, pred in enumerate(result_combined.top(5), 1):
-    preproc = pred.get('preprocessings', 'N/A')
-    model = pred.get('model_name', 'Unknown')
-    print(f"   {i}. {preproc} + {model}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
+for i, model in enumerate(result_combined.models.top(5), 1):
+    print(f"   {i}. {model.preprocessings} + {model.name}: RMSE={model.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 8: Visualizing Tuning Results
@@ -421,9 +418,9 @@ print("-" * 60)
 
 if args.plots or args.show:
     charts = {
-        "top_models": chart("top_models", result_combined, k=10),
-        "models_and_steps": chart("score_heatmap", result_combined, x="model", y="steps"),
-        "scores": chart("score_distribution", result_combined, partition="test"),
+        "top_models": result_combined.models.chart("top_models", n=10),
+        "models_and_steps": result_combined.models.chart("score_heatmap", x="name", y="preprocessings"),
+        "scores": result_combined.models.chart("score_distribution", score="cv.rmse", folds=True),
     }
     for name, drawn in charts.items():
         drawn.save(f"workspace/figures/U02_tuning_{name}.svg")

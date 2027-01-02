@@ -29,13 +29,13 @@ def test_residual_target_preprocessing_refit_and_replay(tmp_path, target_chain: 
         pipeline, source, refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
-    assert np.isfinite(native.cv_best_score)
-    assert np.isfinite(native.best_rmse)
+    assert np.isfinite(native.best.score())
+    assert np.isfinite(native.best.score("test.rmse"))
     archive = native.export(tmp_path / "residual_y_preprocessing.n4a")
     dataset = DatasetConfigs(source).get_dataset_at(0)
     expected = np.asarray(dataset.y({"partition": "test"})).ravel()
     replay = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
-    assert np.sqrt(np.mean((expected - np.asarray(replay.y_pred).ravel()) ** 2)) == pytest.approx(native.best_rmse, abs=1e-5)
+    assert np.sqrt(np.mean((expected - np.asarray(replay.predicted).ravel()) ** 2)) == pytest.approx(native.best.score("test.rmse"), abs=1e-5)
     native.close()
 
 
@@ -59,11 +59,11 @@ def test_residual_after_duplication_feature_merge_refit_and_replay(tmp_path, mer
         pipeline, source, refit=True,
         workspace_path=tmp_path / "native-branch", save_artifacts=False, save_charts=False, verbose=0,
     )
-    assert np.isfinite(native.cv_best_score)
-    assert np.isfinite(native.best_rmse)
+    assert np.isfinite(native.best.score())
+    assert np.isfinite(native.best.score("test.rmse"))
     archive = native.export(tmp_path / "residual_branch_features.n4a")
     dataset = DatasetConfigs(source).get_dataset_at(0)
     expected = np.asarray(dataset.y({"partition": "test"})).ravel()
     replay = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
-    assert np.sqrt(np.mean((expected - np.asarray(replay.y_pred).ravel()) ** 2)) == pytest.approx(native.best_rmse, abs=1e-5)
+    assert np.sqrt(np.mean((expected - np.asarray(replay.predicted).ravel()) ** 2)) == pytest.approx(native.best.score("test.rmse"), abs=1e-5)
     native.close()

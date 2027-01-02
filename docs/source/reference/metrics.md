@@ -4,10 +4,10 @@ This page documents all evaluation metrics available in NIRS4ALL.
 
 ## Overview
 
-Each row of a result has every metric of this page for its task, in `scores`. Each of them can
-rank the rows with `result.top(rank_metric=...)`, and select the model of a run with
+Each model has every metric of this page for its task: `model.score("cv.mae")`, `model.scores()`. Each of them can
+rank the models with `result.models.sort("cv.mae")`, and choose the model of a run with
 `nirs4all.run(..., selection={"metric": "r2"})`. ROC AUC and log loss need a model that gives
-probabilities. A metric without a value is absent, as a correlation with constant predictions.
+probabilities. A metric can have no value, as a correlation with constant predictions.
 The model decides the task, see [Task Type](../user_guide/data/loading_data.md#task-type).
 
 | Task Type | Default Metric | Direction |
@@ -32,8 +32,10 @@ The R² of rows with one true value for a target is 1 for an exact prediction an
 as in scikit-learn. A validation fold with such rows has no R², and a run that selects by the R² of
 its folds is refused.
 
-The score of several targets is the mean of the scores of each target. Only the RMSECV of
-`result.predictions.report()` differs: it counts all the values of all the targets together.
+The score of several targets is the mean of the scores of each target. When the targets have different units or sizes, read
+`rmse_scaled`: the RMSE of each target is divided by the standard deviation of its measured values before the mean. This
+score chooses the model when there are several targets.
+`model.scores(each="target")` and `model.score_on(target="protein")` give the scores of one target.
 
 MAPE is a fraction, as in scikit-learn: 0.10 means 10%. A true value of zero makes it
 very large.
@@ -70,14 +72,14 @@ Square root of MSE, in the same units as the target variable. Most commonly used
 
 ```python
 # Default ranking metric for regression
-result.top(n=5)  # Ranks by RMSE
+result.models.top(5)  # Ranks by the RMSE of the cross-validation
 ```
 
 #### R² (Coefficient of Determination)
 Proportion of variance in the target explained by the model. R² = 1 is perfect, R² = 0 means no better than mean.
 
 ```python
-result.top(n=5, rank_metric="r2")
+result.models.top(5, by="cv.r2")
 ```
 
 #### RPD (Ratio of Performance to Deviation)
@@ -145,7 +147,7 @@ Mean of recall for each class. Handles imbalanced datasets better than accuracy.
 
 ```python
 # Default for classification
-result.top(n=5)  # Uses balanced_accuracy
+result.models.top(5)  # Uses balanced_accuracy
 ```
 
 #### MCC (Matthews Correlation Coefficient)
@@ -174,28 +176,19 @@ from sklearn.model_selection import ShuffleSplit
 
 result = nirs4all.run(pipeline, dataset)
 
-for pred in result.top(n=5):
-    print(f"RMSE: {pred['scores']['val']['rmse']:.4f}, R²: {pred['scores']['val']['r2']:.4f}, MAE: {pred['scores']['val']['mae']:.4f}")
+result.models.table(columns=["name", "cv.rmse", "cv.r2", "cv.mae", "test.rmse"])
+result.best.scores()                 # every metric of every partition
 ```
-
-These are validation metrics. `scores` also has the partitions `train` and `test` for the rows
-that have them.
 
 ### Ranking by Different Metrics
 
 ```python
-# Rank by RMSE (default for regression)
-top_by_rmse = result.top(n=5, rank_metric='rmse')
-
-# Rank by R²
-top_by_r2 = result.top(n=5, rank_metric='r2')
-
-# Rank by MAE
-top_by_mae = result.top(n=5, rank_metric='mae')
+by_r2 = result.models.sort("cv.r2")          # the largest first
+by_mae = result.models.top(5, by="cv.mae")   # the smallest first
 ```
 
-`bias` has no best direction, as 0 is its best value. Say the order: `result.top(rank_metric="bias",
-ascending=True)`. It cannot select a model.
+`bias` has no best direction, as 0 is its best value. Say the order: `result.models.sort("cv.bias", descending=False)`.
+It cannot choose a model.
 
 ### Selecting by Another Metric
 
@@ -204,20 +197,44 @@ ascending=True)`. It cannot select a model.
 result = nirs4all.run(pipeline, dataset, selection={"metric": "r2"})
 ```
 
+### Your Own Metric
+
+Give a function of the measured and of the predicted values, and its direction:
+
+```python
+import numpy as np
+
+
+def large_errors(measured, predicted):
+    """The error that 90 % of the samples do not exceed."""
+    return np.quantile(np.abs(predicted - measured), 0.9)
+
+
+result.best.score(large_errors, "cv")
+result = nirs4all.run(pipeline, dataset, selection={"metric": large_errors, "direction": "minimize"})
+```
+
+See {doc}`/user_guide/predictions/custom_metrics`.
+
 ### Values without a Run
 
-Use `nirs4all.diagnostics` with a task and the measured and predicted values.
+`nirs4all.predictions` takes the values of any program:
 
 ```python
 import nirs4all
 
-metrics = nirs4all.diagnostics({"task": "regression", "truth": measured, "predicted": predicted})
-print(metrics["sep"], metrics["rpd"], metrics["bias"])
+paper = nirs4all.predictions([12.1, 9.8, 15.2], measured=[12.4, 9.5, 14.9])
+paper.score("sep")
+paper.scores()
 ```
 
-For probabilities, use `{"task": "classification", "truth": y_true, "predicted": y_proba, "prediction_kind": "probabilities"}`.
-Give the classes in the order of the columns, `"class_labels": [0, 1]`, when the rows can miss one of them. The first
-of two classes is the negative one of the specificity.
+For a classifier, give the probabilities and the classes in the order of the columns. The first of two classes is the negative one
+of the specificity:
+
+```python
+paper = nirs4all.predictions(["good", "bad"], measured=["good", "good"], probabilities=[[0.2, 0.8], [0.7, 0.3]], classes=["bad", "good"])
+paper.score("balanced_accuracy")
+```
 
 ---
 
@@ -261,17 +278,11 @@ result = nirs4all.run(
     verbose=1
 )
 
-# View multiple metrics
-print("📊 Top 5 Models by RMSE:")
-for pred in result.top(n=5):
-    print(f"  {pred['model_name']}:")
-    print(f"    RMSE: {pred['scores']['val']['rmse']:.4f}")
-    print(f"    R²: {pred['scores']['val']['r2']:.4f}")
-    print(f"    MAE: {pred['scores']['val']['mae']:.4f}")
+# The usual table of a calibration
+print(result.models.report())
 
-print("\n📈 All Regression Metrics:")
-for metric, value in result.cv_best["scores"]["val"].items():
-    print(f"  {metric}: {value:.4f}")
+# Every metric of the best model
+print(result.best.scores())
 ```
 
 ## See Also

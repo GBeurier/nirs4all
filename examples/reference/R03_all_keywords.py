@@ -143,7 +143,7 @@ result = nirs4all.run(
     save_artifacts=False,  # This example reads the scores and the predictions of the open result only
     save_charts=args.plots or args.show, plots_visible=args.show,
 )
-assert np.isfinite(result.cv_best_score)
-final = result.final
-assert np.isfinite(final["y_pred"]).all()
-print(f"Final model: {final['model_name']}, RMSECV {result.cv_best_score:.4f}, test RMSE {result.best_rmse:.4f}")
+assert np.isfinite(result.best.score("cv.rmse"))
+final = result.best
+assert np.isfinite(final.predictions("test").predicted).all()
+print(f"Final model: {final.name}, RMSECV {result.best.score('cv.rmse'):.4f}, test RMSE {result.best.score('test.rmse'):.4f}")

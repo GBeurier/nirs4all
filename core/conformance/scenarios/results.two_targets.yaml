@@ -1,0 +1,29 @@
+schema: nirs4all.test-scenario.v0
+id: results.two_targets
+title: "Two targets of unlike size rank by the scaled error"
+families: [T07]
+origin:
+  kind: new
+  ref: "tools/derive_result_scenarios.py"
+route: calls
+data: data/results_two_targets.json
+operations: [run]
+recipe:
+  pipeline:
+    schema: dag-ml.pipeline-dsl.v1
+    dsl:
+      - model:
+          _or_:
+            - {class: "n4m:models.regularized.ridge", params: {alpha: 0.5, scale_x: false}}
+            - {class: "n4m:models.regularized.ridge", params: {alpha: 60.0, scale_x: false}}
+  steps:
+    - {from: results, chain: [{name: models}, {name: sort, args: {}}, {name: table, args: {columns: [params.alpha, cv.rmse_scaled, cv.rmse]}}], answer: ranked}
+    - {from: results, chain: [{name: models}, {name: sort, args: {}}, {name: score_on, args: {target: fat}}, {name: table, args: {columns: [cv.rmse]}}], answer: fat}
+    - {from: results, chain: [{name: models}, {name: sort, args: {}}, {name: score_on, args: {target: salt}}, {name: table, args: {columns: [cv.rmse]}}], answer: salt}
+    - {from: results, chain: [{name: best}, {name: predictions, args: {partition: [test]}}], answer: test_rows}
+# The plain mean of the two RMSE would choose the other model.
+expect:
+  outcome: run
+  anchor: anchors/results.two_targets.json
+  atol: 1.0e-9
+  cross_host: {numeric_atol: 1.0e-9}

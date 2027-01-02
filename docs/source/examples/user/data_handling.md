@@ -168,23 +168,20 @@ result = nirs4all.run(
 ### Accessing Per-Dataset Results
 
 ```python
-for dataset_name in result.per_dataset:
-    top_models = result.top(n=3, dataset=dataset_name, rank_metric='rmse')
-    print(f"Dataset: {dataset_name}")
-    for model in top_models:
-        print(f"  {model['model_name']}: RMSE={model['scores']['val']['rmse']:.4f}")
+for name in result.datasets["dataset"]:
+    print(name)
+    print(result.models.filter(dataset=name).top(3).table(columns=["name", "cv.rmse"]))
 ```
 
 ### Cross-Dataset Visualization
 
 ```python
-# The charts of each dataset
-for name, one in result.per_dataset.items():
-    chart("score_heatmap", one, x="model", y="steps").save(f"{name}.svg")
+# One chart for each dataset
+for name in result.datasets["dataset"]:
+    result.models.filter(dataset=name).chart("score_heatmap", x="name", y="preprocessings", file=f"{name}.svg")
 
-# Best score of each dataset
-for name, score in ((name, result.top(1, dataset=name)[0]["scores"]["val"]) for name in result.get_datasets()):
-    print(name, score["rmse"])
+# The best model of each dataset
+result.models.top(1, each="dataset").table(columns=["dataset", "name", "cv.rmse", "test.rmse"])
 ```
 
 ### Use Cases

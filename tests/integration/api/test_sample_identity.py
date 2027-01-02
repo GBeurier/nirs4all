@@ -20,6 +20,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.filters import MetadataFilter
+from tests._core_reads import lines
 
 N_TRAIN = 36
 TOLERANCE = {"rtol": 1e-5, "atol": 1e-5}
@@ -51,7 +52,7 @@ def _run(pipeline: list, dataset: SpectroDataset, workspace: Path, **options):
 
 
 def _rows(result, **filters) -> list[dict]:
-    return result.predictions.filter_predictions(**filters)
+    return lines(result, **filters)
 
 
 def test_excluded_samples_never_reach_a_fit_or_a_score(tmp_path: Path) -> None:
@@ -62,18 +63,18 @@ def test_excluded_samples_never_reach_a_fit_or_a_score(tmp_path: Path) -> None:
     pipeline = [{"exclude": MetadataFilter("batch", values_to_exclude=["bad"])}, KFold(3), Ridge()]
     with _run(pipeline, _dataset(x, y), tmp_path, save_artifacts=False) as result:
         for row in _rows(result):
-            ids = np.asarray(row["sample_indices"])
+            ids = np.asarray(row["positions"])
             assert not set(ids) & {0, 17}
-            np.testing.assert_array_equal(np.ravel(row["y_true"]), y[ids])
+            np.testing.assert_array_equal(np.ravel(row["measured"]), y[ids])
         for fold, (fit, held) in enumerate(KFold(3).split(kept)):
-            (row,) = _rows(result, partition="val", fold_id=f"fold{fold}")
-            ids = np.asarray(row["sample_indices"])
+            (row,) = _rows(result, partition="cv", fold=f"fold{fold}")
+            ids = np.asarray(row["positions"])
             np.testing.assert_array_equal(np.sort(ids), kept[held])
             expected = Ridge().fit(x[kept[fit]], y[kept[fit]]).predict(x[ids])
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, **TOLERANCE)
-        (final,) = _rows(result, partition="test", fold_id="final")
+            np.testing.assert_allclose(np.ravel(row["predicted"]), expected, **TOLERANCE)
+        (final,) = _rows(result, partition="test", fold="refit")
         expected = Ridge().fit(x[kept], y[kept]).predict(x[N_TRAIN:])
-        np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, **TOLERANCE)
+        np.testing.assert_allclose(np.ravel(final["predicted"]), expected, **TOLERANCE)
 
 
 @pytest.mark.parametrize("n_targets", [2, 5])
@@ -97,18 +98,18 @@ def test_merged_multi_target_predictions_keep_every_target(tmp_path: Path, n_tar
 
     pipeline = [KFold(3), {"branch": [[Ridge(alpha)] for alpha in alphas]}, {"merge": "predictions"}, Ridge(alpha=0.1)]
     with _run(pipeline, _dataset(x, y), tmp_path / "workspace") as result:
-        meta = result.best["model_id"]
-        (final,) = [row for row in _rows(result, partition="test", fold_id="final") if row["model_id"] == meta]
-        assert final["n_features"] == oof.shape[1]
-        np.testing.assert_array_equal(final["y_true"], y[N_TRAIN:])
-        np.testing.assert_allclose(final["y_pred"], expected, **TOLERANCE)
+        meta = result.best.id
+        (final,) = [row for row in _rows(result, partition="test", fold="refit") if row["id"] == meta]
+        assert final["model"].n_features == oof.shape[1]
+        np.testing.assert_array_equal(final["measured"], y[N_TRAIN:])
+        np.testing.assert_allclose(final["predicted"], expected, **TOLERANCE)
         for fold, (_, held) in enumerate(folds):
-            (row,) = [row for row in _rows(result, partition="val", fold_id=f"fold{fold}") if row["model_id"] == meta]
-            np.testing.assert_array_equal(np.sort(row["sample_indices"]), held)
-            np.testing.assert_array_equal(row["y_true"], y[row["sample_indices"]])
+            (row,) = [row for row in _rows(result, partition="cv", fold=f"fold{fold}") if row["id"] == meta]
+            np.testing.assert_array_equal(np.sort(row["positions"]), held)
+            np.testing.assert_array_equal(row["measured"], y[row["positions"]])
         archive = result.export(tmp_path / "stack.n4a")
     replay = nirs4all.predict(archive, x[N_TRAIN:][::-1])
-    np.testing.assert_allclose(replay.y_pred, expected[::-1], **TOLERANCE)
+    np.testing.assert_allclose(replay.predicted, expected[::-1], **TOLERANCE)
 
 
 _SELECTIVE = [
@@ -146,21 +147,21 @@ def test_each_branch_fits_its_own_steps_inside_each_fold(tmp_path: Path, definit
             for fold, (fit, held) in enumerate(folds):
                 fitted = _estimator(steps, model).fit(x[fit], y[fit])
                 test_folds.append(fitted.predict(x[N_TRAIN:]))
-                (row,) = _rows(result, partition="val", fold_id=f"fold{fold}", branch_name=branch)
-                ids = np.asarray(row["sample_indices"])
+                (row,) = _rows(result, partition="cv", fold=f"fold{fold}", branch=branch)
+                ids = np.asarray(row["positions"])
                 np.testing.assert_array_equal(np.sort(ids), held)
-                np.testing.assert_allclose(np.ravel(row["y_pred"]), fitted.predict(x[ids]), **TOLERANCE)
-                (row,) = _rows(result, partition="test", fold_id=f"fold{fold}", branch_name=branch)
-                np.testing.assert_allclose(np.ravel(row["y_pred"]), test_folds[-1], **TOLERANCE)
-            (average,) = _rows(result, partition="test", fold_id="avg", branch_name=branch)
-            np.testing.assert_allclose(np.ravel(average["y_pred"]), np.mean(test_folds, axis=0), **TOLERANCE)
+                np.testing.assert_allclose(np.ravel(row["predicted"]), fitted.predict(x[ids]), **TOLERANCE)
+                (row,) = _rows(result, partition="test", fold=f"fold{fold}", branch=branch)
+                np.testing.assert_allclose(np.ravel(row["predicted"]), test_folds[-1], **TOLERANCE)
+            (average,) = _rows(result, partition="test", fold="average", branch=branch)
+            np.testing.assert_allclose(np.ravel(average["predicted"]), np.mean(test_folds, axis=0), **TOLERANCE)
 
             expected = _estimator(steps, model).fit(x[:N_TRAIN], y[:N_TRAIN]).predict(x[N_TRAIN:])
-            (final,) = _rows(result, partition="test", fold_id="final", branch_name=branch)
-            np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, **TOLERANCE)
-            archive = result.export(tmp_path / f"{branch}.n4a", source=final)
+            (final,) = _rows(result, partition="test", fold="refit", branch=branch)
+            np.testing.assert_allclose(np.ravel(final["predicted"]), expected, **TOLERANCE)
+            archive = final["model"].export(tmp_path / f"{branch}.n4a")
             replay = nirs4all.predict(archive, x[N_TRAIN:])
-            np.testing.assert_allclose(np.ravel(replay.y_pred), expected, **TOLERANCE)
+            np.testing.assert_allclose(np.ravel(replay.predicted), expected, **TOLERANCE)
 
 
 def test_prediction_does_not_need_the_fold_file_used_for_training(tmp_path: Path) -> None:
@@ -173,10 +174,10 @@ def test_prediction_does_not_need_the_fold_file_used_for_training(tmp_path: Path
     project = tmp_path / "workspace"
     with _run([{"split": str(fold_file)}, Ridge()], _dataset(x, y), project) as result:
         for fold, rows in enumerate(folds):
-            (row,) = _rows(result, partition="val", fold_id=f"fold{fold}")
-            ids = np.asarray(row["sample_indices"])
+            (row,) = _rows(result, partition="cv", fold=f"fold{fold}")
+            ids = np.asarray(row["positions"])
             assert sorted(ids) == rows["val"]
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), Ridge().fit(x[rows["train"]], y[rows["train"]]).predict(x[ids]), **TOLERANCE)
+            np.testing.assert_allclose(np.ravel(row["predicted"]), Ridge().fit(x[rows["train"]], y[rows["train"]]).predict(x[ids]), **TOLERANCE)
         fold_file.unlink()
         replay = nirs4all.predict(result.best, x[N_TRAIN:])
-    np.testing.assert_allclose(np.ravel(replay.y_pred), Ridge().fit(x[:N_TRAIN], y[:N_TRAIN]).predict(x[N_TRAIN:]), **TOLERANCE)
+    np.testing.assert_allclose(np.ravel(replay.predicted), Ridge().fit(x[:N_TRAIN], y[:N_TRAIN]).predict(x[N_TRAIN:]), **TOLERANCE)

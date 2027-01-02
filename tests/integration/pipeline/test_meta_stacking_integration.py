@@ -15,15 +15,15 @@ from sklearn.preprocessing import MinMaxScaler
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.models import MetaModel
+from tests._core_reads import lines
 
 # =============================================================================
 # Helper Functions
 # =============================================================================
 
-def filter_by_model_name(predictions, name_contains: str) -> list[dict[str, Any]]:
-    """Filter predictions by model name containing a substring."""
-    all_preds = predictions.filter_predictions()
-    return [p for p in all_preds if name_contains in p.get('model_name', '')]
+def filter_by_model_name(result: nirs4all.Results, name_contains: str) -> list[dict[str, Any]]:
+    """The lines of the models whose name has these letters."""
+    return [line for line in lines(result) if name_contains in line["name"]]
 
 def _copy_reduced_regression_dataset(source: Path, target: Path) -> None:
     """Create a lightweight copy of regression sample data for smoke integration tests."""
@@ -96,11 +96,11 @@ class TestBasicStackingPipeline:
         result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
 
         # The models that a stack reads are not ranked beside it.
-        top, = result.top(n=5)
-        assert top["model_name"].startswith("MetaModel")
-        rows = [p for p in filter_by_model_name(result.predictions, "MetaModel") if (p["partition"], p["fold_id"]) == ("val", "avg")]
-        error = np.sqrt(np.mean((np.ravel(rows[0]["y_true"]) - np.ravel(rows[0]["y_pred"])) ** 2))
-        assert top["val_score"] == pytest.approx(error, rel=1e-9)
+        top, = result.models.top(5)
+        assert top.name.startswith("MetaModel")
+        rows = [p for p in filter_by_model_name(result, "MetaModel") if (p["partition"], p["fold"]) == ("cv", "folds")]
+        error = np.sqrt(np.mean((np.ravel(rows[0]["measured"]) - np.ravel(rows[0]["predicted"])) ** 2))
+        assert top.score() == pytest.approx(error, rel=1e-9)
 
 # =============================================================================
 # Branching Integration Tests
@@ -137,21 +137,16 @@ class TestStackingRoundtrip:
         # First run - training
         result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
 
-        original_test_preds = [p for p in filter_by_model_name(result.predictions, "MetaModel")
-                               if p.get('partition') == 'test' and p['fold_id'] == 'final']
+        original_test_preds = [p for p in filter_by_model_name(result, "MetaModel")
+                               if p['partition'] == 'test' and p['fold'] == 'refit']
 
         assert len(original_test_preds) > 0
 
-        # Store original predictions for comparison
-        original_y_pred = original_test_preds[0].get('y_pred')
-        best_prediction = original_test_preds[0]
+        original = original_test_preds[0]
 
-        # Second run - load and predict using the prediction entry
-        new_y_pred = nirs4all.predict(best_prediction, regression_dataset).y_pred
-
-        if original_y_pred is not None and new_y_pred is not None:
-            # Predictions should be very close (may have floating point diff)
-            np.testing.assert_allclose(original_y_pred, new_y_pred[best_prediction["sample_indices"]], rtol=1e-5, atol=1e-8)
+        # The model of these predictions predicts all the rows of the dataset again.
+        again = nirs4all.predict(original["model"], regression_dataset).predicted
+        np.testing.assert_allclose(original["predicted"], again[original["positions"]], rtol=1e-5, atol=1e-8)
 
 # =============================================================================
 # Edge Cases
@@ -164,8 +159,8 @@ class TestStackingEdgeCases:
         """The final model of a stack never reads the predictions of a model for its own training rows."""
         pipeline = [MinMaxScaler(), PLSRegression(n_components=5), {"model": MetaModel(model=Ridge(alpha=1.0))}]
         result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
-        folds = [p["fold_id"] for p in filter_by_model_name(result.predictions, "MetaModel") if p["partition"] == "val"]
-        assert {"fold0", "fold1", "avg"} <= set(folds) and "fold2" not in folds
+        folds = [p["fold"] for p in filter_by_model_name(result, "MetaModel") if p["partition"] == "cv"]
+        assert {"fold0", "fold1", "folds"} <= set(folds) and "fold2" not in folds
         assert any("fold" in notice for notice in result.notices)
 
     def test_stacking_nonexistent_source_model(self, regression_dataset, temp_workspace):

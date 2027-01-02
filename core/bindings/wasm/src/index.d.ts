@@ -1,6 +1,14 @@
 // The functions of every language, then the parts that the products read.
-import type { Controller, ControllerFunctions } from './host.js';
-import type { OnnxNeuralInput, OnnxNeuralOrt, OnnxNeuralPrediction } from './onnx-neural.js';
+import type { Controller, ControllerFunctions, Metric } from './host.js';
+import type { OnnxNeuralInput, OnnxNeuralOrt } from './onnx-neural.js';
+import type { CalibrateOptions, Given, Model, Predictions, Results, RetrainOptions, RobustnessOptions, Several, Table } from './results.js';
+
+export { Results, Models, Model, Predictions, Table, open_results, predictions } from './results.js';
+export type {
+  AddOptions, Averaging, CalibrateOptions, ChartOptions, Column, CompareOptions, Condition, ConsensusOptions, Each, Given, Limits, ModelConditions, Partition, PredictOptions,
+  PredictionsChoice, PredictionsOptions, RetrainOptions, RobustnessOptions, ScoreUnit, Several, SummaryOptions, Target, Values, Written,
+} from './results.js';
+export type { Metric, MetricFunction, MetricRows } from './host.js';
 
 export type Numbers = readonly number[] | Float32Array | Float64Array;
 /** The rows of a matrix. `NaN` and `null` are missing values. */
@@ -12,7 +20,8 @@ export type Metadata = Record<string, readonly (string | number | boolean | null
 /** An answer of Core, with the names of docs/. `native_json` gives its exact text. */
 export type Answer = Record<string, any>;
 
-export interface Fold { fold_id: string; train_sample_ids: readonly string[]; validation_sample_ids: readonly string[] }
+/** `repetition` is the number of its cross-validation, from 0, when there are several. */
+export interface Fold { fold_id: string; train_sample_ids: readonly string[]; validation_sample_ids: readonly string[]; metadata?: { repetition?: number } }
 export interface DatasetOptions {
   sample_ids?: Names | BigInt64Array | BigUint64Array; metadata?: Metadata; groups?: string | readonly (string | number | null)[]; repetition?: string;
   /** The metadata column of a unit larger than the sample: its rows count once in the scores. */
@@ -26,6 +35,7 @@ export interface DatasetOptions {
   files?: readonly DatasetFile[];
 }
 export interface Dataset {
+  /** The written form of the dataset, as JSON text. Core makes it when it is asked for. */
   readonly record: string;
   /** What IO said about the last reading or edit. The console shows it too. */
   readonly warnings: readonly string[];
@@ -63,54 +73,57 @@ export interface Tuning {
   progress_callback?: (found: { checkpoint: Answer }) => boolean | void;
   [option: string]: unknown;
 }
+/** How a run chooses its model. `metric` is the name of a score or a metric of yours. */
+export interface Selection { metric?: string | Metric | Step; direction?: 'minimize' | 'maximize'; [option: string]: unknown }
 export interface RunOptions {
-  name?: string; session?: Session; random_state?: number | bigint; refit?: unknown; selection?: unknown; tuning?: Tuning; n_jobs?: number;
-  checkpoint?: string; save_artifacts?: boolean; workspace_path?: string; save_charts?: boolean; results_path?: string; test_data?: Data;
+  name?: string; session?: Session;
+  /** The seed of the run. Core draws one and tells it in `random_state` of the results when there is none. */
+  random_state?: number | bigint;
+  refit?: unknown;
+  selection?: Selection;
+  tuning?: Tuning; n_jobs?: number;
+  checkpoint?: string;
+  /** Keep the results in the workspace. A page keeps them in memory. */
+  save_artifacts?: boolean;
+  workspace_path?: string; save_charts?: boolean; results_path?: string; test_data?: Data;
   source_id?: string; prediction_names?: readonly string[];
   /** Receives each finished task. An error that it throws stops the run. */
   progress?: (task: Answer) => void;
+  /** `default` keeps the predictions of the folds and of the refits, `all` adds those of the training rows of each fold, and
+   * `scores` keeps only those of the refitted models. */
+  keep_predictions?: 'scores' | 'default' | 'all';
+  /** `all` also keeps the fitted models of the folds of each refitted model, for the `predictor` of `predict`. */
+  keep_models?: 'refits' | 'all';
 }
-export interface Model {
-  readonly kind: 'run' | 'runs' | 'fit'; readonly run_id: string | string[] | undefined; readonly charts: string[];
-  readonly config: Answer | undefined; readonly outcome: Answer; readonly run: Answer | undefined; readonly blocks: Answer[] | Answer[][] | undefined;
-  readonly failed: Answer[] | undefined; toJSON(): Answer;
-}
+/** A recipe with its options and its last model. */
 export interface Session {
-  model: Model | undefined; readonly pipeline: Recipe | undefined; readonly options: RunOptions | undefined;
-  run(dataset: Data | readonly Data[], options?: RunOptions): Promise<Model>;
+  model: Results | Model | undefined; readonly pipeline: Recipe | undefined; readonly options: RunOptions | undefined;
+  /** Train the recipe. An option given here goes before the one of the session. */
+  run(dataset: Data | readonly Data[], options?: RunOptions): Promise<Results>;
 }
-/** A result, a session, or the path or the bytes of a `.n4a` file. */
-export type ModelSource = Model | Session | string | Uint8Array;
-export function run(pipeline: Recipe | readonly Recipe[], dataset: Data | readonly Data[], options?: RunOptions): Promise<Model>;
+/** Results, one model, a session, or the path or the bytes of a `.n4a` file. */
+export type ModelSource = Results | Model | Session | string | Uint8Array;
+/** Train a recipe on a dataset: cross-validation, choice, and the final model. Lists of recipes or of datasets give every pair, ranked
+ * together. */
+export function run(pipeline: Recipe | readonly Recipe[], dataset: Data | readonly Data[], options?: RunOptions): Promise<Results>;
 export function session(pipeline?: Recipe, options?: RunOptions): Session;
 /** Which rows were predicted, when their names alone do not say it. Give it back as it is. */
 export interface RowIdentity { dataset: unknown; numbered_rows: string[] }
-export interface Prediction extends Answer {
-  y_pred: any[]; raw_values: number[] | number[][]; sample_ids: string[]; target_names: string[]; unnamed_targets?: boolean; y_proba?: number[][] | number[][][]; class_names?: (string | number)[] | (string | number)[][]; cut_points?: number[][]; cut_targets?: string[];
-  row_identity?: RowIdentity; unnamed_matrix?: boolean;
-}
+/** Rows for an existing network, see the README. */
 export interface OnnxNeuralRows extends Omit<OnnxNeuralInput, 'values' | 'shape'> {
   profile: 'onnx-neural-regression@1';
   X: readonly (readonly number[])[];
 }
-export interface OnnxNeuralRowPrediction extends OnnxNeuralPrediction {
-  profile: 'onnx-neural-regression@1';
-  y_pred: number[][];
-  raw_values: number[][];
-}
-export function predict(model: Uint8Array, data: OnnxNeuralRows, options: { ort: OnnxNeuralOrt }): Promise<OnnxNeuralRowPrediction>;
+export function predict(model: Uint8Array, data: OnnxNeuralRows, options: { ort: OnnxNeuralOrt }): Promise<Predictions>;
+/** Predict new rows. A dataset with measured values gives the scores too. `predictor` is `refit`, `average`, `weighted_average` or a fold. */
 export function predict<D extends Data>(model: ModelSource, data: D extends { profile: 'onnx-neural-regression@1' } ? never : D,
-  options?: { sample_ids?: Names }): Promise<Prediction>;
+  options?: { sample_ids?: Names; predictor?: string }): Promise<Predictions>;
+/** The rows of some samples after the fitted steps of `node`. */
 export interface RowTable extends Answer { sample_ids: string[]; values: number[][] }
 export function transform(model: ModelSource, data: Data, step?: string, options?: { sample_ids?: Names }): Promise<RowTable[]>;
-export function retrain(source: ModelSource, data: Data, options?: { mode?: 'full' | 'transfer'; new_model?: Recipe; random_state?: number | bigint }): Promise<Model>;
-export type ResultKind = 'top' | 'best' | 'query' | 'report' | 'models' | 'choices' | 'classes' | 'notes' | 'validate' | 'compare' | 'summary' | 'steps';
-/** Join scans for top, best, query, compare and charts. True uses the declared repetitions. */
-export interface RepetitionOptions {
-  by_repetition?: boolean | string; repetition_method?: 'mean' | 'median' | 'vote'; repetition_exclude_outliers?: boolean;
-}
-export function results(object: Model | Session | Workspace | Experiment, what?: ResultKind, options?: RepetitionOptions & { aggregated?: boolean; [option: string]: unknown }): Promise<any>;
-export function model(object: ModelSource | Workspace | Experiment, row?: string | Answer): Promise<Model>;
+/** Train again on new data. A transfer gives a `Model`, and the other modes `Results`. */
+export function retrain(source: ModelSource, data: Data, options: RetrainOptions & { mode: 'transfer' }): Promise<Model>;
+export function retrain(source: ModelSource, data: Data, options?: RetrainOptions & { mode?: 'full' | 'model' }): Promise<Results>;
 type ExplanationChart = 'spectral' | 'waterfall' | 'beeswarm';
 type Layout<T> = T | Partial<Record<ExplanationChart, T>>;
 export interface ExplainOptions {
@@ -133,63 +146,129 @@ export interface Explanation extends Answer {
   attributions?: number[][][];
 }
 export function explain(model: ModelSource, data: Data, options?: ExplainOptions): Promise<Explanation>;
-declare function export_model(object: ModelSource): Promise<Uint8Array>;
-declare function export_model(object: ModelSource, path: string): Promise<string>;
-export { export_model as export };
+/** What a model file holds: `model`, which has no data of the laboratory, `results` with the samples and the predictions, `all`, a list of
+ * parts, or a record of parts with their options, as `{ predictions: ['test'] }`. */
+export type Contents = 'model' | 'results' | 'all' | readonly string[] | Record<string, unknown>;
+declare function export_archive(model: ModelSource, path: string, options?: { contents?: Contents }): Promise<string>;
+declare function export_archive(model: ModelSource, path?: undefined, options?: { contents?: Contents }): Promise<Uint8Array>;
+/** Write a model with its recipe in a `.n4a` file, and give the path. Without `path`, the bytes of the file. */
+export { export_archive as export };
+/** Read a model from its `.n4a` or `.onnx` file. */
 export function load_model(path: string | Uint8Array): Promise<Model>;
+/** A session with the model of a `.n4a` file. */
 export function load_session(path: string | Uint8Array): Promise<Session>;
 export function inspect_n4a(path: string | Uint8Array): Promise<Answer>;
 export function trained_on(object: ModelSource, data: Data): Promise<boolean>;
 export function training_columns(object: ModelSource | Data, data: Data): Promise<number[][]>;
-export interface ScoringTargets { values: any[]; validity_mask: any[]; task_type: 'binary_classification' | 'multiclass_classification' }
-export function scoring_targets(prediction: Prediction, values: ArrayLike<any> | Record<string, ArrayLike<number>>, validity_mask?: ArrayLike<any> | Record<string, ArrayLike<boolean>>): Promise<ScoringTargets | null>;
-export function native_json(object: Model | Answer): string;
+/** Core's exact text of an answer, as a calibration or an explanation. */
+export function native_json(object: Answer): string;
 
 export interface CalibrationOptions {
   coverages?: number | readonly number[]; unit?: string; group_by?: string | readonly string[]; multi_target_policy?: string; small_sample_policy?: string;
   training_unit_ids?: Names; training_ids?: Names;
 }
 export interface PredictionRows { sample_ids: string[]; numbered_rows: boolean; metadata: Metadata; groups: (number | string | null)[] | null }
-type Predictions = Numbers | Matrix | Record<string, Numbers>;
-type ModelOutput = Predictions | (Omit<Points, 'sample_ids'> & { sample_ids?: Names });
+/** The values of a model: one list, a matrix, or one list for each target. */
+export type Estimates = Numbers | Matrix | Record<string, Numbers>;
+type ModelOutput = Estimates | (Omit<Points, 'sample_ids'> & { sample_ids?: Names });
 type Predictor = (x: number[][], rows: PredictionRows) => ModelOutput | Promise<ModelOutput>;
 type AuditModel = ModelSource | Predictor | { predict: Predictor };
 export interface RowNames { unit_ids?: Names; groups?: Metadata; origin_ids?: Names }
-export function calibrate(model: AuditModel, data: Data, options?: CalibrationOptions & { selector?: Selector; archive?: string }): Promise<Answer>;
+export function calibrate(model: AuditModel, data: Data, options?: CalibrateOptions & { archive?: string }): Promise<Answer>;
 /** With `archive: true`, the bytes of a copy of the `.n4a` file of the model with its calibration. */
 export function calibrate(model: string | Uint8Array, data: Data, options: CalibrationOptions & { selector?: Selector; archive: true }): Promise<Uint8Array>;
-export function calibrate_predictions(y_true: Targets, y_pred: Predictions, sample_ids: Names, options?: CalibrationOptions & RowNames & {
-  classes?: readonly (string | number)[]; augmented?: readonly boolean[]; row_identity?: RowIdentity; model?: string | Uint8Array; archive?: string }): Promise<Answer>;
-export function calibrate_predictions(y_true: Targets, y_pred: Predictions, sample_ids: Names, options: CalibrationOptions & RowNames & {
-  classes?: readonly (string | number)[]; augmented?: readonly boolean[]; row_identity?: RowIdentity; model: string | Uint8Array; archive: true }): Promise<Uint8Array>;
-export function apply_calibration(calibration: Answer | string, y_pred: Predictions, sample_ids: Names, options?: RowNames & { y_true?: Targets; row_identity?: RowIdentity; given_ids?: Names }): Promise<Answer>;
-export interface Interval { coverage: number; target: number; lower: number[]; upper: number[] }
-export interface CalibratedPrediction extends Prediction { intervals: Interval[]; calibration: Answer | string }
-export function predict_calibrated(calibration: Answer | string, prediction: Prediction | Predictions,
-  options?: { sample_ids?: Names; unit_ids?: Names; groups?: Metadata }): Promise<CalibratedPrediction>;
-export function conformal_metrics(prediction: CalibratedPrediction, y_true: Targets, options?: { sample_ids?: Names; unit_ids?: Names; groups?: Metadata }): Promise<Answer[]>;
+/** What a calibration says of its rows, to tell rows without names from others. Give it back as it is. */
+export interface RowIdentity { dataset: unknown; numbered_rows: string[] }
+type CalibratedRows = CalibrationOptions & RowNames & { classes?: readonly (string | number)[]; augmented?: readonly boolean[]; row_identity?: RowIdentity };
+/** The same from `Predictions`, or from arrays with their `sample_ids`. `y_true` is null for the measured values of the predictions. */
+export function calibrate_predictions(y_true: Targets | null, y_pred: Predictions | Estimates, sample_ids?: Names | null,
+  options?: CalibratedRows & { model?: string | Uint8Array; archive?: string }): Promise<Answer>;
+export function calibrate_predictions(y_true: Targets | null, y_pred: Predictions | Estimates, sample_ids: Names | null | undefined,
+  options: CalibratedRows & { model: string | Uint8Array; archive: true }): Promise<Uint8Array>;
+/** A calibration: the answer of `calibrate`, or a `.n4a` file that has one. */
+export type Calibration = Answer | string | Uint8Array;
+/** Apply a calibration to `Predictions`, or to arrays with their `sample_ids`. With `y_true`, its coverage. */
+export function apply_calibration(calibration: Calibration, y_pred: Predictions | Estimates, sample_ids?: Names | null,
+  options?: RowNames & { y_true?: Targets; row_identity?: RowIdentity; given_ids?: Names }): Promise<Answer>;
+/** The same predictions with their `intervals` or their `class_sets`. */
+export function predict_calibrated(calibration: Calibration, prediction: Predictions): Promise<Predictions>;
+/** The coverage and the width of the intervals of `predict_calibrated`, on the measured values of the predictions unless others are
+ * given. */
+export function conformal_metrics(prediction: Predictions, measured?: Targets): Promise<Answer[]>;
 export interface AuditOptions {
   mode?: string; selector?: Selector; slice_by?: string | readonly string[]; training_ids?: Names; calibration?: Answer | { data: Data; selector?: Selector } & CalibrationOptions;
 }
 export function robustness(model: AuditModel, data: Data, scenarios?: string | Answer | readonly Answer[],
-  options?: AuditOptions & { random_state?: number; training?: Data; sources?: string | readonly string[]; operands?: unknown }): Promise<Answer>;
-export interface Points { sample_ids: Names; values: Predictions; classes?: readonly (string | number | boolean)[]; labels?: readonly (string | number | boolean)[] }
+  options?: RobustnessOptions): Promise<Answer>;
+export interface Points { sample_ids: Names; values: Estimates; classes?: readonly (string | number | boolean)[]; labels?: readonly (string | number | boolean)[] }
 export interface Case { points: Points; calibration?: Points; scenario?: Answer }
 export function robustness_report(data: Data, reference: Case, scenarios: readonly Case[], options?: AuditOptions): Promise<Answer>;
 export function robustness_rows(report: Answer): Promise<Answer[]>;
-export function change_spectra(datasets: Data | readonly Data[], scenario: Answer, options?: { sources?: string | readonly string[] }): Promise<string[]>;
+export function change_spectra(datasets: Data | readonly Data[], scenario: Answer, options?: { sources?: string | readonly string[] }): Promise<Dataset[]>;
 
-export interface Workspace { readonly kind: 'workspace'; readonly path: string; readonly workspace_id: string; readonly revision: number }
-export interface Experiment extends Answer { readonly kind: 'experiment'; readonly path?: string; readonly model?: string | Uint8Array }
+/** A folder that keeps runs, recipes, records and predictions, at the revision that it had when it was opened.
+ *
+ *     const space = await open_workspace('wheat');
+ *     console.log(await (await space.results({ dataset: 'corn' })).models.sort('test.rmse').table());
+ *
+ * A write of this object moves it to its own revision. Every read is refused once another program wrote: open the workspace again. */
+export class Workspace {
+  private constructor();
+  readonly path: string;
+  readonly workspace_id: string;
+  readonly revision: number;
+  /** The runs with these values. */
+  results(...options: Given<['run', 'dataset', 'status', 'project', 'started'], RunFilter>): Promise<Results>;
+  /** Keep results, or the folder of `Results.save`. The answer has the ids of the runs. */
+  add(results: Results | string, ...options: Given<['project'], { project?: string }>): Promise<string[]>;
+  /** Remove runs, finished or failed. */
+  remove_run(run: Several): Promise<void>;
+  /** Remove the predictions and the files of models. Their scores stay. The answer counts the bytes, and `dry_run` only counts them. */
+  remove_predictions(...options: Given<['run', 'models', 'dry_run'], { run: string; models: readonly string[]; dry_run?: boolean }>): Promise<Answer>;
+  /** Put runs in a project. Null takes them out of their project. */
+  set_project(run: Several, project: string | null): Promise<void>;
+  /** The projects with their number of runs. */
+  projects(): Promise<Table>;
+  rename_project(project: string, name: string): Promise<void>;
+  /** Keep the predictions of new samples. */
+  save_predictions(predictions: Predictions, name: string, ...options: Given<['metadata'], { metadata?: Answer | null }>): Promise<void>;
+  load_predictions(name: string): Promise<Predictions>;
+  /** The names of the predictions that the workspace keeps. */
+  saved_predictions(): Promise<Table>;
+  /** Keep a recipe, and give its id. `from_run` is a run that gives its recipe when `recipe` is null. */
+  save_recipe(name: string, recipe: Recipe | null, options?: { category?: string; description?: string; tags?: Several; replace?: boolean; from_run?: string }): Promise<string>;
+  /** A recipe with its description. `pipeline` is what `run` takes. */
+  recipe(recipe_id: string): Promise<Answer>;
+  /** The recipes of a category, with one of `tags`, or with `text`. */
+  find_recipes(...options: Given<['category', 'tags', 'text'], { category?: string; tags?: Several; text?: string }>): Promise<Table>;
+  remove_recipe(recipe_id: string): Promise<void>;
+  /** A record of a program, or null. */
+  record(profile: string, record_id: string): Promise<any>;
+  /** The records of a profile, the last one first. */
+  records(...options: Given<['profile', 'offset', 'limit'], { profile: string; offset?: number; limit?: number }>): Promise<any[]>;
+  /** Copy what another workspace has and this one does not. */
+  merge(source: Workspace | string, ...options: Given<['dataset'], { dataset?: string }>): Promise<Answer>;
+  /** Copy the workspace to a new folder, without the files that nothing uses. */
+  backup(path: string): Promise<string>;
+  /** Write the workspace in one file, which `import_workspace` reads. */
+  export(path: string): Promise<string>;
+  /** All the entries of the workspace. */
+  index(): Promise<Answer>;
+  /** Nothing stays open between two calls: this is here for the programs that close what they open. */
+  close(): void;
+}
+export interface RunFilter {
+  run?: Several; dataset?: Several; status?: Several; project?: Several;
+  /** Limits of the day when the run started. */
+  started?: { min?: string; max?: string };
+}
 export type WorkspacePlace = Workspace | string;
 export function get_active_workspace(): Promise<string>;
 export function set_active_workspace(path?: string): Promise<string>;
 export function workspace(path: WorkspacePlace, operation: string, fields?: Record<string, unknown>): Promise<any>;
-export function create_workspace(path: string, project_id?: string): Promise<Workspace>;
+export function create_workspace(path: string, name?: string): Promise<Workspace>;
 export function open_workspace(path: string): Promise<Workspace>;
 export function import_workspace(archive: string, path: string): Promise<Workspace>;
-export function save_experiment(object: ModelSource, destination: string, model_archive?: string): Promise<Experiment>;
-export function open_experiment(path: string | Record<string, Uint8Array>): Promise<Experiment>;
 export interface RecordOptions { name?: string; metadata?: Record<string, unknown> }
 export function save_workspace_calibrated_result(workspace_path: WorkspacePlace, calibration: Answer, options?: RecordOptions & { conformal_id?: string }): Promise<string>;
 export function load_workspace_calibrated_result(workspace_path: WorkspacePlace, conformal_id: string): Promise<Answer>;
@@ -201,7 +280,10 @@ export function compare_preprocessings(raw: Record<string, Matrix>, preprocessed
   options?: { components?: number; neighbors?: number; metric?: 'centroid_improvement' | 'spread_improvement' }
 ): Promise<{ measures: Answer[]; distances: Answer[]; planes: Answer[]; pairs: Answer[]; summary: Answer[] }>;
 export function chart(name: 'folds', options: { dataset: Data; pipeline: Recipe; random_state?: number | bigint; file?: never; format?: never }): Promise<Answer & { folds: Fold[] }>;
-export function chart(name: string | Answer, options?: RepetitionOptions & { pipeline?: Recipe; random_state?: number | bigint; aggregate?: 'mean' | 'median' | 'best' | 'worst'; result?: unknown; dataset?: Data; file?: string; renderer?: string | Step; [option: string]: unknown }): Promise<any>;
+/** A chart of an explanation or of a dataset. Results, models and predictions have their own method `chart`. `explanation` is also the
+ * answer of `compare_preprocessings`, and `results` are those of a run on the dataset, for `exclusion_chart`. The answer is the path of `file`, the text of the picture with `format`, or the description. */
+export function chart(name: string | Answer, options?: { explanation?: unknown; dataset?: Data; results?: Results; pipeline?: Recipe; random_state?: number | bigint;
+  file?: string; format?: 'svg' | 'html'; renderer?: string | Step; [option: string]: unknown }): Promise<any>;
 /** Use Core and Methods compiled to WebAssembly also in Node.js, as a page does. */
 export function use_wasm(settings?: false | { methods?: unknown; operators?: Record<string, ControllerFunctions | Function>; on_training_augmentation?: (receipt: Answer) => void }): void;
 
@@ -321,8 +403,6 @@ export function load_pipeline_definition(
   source: string | unknown[] | Record<string, unknown>,
   options?: { methods?: unknown },
 ): Promise<PipelineDefinition>;
-/** Class names occurring in the supplied definition, not a supported-operator list. */
-export function portable_class_names(definition: PipelineDefinition | unknown[] | Record<string, unknown>): Promise<string[]>;
 export { N4aContainer, open_n4a_container, write_n4a_container, write_n4a_stream } from './n4a.js';
 export { inspect_n4a_container, N4aInspectionSession } from './n4a-inspection.js';
 export { write_onnx_linear, inspect_onnx_linear, predict_onnx_linear } from './onnx-linear.js';
@@ -357,14 +437,6 @@ export function add_targets(data: Dataset, values: Targets): Promise<Dataset>;
 export function add_samples(data: Dataset, X: Matrix | Record<string, Matrix>, indexes?: { partition?: string | readonly string[]; sample?: Names }, bands?: Pick<DatasetOptions, 'wavelengths' | 'unit' | 'feature_names'>): Promise<Dataset>;
 export function augment_samples(data: Dataset, X: Matrix | Record<string, Matrix>, augmentation: string, selector?: Selector, count?: number | Numbers): Promise<Dataset>;
 export function signal_type(data: Dataset, src?: number, redetect?: boolean): Promise<string>;
-
-/** Descriptive scores for truth and predicted arrays, or pooled and mean scores for folds. */
-export function diagnostics(request: {
-  task: 'regression' | 'classification' | 'binary_classification' | 'multiclass_classification';
-  truth?: Targets; predicted?: Targets; metric?: string; folds?: readonly Answer[];
-  prediction_kind?: 'labels' | 'probabilities' | 'binary_scores'; class_labels?: Names;
-  multiclass?: boolean; decisions_only?: boolean;
-}): Promise<Record<string, number | null>>;
 
 export function generate(choices: Record<string, unknown[]>, options?: {
   strategy?: 'cartesian' | 'random' | 'zip'; constraints?: Answer; count?: number; random_state?: number; max_variants?: number;

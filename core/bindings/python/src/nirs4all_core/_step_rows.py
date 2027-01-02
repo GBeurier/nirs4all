@@ -52,30 +52,21 @@ class RecipeRows(StepRows):
 
     ``held_out`` has the other rows, as those of a test partition, or None. ``copies`` gives the original row of each
     copy that an augmentation made.
-
-    For a run with ``prediction_names``, the predictions of a fold, ``fold_id``, or of the ``final`` model.
     """
 
     held_out: StepRows | None = None
     copies: Mapping[str, str] = field(default_factory=dict)
-    fold_id: str | None = None
-    prediction_names: list[str] = field(default_factory=list)
 
 
 def recipe_rows(block: Mapping[str, Any]) -> RecipeRows:
-    """The rows of a run without a model, or without a score."""
-    import numpy as np
-
-    place = {"node": block["node"], "name": None, "branch": None, "sources": block.get("sources")}
-    held = block.get("held_out")
-    other = held and StepRows(sample_ids=held["sample_ids"], values=np.asarray(held["values"], dtype=float), **place)
-    return RecipeRows(sample_ids=block["sample_ids"], values=np.asarray(block["values"], dtype=float), held_out=other, copies=block.get("copies", {}),
-                      fold_id=block.get("fold_id"), prediction_names=block.get("prediction_names", []), **place)
+    """The rows of a run without a model."""
+    place = {"node": block["node"], "name": None, "branch": None, "sources": block["sources"]}
+    held, copies = block["held_out"], block["copies"]
+    other = held and StepRows(sample_ids=held["sample_ids"], values=held["values"].copy(), **place)
+    return RecipeRows(sample_ids=block["sample_ids"], values=block["values"].copy(), held_out=other, copies=dict(zip(copies["copy"], copies["row"], strict=True)), **place)
 
 
 def step_rows(answer: Mapping[str, Any]) -> list[StepRows]:
     """The tables of an answer of `transform`."""
-    import numpy as np
-
     fields = ("node", "name", "branch", "sample_ids", "sources")
-    return [StepRows(values=np.asarray(table["values"], dtype=float), **{name: table[name] for name in fields}) for table in answer["tables"]]
+    return [StepRows(values=table["values"].copy(), **{name: table[name] for name in fields}) for table in answer["tables"]]

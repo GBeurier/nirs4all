@@ -15,7 +15,7 @@ sequenceDiagram
     end
     C->>C: score the variants and select one
     C->>O: fit the selected variant on all training rows
-    C-->>U: RunResult
+    C-->>U: the results
 ```
 
 The operators of `n4m` run in the Methods library. Those of Python libraries, such as
@@ -96,7 +96,7 @@ fail, the best one is chosen among the others, and a warning says how many faile
 ## 4. The final model
 
 The selected variant is fitted once more, on all the training rows. This is the model that predicts the test
-rows, and the model of the `.n4a` file. The models of the folds are not kept. `refit=False` stops
+rows, and the model of the `.n4a` file. The models of the folds are kept with `keep_models="all"` only. `refit=False` stops
 before this step: the run then gives scores, and no model.
 
 - The cross-validation says which variant is better.
@@ -114,8 +114,8 @@ from n4m import roles
 import nirs4all
 
 X = np.random.default_rng(0).normal(size=(12, 30)) + 5
-[run] = nirs4all.run([roles.SNV(), roles.SavitzkyGolay(window_length=5, polyorder=2)], X)
-[block] = run.blocks
+result = nirs4all.run([roles.SNV(), roles.SavitzkyGolay(window_length=5, polyorder=2)], X)
+[block] = result.transformed
 print(block.values.shape, block.sample_ids)
 ```
 
@@ -139,20 +139,19 @@ rng = np.random.default_rng(0)
 X = rng.normal(size=(40, 30))
 time = np.exp(X[:, 0]) + 0.1
 seen = (rng.random(40) > 0.3).astype(float)
-[run] = nirs4all.run([KFold(3), roles.StandardScale(), roles.PLSCox()], (X, np.c_[time, seen]), prediction_names=["risk"])
-print([block.values.shape for block in run.blocks])
-print(run.predict(X[:3])["y_pred"])
-run.export("risk.n4a")
+result = nirs4all.run([KFold(3), roles.StandardScale(), roles.PLSCox()], (X, np.c_[time, seen]), prediction_names=["risk"])
+print([block.values.shape for block in result.transformed])    # the predictions of each fold, then of the final model
+print(result.predict(X[:3]).predicted)
+result.export("risk.n4a")
 ```
 
-`blocks` has the risk of the validation rows of each fold, then the one of the final model. The recipe has one model
+`transformed` has the risk of the validation rows of each fold, then the one of the final model. The recipe has one model
 with fixed parameters: without a score, nothing can choose between several.
 
 ## 5. The result and the workspace
 
-`run` returns a {doc}`RunResult </user_guide/predictions/analyzing_results>` with one row for each model, variant, branch
-and fold. The workspace keeps the scores, the predictions and the final model:
-see {doc}`workspace_intro`.
+`run` returns the {doc}`results </user_guide/predictions/analyzing_results>`, with one model for each variant and branch. Each model has
+its scores, its folds and its predictions. The workspace keeps them, with the final models: see {doc}`workspace_intro`.
 
 ## Branches and merges
 

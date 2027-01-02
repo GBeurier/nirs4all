@@ -6,12 +6,12 @@ use dag_ml_results::store::{
     Evaluation, Fit, FitState, Labels, Metric, Partition, RowRole, RunStore, Score,
 };
 
+use super::{JoinBy, Scans};
+
 pub struct Index {
     /// The models that read each model.
     pub read_by: Vec<Vec<u32>>,
     pub partitions: BTreeSet<Partition>,
-    /// The training rows of the run. A model can leave some of them out.
-    pub n_train: u32,
     /// The metrics of the user that have a score.
     pub custom: BTreeSet<String>,
 }
@@ -64,25 +64,24 @@ impl Index {
                 Metric::Custom(name) => Some(name.clone()),
                 Metric::Native(_) => None,
             });
-        let train = store
-            .samples
-            .role
-            .iter()
-            .filter(|role| **role == RowRole::Train);
         Self {
             read_by,
             partitions: store.evaluations.iter().map(|one| one.partition).collect(),
-            n_train: train.count() as u32,
             custom: custom.collect(),
         }
     }
 }
 
 /// The partitions where a sample has scans on both sides, with what to tell: the model learned
-/// some of them, so the score of the others is too good.
-pub fn not_independent(store: &RunStore) -> BTreeMap<Partition, String> {
+/// some of them, so the score of the others is too good. The samples are those that `scans` join,
+/// else those of the dataset.
+pub fn not_independent(store: &RunStore, scans: &Scans) -> BTreeMap<Partition, String> {
     let mut found = BTreeMap::new();
-    let Some(samples) = &store.samples.sample else {
+    let by = match scans {
+        Scans::Joined(joining) => &joining.by,
+        Scans::Apart => &JoinBy::Sample,
+    };
+    let Ok(samples) = by.names(&store.samples) else {
         return found;
     };
     let named = |rows: &mut dyn Iterator<Item = usize>| {

@@ -85,7 +85,7 @@ samples that it gives.
 | Recipe | The list of steps, with its choices |
 | `SpectroDataset` | Features, targets, metadata, partitions and wavelengths |
 | `DatasetConfigs` | The files of one or several datasets |
-| `RunResult` | The rows, the scores and the final model of a run |
+| Results | The models of a run, with their scores, their predictions and the final model |
 | Workspace | The stored runs, predictions, models and named recipes |
 
 ## Any library, one recipe
@@ -139,7 +139,7 @@ This gives you a durable experiment memory that supports:
 4. The validation predictions determine the winner.
 5. The final fit uses all the training rows. The test rows stay outside both the selection and the fits.
 
-At the end, you get a `RunResult` with the best scores, a ranking, filters and the export of the model.
+At the end, you get the results: one object for each model, to rank, filter, compare, draw and export.
 
 ## The functions
 

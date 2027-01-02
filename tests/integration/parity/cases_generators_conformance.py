@@ -27,27 +27,27 @@ Verified generator semantics (measured against ``nirs4all.pipeline.config
   the constraint on a pure node that becomes a preprocessing step.
 * ``count_combinations`` does NOT apply constraints (it returns the pre-filter
   count); only ``expand_spec`` prunes — and the orchestrator runs ``expand_spec``,
-  so the variant count (and ``num_predictions``) reflects the PRUNED set.
+  so the variant count (and the number of models) reflects the PRUNED set.
 * A single-variant GENERATOR (degenerate ``_or_`` of one, a ``_range_`` of one
   point, or a constraint that prunes to one) yields an EMPTY ``config_name`` on
   the dag-ml side (no selection among multiple), while legacy populates it. This
-  does NOT affect any standard parity assertion (``num_predictions`` /
-  ``best_score`` / the selected-metric name / the top-n model SET / per-sample
-  ``y_pred`` all match), so these cases are GREEN; the conformance test only calls
+  does NOT affect any standard parity assertion (the number of models /
+  the test score / the selected-metric name / the top-n model SET / per-sample
+  the predictions all match), so these cases are GREEN; the conformance test only calls
   ``assert_same_winner`` (which reads ``config_name``) for the relaxed-tolerance
   allowlist, never for these.
 
-INTENTIONAL num_predictions divergence recorded here (ADR-17 1c): a multi-model
+INTENTIONAL number of models divergence recorded here (ADR-17 1c): a multi-model
 ``{"model": {"_or_": [...]}}`` over DISTINCT model classes diverges in
-``num_predictions`` — legacy refits EVERY model variant and stores a
+the number of models — legacy refits EVERY model variant and stores a
 ``(model, *, final)`` row per model (34 entries), while dag-ml's operator-SELECT
 refits ONLY the selected winner (32 entries, the correct SELECT semantic). The
-winner identity, ``best_score``, ``best_rmse``, the selected-metric name, the
-top-n model set, and the winner's per-sample ``y_pred`` are all identical; the
+winner identity, the test score, the test RMSE, the selected-metric name, the
+top-n model set, and the winner's per-sample the predictions are all identical; the
 gap is purely the one loser's stored ``(train, final)`` + ``(test, final)`` refit
 rows. dag-ml is RIGHT, so this is NOT a strict-xfail — it is a PASSING parity-note
 in ``test_conformance_dual_engine.NUM_PREDICTIONS_DIVERGENCE``: the conformance
-body asserts winner + full metric/contract parity + winner-scoped ``y_pred``
+body asserts winner + full metric/contract parity + winner-scoped the predictions
 parity, and pins the EXACT documented 34-legacy / 32-dag-ml counts (only the
 measured +2 loser-final-row delta passes; any other count FAILS).
 
@@ -485,7 +485,7 @@ register(
 
 
 def _factory_grid_twelve_variants() -> list[Any]:
-    # Large grid: 4 n_components x 3 scale = 12 variants. Asserts num_predictions
+    # Large grid: 4 n_components x 3 scale = 12 variants. Asserts number of models
     # scales with the variant count and the CV-best winner is selected.
     return [
         roles.SNV(),
@@ -501,7 +501,7 @@ register(
     PipelineCase(
         name="generator_grid_twelve_variants",
         description="Large `_grid_` PLSRegression(n_components[4] x scale[3]) = 12 variants x 3 folds — "
-        "asserts num_predictions scales with the variant count and the true CV-best wins.",
+        "asserts number of models scales with the variant count and the true CV-best wins.",
         dataset_key="regression",
         pipeline_factory=_factory_grid_twelve_variants,
         tags=_GEN,
@@ -510,17 +510,17 @@ register(
 
 
 # =============================================================================
-# 6) MULTI-MODEL _or_ over model classes  (INTENTIONAL num_predictions divergence — ADR-17 1c)
+# 6) MULTI-MODEL _or_ over model classes  (INTENTIONAL number of models divergence — ADR-17 1c)
 # =============================================================================
 # A `{"model": {"_or_": [...]}}` over DISTINCT model classes selects a winner the
-# same way on both engines (identical winner, best_score, best_rmse, winner
+# same way on both engines (identical winner, test score, test RMSE, winner
 # y_pred Δ=0.0), but legacy refits EVERY model variant and stores a (model, *,
 # final) row per model (34 prediction entries) while dag-ml's operator-SELECT
 # refits ONLY the selected winner (32, the correct SELECT semantic). The 2-entry
 # gap is purely the LOSER's stored refit rows. dag-ml is RIGHT, so this is an
 # INTENTIONAL native-vs-legacy delta — recorded in
 # test_conformance_dual_engine.NUM_PREDICTIONS_DIVERGENCE as a PASSING parity-note
-# (winner + metric + winner-y_pred parity, num_predictions EXEMPT), NOT a
+# (winner + metric + winner-y_pred parity, number of models EXEMPT), NOT a
 # strict-xfail that would wrongly chase the legacy refit-all (34) count.
 
 
@@ -536,9 +536,9 @@ register(
     PipelineCase(
         name="generator_or_models_pls_ridge",
         description="Multi-model `{model: {_or_: [PLSR, Ridge]}}` selection over distinct model classes. "
-        "Winner/best_score/best_rmse/winner-y_pred match, but num_predictions diverges (legacy refits "
+        "Winner/test score/test RMSE/winner-y_pred match, but number of models diverges (legacy refits "
         "every model -> loser final rows: 34; dag-ml operator-SELECT refits the winner only: 32) -> "
-        "INTENTIONAL native-vs-legacy divergence (ADR-17 1c), a PASSING parity-note (num_predictions exempt).",
+        "INTENTIONAL native-vs-legacy divergence (ADR-17 1c), a PASSING parity-note (number of models exempt).",
         dataset_key="regression",
         pipeline_factory=_factory_or_models_pls_ridge,
         tags=_GEN,
@@ -972,7 +972,7 @@ register(
 # each survivor is exactly that one choice's flat operator list — NO pick/arrange
 # recombination, NO nested-list survivor. The cross-language `variant_label`
 # fingerprints the multi-op sub-sequence, so the content-keyed config map aligns
-# and parity is FULL (member-exact survivors + same winner + num_predictions).
+# and parity is FULL (member-exact survivors + same winner + number of models).
 #
 # SUB-PART 2 — a NESTED operator-generator choice (`_or_: [{_or_: [A,B]}, C]`)
 # DEMOTES fail-closed: dag-ml rejects a generator nested inside another
@@ -1079,7 +1079,7 @@ register(
 #   emits the `param_generators`/`generators` form today) + new winner-config keying,
 #   (b) dag-ml's `compat_zip_variants` REJECTS unequal-length zip (legacy TRUNCATES) and
 #   does NOT expand nested-generator zip values (legacy DOES), and (c) for operator
-#   `_chain_` it would FLIP num_predictions to winner-only-refit — a NEW divergence the
+#   `_chain_` it would FLIP number of models to winner-only-refit — a NEW divergence the
 #   current expand path does NOT have. Net: a large host integration for ZERO (or
 #   negative) parity gain. So the dedicated-path promotion is DEMOTED fail-closed and
 #   left for a future slice; the variant-expand route is the parity-faithful one.
@@ -1134,9 +1134,9 @@ def _factory_chain_model_configs() -> list[Any]:
     # operator-level `_chain_` over MODEL-config dicts (the canonical `[{model: A},
     # {model: B}, ...]` with-model form) over DISTINCT model classes (PLS, PLS, Ridge).
     # Sequential ordered, 3 variants x 3 folds. Multi-model selection → the SAME
-    # num_predictions divergence as `generator_or_models_pls_ridge`: legacy refits every
+    # number of models divergence as `generator_or_models_pls_ridge`: legacy refits every
     # model (49, loser final rows) while dag-ml operator-SELECT refits the winner only
-    # (47) — winner/best_rmse/winner-y_pred all match (config_53e81da4_refit, the PLS
+    # (47) — winner/test RMSE/winner-y_pred all match (config_53e81da4_refit, the PLS
     # winner). An INTENTIONAL native-vs-legacy divergence (ADR-17 1c), a PASSING parity-note.
     return [
         roles.SNV(),
@@ -1155,8 +1155,8 @@ register(
     PipelineCase(
         name="generator_chain_model_configs",
         description="operator-level `_chain_` over MODEL configs [{PLSR(5)},{PLSR(10)},{Ridge}] (with-model, "
-        "distinct classes) — sequential ordered, 3 variants x 3 folds. Winner/best_rmse/winner-y_pred match, "
-        "but num_predictions diverges (legacy refits every model: 49; dag-ml operator-SELECT refits the winner "
+        "distinct classes) — sequential ordered, 3 variants x 3 folds. Winner/test RMSE/winner-y_pred match, "
+        "but number of models diverges (legacy refits every model: 49; dag-ml operator-SELECT refits the winner "
         "only: 47) → INTENTIONAL native-vs-legacy divergence (ADR-17 1c), a PASSING parity-note (slice F).",
         dataset_key="regression",
         pipeline_factory=_factory_chain_model_configs,

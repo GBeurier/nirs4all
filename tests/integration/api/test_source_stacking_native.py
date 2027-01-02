@@ -8,6 +8,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
 
 
 def _data(poison=False):
@@ -46,16 +47,22 @@ def test_the_search_of_the_last_model_chooses_as_its_parameters_written_one_by_o
     again = _run(_data(), tmp_path / "again", meta_hpo=True)
     poisoned = _run(_data(poison=True), tmp_path / "poisoned", meta_hpo=True)
     plain = _run(_data(), tmp_path / "plain")
-    assert result.cv_best_score == again.cv_best_score
+    assert result.best.score() == again.best.score()
     # The rows of the first fold are its validation rows: its models and its search never read them.
-    first = [run.filter(partition="val", fold_id="fold0", model_name=run.cv_best["model_name"])[0]["y_pred"] for run in (result, poisoned)]
+    first = [lines(run, partition="cv", fold="fold0", name=run.best.name)[0]["predicted"] for run in (result, poisoned)]
     np.testing.assert_allclose(*map(np.ravel, first), rtol=1e-9)
     # The best of the two values is as good as the one that the plain recipe writes, which is one of them.
-    assert result.cv_best_score == pytest.approx(plain.cv_best_score, rel=0.05)
+    assert result.best.score() == pytest.approx(plain.best.score(), rel=0.05)
 
 
-def test_classification_uses_real_source_predictions_and_native_selection(tmp_path):
+def test_classification_uses_real_source_predictions_and_native_selection(tmp_path, monkeypatch):
     import nirs4all
+
+    fit, learned = LogisticRegression.fit, []
+
+    def noted(model, X, y, *args, **kwargs):
+        learned.append((X.shape[1], np.unique(y, return_counts=True)[1].tolist()))
+        return fit(model, X, y, *args, **kwargs)
 
     rng = np.random.default_rng(893)
     y = np.tile([0, 1], 24)
@@ -67,15 +74,17 @@ def test_classification_uses_real_source_predictions_and_native_selection(tmp_pa
     dataset.add_samples([first[36:], second[36:]], {"partition": "test"})
     dataset.add_targets(y[36:])
 
+    monkeypatch.setattr(LogisticRegression, "fit", noted)
     result = nirs4all.run([KFold(3), {"branch": {"by_source": True, "steps": [StandardScaler(), {
         "model": LogisticRegression(), "train_params": {"C": 0.3}, "refit_params": {"C": 0.7},
     }]}}, {"merge": "predictions"}, {"model": LogisticRegression(C=2)}],
         dataset, workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
-    assert result.cv_best["metric"] == "balanced_accuracy"
-    assert 0 <= result.cv_best_score <= 1
+    monkeypatch.undo()
+    assert result.best.score() == result.best.score("cv.balanced_accuracy")
+    assert 0 <= result.best.score() <= 1
     # The inner folds are stratified: consecutive rows would give folds of one class.
-    inner = [row for row in result.predictions.filter_predictions(partition="val") if ".inner." in row["fold_id"]]
-    assert len(inner) == 12 and all(np.bincount(np.ravel(row["y_true"]).astype(int)).tolist() == [6, 6] for row in inner)
+    inner = [(width, counts) for width, counts in learned if sum(counts) == 12]
+    assert sorted(inner) == [(2, [6, 6])] * 6 + [(3, [6, 6])] * 6
     # The final model reads the probabilities of the sources, held out by the three folds.
     held_out, new = np.empty((36, 2)), np.empty((12, 2))
     for column, block in enumerate((first, second)):
@@ -85,6 +94,6 @@ def test_classification_uses_real_source_predictions_and_native_selection(tmp_pa
         new[:, column] = make_pipeline(StandardScaler(), LogisticRegression(C=0.7)).fit(block[:36], y[:36]).predict_proba(block[36:])[:, 1]
     expected = LogisticRegression(C=2).fit(held_out, y[:36]).predict_proba(new)
     archive = result.export(tmp_path / "classification.n4a")
-    np.testing.assert_allclose(result.final["y_proba"], expected, atol=1e-6)
-    np.testing.assert_allclose(nirs4all.predict(archive, {"X": [first[36:], second[36:]]}).y_proba, expected, atol=1e-6)
+    np.testing.assert_allclose(result.best.predictions("test").probabilities, expected, atol=1e-6)
+    np.testing.assert_allclose(nirs4all.predict(archive, {"X": [first[36:], second[36:]]}).probabilities, expected, atol=1e-6)
     result.close()

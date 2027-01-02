@@ -59,7 +59,7 @@ unexecuted platform or parity checks explicitly in each release's evidence.
 
 Run the complete Python suite with `python -m pytest bindings/python/tests`;
 `unittest discover` alone omits the native workspace and CLI function tests.
-Stage actual experiment/browser/native archive fixtures and the native runtime
+Stage actual results/browser/native archive fixtures and the native runtime
 before the suite so the affected native cases execute rather than skip.
 Windows JavaScript parity can use the complete `test:js` suite against the
 WASM candidate produced by GitHub; building Rust on Windows locally

@@ -1,11 +1,23 @@
 //! The folds that a recipe names by a word. DAG-ML checks them against scikit-learn; here they meet
 //! a dataset, whose sample names are not in the order of its rows.
+use dag_ml_core::FoldAssignment;
+
 use super::*;
 
 fn free_data() -> Value {
     let mut data = data();
     data["fold_ids"] = json!(vec![Value::Null; 12]);
     data
+}
+
+/// The folds that the run made.
+fn folds(model: &Trained) -> &[FoldAssignment] {
+    let split = outcome(model)
+        .effective_plan
+        .campaign
+        .split_invocation
+        .as_ref();
+    &split.unwrap().fold_set.as_ref().unwrap().folds
 }
 
 /// The numbers of the validation rows of each fold.
@@ -16,14 +28,11 @@ fn held(data: &Value, split: Value) -> Result<Vec<Vec<usize>>, String> {
         json!({}),
     )?;
     let ids: Vec<String> = serde_json::from_value(data["dataset"]["sample_ids"].clone()).unwrap();
-    let plan = &record["training_outcome"]["effective_plan"]["campaign"]["split_invocation"];
-    let folds = plan["fold_set"]["folds"].as_array().unwrap().iter();
-    let folds = folds.map(|fold| {
-        let names: Vec<String> =
-            serde_json::from_value(fold["validation_sample_ids"].clone()).unwrap();
-        let mut rows = names
+    let folds = folds(&record).iter().map(|fold| {
+        let mut rows = fold
+            .validation_sample_ids
             .iter()
-            .map(|name| ids.iter().position(|id| id == name).unwrap())
+            .map(|name| ids.iter().position(|id| id == name.as_str()).unwrap())
             .collect::<Vec<_>>();
         rows.sort_unstable();
         rows
@@ -77,12 +86,8 @@ fn stratified_folds_have_the_classes_of_the_dataset() {
     data["dataset"]["task_type"] = json!("classification");
     let model = json!({"model": {"class": "n4m:models.classification.pls_lda", "params": {"n_components": 2}}});
     let record = run(json!({"pipeline": [split, model]}), &data).unwrap();
-    let folds = &record["training_outcome"]["effective_plan"]["campaign"]["split_invocation"]
-        ["fold_set"]["folds"];
     let ids = data["dataset"]["sample_ids"].as_array().unwrap();
-    for (fold, rows) in folds
-        .as_array()
-        .unwrap()
+    for (fold, rows) in folds(&record)
         .iter()
         .zip([[0, 1, 2, 3, 8, 9], [4, 5, 6, 7, 10, 11]])
     {
@@ -90,13 +95,8 @@ fn stratified_folds_have_the_classes_of_the_dataset() {
             .map(|row| ids[row].as_str().unwrap())
             .into_iter()
             .collect::<BTreeSet<_>>();
-        let found = fold["validation_sample_ids"].as_array().unwrap().iter();
-        assert_eq!(
-            found
-                .map(|id| id.as_str().unwrap())
-                .collect::<BTreeSet<_>>(),
-            expected
-        );
+        let found = fold.validation_sample_ids.iter().map(|id| id.as_str());
+        assert_eq!(found.collect::<BTreeSet<_>>(), expected);
     }
 }
 
@@ -111,13 +111,12 @@ fn the_first_of_two_words_makes_the_test_rows() {
         {"model": {"class": RIDGE}},
     ]});
     let record = run(steps, &free_data()).unwrap();
-    let folds = &record["training_outcome"]["effective_plan"]["campaign"]["split_invocation"]
-        ["fold_set"]["folds"];
-    let folds = folds.as_array().unwrap();
+    let folds = folds(&record);
     assert_eq!(folds.len(), 3);
-    let rows = |side: &str| folds[0][side].as_array().unwrap().len();
-    assert_eq!(
-        (rows("train_sample_ids"), rows("validation_sample_ids")),
-        (6, 3)
+    let first = &folds[0];
+    let sizes = (
+        first.train_sample_ids.len(),
+        first.validation_sample_ids.len(),
     );
+    assert_eq!(sizes, (6, 3));
 }

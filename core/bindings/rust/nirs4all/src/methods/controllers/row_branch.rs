@@ -12,12 +12,36 @@
 
 use super::*;
 use dag_ml_core::{
-    BranchViewPlan, CellText, GraphSpec, NodeId, SampleId, SampleRelationSet, ROW_MARK_FLAGGED,
-    ROW_MARK_KEPT,
+    BranchViewPlan, CellText, GraphSpec, NodeId, SampleId, SampleRelation, SampleRelationSet,
+    ROW_MARK_FLAGGED, ROW_MARK_KEPT,
 };
+use dag_ml_data_crate::Codes;
+use std::collections::HashMap;
 
-/// The text of each row, by metadata column. A row without a value has none.
-pub(super) type RowLabels = BTreeMap<String, BTreeMap<SampleId, Option<String>>>;
+/// The text of each row, by metadata column.
+pub(super) type RowLabels = BTreeMap<String, RowTexts>;
+
+/// One text for each row, or none for a row without a value.
+pub(super) struct RowTexts {
+    places: HashMap<SampleId, u32>,
+    texts: Codes,
+}
+
+impl RowTexts {
+    /// The cells of one metadata column.
+    fn of<'a>(column: &str, records: impl Iterator<Item = &'a SampleRelation> + Clone) -> Self {
+        let text = |row: &SampleRelation| row.metadata.get(column).and_then(CellText::cell_text);
+        let names = records.clone().map(|row| row.sample_id.clone());
+        Self {
+            places: names.zip(0..).collect(),
+            texts: Codes::of(records.map(text)),
+        }
+    }
+
+    pub(super) fn text(&self, id: &SampleId) -> Option<&str> {
+        self.texts.text(*self.places.get(id)? as usize)
+    }
+}
 
 /// What a feature set is in a branch that separates the rows.
 #[derive(Clone)]
@@ -226,18 +250,19 @@ fn row_labels(
             let reason = "needs this metadata column";
             return Err(invalid_by(column, reason.into()));
         }
-        let (mut rows, mut lost) = (BTreeMap::new(), BTreeSet::new());
-        for record in records {
-            let id = &record.sample_id;
-            let value = record.metadata.get(column).and_then(CellText::cell_text);
-            let value = value.as_deref();
-            let same = |other: &Option<String>| other.as_deref() == value;
-            match (value.is_some_and(|value| groups.contains(value)), value) {
-                (true, _) if rows.get(id).is_none_or(same) => {
-                    rows.insert(id.clone(), value.map(str::to_string));
-                }
-                (_, Some(value)) => drop(lost.insert(format!("`{id}` of `{value}`"))),
-                (_, None) => drop(lost.insert(format!("`{id}` without a value"))),
+        let rows = RowTexts::of(column, records.clone());
+        let words = rows.texts.words().iter();
+        let known = words.map(|word| groups.contains(&**word));
+        let known = known.collect::<Vec<_>>();
+        let (mut first, mut lost) = (HashMap::new(), BTreeSet::new());
+        for (place, record) in records.enumerate() {
+            let (id, code) = (&record.sample_id, rows.texts.rows()[place]);
+            // Two records of one row say the same.
+            let mut same = || *first.entry(id).or_insert(code) == code;
+            match rows.texts.text(place) {
+                Some(_) if known[code as usize] && same() => {}
+                Some(value) => drop(lost.insert(format!("`{id}` of `{value}`"))),
+                None => drop(lost.insert(format!("`{id}` without a value"))),
             }
         }
         if !lost.is_empty() {
@@ -292,20 +317,27 @@ impl SharedState {
         }
         let raw = features.fit_scoring.as_ref();
         let labels = self.row_labels()?;
-        // A copy goes with the row that it comes from.
-        let row = |id: &SampleId| match features.layout.copied_row(id) {
-            Some(row) => SampleId::new(row),
-            None => Ok(id.clone()),
+        let labels = match &branch.key {
+            RowKey::Value { column, values } => labels.get(column).map(|labels| {
+                let words = labels.texts.words().iter();
+                let taken = words.map(|word| values.iter().any(|value| **value == **word));
+                (labels, taken.collect::<Vec<_>>())
+            }),
+            RowKey::Kept(_) => None,
         };
+        // A copy goes with the row that it comes from.
+        let layout = &features.layout;
         let takes = |id: &SampleId| match (&branch.key, &features.rows) {
-            (RowKey::Kept(kept), RowUse::Marked(marks)) => Ok(marks[&row(id)?] == *kept),
+            (RowKey::Kept(kept), RowUse::Marked(marks)) => Ok(marks[layout.key(id)] == *kept),
             (RowKey::Kept(_), _) => Err(invalid("needs the marks of its filter".into())),
-            (RowKey::Value { column, values }, _) => {
-                let row = row(id)?;
-                let label = labels.get(column).and_then(|labels| labels.get(&row));
+            (RowKey::Value { column, .. }, _) => {
+                let code = labels.as_ref().and_then(|(labels, taken)| {
+                    let place = *labels.places.get(layout.key(id))?;
+                    Some((labels.texts.rows()[place as usize], taken))
+                });
                 let lost = || invalid_by(column, format!("has no relation for the row `{id}`"));
-                let label = label.ok_or_else(lost)?;
-                Ok(label.as_ref().is_some_and(|label| values.contains(label)))
+                let (code, taken) = code.ok_or_else(lost)?;
+                Ok(taken.get(code as usize) == Some(&true))
             }
         };
         let mut views = Vec::with_capacity(4);
@@ -411,11 +443,7 @@ impl FeatureStore {
             let steps = self.0.augmentations.iter();
             for column in steps.filter_map(|step| step.balance.as_ref()) {
                 let records = relations.iter().flat_map(|set| &set.records);
-                let rows = records.map(|row| {
-                    let text = row.metadata.get(column).and_then(CellText::cell_text);
-                    (row.sample_id.clone(), text)
-                });
-                labels.insert(column.clone(), rows.collect());
+                labels.insert(column.clone(), RowTexts::of(column, records));
             }
             let bound = self.0.row_labels.write();
             *bound.map_err(|_| lock_poisoned("row branch"))? = Arc::new(labels);

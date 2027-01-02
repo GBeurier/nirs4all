@@ -1,14 +1,12 @@
 //! Series of variable length. DAG-ML names the first step on such a source, Methods summarizes
 //! each series alone, and IO puts the table in place of the series. A summary learns nothing, so
 //! no fold learns from another one, and new rows go through the same step before a prediction.
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use dag_ml_core::{take_first_steps, DagMlError};
 use n4m::roles::{manifest_json, run_procedure, FitInputs, ParamValue};
 use n4m::{Matrix, MatrixRef};
-use nirs4all_io_core::public_dataset::normalize_dataset;
-use nirs4all_io_core::series::{is_series, write_table, PackedSeries};
+use nirs4all_io_core::dataset::{CheckedDataset, Dataset, Name, PackedSeries, Source};
 use serde_json::{json, Value};
 
 use crate::methods::N4mManifest;
@@ -29,14 +27,13 @@ pub(crate) fn summary(series: &PackedSeries, step: &Value) -> Result<Matrix, Str
         ("presence", ParamValue::IntArray(present.collect())),
     ];
     if let Some(times) = &series.times {
-        given.push(("time_coordinates", ParamValue::DoubleArray(times.clone())));
+        given.push(("time_coordinates", ParamValue::DoubleArray(times.to_vec())));
     }
     for (name, value) in given {
         params.set(name, &value).map_err(refused)?;
     }
-    let width = series.channels.len();
-    let rows = series.values.len() / width.max(1);
-    let x = MatrixRef::row_major(&series.values, rows, width).map_err(refused)?;
+    let (values, width) = (&series.values, series.channels.len());
+    let x = MatrixRef::row_major(values.values(), values.len(), width).map_err(refused)?;
     let made = run_procedure(&context, &method, Some(&params), &FitInputs::new(x));
     made.and_then(|made| made.double_matrix("features"))
         .map_err(refused)
@@ -44,7 +41,7 @@ pub(crate) fn summary(series: &PackedSeries, step: &Value) -> Result<Matrix, Str
 
 /// The names of the columns of a summary: the statistics of each channel, then those of the
 /// whole series. The name of the duration has its unit, so a model refuses new rows in another one.
-fn columns(series: &PackedSeries, unit: &Value, params: &Value) -> Result<Vec<String>, String> {
+fn columns(series: &PackedSeries, params: &Value) -> Result<Vec<Name>, String> {
     const STATISTICS: [&str; 4] = ["mean", "std", "min", "max"];
     let manifest = manifest_json().map_err(|error| error.to_string())?;
     let manifest = N4mManifest::from_json(&manifest).map_err(|error| error.to_string())?;
@@ -70,14 +67,14 @@ fn columns(series: &PackedSeries, unit: &Value, params: &Value) -> Result<Vec<St
         .flat_map(|channel| chosen.iter().map(move |name| format!("{channel}:{name}")));
     let whole = ["length", "duration", "presence"].into_iter();
     let whole = whole.filter(|name| asked(&format!("include_{name}")));
-    let whole = whole.map(|name| match (name, &series.times, unit.as_str()) {
+    let whole = whole.map(|name| match (name, &series.times, series.unit.as_deref()) {
         ("duration", None, _) => "duration:observations".into(),
         ("duration", Some(_), Some(unit)) => format!("duration:{unit}"),
         // `presence` is the column of `missing_source_policy: zero_with_indicator`.
         ("presence", ..) => "has_series".into(),
         _ => name.to_owned(),
     });
-    Ok(names.chain(whole).collect())
+    Ok(names.chain(whole).map(Name::from).collect())
 }
 
 /// `step` as `{"class", "params"}`, when it is a summary.
@@ -103,117 +100,118 @@ fn as_summary(name: &str, step: &Value) -> Result<Value, String> {
 }
 
 /// `dataset` as the model of `config` reads it: with a table in place of each source of series.
-pub(crate) fn tables<'a>(dataset: &'a Value, config: &Value) -> Result<Cow<'a, Value>, String> {
+pub(crate) fn tables(dataset: &CheckedDataset, config: &Value) -> Result<CheckedDataset, String> {
     let source_id = config["source_id"].as_str().unwrap_or_default();
     let found = summarized(dataset, &config["pipeline"]["dsl"], source_id)?;
-    Ok(found.map_or(Cow::Borrowed(dataset), |(record, ..)| Cow::Owned(record)))
+    Ok(found.map_or_else(|| dataset.clone(), |(dataset, ..)| dataset))
+}
+
+/// The sources that the recipe can read: the one named `source_id`, or all for an empty name. The
+/// only source of a dataset has any name.
+fn read<'a>(dataset: &'a Dataset, source_id: &'a str) -> impl Iterator<Item = &'a Source> + 'a {
+    let every = source_id.is_empty() || dataset.sources.len() == 1;
+    let sources = dataset.sources.iter();
+    sources.filter(move |source| every || *source.name == *source_id)
 }
 
 /// Whether the recipe can read a series: the one named `source_id`, or any for an empty name.
-pub(crate) fn has_series(dataset: &Value, source_id: &str) -> bool {
-    let sources = dataset["dataset"]["sources"].as_array();
-    let sources = sources.map_or(&[][..], Vec::as_slice);
-    let every = source_id.is_empty() || sources.len() == 1;
-    let mut read = sources
-        .iter()
-        .filter(|source| every || source["name"] == source_id);
-    read.any(is_series)
+pub(crate) fn has_series(dataset: &CheckedDataset, source_id: &str) -> bool {
+    read(dataset, source_id).any(Source::is_series)
 }
 
 /// A dataset with tables, the recipe without the steps that made them, and each source without
 /// such a step, with the refusal of a recipe that reads it.
-type Summarized = (Value, Value, Vec<(String, String)>);
+type Summarized = (CheckedDataset, Value, Vec<(String, String)>);
 
 /// The dataset with a table in place of each source of series, and the recipe `dsl` without the
 /// steps that made these tables. None without such a source. An empty `source_id` reads every
 /// source. The Methods runtime is configured. The table of a source without a step has zeros: a
 /// recipe that reads it is refused.
 pub(crate) fn summarized(
-    dataset: &Value,
+    dataset: &CheckedDataset,
     dsl: &Value,
     source_id: &str,
 ) -> Result<Option<Summarized>, String> {
     if !has_series(dataset, source_id) {
         return Ok(None);
     }
-    let mut record = normalize_dataset(dataset)?;
-    let sources = record["dataset"]["sources"].as_array();
-    let sources = sources.map_or(&[][..], Vec::as_slice);
-    let every = source_id.is_empty() || sources.len() == 1;
-    let read = sources
-        .iter()
-        .filter(|source| every || source["name"] == source_id);
-    let read = read.map(|source| {
-        (
-            source["name"].as_str().unwrap_or_default(),
-            is_series(source),
-        )
-    });
-    let (names, series): (Vec<_>, Vec<_>) = read.unzip();
-    let series = names.iter().zip(series).filter(|(_, series)| *series);
-    let series = series.map(|(name, _)| *name).collect::<Vec<_>>();
+    let names = read(dataset, source_id).map(|source| &*source.name);
+    let names = names.collect::<Vec<_>>();
+    let series = read(dataset, source_id).filter(|source| source.is_series());
+    let series = series.map(|source| &*source.name).collect::<Vec<_>>();
+    let (steps, left, without_step) = steps_of(dsl, &names, &series)?;
+    let mut sources = dataset.sources.clone();
+    for source in &mut sources {
+        let Some(step) = steps.get(&*source.name) else {
+            continue;
+        };
+        let is_read = !without_step.iter().any(|(name, _)| **name == *source.name);
+        *source = table(source, step, is_read)?;
+    }
+    Ok(Some((dataset.with_sources(sources)?, left, without_step)))
+}
+
+/// The step that summarizes each source, by its name, then the two last parts of [`Summarized`].
+type Steps = (BTreeMap<String, Value>, Value, Vec<(String, String)>);
+
+/// Take the first step on each of the sources `series` out of the recipe, which reads `names`.
+fn steps_of(dsl: &Value, names: &[&str], series: &[&str]) -> Result<Steps, String> {
     let refusal = |error: DagMlError| {
         format!("the series of a source have different lengths, so `{SUMMARY}` reads them first: {error}")
     };
-    let mut without_step = Vec::new();
-    let (steps, left) = match take_first_steps(dsl, &names, &series) {
-        Err(_) if names.len() > 1 => {
-            let (mut steps, mut left) = (BTreeMap::new(), dsl.clone());
-            for name in series {
-                match take_first_steps(&left, &names, &[name]) {
-                    Ok((step, others)) => {
-                        steps.extend(step);
-                        left = others;
-                    }
-                    Err(error) => {
-                        steps.insert(name.to_owned(), json!(SUMMARY));
-                        without_step.push((name.to_owned(), refusal(error)));
-                    }
-                }
+    match take_first_steps(dsl, names, series) {
+        Ok((steps, left)) => return Ok((steps, left, Vec::new())),
+        Err(error) if names.len() == 1 => return Err(refusal(error)),
+        Err(_) => {}
+    }
+    let (mut steps, mut left, mut without_step) = (BTreeMap::new(), dsl.clone(), Vec::new());
+    for &name in series {
+        match take_first_steps(&left, names, &[name]) {
+            Ok((step, others)) => {
+                steps.extend(step);
+                left = others;
             }
-            // A summary that stays is written for other sources too.
-            if let Some((_, refusal)) = without_step.first() {
-                if left.to_string().contains(SUMMARY) {
-                    return Err(refusal.clone());
-                }
+            Err(error) => {
+                steps.insert(name.to_owned(), json!(SUMMARY));
+                without_step.push((name.to_owned(), refusal(error)));
             }
-            (steps, left)
         }
-        found => found.map_err(refusal)?,
-    };
-    let sources = record["dataset"]["sources"].as_array_mut();
-    for source in sources.into_iter().flatten() {
-        let name = source["name"].as_str().unwrap_or_default();
-        let Some(step) = steps.get(name) else {
-            continue;
-        };
-        let mut step = as_summary(name, step)?;
-        let packed = PackedSeries::of(source)?;
-        let columns = columns(&packed, &source["time_unit"], &step["params"])?;
+    }
+    // A summary that stays is written for other sources too.
+    if let Some((_, refusal)) = without_step.first() {
+        if left.to_string().contains(SUMMARY) {
+            return Err(refusal.clone());
+        }
+    }
+    Ok((steps, left, without_step))
+}
+
+/// The table that `step` makes of a source of series, or zeros for a source that no step reads. An
+/// absent sample stays absent, and the merge of the sources decides about it.
+fn table(source: &Source, step: &Value, is_read: bool) -> Result<Source, String> {
+    let name = &source.name;
+    let mut step = as_summary(name, step)?;
+    let series = source.series()?;
+    let columns = columns(&series, &step["params"])?;
+    let (rows, width) = (series.present.len(), columns.len());
+    // Methods needs one observation, and the samples of these rows can all lack their series.
+    let made = if series.values.is_empty() || !is_read {
+        vec![0.0; rows * width]
+    } else {
         if !step["params"].is_object() {
             step["params"] = json!({});
         }
-        // An absent sample keeps its mark, and the merge of the sources decides about it.
         step["params"]["missing_policy"] = json!("zero_with_indicator");
-        // Methods needs one observation, and the samples of these rows can all lack their series.
-        if packed.values.is_empty() || without_step.iter().any(|(other, _)| other == name) {
-            write_table(
-                source,
-                &columns,
-                &vec![0.0; packed.present.len() * columns.len()],
-            );
-            continue;
-        }
-        let table = summary(&packed, &step);
-        let table = table.map_err(|error| format!("the source `{name}`: {error}"))?;
-        if columns.len() != table.cols {
+        let made = summary(&series, &step);
+        let made = made.map_err(|error| format!("the source `{name}`: {error}"))?;
+        if width != made.cols {
             return Err(format!(
-                "the source `{name}`: a summary has {} columns, not {}",
-                table.cols,
-                columns.len()
+                "the source `{name}`: a summary has {} columns, not {width}",
+                made.cols
             ));
         }
-        write_table(source, &columns, &table.data);
-    }
-    Ok(Some((record, left, without_step)))
+        made.data
+    };
+    let made = dag_ml_core::Matrix::new(made, rows);
+    source.as_table(columns, made.ok_or("a summary has one line for each row")?)
 }

@@ -63,16 +63,48 @@ recipe <- list(
 
 result <- nirs4all_run(recipe, list(X = X, y = y))
 result
-nirs4all_results(result, "best")
+result$best$score("cv.rmse")
+result$best$steps
 
-nirs4all_export(result, "model.n4a")
-nirs4all_predict("model.n4a", X[1:3, ])$y_pred
+result$export("model.n4a")
+nirs4all_predict("model.n4a", X[1:3, ])$predicted
 ```
 
-Python, JavaScript, Octave and the command line read `model.n4a` too. A run stays in memory.
+Python, JavaScript, Octave and the command line read `model.n4a` too. By default it holds the model and its scores, without
+your samples: `contents` adds the rest. `result$save("results")` keeps everything in a folder, and
+`nirs4all_open_results("results")` opens it. Without either, a run goes when R closes.
 `nirs4all_set_active_workspace("workspace")`, or `workspace_path = "workspace"` in a call, keeps the runs in this folder.
 
-In a chart step or `nirs4all_chart()`, `renderer` takes a name such as `"r:mypackage::draw"` or a function of one chart description that returns a ggplot or `list(format = "svg", content = text)`.
+In a chart step, `$chart()` or `nirs4all_chart()`, `renderer` takes a name such as `"r:mypackage::draw"` or a function of one chart description that returns a ggplot or `list(format = "svg", content = text)`.
+
+## Read the results
+
+A result has models, and a model has scores and predictions. Each object shows its fields and methods with `names()`.
+
+```r
+models <- result$models$sort("cv.rmse")       # also $filter(name = "PLS*") and $top(5)
+models$table(columns = c("name", "cv.rmse", "cv.r2"))
+best <- models[[1]]
+best$folds()
+
+rows <- best$predictions("cv")
+head(as.data.frame(rows))
+rows$filter(sample_ids = rows$sample_ids[1:10])$score("rmse")
+
+# A metric of your own, here or as `selection` of nirs4all_run().
+best$score(function(measured, predicted) max(abs(measured - predicted)), "cv")
+best$chart("measured_predicted", tempfile(fileext = ".png"))
+```
+
+The predictions of another program have the same scores and charts, alone or beside the models of a run.
+
+```r
+other <- nirs4all_predictions(y + 0.2, rows$sample_ids, measured = y)
+other$score("rmse")
+result$add(nirs4all_predictions(y + 0.2, rows$sample_ids), name = "laboratory", partition = "cv")$models
+```
+
+`?nirs4all_models` and `?nirs4all_predictions` list everything that they answer.
 
 ## Read data and choose the folds
 
@@ -88,7 +120,7 @@ corn
 data <- nirs4all_dataset(X, y, metadata = list(plot = rep(1:20, each = 2)), groups = "plot")
 by_plot <- nirs4all_run(list(list(split = "group_kfold", params = list(n_splits = 4)),
   list(model = nirs4all_operator("n4m:models.pls.pls_regression", n_components = 2))), data)
-nirs4all_results(by_plot, "summary", by = "model_name")
+by_plot$models$summary(each = "name")
 ```
 
 ## Compare variants and search parameters
@@ -99,12 +131,12 @@ pls <- nirs4all_operator("n4m:models.pls.pls_regression", n_components = 1)
 
 # Every number of components from 1 to 4.
 compared <- nirs4all_run(list(folds, list(`_range_` = c(1, 4), param = "n_components", model = pls)), list(X = X, y = y))
-nirs4all_results(compared, "top", n = 2)
+compared$models$top(2)
 
 # Ten trials of the penalty of a ridge.
 found <- nirs4all_run(list(folds, list(model = nirs4all_operator("n4m:models.regularized.ridge", alpha = 1))), list(X = X, y = y),
   tuning = list(n_trials = 10, seed = 3, space = list(model.alpha = list(type = "float", low = 0.01, high = 10, log = TRUE))))
-found$run$searches[[1]]$params
+found$searches
 ```
 
 A trial scores each fold and takes the mean. To continue a search, use the same
@@ -130,8 +162,8 @@ ridge <- nirs4all_controller(
   fit = function(X, y) solve(crossprod(X) + diag(ncol(X)), crossprod(X, y)),
   predict = function(model, X) X %*% model)
 own <- nirs4all_run(list(folds, list(model = ridge)), list(X = X, y = y))
-nirs4all_export(own, "own.n4a")
-nirs4all_predict("own.n4a", X[1:3, ])$y_pred
+own$export("own.n4a")
+nirs4all_predict("own.n4a", X[1:3, ])$predicted
 ```
 
 The file keeps the fitted model as R bytes, which another R process reads with the same packages installed.
@@ -183,5 +215,5 @@ data <- nirs4all_dataset(X, y, sample_ids = paste0("scan", seq_along(y)))
 # Use the same selector in nirs4all_calibrate and nirs4all_robustness with selector = list(...).
 selected <- nirs4all_rows(data, list(partition = "train"), FALSE)
 result <- nirs4all_run(recipe, data, random_state = 7)
-scores <- nirs4all_diagnostics(list(task = "regression", truth = y, predicted = nirs4all_predict(result, X)$y_pred))
+scores <- result$predict(X)$with_measured(y)$scores()
 ```

@@ -15,6 +15,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
+from tests._core_reads import lines, numbers
 
 pytestmark = [pytest.mark.sklearn, pytest.mark.filterwarnings("ignore::UserWarning")]
 
@@ -32,20 +33,20 @@ def _data(y: np.ndarray) -> dict[str, np.ndarray]:
 
 def test_accuracy_on_the_callers_labels_is_the_reported_one(tmp_path: Path) -> None:
     with nirs4all.run([KFold(3), roles.PLSQDA(n_components=3)], _data(LABEL), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        final = result.predictions.filter_predictions(partition="test", fold_id="final")[0]
+        final = lines(result, partition="test", fold="refit")[0]
         archive = result.export(tmp_path / "model.n4a")
     own = np.unique(LABEL[:CUT], return_inverse=True)[1]
     codes = {name: code for code, name in zip(own, LABEL[:CUT], strict=True)}
     truth = np.array([codes[name] for name in LABEL[CUT:]])
-    predicted = np.array([codes.get(value, value) for value in np.ravel(final["y_pred"])], dtype=float)
-    assert np.mean(predicted == truth) == pytest.approx(np.mean(np.ravel(nirs4all.predict(archive, X[CUT:]).y_pred) == LABEL[CUT:]))
+    predicted = np.array([codes.get(value, value) for value in np.ravel(final["predicted"])], dtype=float)
+    assert np.mean(predicted == truth) == pytest.approx(np.mean(numbers(nirs4all.predict(archive, X[CUT:]).predicted) == LABEL[CUT:]))
 
 
 def test_validation_rows_of_a_stack_follow_the_split(tmp_path: Path) -> None:
     pipeline = [KFold(3), {"branch": [[Ridge()], [PLSRegression(2)]]}, {"merge": "predictions"}, Ridge()]
     with nirs4all.run(pipeline, _data(Y), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        rows = {str(row["fold_id"]): row for row in result.predictions.filter_predictions(partition="val")}
+        rows = {str(row["fold"]): row for row in lines(result, partition="cv")}
     for fold, (_, held) in enumerate(KFold(3).split(X[:CUT])):
-        assert list(rows[f"fold{fold}"]["sample_indices"]) == held.tolist()
-        np.testing.assert_allclose(np.ravel(rows[f"fold{fold}"]["y_true"]), Y[held], rtol=1e-6)
-    np.testing.assert_allclose(np.ravel(rows["avg"]["y_true"]), Y[:CUT], rtol=1e-6)
+        assert list(rows[f"fold{fold}"]["positions"]) == held.tolist()
+        np.testing.assert_allclose(np.ravel(rows[f"fold{fold}"]["measured"]), Y[held], rtol=1e-6)
+    np.testing.assert_allclose(np.ravel(rows["folds"]["measured"]), Y[:CUT], rtol=1e-6)

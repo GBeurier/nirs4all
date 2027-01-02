@@ -184,7 +184,7 @@ methods = {
 
 for name, method in methods.items():
     result = nirs4all.run(pipeline=[method, ShuffleSplit(n_splits=3, random_state=42), PLSRegression(n_components=10)], dataset="sample_data/regression.yaml")
-    print(f"{name}: RMSE = {result.best_rmse:.4f}")
+    print(f"{name}: RMSECV = {result.best.score('cv.rmse'):.4f}")
 ```
 
 ---

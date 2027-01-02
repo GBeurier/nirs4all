@@ -7,10 +7,11 @@ use crate::n4a_owner_native::{
     predict_rows, recipe_archive, retrain_model, transform_rows, ModelSource, RetrainMode,
 };
 use crate::n4a_physical::N4aMemoryBudget;
-use crate::pipeline_uncertainty::calibrate;
+use crate::pipeline_uncertainty::{calibrate, ModelAt};
+use crate::test_fixture::{dataset, request};
 use crate::test_results::Run;
-use nirs4all_io_core::public_dataset::parent_of_rows;
-use nirs4all_io_core::source_scans::joined_record;
+use crate::trained::Trained;
+use nirs4all_io_core::dataset::Dataset;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -224,6 +225,11 @@ fn best(run: &Run) -> [Value; 2] {
     })
 }
 
+/// The warnings of a training.
+fn told_by(model: &Trained) -> String {
+    model.outcome.as_ref().unwrap().warnings.join(" ")
+}
+
 /// The predictions of `rows`, in the answer of a model.
 fn block(answer: &Value) -> &Value {
     &answer["outputs"][0]["predictions"][0]
@@ -248,19 +254,19 @@ fn close(ids: &Value, values: &Value, samples: &BTreeMap<&str, usize>, expected:
     }
 }
 
-fn ask(model: &Value, rows: &Value) -> Result<Value, String> {
-    let request = json!({"model": model, "dataset": rows});
-    crate::pipeline_workflow::predict(&request, &library(), "scans-replay")
+fn ask(model: &Trained, rows: &Value) -> Result<Value, String> {
+    let asked = request(json!({"dataset": rows}));
+    crate::pipeline_workflow::predict(model, &asked, &library(), "scans-replay")
 }
 
-fn sealed(run: &Value) -> OwnedN4a {
-    recipe_archive(run, N4aMemoryBudget::default()).unwrap()
+fn sealed(model: &Trained) -> OwnedN4a {
+    recipe_archive(model, N4aMemoryBudget::default()).unwrap()
 }
 
 fn of_file(archive: &OwnedN4a, rows: &Value) -> Result<Value, String> {
     let answer = predict_rows(
         archive,
-        &json!({"dataset": rows}),
+        &request(json!({"dataset": rows})),
         &library(),
         "run:scans-file",
     );
@@ -290,8 +296,8 @@ fn every_way_runs_as_the_rows_that_io_joins() {
         let shown = best(&run);
         let held_out = shown[0]["sample_ids"].as_array().unwrap();
         assert_eq!(held_out.len(), rows, "{join}");
-        let (joined, drawn) = joined_record(&scans).unwrap().unwrap();
-        assert_eq!(drawn, None);
+        // IO joined these scans when it read them.
+        let joined = dataset(&scans).record();
         let by_hand = best(&fit(&recipe, &joined).unwrap());
         for (shown, by_hand) in shown.iter().zip(&by_hand) {
             assert_eq!(shown["predicted"], by_hand["predicted"], "{join}");
@@ -334,21 +340,22 @@ fn a_stack_over_the_rows_of_scans_predicts_new_samples_as_the_run() {
     let kept_names = BTreeMap::from([("N0", 0), ("N1", 1)]);
     let expected = stacked(&train);
     let again = super::super::retrain(
-        json!({"model": &run, "dataset": &other}),
+        &run,
+        request(json!({"dataset": &other})),
         &library(),
         "scans-again",
     );
-    let bytes = serde_json::to_vec(&other).unwrap();
+    let other = dataset(&other);
     let made = retrain_model(
         ModelSource::Archive(&archive),
-        &bytes,
+        &other,
         RetrainMode::Full,
         None,
         &library(),
         "run:scans-again",
     );
     for answer in [
-        ask(&again.unwrap().record, &kept),
+        ask(&again.unwrap().runs[0].models[0], &kept),
         of_file(&made.unwrap().file().unwrap(), &kept),
     ] {
         let answer = answer.unwrap();
@@ -364,7 +371,7 @@ fn a_stack_over_the_rows_of_scans_predicts_new_samples_as_the_run() {
     let source = ModelSource::Archive(&archive);
     let refused = retrain_model(
         source,
-        &bytes,
+        &other,
         transfer,
         None,
         &library(),
@@ -375,12 +382,12 @@ fn a_stack_over_the_rows_of_scans_predicts_new_samples_as_the_run() {
 
     // What the final model reads: the mean of each source, and that it is there.
     let first = first_models(&Vec::from_iter(0..8));
-    let request = json!({"model": run, "dataset": new});
+    let asked = request(json!({"dataset": new}));
     let shown = [
-        transform(&request, &library(), "scans-steps").unwrap(),
+        transform(&run, &asked, &library(), "scans-steps").unwrap(),
         transform_rows(
             &archive,
-            json!({"dataset": new}),
+            request(json!({"dataset": new})),
             &library(),
             "run:scans-steps",
         )
@@ -406,9 +413,7 @@ fn a_stack_over_the_rows_of_scans_predicts_new_samples_as_the_run() {
     }
 
     // A sample that `b` did not measure is named, and not the scans of the others.
-    assert!(!run["training_outcome"]["warnings"]
-        .to_string()
-        .contains("has no row"));
+    assert!(!told_by(&run).contains("has no row"));
     let mut without = new.clone();
     let scans = &mut without["dataset"]["sources"][1];
     scans["sample_ids"] = json!(["N0", "N0", "N0"]);
@@ -434,20 +439,14 @@ fn a_stack_over_the_rows_of_scans_predicts_new_samples_as_the_run() {
     // The intervals stand around the prediction of the sample.
     let expected = stacked(&Vec::from_iter(0..8));
     let options = json!({"coverages": [0.5]});
-    let call = |request: Value| {
-        let budget = N4aMemoryBudget::default();
-        calibrate(
-            &request.to_string(),
-            None,
-            None,
-            &library(),
-            "scans-intervals",
-            budget,
-        )
+    let call = |fields: Value| {
+        let (model, budget) = (ModelAt::from(&*run), N4aMemoryBudget::default());
+        let name = "scans-intervals";
+        calibrate(model, &request(fields), None, &library(), name, budget)
     };
     let tested = rows_of(&[8, 9], &["S8", "S9"], &[], how.clone());
-    let calibration = call(json!({"model": run, "dataset": tested, "options": options})).unwrap();
-    let applied = call(json!({"model": run, "dataset": new, "calibration": calibration})).unwrap();
+    let calibration = call(json!({"dataset": tested, "options": options})).unwrap();
+    let applied = call(json!({"dataset": new, "calibration": calibration})).unwrap();
     let errors = [8, 9].map(|sample| (target(sample) - expected(sample)[0]).abs());
     let width = 2.0 * errors[0].max(errors[1]);
     let cells = applied["results"][0]["cells"].as_array().unwrap();
@@ -461,7 +460,7 @@ fn a_stack_over_the_rows_of_scans_predicts_new_samples_as_the_run() {
 
     // One row changed alone is not what the final model reads.
     let refused =
-        crate::pipeline_workflow::explain(&request, &library(), "scans-explain").unwrap_err();
+        crate::pipeline_workflow::explain(&run, &asked, &library(), "scans-explain").unwrap_err();
     assert!(refused.contains("explain a base model"), "{refused}");
 }
 
@@ -473,7 +472,7 @@ fn a_stack_over_the_rows_of_scans_refuses_rows_without_a_unit() {
     }
     let run = fit(&stack(), &data(json!({"join": "rows"}))).unwrap();
     let new = rows_of(&[8, 9], &["N0", "N1"], &[], json!({"join": "rows"}));
-    let (mut new, _) = joined_record(&new).unwrap().unwrap();
+    let mut new = dataset(&new).record();
     let fields = new["dataset"].as_object_mut().unwrap();
     fields.retain(|name, _| !["independent_unit_ids", "repetition_ids"].contains(&name.as_str()));
     let archive = sealed(&run);
@@ -497,12 +496,10 @@ fn a_stack_over_the_rows_of_scans_refuses_rows_without_a_unit() {
         let first = [8, 9].map(|sample| scans_of(sample)[place][0].clone());
         source["array"] = json!({"dtype": "float64", "shape": [2, 2], "values": first});
     }
-    let nodes = run["package"]["effective_plan"]["node_plans"].as_object();
-    let node = nodes
-        .unwrap()
-        .keys()
-        .find(|node| node.ends_with("__a") && node.starts_with("model:"));
-    let model = crate::run_output::with_output(&run, node.unwrap()).unwrap();
+    let mut nodes = run.package().unwrap().effective_plan.node_plans.keys();
+    let of_a = |node: &str| node.ends_with("__a") && node.starts_with("model:");
+    let node = nodes.find(|node| of_a(node.as_str()));
+    let model = run.with_output(node.unwrap()).unwrap();
     let rows = (0..8).flat_map(|sample| {
         let [scans, _] = scans_of(sample);
         scans.into_iter().map(move |x| (x, target(sample)))
@@ -515,8 +512,8 @@ fn a_stack_over_the_rows_of_scans_refuses_rows_without_a_unit() {
         let given = block(&answer);
         close(&given["sample_ids"], &given["values"], &names, &expected);
     }
-    let request = json!({"model": model, "dataset": alone});
-    crate::pipeline_workflow::explain(&request, &library(), "scans-explain").unwrap();
+    let asked = request(json!({"dataset": alone}));
+    crate::pipeline_workflow::explain(&model, &asked, &library(), "scans-explain").unwrap();
     let refused = ask(&run, &alone).unwrap_err();
     assert!(refused.contains("2 of 2 rows name no unit"), "{refused}");
 }
@@ -550,7 +547,7 @@ fn a_draw_is_told_with_its_seed() {
     }
     let how = json!({"join": "combinations", "limit": 4, "seed": 7});
     let run = fit(&json!([ridge()]), &data(how)).unwrap();
-    let warnings = run["training_outcome"]["warnings"].to_string();
+    let warnings = told_by(&run);
     assert!(warnings.contains("The seed is 7"), "{warnings}");
     let [held_out, _] = best(&run);
     assert_eq!(held_out["sample_ids"].as_array().unwrap().len(), 32);
@@ -580,11 +577,15 @@ fn rows_beside_the_dataset_are_never_its_own() {
     let other = unnamed(of(&[4, 5, 6, 7], &numbers));
     // Rows of `data` with names of their own, and rows of `other` without names.
     let part = |samples: &[usize], names: &[&str]| {
-        let mut part = of(samples, names);
+        let part = of(samples, names);
         let own = samples.iter().map(|sample| format!("s{}", sample % 4));
         let whole = if samples[0] < 4 { &data } else { &other };
-        part["parent"] = parent_of_rows(whole, &own.collect::<Vec<_>>()).unwrap();
-        part
+        let parent = dataset(whole).parent_of_rows(&own.collect::<Vec<_>>());
+        let part = Dataset {
+            parent: Some(parent),
+            ..Dataset::clone(&dataset(&part))
+        };
+        part.check().unwrap().record()
     };
     let others = |samples: &[usize]| {
         let names = samples.iter().map(|sample| numbers[sample % 4]);
@@ -592,9 +593,11 @@ fn rows_beside_the_dataset_are_never_its_own() {
     };
     let ask = |mut fields: Value| {
         fields["pipeline"] = json!({"tuning": {}});
-        let parent = crate::conformal_rows::RowIdentity::parent_of(&data);
-        super::join(&data, parent, &mut fields, &mut Vec::new())
-            .map(|joined| (joined.0.unwrap(), fields))
+        fields["dataset"] = data.clone();
+        let mut asked = request(fields);
+        let data = asked.dataset("dataset").unwrap().clone();
+        let joined = super::join(&data, &mut asked, &mut Vec::new())?;
+        Ok::<_, String>((joined.0, asked.fields))
     };
     for (fields, named) in [
         (
@@ -625,20 +628,16 @@ fn rows_beside_the_dataset_are_never_its_own() {
     again["dataset"]["y"]["values"][0] = json!(-1.0);
     let fields = json!({"score_data": others(&[4, 5]), "calibration_data": others(&[6, 7]), "test_data": again});
     let (joined, _) = ask(fields).unwrap();
-    assert_eq!(
-        joined["dataset"]["sample_ids"].as_array().unwrap().len(),
-        12
-    );
+    assert_eq!(joined.len(), 12);
     let fields = json!({"test_data": of(&[4, 5], &["s1", "new"]),
         "folds": [{"fold_id": "a", "train_sample_ids": ["s0", "s1"], "validation_sample_ids": ["s2", "s3"]}],
         "operands": {"metadata": {"site": {"s0": "s1", "s1": "y"}}, "feature_ids": ["s1"]}});
     let (joined, fields) = ask(fields).unwrap();
-    let ids = json!(["s0", "dataset:s1", "s2", "s3", "s1", "new"]);
-    assert_eq!(joined["dataset"]["sample_ids"], ids);
-    assert_eq!(
-        fields["folds"][0]["train_sample_ids"],
-        json!(["s0", "dataset:s1"])
-    );
+    let ids = ["s0", "dataset:s1", "s2", "s3", "s1", "new"];
+    let names = joined.rows.names.iter().map(|name| name.as_str());
+    assert_eq!(names.collect::<Vec<_>>(), ids);
+    // The folds have their rows by place, so a new name changes nothing.
+    assert_eq!(*joined.listed_folds[0].train, [0, 1]);
     let operands =
         json!({"metadata": {"site": {"s0": "s1", "dataset:s1": "y"}}, "feature_ids": ["s1"]});
     assert_eq!(fields["operands"], operands);

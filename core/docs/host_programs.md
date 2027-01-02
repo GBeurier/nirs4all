@@ -57,11 +57,13 @@ The [Octave](../bindings/matlab/README.md) and [Node.js](../bindings/wasm/README
 also accept `split` for folds and `keep` for filters. Number the rows of a fold from 1 in Octave and
 from 0 in JavaScript. A transformation can make training copies in all four languages.
 Core supplies the rows of each call, including the metadata requested by the controller.
-User-defined metrics remain outside this protocol.
 
-The result says what ran each step, in `manifest.run.operators` (`RunResult.operators` in
-Python, `model$run$operators` in R, `model.run.operators` in MATLAB/Octave and JavaScript): the
-operator, its library with the version, the path of the program and the version of the language.
+A metric can be yours too, in `selection`, `refit`, `finetune_params` and `tuning`. Write
+`{"metric": "python:lab.cost", "direction": "minimize"}`, or give the function itself in its own language.
+It takes the measured values, then the predicted ones, and gives one number. `direction` is necessary: Core cannot know
+whether a small number is good.
+
+`result.best.steps` names the operator of each step, with its parameters and its seed.
 An operator that you wrote in a file has a digest of its code in place of a library version. A
 later prediction with other code gives a warning.
 
@@ -126,6 +128,7 @@ Only an `exclude` that reads nothing but metadata gets every column, with `null`
 | `predict`, `transform`, `predict_proba` | `shape` and a block of numbers |
 | `split` | `folds`: `{"train": [...], "validation": [...]}` for each fold, with the numbers of the rows from 0; `seeded` |
 | `mask` | `shape` and a block with 1 for each row that a filter keeps and 0 for the others. A filter whose `inputs` have `"x": "none"`, `"y": "none"` and `"metadata": "required"` receives no spectra, and its rows leave the run before the folds |
+| `score` | `task.role` is `metric`, and `operator` names the metric. `x` has the predicted values and `y` the measured ones, a row for each sample and a column for each target. Answer `result`, one number, or `null` when it has no value. `describe` with this role comes first. No fit or handle is needed |
 | `render` | `task.role` is `chart_renderer`. The call has `params.chart` (one description) and `params.format` (the requested format, by default `png`). Answer `result` with the format and the block with the bytes of the file. No fit or handle is needed |
 | `export` | a block: the bytes of the fitted model |
 | `load` | as `fit`, from the bytes of `export` |

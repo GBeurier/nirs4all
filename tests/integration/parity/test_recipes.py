@@ -17,6 +17,7 @@ from sklearn.model_selection import ShuffleSplit
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from tests._core_reads import lines
 
 from ._datasets import dataset_path
 from ._registry import PipelineCase, all_cases, by_tag, get
@@ -54,42 +55,39 @@ def _measured() -> dict[str, Any]:
     return cases
 
 
-def _run(case: PipelineCase, **options: Any) -> nirs4all.RunResult:
+def _run(case: PipelineCase, **options: Any) -> nirs4all.Results:
     return nirs4all.run(case.pipeline, DatasetConfigs(dataset_path(case.dataset_key), **case.dataset_kwargs), save_charts=False, verbose=0, **options)
-
-
-def _points(row: dict[str, Any]) -> dict[int, float]:
-    return dict(zip(np.asarray(row["sample_indices"]).tolist(), np.asarray(row["y_pred"], float).ravel(), strict=True))
 
 
 @pytest.mark.parametrize("case", [case for case in all_cases() if case.name not in REFUSED], ids=lambda case: case.name)
 def test_a_recipe_runs_and_predicts_as_before(case: PipelineCase) -> None:
     result = _run(case, save_artifacts=False)
-    assert np.isfinite(result.cv_best_score if result.cv_best else result.final_score)
+    assert np.isfinite(result.best.score())
     rows = [row for row in _measured().get(case.name, {}).get("final_rows", []) if row["partition"] == "test" and "sample_indices" in row]
     winner = _measured().get(case.name, {}).get("direct_live_winner")
     if winner:
         rows = [row for row in rows if (row["config_name"], row["model_name"]) == (winner["config_name"], winner["model_name"])]
     if len(rows) != 1 or case.name in CHANGED:
         return
-    (now,) = (row for row in result.filter(partition="test", fold_id="final") if row["model_id"] == result.final["model_id"])
+    (now,) = lines(result.models.score_on("scan"), id=result.best.id, partition="test", fold="refit")
     if case.task == "classification":  # 1.10 numbered the classes, and Core keeps their names.
-        assert now["scores"]["test"]["accuracy"] == pytest.approx(rows[0]["final_test_metrics"]["accuracy"], abs=0.01)
+        assert result.best.score_on("scan").score("test.accuracy") == pytest.approx(rows[0]["final_test_metrics"]["accuracy"], abs=0.01)
         return
-    assert now["model_name"] == rows[0]["model_name"]
-    before, after = _points(rows[0]), _points(now)
+    assert now["name"] == rows[0]["model_name"]
+    before = dict(zip(rows[0]["sample_indices"], np.ravel(rows[0]["y_pred"]).tolist(), strict=True))
+    after = dict(zip(now["positions"].tolist(), np.ravel(now["predicted"]).tolist(), strict=True))
     assert before.keys() == after.keys()
     close = max([CLOSE, *(limit for word, limit in WIDER.items() if word in case.name)])
     np.testing.assert_allclose([after[row] for row in before], list(before.values()), rtol=0, atol=close)
-    assert now["test_score"] == pytest.approx(rows[0]["final_test_metrics"]["rmse"], abs=close)
+    assert now["score"] == pytest.approx(rows[0]["final_test_metrics"]["rmse"], abs=close)
 
 
 @pytest.mark.parametrize("case", by_tag("round_trip"), ids=lambda case: case.name)
 def test_the_file_of_a_recipe_predicts_as_its_result(case: PipelineCase, tmp_path: Path) -> None:
     result = _run(case, workspace_path=tmp_path / "workspace")
     data = DatasetConfigs(dataset_path(case.dataset_key), **case.dataset_kwargs)
-    from_file = nirs4all.predict(result.export(tmp_path / "model.n4a"), data).values
-    np.testing.assert_allclose(from_file, nirs4all.predict(result, data).values, rtol=1e-12)
+    from_file = nirs4all.predict(result.export(tmp_path / "model.n4a"), data).predicted
+    np.testing.assert_allclose(from_file, nirs4all.predict(result, data).predicted, rtol=1e-12)
 
 
 def test_a_file_trains_again_from_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -108,8 +106,8 @@ def test_a_file_trains_again_from_zero(tmp_path: Path, monkeypatch: pytest.Monke
     assert [len(one) for one in learned] == [117, 117, 117, 130]
     for found, train in zip(learned, [*splits, np.arange(130)], strict=True):
         np.testing.assert_allclose(found[np.lexsort(found.T)], rows[np.sort(train)][np.lexsort(rows[np.sort(train)].T)], rtol=1e-9)
-    assert again.cv_best_score == pytest.approx(result.cv_best_score, rel=1e-12)
-    np.testing.assert_allclose(nirs4all.predict(again, data).values, nirs4all.predict(result, data).values, rtol=1e-9)
+    assert again.best.score() == pytest.approx(result.best.score(), rel=1e-12)
+    np.testing.assert_allclose(nirs4all.predict(again, data).predicted, nirs4all.predict(result, data).predicted, rtol=1e-9)
 
 
 @pytest.mark.parametrize("name", REFUSED)
@@ -121,11 +119,11 @@ def test_a_filter_on_the_target_does_not_choose_the_model_of_new_rows(name: str)
         nirs4all.run(case.pipeline, data, save_charts=False, verbose=0)
     recipe = case.pipeline
     next(step["branch"] for step in recipe if isinstance(step, dict) and "branch" in step)["steps"] = [roles.SNV()]
-    assert nirs4all.run(recipe, data, save_charts=False, verbose=0).num_predictions > 0
+    assert len(nirs4all.run(recipe, data, save_charts=False, verbose=0).models) > 0
 
 
 def test_the_reference_recipe_keeps_its_recorded_scores() -> None:
     """SNV, a scaled target and a PLS of 10 components."""
     result = _run(get("baseline_vertical_slice"), save_artifacts=False)
-    assert result.best_rmse == pytest.approx(13.28643149, abs=1e-3)
-    assert result.best_r2 == pytest.approx(0.54992991, abs=1e-3)
+    assert result.best.score("test.rmse") == pytest.approx(13.28643149, abs=1e-3)
+    assert result.best.score("test.r2") == pytest.approx(0.54992991, abs=1e-3)

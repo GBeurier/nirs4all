@@ -1,96 +1,93 @@
 //! What a call of `run` gives: the fitted models, and the results of each recipe on each dataset.
 use std::sync::Arc;
 
-use dag_ml_core::{without_states, GraphSpec, NodeId};
+use dag_ml_core::NodeId;
 use dag_ml_results::store::{Model, RunStore};
-use serde::Deserialize;
 use serde_json::Value;
 
-use crate::ask::{CallSelection, Results};
-use crate::pipeline_workflow::dsl_unscored::ARCHIVE;
-use crate::run_models::models_of;
+use crate::ask::{failure, refit, CallSelection, Results};
+use crate::trained::{Fitted, Trained};
 
-/// The answer of a run. The languages hold it, or read the folder that [`crate::run_folder`]
-/// writes of it.
-#[derive(Clone, Debug)]
+/// What one recipe gives on one dataset, beside its results.
+#[derive(Clone, Debug, Default)]
+pub struct TrainedRun {
+    /// The refits of the run, the one that predicts first. A run without a refit has one item, which
+    /// has no fitted model. A recipe without a model has no item.
+    pub models: Vec<Trained>,
+    /// The rows after the steps of a recipe without a model.
+    pub rows: Option<Value>,
+    /// The charts of the steps, for the caller only: a file keeps the results, not the spectra.
+    pub charts: Vec<Value>,
+}
+
+/// The answer of a call of `run`. The languages hold it, or read the folder that
+/// [`crate::run_folder`] writes of it.
+#[derive(Clone, Debug, Default)]
 pub struct RunOutput {
-    /// The recipe with its fitted models. For several recipes, the record of each one in `runs`.
-    pub record: Value,
-    /// The results of each recipe on each dataset. A recipe without a model has none.
+    pub runs: Vec<TrainedRun>,
+    /// The results of each run, in the same order.
     pub stores: Vec<Arc<RunStore>>,
+    /// The recipes that failed, with their place in the call and their message.
+    pub failed: Vec<Value>,
+    /// What the call says beside the warnings of its runs.
+    pub warnings: Vec<String>,
 }
 
-/// The records of the runs of an answer: those of `runs`, or the record itself.
-pub(crate) fn records(answer: &Value) -> Vec<&Value> {
-    match answer["runs"].as_array() {
-        Some(runs) => runs.iter().collect(),
-        None => vec![answer],
-    }
-}
-
-/// The record of each refit of a run, the one that predicts first, with its model in `store`.
+/// The fitted models of a run, the one that predicts first, each with its line in `store`.
 pub(crate) fn refits<'a>(
-    record: &'a Value,
+    run: &'a TrainedRun,
     store: &'a RunStore,
-) -> impl Iterator<Item = (&'a Value, &'a Model)> {
-    let others = record["other_refits"].as_array().into_iter().flatten();
-    let fitted = std::iter::once(record).chain(others);
-    let fitted = fitted.filter(|one| !one["package"].is_null() || one[ARCHIVE].is_string());
-    fitted.filter_map(|one| {
-        if one[ARCHIVE].is_string() {
-            return Some((one, store.models.first()?));
-        }
-        let outcome = &one["training_outcome"];
-        let node = &outcome["outputs"][0]["binding"]["node_id"];
-        let variant = &outcome["selected_variant_id"];
-        let mut models = store.models.iter();
-        let own = models.find(|model| *variant == *model.variant && *node == *model.node);
-        Some((one, own?))
+) -> impl Iterator<Item = (&'a Trained, &'a Model)> {
+    run.models.iter().filter_map(|trained| {
+        let own = match trained.fitted.as_ref()? {
+            Fitted::File(_) => store.models.first(),
+            Fitted::Package(_) => {
+                let (variant, node) = trained.place()?;
+                let mut models = store.models.iter();
+                models.find(|own| own.variant == variant.as_str() && own.node == node.as_str())
+            }
+        };
+        Some((trained, own?))
     })
-}
-
-/// `record` alone, without the other refits of its run.
-pub(crate) fn alone(record: &Value) -> Value {
-    let fields = record.as_object().into_iter().flatten();
-    let fields = fields.filter(|(name, _)| *name != "other_refits");
-    let fields = fields.map(|(name, value)| (name.clone(), value.clone()));
-    Value::Object(fields.collect())
 }
 
 impl RunOutput {
     pub fn results(&self) -> Results {
-        Results::of_call(self.stores.clone())
+        Results {
+            warnings: self.warnings.clone(),
+            ..Results::of_call(self.stores.clone())
+        }
     }
 
-    /// The record of the fitted model with this id, or of the one that `best` predicts with.
-    pub fn model(&self, id: Option<&str>) -> Result<Value, String> {
-        let runs = records(&self.record);
-        let id = match (id, runs.as_slice()) {
-            (None, [run]) => return fitted(run),
-            (None, _) => effective(&self.results())?,
-            (Some(id), _) => id.to_owned(),
+    /// The fitted model with this id, or the one that `best` predicts with.
+    pub fn model(&self, id: Option<&str>) -> Result<Trained, String> {
+        let has_models = self.runs.iter().any(|run| !run.models.is_empty());
+        let id = match id {
+            Some(id) => id.to_owned(),
+            None if has_models => effective(&self.results())?,
+            None => return Err("this recipe has no model, so it cannot predict new samples".into()),
         };
-        let mut found = self.stores.iter().zip(&runs).filter_map(|(store, run)| {
+        let mut runs = self.stores.iter().zip(&self.runs);
+        let found = runs.find_map(|(store, run)| {
             let model = store.models.iter().find(|model| model.id == id)?;
-            Some((store, *run, model))
+            Some((store, run, model))
         });
-        let (store, run, model) = found
-            .next()
-            .ok_or_else(|| format!("no model of this result has the id `{id}`"))?;
-        let same = refits(run, store).find(|(_, own)| own.id == model.id);
-        if let Some((record, _)) = same {
-            return Ok(alone(record));
+        let (store, run, model) =
+            found.ok_or_else(|| format!("no model of this result has the id `{id}`"))?;
+        if let Some((own, _)) = refits(run, store).find(|(_, own)| own.id == model.id) {
+            return Ok(own.clone());
         }
         let others = refits(run, store).filter(|(_, own)| own.variant == model.variant);
-        for (record, whole) in others {
+        for (trained, whole) in others {
             let Some(node) = node_inside(store, whole, model) else {
-                return Ok(alone(record));
+                return Ok(trained.clone());
             };
-            if let Ok(inner) = with_output(record, &node) {
-                return Ok(alone(&inner));
+            let node = NodeId::new(node).map_err(|error| error.to_string())?;
+            if let Ok(inner) = trained.with_output(&node) {
+                return Ok(inner);
             }
         }
-        Err(not_refitted(&model.name))
+        Err(not_refitted(store, model))
     }
 }
 
@@ -113,25 +110,47 @@ pub(crate) fn node_inside(store: &RunStore, whole: &Model, model: &Model) -> Opt
 
 /// The id of the model that `best` predicts with.
 pub(crate) fn effective(results: &Results) -> Result<String, String> {
-    let runs = results.stores.iter().filter(|run| !run.is_given());
+    let mut given = results.stores.iter().filter(|run| run.is_given());
+    // A recipe that failed, or that has no model, has nothing to choose.
+    let runs = results.stores.iter();
+    let runs = runs.filter(|run| !run.is_given() && !run.models.is_empty());
     let chosen = match (&results.call, &runs.collect::<Vec<_>>()[..]) {
         (Some(call), _) => call.effective.clone(),
         (None, [store]) => {
             let chosen = match &store.selection {
                 Some(own) => own.effective,
                 // A run without a score has one model.
-                None => (!store.models.is_empty()).then_some(0),
+                None => Some(0),
             };
             chosen.map(|at| store.models[at as usize].id.clone())
         }
-        (None, []) if !results.stores.is_empty() => {
-            return Err(another_program(&results.stores[0].run.name));
-        }
+        (None, []) if !results.stores.is_empty() => match given.next() {
+            Some(given) => return Err(another_program(&given.run.name)),
+            None => None,
+        },
         (None, _) => CallSelection::of(results)?.effective,
     };
     let none = "no run has a refitted model, so none can predict new samples. Run the recipe with \
-                `refit: true`";
-    chosen.ok_or_else(|| none.into())
+                `refit: true`, or write `keep_models=\"all\"` in `run` to predict with the models of the folds";
+    chosen.ok_or_else(|| {
+        let stores = results.stores.iter();
+        let mut failures = stores.flat_map(|store| {
+            let models = store.models.iter();
+            models.filter_map(|model| failed_refit(store, model))
+        });
+        failures.next().unwrap_or_else(|| none.into())
+    })
+}
+
+/// Why the refit of this model gave nothing, when it failed.
+fn failed_refit(store: &RunStore, model: &Model) -> Option<String> {
+    let at = store.models.iter().position(|own| own.id == model.id)?;
+    let error = failure(&refit(store, at as u32)?.state)?;
+    Some(format!(
+        "`{}` cannot predict new samples: its refit on all the training rows failed: {error}. Its \
+         cross-validation is kept",
+        model.name
+    ))
 }
 
 pub(crate) fn another_program(name: &str) -> String {
@@ -140,52 +159,12 @@ pub(crate) fn another_program(name: &str) -> String {
     )
 }
 
-pub(crate) fn not_refitted(name: &str) -> String {
-    format!(
-        "`{name}` has no refit, so it cannot predict new samples. A run refits its best model, and \
-         several with `\"refit\": {{\"top_k\": 3}}`."
-    )
-}
-
-/// The name of the model that answers, a join or the base of a stack included.
-pub(crate) fn model_name(model: &Value) -> String {
-    let package = &model["package"];
-    let node = package["output_bindings"][0]["node_id"].as_str();
-    let graph = GraphSpec::deserialize(&package["template"]["graph"]).ok();
-    let Some((graph, node)) = graph.zip(node) else {
-        return String::new();
-    };
-    let own = graph.nodes.iter().filter(|one| one.id.as_str() == node);
-    let mut models = models_of(&graph, own.map(|one| &one.id), &Value::Null).into_iter();
-    models.next().map(|one| one.model.name).unwrap_or_default()
-}
-
-/// The record of a run, when it has a fitted model.
-fn fitted(run: &Value) -> Result<Value, String> {
-    if run.get("package").is_some_and(Value::is_null) {
-        return Err(
-            "this run has no refitted model, so it cannot predict new samples. Run the recipe with \
-             `refit: true`"
-                .into(),
-        );
-    }
-    Ok(alone(run))
-}
-
-/// The model that answers in the record `model`, when another model of its recipe is the last one.
-pub(crate) fn inner_output(model: &Value) -> Option<&str> {
-    let package = &model["package"];
-    let inner = package["run_output_bindings"].as_array()?.first();
-    inner.and(package["output_bindings"][0]["node_id"].as_str())
-}
-
-/// The record `model` with the answer of its model `node`, for new rows and in its file.
-pub(crate) fn with_output(model: &Value, node: &str) -> Result<Value, String> {
-    let package = crate::run_states::package(model)?;
-    let node = NodeId::new(node).map_err(|error| error.to_string())?;
-    let package = package.with_output(&node);
-    let package = package.map_err(|error| error.to_string())?;
-    let mut model = model.clone();
-    model["package"] = without_states(|| serde_json::json!(package));
-    Ok(model)
+pub(crate) fn not_refitted(store: &RunStore, model: &Model) -> String {
+    failed_refit(store, model).unwrap_or_else(|| {
+        format!(
+            "`{}` has no refit, so it cannot predict new samples. A run refits its best model, and \
+             several with `\"refit\": {{\"top_k\": 3}}`.",
+            model.name
+        )
+    })
 }

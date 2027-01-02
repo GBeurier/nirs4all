@@ -376,9 +376,18 @@ nirs4all_torch <- function(hidden = 32, epochs = 100, learning_rate = 0.001, mod
 
 # R objects as steps ----------------------------------------------------------------------------
 
-# Core asks for the roles of a name before it knows the parameters: each kind of object has its name.
-.nirs4all_saved <- c(model = "nirs4all::saved_model", transformation = "nirs4all::saved_transformation",
-                     filter = "nirs4all::saved_filter", splitter = "nirs4all::saved_splitter")
+# Core asks for the roles of a name before it knows the parameters: each kind of object has its name. A model for both tasks is
+# `saved_model`. Core then reads whole numbers as classes, and as quantities for a regressor.
+.nirs4all_saved <- c(model = "nirs4all::saved_model", regressor = "nirs4all::saved_regressor", classifier = "nirs4all::saved_classifier",
+                     transformation = "nirs4all::saved_transformation", filter = "nirs4all::saved_filter", splitter = "nirs4all::saved_splitter")
+
+# The role of a model that is for one task, or "model".
+.nirs4all_model_role <- function(model) {
+  task <- if (inherits(model, "nirs4all_controller")) model$task else if (inherits(model, "model_spec")) model$mode else
+    if (inherits(model, "LearnerRegr")) "regression" else if (inherits(model, "LearnerClassif")) "classification"
+  if (length(task) != 1L) return("model")
+  switch(task, regression = "regressor", classification = "classifier", "model")
+}
 
 .nirs4all_kind <- function(value) if (!inherits(value, "nirs4all_controller")) if (is.function(value)) "transformation" else "model" else
   if (!is.null(value$split)) "splitter" else if (!is.null(value$keep)) "filter" else if (!is.null(value$transform)) "transformation" else "model"
@@ -388,8 +397,21 @@ nirs4all_torch <- function(hidden = 32, epochs = 100, learning_rate = 0.001, mod
 .nirs4all_save_object <- function(value, kind = .nirs4all_kind(value)) {
   # The text of a function is not in the model file: only its code is.
   bare <- function(f) if (is.function(f) && !is.primitive(f)) utils::removeSource(f) else f
+  if (kind == "model") kind <- .nirs4all_model_role(value)
   value <- if (inherits(value, "nirs4all_controller")) structure(lapply(value, bare), class = "nirs4all_controller") else bare(value)
   list(class = paste0("r:nirs4all::saved_", kind), params = list(object = gsub("\n", "", jsonlite::base64_enc(memCompress(serialize(value, NULL), "xz")), fixed = TRUE)))
+}
+
+.nirs4all_saved_metric <- "nirs4all::saved_metric"
+
+# A metric in a recipe or in a question: the name of one of Core or of an R function, `package::name`, or a function of the user, alone
+# or in the field `score` of an object.
+.nirs4all_metric <- function(value) {
+  if (is.character(value)) return(if (grepl("^[A-Za-z][A-Za-z0-9.]*::", value)) paste0("r:", value) else value)
+  object <- !is.function(value) && (is.list(value) || is.environment(value)) && is.function(value[["score"]])
+  if (!object && !is.function(value)) return(.nirs4all_write(value))
+  saved <- .nirs4all_save_object(if (object) value[["score"]] else value, "metric")
+  c(saved, name = if (object && !is.null(value[["name"]])) value[["name"]] else "metric")
 }
 
 .nirs4all_open_object <- function(text, renderer = FALSE) {

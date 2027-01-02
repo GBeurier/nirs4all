@@ -28,7 +28,7 @@ from sklearn.preprocessing import MinMaxScaler, QuantileTransformer, StandardSca
 
 import nirs4all
 from nirs4all.operators.models import BranchScope, MetaModel, StackingConfig
-from tests._core_reads import predict_stored
+from tests._core_reads import lines, numbers, predict_stored
 
 pytestmark = pytest.mark.sklearn
 
@@ -102,7 +102,7 @@ CASES: dict[str, tuple[list[Any], list[Base], Any]] = {
 
 
 def _meta_rows(result: Any, name: str) -> dict[tuple[str, str], dict[str, Any]]:
-    return {(row["partition"], str(row["fold_id"])): row for row in result.predictions.filter_predictions() if row["model_name"] == name}
+    return {(row["partition"], str(row["fold"])): row for row in lines(result) if row["name"] == name}
 
 
 @pytest.mark.parametrize("name", CASES)
@@ -118,30 +118,30 @@ def test_guide_stack_equals_nested_fits_and_replays(name: str, cohort: Any, tmp_
         return np.ravel(clone(learner).fit(columns, y[fit]).predict(future))
 
     with nirs4all.run(steps, (x, y, {"train": TRAIN}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        final = result.final
-        rows = _meta_rows(result, final["model_name"])
+        final = result.best
+        rows = _meta_rows(result, final.name)
         for fold, (fit, validation) in enumerate(folds):
-            row = rows["val", f"fold{fold}"]
-            assert sorted(row["sample_indices"]) == sorted(validation)
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), expected(fit, _halves(fit), x[row["sample_indices"]]), rtol=TOLERANCE, atol=TOLERANCE)
-        row = rows["test", "final"]
-        assert sorted(row["sample_indices"]) == sorted(test)
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), expected(train, folds, x[row["sample_indices"]]), rtol=TOLERANCE, atol=TOLERANCE)
+            row = rows["cv", f"fold{fold}"]
+            assert sorted(row["positions"]) == sorted(validation)
+            np.testing.assert_allclose(np.ravel(row["predicted"]), expected(fit, _halves(fit), x[row["positions"]]), rtol=TOLERANCE, atol=TOLERANCE)
+        row = rows["test", "refit"]
+        assert sorted(row["positions"]) == sorted(test)
+        np.testing.assert_allclose(np.ravel(row["predicted"]), expected(train, folds, x[row["positions"]]), rtol=TOLERANCE, atol=TOLERANCE)
         archive = result.export(tmp_path / "stack.n4a")
-        run_id = result.run_id
+        run_id = result.best.run
 
     points = expected(train, folds, unseen)
     np.save(tmp_path / "unseen.npy", unseen)
     code = ("import json, sys, numpy as np, nirs4all; "
-            "print(json.dumps(np.ravel(nirs4all.predict(sys.argv[1], np.load(sys.argv[2])).y_pred).tolist()))")
+            "print(json.dumps(np.ravel(nirs4all.predict(sys.argv[1], np.load(sys.argv[2])).predicted).tolist()))")
     cold = subprocess.run([sys.executable, "-c", code, str(archive), str(tmp_path / "unseen.npy")], check=True, capture_output=True, text=True)
     np.testing.assert_allclose(json.loads(cold.stdout.splitlines()[-1]), points, rtol=TOLERANCE, atol=TOLERANCE)
-    np.testing.assert_allclose(np.ravel(predict_stored(tmp_path / "workspace", run_id, unseen).y_pred), points, rtol=TOLERANCE, atol=TOLERANCE)
+    np.testing.assert_allclose(np.ravel(numbers(predict_stored(tmp_path / "workspace", run_id, unseen).predicted)), points, rtol=TOLERANCE, atol=TOLERANCE)
 
     moved = y[::-1].copy()
     again = nirs4all.retrain(archive, (x, moved, {"train": TRAIN}), mode="full", save_charts=False, verbose=0)
-    columns, future = _columns(bases, x, moved, train, folds, x[again.final["sample_indices"]])
-    np.testing.assert_allclose(np.ravel(again.final["y_pred"]), np.ravel(clone(learner).fit(columns, moved[:TRAIN]).predict(future)), rtol=TOLERANCE, atol=TOLERANCE)
+    columns, future = _columns(bases, x, moved, train, folds, x[again.best.predictions("test").positions])
+    np.testing.assert_allclose(np.ravel(numbers(again.best.predictions("test").predicted)), np.ravel(clone(learner).fit(columns, moved[:TRAIN]).predict(future)), rtol=TOLERANCE, atol=TOLERANCE)
 
 
 def test_second_level_reads_every_earlier_model(cohort: Any, tmp_path: Path) -> None:
@@ -151,9 +151,9 @@ def test_second_level_reads_every_earlier_model(cohort: Any, tmp_path: Path) -> 
              {"model": MetaModel(Ridge(), source_models=["PLS_L0", "PLS10_L0"]), "name": "Meta_L1"}, {"model": MetaModel(Lasso(alpha=0.1)), "name": "Meta_L2"}]
     bases: list[Base] = [([SCALE], None, PLS3), ([SCALE], None, PLS10), ([SCALE], None, _forest())]
     with nirs4all.run(steps, (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        row = _meta_rows(result, "Meta_L2")["test", "final"]
+        row = _meta_rows(result, "Meta_L2")["test", "refit"]
     train, folds = np.arange(TRAIN), list(_splitter().split(np.arange(TRAIN)))
-    query = x[row["sample_indices"]]
+    query = x[row["positions"]]
     columns, future = _columns(bases, x, y, train, folds, query)
     # The first meta-model gives its out-of-fold column from a stack of its own inside each training fold.
     level_one = np.empty(TRAIN)
@@ -162,7 +162,7 @@ def test_second_level_reads_every_earlier_model(cohort: Any, tmp_path: Path) -> 
         level_one[validation] = Ridge().fit(inner, y[fit]).predict(held_out)
     last = Ridge().fit(columns[:, :2], y[:TRAIN]).predict(future[:, :2])
     points = Lasso(alpha=0.1).fit(np.column_stack([columns, level_one]), y[:TRAIN]).predict(np.column_stack([future, last]))
-    np.testing.assert_allclose(np.ravel(row["y_pred"]), points, rtol=1e-4, atol=1e-4)
+    np.testing.assert_allclose(np.ravel(row["predicted"]), points, rtol=1e-4, atol=1e-4)
 
 
 def test_classifier_stack_after_a_scaler_reads_probabilities(cohort: Any, tmp_path: Path) -> None:
@@ -173,15 +173,15 @@ def test_classifier_stack_after_a_scaler_reads_probabilities(cohort: Any, tmp_pa
     models = [RandomForestClassifier(n_estimators=10, random_state=0), LinearDiscriminantAnalysis()]
     steps = [SCALE, splitter, *models, {"model": MetaModel(LogisticRegression(), use_proba=True)}]
     with nirs4all.run(steps, (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        final = result.final
+        final = result.best
     columns, future = np.empty((TRAIN, 2)), np.empty((TOTAL - TRAIN, 2))
     for column, model in enumerate(models):
         for fit, held_out in splitter.split(x[:TRAIN], y[:TRAIN]):
             columns[held_out, column] = make_pipeline(clone(SCALE), clone(model)).fit(x[fit], y[fit]).predict_proba(x[held_out])[:, 1]
-        future[:, column] = make_pipeline(clone(SCALE), clone(model)).fit(x[:TRAIN], y[:TRAIN]).predict_proba(x[final["sample_indices"]])[:, 1]
+        future[:, column] = make_pipeline(clone(SCALE), clone(model)).fit(x[:TRAIN], y[:TRAIN]).predict_proba(x[final.predictions("test").positions])[:, 1]
     meta = LogisticRegression().fit(columns, y[:TRAIN])
-    np.testing.assert_array_equal(np.ravel(final["y_pred"]), meta.predict(future))
-    np.testing.assert_allclose(np.asarray(final["y_proba"]).reshape(-1, 2), meta.predict_proba(future), atol=1e-6)
+    np.testing.assert_array_equal(np.ravel(numbers(final.predictions("test").predicted)), meta.predict(future))
+    np.testing.assert_allclose(np.asarray(final.predictions("test").probabilities).reshape(-1, 2), meta.predict_proba(future), atol=1e-6)
 
 
 def test_an_unknown_source_model_is_refused_before_any_fit(cohort: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

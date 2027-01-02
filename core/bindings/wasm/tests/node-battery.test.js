@@ -13,7 +13,7 @@ import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as n4a from '../src/index.js';
 import { batteryRuntime } from './node-battery-runtime.mjs';
-import { differences, directCalls, fixture, pack, pipelineCase, read, record, reported } from './node-battery-cases.mjs';
+import { differences, directCalls, fixture, pack, pipelineCase, read, record, reported, rowsById, runOptions } from './node-battery-cases.mjs';
 
 const skip = !pack && 'NIRS4ALL_NODE_BATTERY is unset; no node ran';
 const declaration = pack && read('nodes.v0.json'), host = pack && read('hosts', 'node.json');
@@ -24,7 +24,7 @@ const cases = (declaration?.nodes ?? []).flatMap((node) => node.cases.map((item)
 const toleranceOf = (item) => host.tolerances[item.id] ?? host.tolerances[`role:${item.role}`];
 const outcomes = new Map();
 let runtime, direct, directory;
-const trained = async (record, recipe, { operands, prediction_names } = {}) => n4a.run(recipe, await n4a.dataset(record, undefined, { operands }), { prediction_names });
+const trained = async (item, recipe) => n4a.run(recipe, await n4a.dataset(record(item, 'train')), runOptions(item));
 
 before(async () => {
   if (skip) return;
@@ -57,23 +57,21 @@ async function runCase({ node, item }, prefix) {
     if (!refused || !message(error).includes(item.direct.detail)) return { stage: 'direct', message: message(error) };
   }
   if (refused && expected) return { stage: 'direct', message: 'Methods accepted a declared refusal' };
-  const { recipe, options } = pipelineCase(node, item, downstream), training = record(item, 'train');
+  const recipe = pipelineCase(node, item, downstream);
   let model;
   try {
-    model = await trained(training, recipe, options);
+    model = await trained(item, recipe);
   } catch (error) {
     const same = refused && message(error).includes(item.direct.detail);
     return same ? { refused: true } : { stage: 'pipeline', message: message(error) };
   }
   if (refused) return { stage: 'pipeline', message: 'the pipeline accepted what Methods refuses' };
-  const { oof, folds } = reported(model);
+  const { oof, folds } = await reported(model);
   if (folds) {
     try { assert.deepEqual(folds, expected.folds); } catch { return { stage: 'pipeline', message: 'the folds differ from the direct folds' }; }
   }
   const failure = compare('pipeline', oof, expected.oof, tolerance);
   writeFileSync(`${prefix}.test.json`, JSON.stringify(record(item, 'test')));
-  if (model.blocks) writeFileSync(`${prefix}.fitted.json`, JSON.stringify(model.blocks.at(-1).fitted));
-  else writeFileSync(`${prefix}.pipeline.json`, n4a.native_json(model));
   let archive;
   try {
     writeFileSync(`${prefix}.n4a`, await n4a.export(model));
@@ -83,10 +81,9 @@ async function runCase({ node, item }, prefix) {
 
 function comparesSaved({ expected, prefix, ...outcome }, tolerance) {
   if (!expected || !prefix || !existsSync(`${prefix}.replayed.json`)) return outcome;
-  const { pipeline, archive } = JSON.parse(readFileSync(`${prefix}.replayed.json`, 'utf8'));
-  const failures = [pipeline, archive].filter(Boolean).map(({ values, error }) =>
-    (error ? { stage: 'replay', message: error } : compare('replay', values, expected.test, tolerance)));
-  return { ...failures.find(Boolean), ...outcome, replayedArchive: archive !== undefined && !failures.at(-1) };
+  const { archive } = JSON.parse(readFileSync(`${prefix}.replayed.json`, 'utf8'));
+  const failure = archive && (archive.error ? { stage: 'replay', message: archive.error } : compare('replay', archive.values, expected.test, tolerance));
+  return { ...failure, ...outcome, replayedArchive: archive !== undefined && !failure };
 }
 
 test('each node gives the same predictions directly, in a pipeline and from its saved model', { skip }, async (t) => {
@@ -140,17 +137,16 @@ test('Methods names the missing input or parameter of each node', { skip }, () =
 
 test('the comparison detects a leak, shuffled rows, another parameter and another state', { skip }, async () => {
   const node = declaration.nodes.find(({ id }) => id === 'models.pls.pls_regression'), [item] = node.cases;
-  const expected = direct(node, item), { recipe } = pipelineCase(node, item, downstream);
-  const model = await trained(record(item, 'train'), recipe);
-  const { oof } = reported(model), all = fixture(item.fixture).train.length;
+  const expected = direct(node, item), recipe = pipelineCase(node, item, downstream);
+  const model = await trained(item, recipe);
+  const { oof } = await reported(model), all = fixture(item.fixture).train.length;
   assert.deepEqual(differences(oof, expected.oof), []);
   assert.equal(differences(oof, direct(node, item, { leak: true }).oof).length, all);
   const values = Object.values(oof), shifted = Object.keys(oof).map((id, i) => [id, values[(i + 1) % all]]);
   assert.equal(differences(Object.fromEntries(shifted), expected.oof).length, all);
   const other = direct(node, item, { change: { n_components: 1 } });
   assert.equal(differences(oof, other.oof).length, all);
-  const [block] = (await n4a.predict(model, record(item, 'test'))).outputs[0].predictions;
-  const replay = Object.fromEntries(block.sample_ids.map((id, i) => [id, block.values[i]]));
+  const replay = await rowsById(await n4a.predict(model, record(item, 'test')));
   assert.deepEqual(differences(replay, expected.test), []);
   assert.equal(differences(replay, other.test).length, Object.keys(replay).length);
 });

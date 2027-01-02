@@ -1,0 +1,31 @@
+schema: nirs4all.test-scenario.v0
+id: results.stack
+title: "The final models of a stack and the models that they read"
+families: [T02]
+origin:
+  kind: new
+  ref: "tools/derive_result_scenarios.py"
+route: calls
+data: data/native_spectra_40x28.json
+operations: [run]
+recipe:
+  pipeline:
+    schema: dag-ml.pipeline-dsl.v1
+    generation: {profile: ordered-python-v1, seed: 42}
+    dsl:
+      - branch:
+          snv: [{class: "n4m:preprocessing.scatter.snv"}, {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 3, solver: nipals, scale_x: true, scale_y: true}}}]
+          msc: [{class: "n4m:preprocessing.scatter.msc"}, {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}}]
+      - _or_:
+          - - {merge: {predictions: [{select: {previous: {}}}]}}
+            - {name: light, model: {class: "n4m:models.regularized.ridge", params: {alpha: 0.1, scale_x: false}}}
+          - - {merge: {predictions: [{select: {previous: {}}}]}}
+            - {name: strong, model: {class: "n4m:models.regularized.ridge", params: {alpha: 1000.0, scale_x: false}}}
+  steps:
+    - {from: results, chain: [{name: models}, {name: filter, args: {conditions: {role: candidate}}}, {name: table, args: {columns: [role, cv.rmse]}}], answer: models}
+    - {from: results, chain: [{name: best}, {name: inputs}, {name: table, args: {columns: [role, params.n_components, cv.rmse]}}], answer: inputs}
+expect:
+  outcome: run
+  anchor: anchors/results.stack.json
+  atol: 1.0e-9
+  cross_host: {numeric_atol: 1.0e-9}

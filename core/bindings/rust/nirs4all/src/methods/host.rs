@@ -18,6 +18,7 @@ use dag_ml_core::{
     ColumnCount, DagMlError, GraphSpec, NodeKind, RefitArtifactRecord, SampleId, SplitFoldIndices,
     StateBytes,
 };
+use nirs4all_io_core::dataset::Column;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{json, Value};
 
@@ -161,7 +162,8 @@ pub struct HostRows<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_names: Option<Vec<&'a str>>,
     pub sample_weight: Option<Vec<f64>>,
-    pub metadata: BTreeMap<&'a str, Vec<&'a Value>>,
+    #[serde(serialize_with = "cells")]
+    pub metadata: BTreeMap<&'a str, Column>,
     /// Unit and position of each column. Wavelengths and wavenumbers are in nm.
     pub axis: Option<(String, Vec<f64>)>,
     /// What the columns of `x` are, in every call with rows, for an operator with the
@@ -195,6 +197,16 @@ fn shape<S: Serializer>(matrix: &Option<&NumericMatrix>, serializer: S) -> Resul
     matrix
         .map(|matrix| [matrix.rows, matrix.cols])
         .serialize(serializer)
+}
+
+/// Each column as the list of its cells.
+fn cells<S: Serializer>(
+    columns: &BTreeMap<&str, Column>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let cells = |column: &Column| column.cells().map(|cell| cell.json()).collect();
+    let columns = columns.iter().map(|(name, column)| (name, cells(column)));
+    serializer.collect_map::<_, Vec<Value>, _>(columns)
 }
 
 /// A model with more components than its training rows have. The others are rounding errors.
@@ -941,7 +953,9 @@ pub(crate) fn admit_host_states<'a>(
             ));
         }
         if let Some((written, now)) = written.zip(method.library.as_deref()) {
-            if major(written) != major(now) {
+            // A page knows the name of a library, and not its version.
+            let both = major(written).zip(major(now));
+            if both.is_some_and(|(written, now)| written != now) {
                 warnings.insert(format!(
                     "`{id}` was fitted with {written} and runs here with {now}: another major version can give other predictions. Compare them on known rows, or retrain"
                 ));

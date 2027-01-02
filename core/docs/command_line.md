@@ -8,7 +8,7 @@ the status 1.
 
 ```sh
 nirs4all help
-nirs4all workspace-best --help
+nirs4all workspace-runs --help
 ```
 
 ## Before a run
@@ -22,7 +22,7 @@ nirs4all workspace-best --help
 | `pipeline_columns --input request.json --methods-library LIB` | Gives the number of columns that each step receives and gives, without a fit: see below. |
 | `get_keyword_registry` | Lists the words that a recipe can hold. |
 | `dataset-check --input dataset.yaml` | Shows how IO reads a dataset file or a folder, the files that are missing and the keys that nothing reads. |
-| `dataset --input request.json` | Reads files, a folder, a configuration or arrays as the dataset of a run: see [Datasets and folds](datasets_and_folds.md). `--record` writes the record in its own file. |
+| `dataset --input request.json` | Reads files, a folder, a configuration or arrays as the dataset of a run: see [Datasets and folds](datasets_and_folds.md). `--record` writes the record in its own file, and `--output-view` the rows without the spectra. |
 | `dataset-diff --input a.yaml --other b.yaml` | Lists the places where IO reads two dataset files differently, such as `sources[0].params.delimiter`. |
 
 ### Columns of each step
@@ -60,11 +60,7 @@ Every command takes `--workspace DIR`.
 | --- | --- |
 | `create_workspace` | Creates an empty workspace. The folder can hold other files. |
 | `workspace-inspect` | Gives the identity and the revision, and counts the runs, failed runs, recipes, datasets, predictions and records. |
-| `workspace-runs` | Lists the runs by date with their name, status (`finished` or `failed`), dates, datasets, models, metric, number of variants and selected variant, or their error. `failed_variants` counts the candidates that failed, and `warnings` says why. |
-| `workspace-best` | Ranks the models of all runs. `test_score` is that of the mean of the folds, and `final_test_score` that of the final model. |
-| `workspace-predictions` | Lists the predictions with their scores, without their values. Options: `--run-id`, `--dataset`, `--model`, `--partition`, `--fold`, and `--min-score` and `--max-score`, which act on the metric that selected the model. |
-| `workspace-statistics` | Counts the models of each dataset and gives the mean, lowest and highest score. |
-| `workspace-searches` | Lists the parameter searches (`finetune_params`, `tuning`) of the runs: the model, the best parameters and score, and the number of trials. The search without `fold_id` is the one of the final model. `--run-id` shows those of one run with their trials, and `--dataset` keeps one dataset. |
+| `workspace-runs` | Lists the runs with their name, status (`finished` or `failed`), dates, dataset, project, number of models, best model and its score, or their error. The newest comes first, or the best with `--order best`. Options: `--dataset`, `--project`, `--status`. |
 | `workspace-records` | Lists the saved tuning, conformal and robustness results, with their name and metadata. `--profile` keeps one kind. |
 | `robustness_rows --input report.json` | Writes a robustness report as a page: one row for each scenario, slice, target and coverage. `--format` is `markdown`, `html`, or `json` for the rows with every metric. `--workspace trial --record-id leaves` reads a report of a workspace instead. |
 | `workspace-record` | Shows one of them: `--profile` and `--record-id`. |
@@ -72,34 +68,36 @@ Every command takes `--workspace DIR`.
 | `workspace-recipe` | Shows the recipe `--recipe-id`. |
 | `workspace-recipe-save` | Saves a recipe as `--recipe-id`: the file `--input` in JSON or YAML, or the recipe of the run `--from-run`. Options: `--category`, `--description`, `--tags a,b`, `--replace true`. |
 | `workspace-recipe-remove` | Removes the recipe `--recipe-id`. |
-| `workspace-export-model` | Writes the model of the run `--run-id` to the new file `--destination`, a `.n4a` file. |
-| `workspace-import` | Adds the saved run of the folder `--input`, which `save_experiment` writes. |
+| `workspace-export-model` | Writes the best model of the run `--run-id`, or the one of `--model`, to the new file `--destination`, a `.n4a` file. |
+| `workspace-import` | Adds the runs of the folder of results `--input`, which `run` and `save` write. |
 | `workspace-remove-run` | Removes the run `--run-id`. A backup then has no file of this run. |
+| `workspace-remove-predictions` | Removes the predictions and the files of the `--models a,b` of the run `--run-id`, and keeps their scores. `--dry-run true` only counts the bytes. |
 | `workspace-merge` | Copies what the workspace `--input` has and this one does not. |
 | `workspace-backup` | Copies the workspace to the new folder `--destination`. |
 
-`workspace-best` uses the cross-validation score of each model. DAG-ML knows if a high or a
-low value is good. `--count` rows are given for each dataset, because the scores of two
-datasets are not on the same scale. When the runs have different metrics, name one with
-`--metric`. The test score is used only on request:
-
-```sh
-nirs4all workspace-best --workspace results --metric rmse --partition test --scope refit
-```
+The best model of a run is the one that its cross-validation chose. Runs on different datasets or with different metrics have no common
+order: keep one dataset with `--dataset`. To read the models, their scores, their predictions and their charts, open the workspace in a
+language, or write a run as a page with `save`.
 
 `workspace --input request.json` gives access to all [workspace operations](native_workspace.md).
 
 ## Results, models and files
 
-`results` answers a query, a ranking or the report table of a run, and `chart` draws its
-charts. `run` fits a recipe: see [below](#fit-a-recipe). To search, put `tuning` in the recipe. A trial
+`run` fits a recipe and writes a folder of results: see [below](#fit-a-recipe). To search, put `tuning` in the recipe. A trial
 takes the mean of the fold scores. Set `search_checkpoint` to `{"storage":"study.json"}`
 in the request, then add `"resume":true` to that object to continue the search.
-`export` writes the model and `load_model` reads it.
 
-For `folds`, `targets` and `spectral_distribution`, give `chart` the dataset item with
-its declared folds. The folds of a supplied run take precedence. To preview a run,
-give `folds` a dataset and set `options.pipeline` and optionally `options.random_state`.
+| Command | What it does |
+| --- | --- |
+| `save --input request.json --destination PATH` | Writes `{"results": ["folder"]}`, one or several folders, as a new folder, a `.zip` file or an `.html` page to read. `{"workspace": "folder"}` writes the runs of a workspace. |
+| `export --archive PATH --destination model.n4a` | Writes a model of a folder of results, the best one or that of `--model`. An `--input` can have `contents`: see [`.n4a` files](n4a_native_actions.md). |
+| `load_model --archive PATH` | Says what the model of a file or of a folder is. |
+| `predict`, `transform`, `explain`, `retrain`, `calibrate`, `robustness` | Use the model of `--archive`, a `.n4a` file, a folder of results or a workspace, with `--model` for another one than the best. `--at-revision` and `--workspace-id` refuse a workspace that changed. |
+| `predictions`, `add_predictions`, `with_measured`, `predict_calibrated` | Make a folder of predictions, put it beside a run, add measured values, or add intervals. |
+| `ask` | Answers a question on results: models, scores, predictions, tables, charts. The languages use it. Its answer is binary, and not JSON. |
+
+`chart` draws a dataset or an explanation. For `folds`, `targets` and `spectral_distribution`, give it the dataset item with
+its declared folds. To preview a run, give `folds` a dataset and set `options.pipeline` and optionally `options.random_state`.
 The [description](datasets_and_folds.md#preview-the-folds-of-a-recipe) includes the sample IDs in each fold. For `spectral`,
 `beeswarm` and `waterfall`, use the answer of `explain` with `include_rows` enabled as
 `result`. The spectral axis comes from the explanation. Chart options `bin_size` (20)
@@ -116,13 +114,10 @@ takes `sum`, `mean`, `sum_abs` or `mean_abs`. A waterfall always sums disjoint b
 `--methods-library` names. `trained_on` reads `model` and `dataset` from its input, and
 answers whether this dataset trained the model.
 
-`model` gives the final model of the `row` of a `model`, which `load_model` or `run`
-wrote. `model-file --archive` says whether a `.n4a` file is of a `run`, of one `fit`, or `null` for another
-part of the ecosystem. `predict --archive` predicts the `dataset`, or `x` with `sample_ids` and `metadata`,
-of its input. `retrain` fits the `model` of its input, or of `--archive`, on `dataset` and writes the
-file `--destination`: `mode` is `full` or `transfer`, which keeps the fitted steps, and `new_model` replaces the
-last one. The request `notes` of `results` gives the warnings, the notices and the failed recipes of
-`model`, the answer of `run`.
+`predict --archive` predicts the `dataset`, or `x` with `sample_ids` and `metadata`, of its input, and gives JSON. With `--destination`, it
+writes a folder of predictions, which has the scores when the dataset has measured values. `retrain` fits the model again on the `dataset`
+of its input: `mode` is `full` or `transfer`, which keeps the fitted steps, and `new_model` replaces the
+last one. Its `--destination` is a folder of results for `full`, and a `.n4a` file for `transfer`.
 
 `inspect_n4a`, `n4a-read` and `n4a-write` work on [`.n4a` files](n4a_native_actions.md).
 
@@ -161,21 +156,30 @@ The request `run.json` holds the recipe. An operator of Methods starts with `n4m
 ```bash
 LIBRARY=$(python -c "import n4m; print(n4m.library_path())")
 
-nirs4all run --input run.json --run-id first --methods-library "$LIBRARY" --output first.json
-nirs4all export --input first.json --destination model.n4a
+nirs4all run --input run.json --run-id first --methods-library "$LIBRARY" --destination first
+nirs4all export --archive first --destination model.n4a
 nirs4all predict --archive model.n4a --input new.json --run-id first-prediction --methods-library "$LIBRARY"
 ```
 
+`run` writes its results in the new folder `first`. `export` writes the best model of this folder, or the one that `--model` names, in a
+`.n4a` file. An `--input` can say what the file holds, such as `{"contents": "results"}`.
 `new.json` has the new spectra and their names, such as
 `{"x": [[0.1, 0.2, 0.3, 0.4, 0.5, 0.6]], "sample_ids": ["new"]}`, with as many columns as `spectra.csv`.
 
-To keep the run in a workspace and read its scores:
+To read the scores, write the results as a page, and open `first.html` in a browser. Every language also opens the folder, as
+`nirs4all.open_results("first")` in Python.
 
 ```bash
-nirs4all save_experiment --input first.json --destination first-run
+echo '{"results": ["first"]}' > page.json
+nirs4all save --input page.json --destination first.html
+```
+
+To keep the run in a workspace:
+
+```bash
 nirs4all create_workspace --workspace trial
-nirs4all workspace-import --workspace trial --input first-run
-nirs4all workspace-best --workspace trial
+nirs4all workspace-import --workspace trial --input first
+nirs4all workspace-runs --workspace trial --order best
 ```
 
 An operator of another language has its language before its name, and a variable names the program

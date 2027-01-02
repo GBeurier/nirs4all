@@ -19,6 +19,7 @@ from sklearn.preprocessing import FunctionTransformer, LabelEncoder, StandardSca
 
 import nirs4all
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor
+from tests._core_reads import lines, searches
 
 
 def _cohort(*, partial: bool = False, conflicting_truth: bool = False,
@@ -80,12 +81,6 @@ def _weight_oracle(cohort: Any, ids: list[str], target: int | None = None) -> np
     return np.asarray([1. / counts[unit] if observed else 0. for unit, observed in zip(units, active, strict=True)])
 
 
-def _reports(result: Any, partition: str, level: str = "group") -> list[dict[str, Any]]:
-    """The reports of the final model for a partition."""
-    reports = result.pipeline.to_dict()["results"]["score_set"]["reports"]
-    return [report for report in reports if (report["partition"], report.get("fold_id"), report["level"]) == (partition, None, level)]
-
-
 def _weighted_features(cohort: MultimodalDataset) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The scaled sources, the training rows and their weights, computed with scikit-learn."""
     rows = np.flatnonzero(np.asarray(cohort.partitions) == "train")
@@ -100,13 +95,12 @@ def test_public_weighted_encoders_refit_native_group_scores_and_replay(tmp_path:
     features, rows, weights = _weighted_features(cohort)
     expected = Ridge(alpha=.4).fit(features[rows], truth[rows], sample_weight=weights).predict(features)
     result = nirs4all.run(_pipeline(), cohort, save_charts=False, verbose=0, random_state=23, workspace_path=tmp_path / "training")
-    report, = _reports(result, "test")
-    assert report["grouping_key"] == {"kind": "relation_metadata", "key": "independent_unit_id"}
-    assert report["row_count"] == 4
+    assert set(result.best.scores()["unit"]) == {"sample"}
     units = np.asarray(cohort.independent_unit_ids)
     test_units = np.unique(units[np.asarray(cohort.partitions) == "test"])
     errors = [expected[units == unit].mean() - truth[units == unit][0] for unit in test_units]
-    np.testing.assert_allclose(report["metrics"]["rmse"], np.sqrt(np.mean(np.square(errors))), rtol=1e-10, atol=1e-10)
+    assert len(errors) == len(set(result.best.predictions("test").sample_ids)) == 4
+    np.testing.assert_allclose(result.best.score("test.rmse"), np.sqrt(np.mean(np.square(errors))), rtol=1e-10, atol=1e-10)
     archive = result.export(tmp_path / "weighted.n4a")
     result.close()
     prediction = MultimodalDataset(cohort.sources, sample_ids=cohort.sample_ids, partitions=["predict"] * len(cohort),
@@ -121,7 +115,9 @@ def test_public_weighted_encoders_refit_native_group_scores_and_replay(tmp_path:
     monkeypatch.setattr(Ridge, "fit", forbidden)
     monkeypatch.setattr(StandardScaler, "fit", forbidden)
     replay = nirs4all.predict(archive, prediction, verbose=0)
-    np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, rtol=1e-10, atol=1e-10)
+    # One prediction for each unit, the mean of its observations.
+    assert list(replay.sample_ids) == list(dict.fromkeys(units))
+    np.testing.assert_allclose(np.ravel(replay.predicted), [expected[units == unit].mean() for unit in replay.sample_ids], rtol=1e-10, atol=1e-10)
 
 
 def test_classifier_weighted_refit_preserves_full_vocabulary_and_native_unit_vote(tmp_path: Path) -> None:
@@ -137,24 +133,26 @@ def test_classifier_weighted_refit_preserves_full_vocabulary_and_native_unit_vot
     oracle = LogisticRegression(C=.4, max_iter=500).fit(features[rows], codes[rows], sample_weight=weights)
     model = MultimodalClassifier({"nir": StandardScaler(), "metadata": StandardScaler()}, LogisticRegression(C=.4, max_iter=500))
     with nirs4all.run([GroupKFold(3), {"model": model}], cohort, save_charts=False, verbose=0, random_state=23, workspace_path=tmp_path) as result:
-        report, = _reports(result, "test")
-        final = result.final
+        final, accuracy = result.best, result.best.score("test.accuracy")
+        predicted = final.score_on("scan").predictions("test")
         archive = result.export(tmp_path / "votes.n4a")
     test = np.flatnonzero(np.asarray(cohort.partitions) == "test")
-    assert final is not None and final["sample_ids"] == [cohort.sample_ids[row] for row in test]
-    assert final["class_names"] == labels.tolist()
-    assert report["grouping_key"] == {"kind": "relation_metadata", "key": "independent_unit_id"}
+    assert list(predicted.scan_ids) == [cohort.sample_ids[row] for row in test]
+    assert list(predicted.sample_ids) == units[test].tolist()
+    assert predicted.classes == labels.tolist()
     query = MultimodalDataset(cohort.sources, sample_ids=cohort.sample_ids, partitions=["predict"] * len(cohort), task_type="classification",
                               target_names=["diagnosis"], independent_unit_ids=cohort.independent_unit_ids, repetition_ids=cohort.repetition_ids)
-    np.testing.assert_allclose(nirs4all.predict(archive, query).y_proba, oracle.predict_proba(features), rtol=1e-10, atol=1e-10)
-    np.testing.assert_allclose(final["y_proba"], oracle.predict_proba(features[test]), rtol=1e-10, atol=1e-10)
-    expected, correct = oracle.predict(features), []
+    probabilities = oracle.predict_proba(features)
+    replay = nirs4all.predict(archive, query).average_scans(method="mean")  # A vote has no probabilities.
+    np.testing.assert_allclose(replay.probabilities, [probabilities[units == unit].mean(axis=0) for unit in replay.sample_ids], rtol=1e-10, atol=1e-10)
+    np.testing.assert_allclose(predicted.probabilities, oracle.predict_proba(features[test]), rtol=1e-10, atol=1e-10)
+    expected, correct = probabilities.argmax(axis=1), []
     for unit in np.unique(units[test]):
         votes = Counter(expected[units == unit])
         winner = min(votes, key=lambda label: (-votes[label], label))
         correct.append(winner == codes[units == unit][0])
-    assert report["row_count"] == len(correct) == 4
-    assert report["metrics"]["accuracy"] == np.mean(correct)
+    assert len(correct) == 4
+    assert accuracy == np.mean(correct)
 
 
 def test_ordinary_folds_keep_every_unit_whole(tmp_path: Path) -> None:
@@ -167,7 +165,7 @@ def test_ordinary_folds_keep_every_unit_whole(tmp_path: Path) -> None:
     result = nirs4all.run([KFold(5), *_pipeline(split=False)], cohort, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path)
     try:
-        rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] not in ("avg", "w_avg")]
+        rows = [row for row in lines(result.models.score_on("scan"), partition="cv") if row["fold"] != "folds"]
         position = {sample: row for row, sample in enumerate(cohort.sample_ids)}
         held_out = [set(units[[position[sample] for sample in row["sample_ids"]]]) for row in rows]
         observations = [position[sample] for row in rows for sample in row["sample_ids"]]
@@ -187,7 +185,7 @@ def test_group_folds_follow_the_names_of_the_units(tmp_path: Path) -> None:
     result = nirs4all.run([GroupKFold(3), *_pipeline(split=False)], cohort, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path)
     try:
-        rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] not in ("avg", "w_avg")]
+        rows = [row for row in lines(result.models.score_on("scan"), partition="cv") if row["fold"] != "folds"]
         position = {sample: row for row, sample in enumerate(cohort.sample_ids)}
         folds = [sorted(position[sample] for sample in row["sample_ids"]) for row in rows]
     finally:
@@ -219,9 +217,9 @@ def test_tuning_scores_each_candidate_on_the_units(metric: str, tmp_path: Path) 
         "engine": "n4m", "sampler": "random", "seed": 3, "n_trials": 8, "metric": metric, "space": {"model__alpha": values},
     })
     try:
-        search, = result.searches
+        search, = searches(result)
         trials = {next(iter(trial["params"].values())): trial["score"] for trial in search["trials"]}
-        best = result.tuning_best_params
+        best = result.best.search["params"]
     finally:
         result.close()
     assert set(trials) == set(values)
@@ -259,7 +257,7 @@ def test_copies_give_a_unit_no_more_weight(tmp_path: Path) -> None:
     for number, steps in enumerate(([], [copies])):
         with nirs4all.run([GroupKFold(3), *steps, *_pipeline(split=False)], _cohort(), save_charts=False, verbose=0,
                           workspace_path=tmp_path / str(number)) as result:
-            scores.append([result.cv_best_score, result.best_score])
+            scores.append([result.best.score(), result.best.score(partition="test")])
     np.testing.assert_allclose(scores[1], scores[0], rtol=1e-10)
 
 

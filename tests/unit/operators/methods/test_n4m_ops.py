@@ -19,6 +19,7 @@ from sklearn.model_selection import ShuffleSplit
 
 import nirs4all
 from nirs4all import open_workspace
+from tests._core_reads import lines
 from tests.fixtures.spectra import regression_dataset
 
 pytestmark = pytest.mark.methods
@@ -133,8 +134,8 @@ class TestNativePipeline:
         snv = (X - X.mean(axis=1, keepdims=True)) / X.std(axis=1, keepdims=True)
         n4m_snv = roles.SNV().fit_transform(X)
         expected = {}
-        scopes = [(f"fold{fold}", "val", train, val) for fold, (train, val) in enumerate(splitter.split(X[:train_count]))]
-        scopes.append(("final", "test", np.arange(train_count), np.arange(train_count, len(X))))
+        scopes = [(f"fold{fold}", "cv", train, val) for fold, (train, val) in enumerate(splitter.split(X[:train_count]))]
+        scopes.append(("refit", "test", np.arange(train_count), np.arange(train_count, len(X))))
         for fold, partition, train, evaluate in scopes:
             fixed = PLSRegression(n_components=5, scale=True).fit(snv[train], y[train])
             predicted = fixed.predict(snv[evaluate]).ravel()
@@ -146,22 +147,21 @@ class TestNativePipeline:
         recipe = [roles.SNV(), splitter, {"model": roles.PLSRegression(n_components=5)}]
         with nirs4all.run(
             recipe, generated, workspace_path=project, refit=True, verbose=0,
-            save_charts=False,
+            save_charts=False, keep_predictions="all",
         ) as result:
-            assert result.execution_engine == "dag-ml"
-            assert np.isfinite(result.cv_best_score) and result.cv_best_score > 0
-            heldout_ids, heldout_values = expected["final", "test"]
-            assert result.best_rmse == pytest.approx(np.sqrt(np.mean((heldout_values - y[heldout_ids]) ** 2)), rel=0, abs=1e-8)
+            assert np.isfinite(result.best.score()) and result.best.score() > 0
+            heldout_ids, heldout_values = expected["refit", "test"]
+            assert result.best.score("test.rmse") == pytest.approx(np.sqrt(np.mean((heldout_values - y[heldout_ids]) ** 2)), rel=0, abs=1e-8)
             for (fold, partition), (ids, values) in expected.items():
-                (row,) = result.predictions.filter_predictions(partition=partition, fold_id=fold)
-                order = np.argsort(row["sample_indices"])
-                np.testing.assert_array_equal(np.asarray(row["sample_indices"])[order], np.sort(ids))
-                np.testing.assert_allclose(np.ravel(row["y_true"])[order], y[np.sort(ids)], rtol=1e-12)
-                np.testing.assert_allclose(np.ravel(row["y_pred"])[order], values[np.argsort(ids)], rtol=0, atol=1e-8)
-            live, run_id = result.predictions.filter_predictions(), result.run_id
+                (row,) = lines(result, partition=partition, fold=fold)
+                order = np.argsort(row["positions"])
+                np.testing.assert_array_equal(np.asarray(row["positions"])[order], np.sort(ids))
+                np.testing.assert_allclose(np.ravel(row["measured"])[order], y[np.sort(ids)], rtol=1e-12)
+                np.testing.assert_allclose(np.ravel(row["predicted"])[order], values[np.argsort(ids)], rtol=0, atol=1e-8)
+            live, run_id = lines(result), result.best.run
         with open_workspace(project) as workspace:
-            stored = workspace.predictions(run_id).filter_predictions()
+            stored = lines(workspace.results(run=run_id))
         assert len(stored) == len(live)
         for row, kept in zip(live, stored, strict=True):
-            assert (kept["fold_id"], kept["partition"], kept["sample_ids"]) == (row["fold_id"], row["partition"], row["sample_ids"])
-            np.testing.assert_array_equal(kept["y_pred"], row["y_pred"])
+            assert (kept["fold"], kept["partition"], list(kept["sample_ids"])) == (row["fold"], row["partition"], list(row["sample_ids"]))
+            np.testing.assert_array_equal(kept["predicted"], row["predicted"])

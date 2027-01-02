@@ -15,7 +15,7 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.models import ResidualModel
-from tests._core_reads import score_set
+from tests._core_reads import lines
 
 
 @pytest.mark.sklearn
@@ -57,34 +57,35 @@ def test_metadata_feature_join_fits_each_fold_and_replays_by_identity(tmp_path: 
     steps = {"east": [StandardScaler()], "west": [StandardScaler(with_std=False)]} if keyed else [StandardScaler()]
     pipeline = [splitter, {"branch": {"by_metadata": "site", "steps": steps}}, {"merge": "concat"}, {"model": Ridge()}]
     archive = tmp_path / "joined.n4a"
-    result = nirs4all.run(pipeline, data, refit=True, workspace_path=tmp_path / "workspace", verbose=0)
-    assert isinstance(result, nirs4all.RunResult)
+    result = nirs4all.run(pipeline, data, refit=True, workspace_path=tmp_path / "workspace", verbose=0, keep_predictions="all")
+    assert isinstance(result, nirs4all.Results)
     with result:
         scopes = [ids for ids, _ in folds] + [train]
         assert Counter(fits) == Counter((std, tuple(sorted(ids[sites[ids] == site]))) for ids in scopes for site, std in with_std.items())
-        rows = {(row["fold_id"], row["partition"]): row for row in result.predictions.to_dicts()}
+        rows = {(row["fold"], row["partition"]): row for row in lines(result)}
         held_out: dict[int, list[float]] = defaultdict(list)
 
         def check_row(fold: str, partition: str, expected_ids: np.ndarray, expected: np.ndarray) -> None:
             row = rows[fold, partition]
-            ids = row["sample_indices"]
+            ids = row["positions"]
             assert sorted(ids) == sorted(expected_ids)
-            np.testing.assert_allclose(np.ravel(row["y_true"]), y[ids])
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), expected[ids], rtol=1e-5, atol=1e-5)
+            np.testing.assert_allclose(np.ravel(row["measured"]), y[ids])
+            np.testing.assert_allclose(np.ravel(row["predicted"]), expected[ids], rtol=1e-5, atol=1e-5)
 
         for i, (fit_ids, val_ids) in enumerate(folds):
             check_row(f"fold{i}", "train", fit_ids, reference[i])
-            check_row(f"fold{i}", "val", val_ids, reference[i])
+            check_row(f"fold{i}", "cv", val_ids, reference[i])
             for sample in val_ids:
                 held_out[sample].append(reference[i][sample])
         pooled = np.full(len(X), np.nan)
         for sample, values in held_out.items():
             pooled[sample] = np.mean(values)
         validation = np.asarray(list(held_out))
-        check_row("avg", "val", validation, pooled)
-        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((pooled[validation] - y[validation]) ** 2)), abs=1e-5)
-        check_row("final", "test", test, refit)
-        assert score_set(result)
+        check_row("average", "cv", validation, pooled)
+        # The score that chooses counts each prediction of a fold once.
+        errors = [value - y[sample] for sample, values in held_out.items() for value in values]
+        assert result.best.score() == pytest.approx(np.sqrt(np.mean(np.square(errors))), abs=1e-5)
+        check_row("refit", "test", test, refit)
         result.export(archive)
 
     def forbid_fit(*args: Any, **kwargs: Any) -> None:
@@ -94,7 +95,7 @@ def test_metadata_feature_join_fits_each_fold_and_replays_by_identity(tmp_path: 
     monkeypatch.setattr(Ridge, "fit", forbid_fit)
     reverse = test[::-1]
     replay = nirs4all.predict(archive, {"X": X[reverse], "metadata": {"site": sites[reverse]}})
-    np.testing.assert_allclose(np.ravel(replay.y_pred), refit[reverse], rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(np.ravel(replay.predicted), refit[reverse], rtol=1e-5, atol=1e-5)
     with pytest.raises((ValueError, RuntimeError), match="metadata|site"):
         nirs4all.predict(archive, X[reverse])
     with pytest.raises((ValueError, DagMlRuntimeError), match="branch by metadata `site` has no group"):
@@ -134,12 +135,12 @@ def test_split_design_comes_before_a_metadata_branch(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="write `split` before the branches"):
         nirs4all.run([*branch, split, model], data, workspace_path=tmp_path / "after", verbose=0, refit=False)
     result = nirs4all.run([split, *branch, model], data, workspace_path=tmp_path / "before", verbose=0, refit=False)
-    assert isinstance(result, nirs4all.RunResult)
+    assert isinstance(result, nirs4all.Results)
     with result:
-        row, = result.predictions.filter_predictions(fold_id="fold0", partition="val")
-        ids = row["sample_indices"]
+        row, = lines(result, fold="fold0", partition="cv")
+        ids = row["positions"]
         np.testing.assert_array_equal(sorted(ids), sorted(val))
-        np.testing.assert_allclose(np.ravel(row["y_pred"])[np.argsort(ids)], expected[np.argsort(val)], rtol=2e-5, atol=2e-5)
+        np.testing.assert_allclose(np.ravel(row["predicted"])[np.argsort(ids)], expected[np.argsort(val)], rtol=2e-5, atol=2e-5)
 
 
 def test_single_training_site_keeps_its_replay_contract(tmp_path: Path) -> None:
@@ -153,13 +154,13 @@ def test_single_training_site_keeps_its_replay_contract(tmp_path: Path) -> None:
     pipeline = [ShuffleSplit(n_splits=2, random_state=2), {"branch": {"by_metadata": "site", "steps": {"east": [StandardScaler()]}}},
                 {"merge": "concat"}, {"model": Ridge()}]
     result = nirs4all.run(pipeline, data, workspace_path=tmp_path, verbose=0)
-    assert isinstance(result, nirs4all.RunResult)
+    assert isinstance(result, nirs4all.Results)
     with result:
         archive = result.export(tmp_path / "single.n4a")
     scaler = StandardScaler().fit(X[:20])
     reference = Ridge().fit(scaler.transform(X[:20]), y[:20]).predict(scaler.transform(X[20:]))
     replay = nirs4all.predict(archive, {"X": X[20:], "metadata": {"site": ["east"] * 4}})
-    np.testing.assert_allclose(np.ravel(replay.y_pred), reference, atol=1e-5)
+    np.testing.assert_allclose(np.ravel(replay.predicted), reference, atol=1e-5)
     with pytest.raises((ValueError, DagMlRuntimeError), match="branch by metadata `site` has no group"):
         nirs4all.predict(archive, {"X": X[20:], "metadata": {"site": ["west"] * 4}})
 
@@ -197,7 +198,7 @@ def test_a_scaler_per_site_removes_the_difference_between_sites(tmp_path: Path) 
         return float(np.sqrt(np.mean((held_out - y[train]) ** 2))), float(np.sqrt(np.mean((predict(train, test, own) - y[test]) ** 2)))
 
     with nirs4all.run(pipeline, data, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        assert (result.cv_best_score, result.best_score) == pytest.approx(errors(own=True), abs=1e-5)
+        assert (result.best.score(), result.best.score(partition="test")) == pytest.approx(errors(own=True), abs=1e-5)
     assert errors(own=False)[0] > 1.5 * errors(own=True)[0]
 
 
@@ -215,7 +216,7 @@ def test_a_site_without_training_rows_in_a_fold(tmp_path: Path) -> None:
     rowwise = centered / X.std(axis=1, keepdims=True, dtype=float)
     held_out = np.concatenate([Ridge().fit(rowwise[fit], y[fit]).predict(rowwise[rows]) for fit, rows in KFold(3).split(np.arange(36))])
     with nirs4all.run(recipe(roles.SNV()), data, workspace_path=tmp_path / "rowwise", save_charts=False, verbose=0) as result:
-        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - y[:36]) ** 2)), rel=1e-4)
+        assert result.best.score() == pytest.approx(np.sqrt(np.mean((held_out - y[:36]) ** 2)), rel=1e-4)
 
     held_out = []
     for fit, rows in KFold(3).split(np.arange(36)):
@@ -228,7 +229,7 @@ def test_a_site_without_training_rows_in_a_fold(tmp_path: Path) -> None:
         pytest.warns(UserWarning, match="learn from the training rows with the `site` `west`. 1 fit.s. have none"),
         nirs4all.run(recipe(StandardScaler()), data, workspace_path=tmp_path / "scaler", save_charts=False, verbose=0) as result,
     ):
-        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((np.concatenate(held_out) - y[:36]) ** 2)), rel=1e-4)
+        assert result.best.score() == pytest.approx(np.sqrt(np.mean((np.concatenate(held_out) - y[:36]) ** 2)), rel=1e-4)
 
 
 def test_inner_folds_of_a_residual_model_can_lack_a_site(tmp_path: Path) -> None:
@@ -238,7 +239,7 @@ def test_inner_folds_of_a_residual_model_can_lack_a_site(tmp_path: Path) -> None
     recipe = [KFold(3), {"branch": {"by_metadata": "site", "steps": [StandardScaler()]}}, {"merge": "concat"},
               {"model": ResidualModel(base=Ridge(), learner=Ridge(), gate=False)}]
     with nirs4all.run(recipe, data, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        assert np.isfinite(result.cv_best_score) and np.isfinite(result.best_rmse)
+        assert np.isfinite(result.best.score()) and np.isfinite(result.best.score("test.rmse"))
 
 
 def test_sites_with_different_feature_counts_are_never_joined(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

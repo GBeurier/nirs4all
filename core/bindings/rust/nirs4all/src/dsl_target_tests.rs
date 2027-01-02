@@ -73,8 +73,8 @@ fn each_fit_learns_its_own_target_scale_and_predicts_in_the_original_unit() {
     assert!(largest_gap(&predict_rows(&record, &NEW), &expected) < 1e-9);
     let plain = run(json!([origin_ridge()]), &data).unwrap();
     assert!(largest_gap(&oof_rows(&record, 0), &oof_rows(&plain, 0)) > 1.0);
-    let request = plain["training_outcome"].to_string();
-    assert!(!request.contains("target_transformer"));
+    let plain = json!(plain.outcome.as_deref()).to_string();
+    assert!(!plain.contains("target_transformer"));
 
     // The score is the one of these predictions, against the observed target.
     let squares = oof_rows(&record, 0)
@@ -182,28 +182,26 @@ fn a_stored_model_never_predicts_without_the_states_of_its_target() {
     let steps = json!([{"class": NORMALIZE}, {"class": SCALE}]);
     let data = shifted(None);
     let record = run(json!([{"y_processing": steps}, origin_ridge()]), &data).unwrap();
-    let states = |record: &Value| {
-        let states = record["package"]["execution_bundle"]["refit_artifacts"].clone();
-        let states = states.as_array().unwrap().clone();
-        states
-            .into_iter()
-            .map(|state| state["artifact"].clone())
-            .collect::<Vec<_>>()
+    let states = |model: &Trained| {
+        let states = model
+            .package()
+            .unwrap()
+            .execution_bundle
+            .refit_artifacts
+            .iter();
+        Vec::from_iter(states.map(|state| json!(state.artifact)))
     };
     let methods = states(&record)
         .iter()
         .map(|state| state["native_estimator_descriptor"]["method_id"].clone())
         .collect::<Vec<_>>();
     assert_eq!(methods.len(), 3);
-    validate_pipeline(&record).unwrap();
-
     // The closure of the recipe needs every state, in the order of the steps.
-    let package: PortablePredictorPackage =
-        serde_json::from_value(record["package"].clone()).unwrap();
+    let package = record.package().unwrap();
     let closure = |edit: &dyn Fn(&mut Vec<dag_ml_core::RefitArtifactRecord>)| {
-        let mut package = package.clone();
+        let mut package = dag_ml_core::PortablePredictorPackage::clone(package);
         edit(&mut package.execution_bundle.refit_artifacts);
-        crate::native_pipeline_contract::dsl::validate(&record["config"], &package)
+        validate_package(&record.config, &package)
     };
     closure(&|_| ()).unwrap();
     let on_target =
@@ -230,7 +228,7 @@ fn a_stored_model_never_predicts_without_the_states_of_its_target() {
     }
 
     let retrained = crate::test_results::run(
-        &json!({"dataset": data, "pipeline": record["config"]["pipeline"]}),
+        &json!({"dataset": data, "pipeline": record.config["pipeline"]}),
         "spectra",
         &library(),
         "dsl-retrain",
@@ -265,7 +263,7 @@ fn a_target_step_that_cannot_be_inverted_or_learned_is_refused() {
     let record = run(json!([on_target(SCALE), model]), &classes).unwrap();
     let alone = run(json!([model]), &classes).unwrap();
     assert_eq!(oof(&record), oof(&alone));
-    let warned = record["training_outcome"]["warnings"].to_string();
+    let warned = warnings(&record).join(" ");
     assert!(warned.contains("leaves the step out"), "{warned}");
     // The short form, without the keyword, is still a step on the spectra.
     run(
@@ -309,7 +307,7 @@ fn a_cut_target_gives_the_run_of_its_classes() {
         .values()
         .all(|class| [0.0, 1.0, 2.0].contains(class)));
     // The stored recipe cuts a new dataset of numbers.
-    assert_eq!(record["config"]["pipeline"]["dsl"], steps);
+    assert_eq!(record.config["pipeline"]["dsl"], steps);
 
     let refused = |steps: Value, data: &Value| run(steps, data).unwrap_err();
     let learned = json!({"y_processing": NORMALIZE});
@@ -362,9 +360,10 @@ fn learned_points_follow_the_name_of_their_target() {
     let library = library();
     let budget = crate::n4a::N4aMemoryBudget::host_allocator();
     let report = |names| {
-        let asked = json!({"model": record, "dataset": of(names), "scenarios": []}).to_string();
+        let asked = request(json!({"dataset": of(names), "scenarios": []}));
+        let model = crate::pipeline_uncertainty::ModelAt::from(&*record);
         let robust = crate::pipeline_robustness::robustness;
-        let report = robust(&asked, None, &library, "cut", budget).unwrap();
+        let report = robust(model, &asked, &library, "cut", budget).unwrap();
         report["reference"]["metrics"][0]["metrics"]["accuracy"].clone()
     };
     let accuracy = report(["low", "high"]);
@@ -418,7 +417,7 @@ fn points_learned_from_the_training_rows_give_the_run_of_the_written_points() {
         let expected = run(json!([{"class": NORMALIZE}, written, model]), &data).unwrap();
         assert_eq!(oof(&record), oof(&expected));
         assert_eq!(predict_rows(&record, &NEW), predict_rows(&expected, &NEW));
-        assert_eq!(record["config"]["pipeline"]["dsl"], steps);
+        assert_eq!(record.config["pipeline"]["dsl"], steps);
         let told = record.store().run.notices.iter();
         let told = told.filter(|text| text.contains("learned the points of its cut"));
         let [told] = told.collect::<Vec<_>>().try_into().unwrap();

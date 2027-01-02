@@ -22,6 +22,7 @@ from sklearn.tree import DecisionTreeRegressor
 
 import nirs4all
 from nirs4all.operators.models import MetaModel
+from tests._core_reads import lines, numbers
 
 N_TRAIN, N_ROWS = 54, 72
 CV = KFold(3, shuffle=True, random_state=42)
@@ -78,8 +79,8 @@ def _stack(X: np.ndarray, y: np.ndarray, bases: list[Any], final: Any, fit: np.n
 
 
 def _rows(result: Any, **scope: str) -> tuple[np.ndarray, np.ndarray]:
-    row = result.predictions.filter_predictions(**scope)[-1]
-    return np.asarray(row["sample_indices"]), np.ravel(row["y_pred"])
+    row = lines(result, **scope)[-1]
+    return np.asarray(row["positions"]), np.ravel(row["predicted"])
 
 
 _OTHER = [_pca(), {"model": C}]
@@ -122,18 +123,18 @@ def test_every_model_is_a_source_of_the_final_model(tmp_path: Path, data: Any, c
     with nirs4all.run([CV, *steps, step], (X, y, {"train": N_TRAIN}), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
         folds, pooled = list(CV.split(TRAIN)), np.empty(N_TRAIN)
         for index, (train, _) in enumerate(folds):
-            rows, predicted = _rows(result, partition="val", fold_id=f"fold{index}")
+            rows, predicted = _rows(result, partition="cv", fold=f"fold{index}")
             pooled[rows] = _stack(X, y, bases, final, train, rows, _inner_folds(train), join)
             np.testing.assert_allclose(predicted, pooled[rows], rtol=0, atol=1e-5)
-        rows, predicted = _rows(result, partition="test", fold_id="final")
+        rows, predicted = _rows(result, partition="test", fold="refit")
         expected = _stack(X, y, bases, final, TRAIN, TEST, folds, join)
         np.testing.assert_allclose(predicted, expected[rows - N_TRAIN], rtol=0, atol=1e-5)
         # Named branches also show their models, so the best score can be the score of a branch.
-        final_model = result.predictions.filter_predictions(partition="val", fold_id="avg")[-1]
-        assert final_model["val_score"] == pytest.approx(np.sqrt(np.mean((pooled - y[:N_TRAIN]) ** 2)), abs=1e-5)
-        source = {"source": result.predictions.filter_predictions(partition="test", fold_id="final")[-1]} if case == "named_branches" else {}
-        archive = result.export(tmp_path / "stack.n4a", **source)
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X[TEST]).y_pred), expected, rtol=0, atol=1e-5)
+        final_model = lines(result, partition="cv", fold="folds")[-1]
+        assert final_model["score"] == pytest.approx(np.sqrt(np.mean((pooled - y[:N_TRAIN]) ** 2)), abs=1e-5)
+        source = lines(result, partition="test", fold="refit")[-1]["model"] if case == "named_branches" else result
+        archive = source.export(tmp_path / "stack.n4a")
+    np.testing.assert_allclose(np.ravel(numbers(nirs4all.predict(archive, X[TEST]).predicted)), expected, rtol=0, atol=1e-5)
 
 
 def test_every_model_is_in_the_mean(tmp_path: Path, data: Any) -> None:
@@ -148,10 +149,10 @@ def test_every_model_is_in_the_mean(tmp_path: Path, data: Any) -> None:
         pooled[rows] = mean(train, rows)
     steps = [CV, {"branch": [_BETWEEN, _OTHER]}, {"merge": "mean"}]
     with nirs4all.run(steps, (X, y, {"train": N_TRAIN}), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((pooled - y[:N_TRAIN]) ** 2)), abs=1e-5)
-        assert result.best_score == pytest.approx(np.sqrt(np.mean((mean(TRAIN, TEST) - y[TEST]) ** 2)), abs=1e-5)
+        assert result.best.score() == pytest.approx(np.sqrt(np.mean((pooled - y[:N_TRAIN]) ** 2)), abs=1e-5)
+        assert result.best.score(partition="test") == pytest.approx(np.sqrt(np.mean((mean(TRAIN, TEST) - y[TEST]) ** 2)), abs=1e-5)
         archive = result.export(tmp_path / "mean.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X[TEST]).y_pred), mean(TRAIN, TEST), rtol=0, atol=1e-5)
+    np.testing.assert_allclose(np.ravel(numbers(nirs4all.predict(archive, X[TEST]).predicted)), mean(TRAIN, TEST), rtol=0, atol=1e-5)
 
 
 class _Recorded(LogisticRegression):
@@ -181,7 +182,7 @@ def test_every_classifier_is_a_source_of_the_final_model(tmp_path: Path, data: A
             inner = [(rows, np.setdiff1d(train, rows)) for rows in fits if len(rows) < len(train) and np.isin(rows, train).all()]
             assert len(inner) == 2
             assert sorted(np.concatenate([held_out for _, held_out in inner])) == sorted(train)
-            rows, predicted = _rows(result, partition="val", fold_id=f"fold{index}")
+            rows, predicted = _rows(result, partition="cv", fold=f"fold{index}")
             np.testing.assert_array_equal(predicted, _stack(X, y, bases, final, train, rows, inner, method=method))
-        rows, predicted = _rows(result, partition="test", fold_id="final")
+        rows, predicted = _rows(result, partition="test", fold="refit")
         np.testing.assert_array_equal(predicted, _stack(X, y, bases, final, TRAIN, rows, folds, method=method))

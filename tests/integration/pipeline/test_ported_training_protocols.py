@@ -19,13 +19,14 @@ from sklearn.base import clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import Ridge
-from sklearn.metrics import balanced_accuracy_score, root_mean_squared_error
+from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.pipeline import FeatureUnion, make_pipeline
 from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines, numbers
 
 pytestmark = pytest.mark.sklearn
 
@@ -42,12 +43,12 @@ def cohort() -> tuple[np.ndarray, np.ndarray]:
 
 
 def _run(steps: list[Any], x: Any, y: np.ndarray, tmp_path: Path, **options: Any) -> Any:
-    return nirs4all.run(steps, (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0, **options)
+    return nirs4all.run(steps, (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0, keep_predictions="all", **options)
 
 
 def _rows(result: Any, **filters: Any) -> dict[tuple[str, str], dict[str, Any]]:
-    rows = result.predictions.filter_predictions(**filters)
-    scoped = {(row["partition"], str(row["fold_id"])): row for row in rows}
+    rows = lines(result, **filters)
+    scoped = {(row["partition"], str(row["fold"])): row for row in rows}
     assert len(scoped) == len(rows)
     return scoped
 
@@ -55,23 +56,21 @@ def _rows(result: Any, **filters: Any) -> dict[tuple[str, str], dict[str, Any]]:
 def _check(rows: dict[tuple[str, str], dict[str, Any]], model: Any, folds: Any, x: np.ndarray, y: np.ndarray, kept: np.ndarray | None = None) -> float:
     """Every fold and the REFIT equal ``model`` fitted on the declared rows. Return the pooled validation RMSE."""
     kept = np.arange(TRAIN) if kept is None else kept
-    pooled: dict[int, list[float]] = {}
+    errors: list[float] = []
     for fold, (fit, validation) in enumerate(folds):
         fitted = clone(model).fit(x[fit], y[fit])
-        for partition, ids in [("train", fit), ("val", validation)]:
+        for partition, ids in [("train", fit), ("cv", validation)]:
             row = rows[partition, f"fold{fold}"]
-            indices = np.asarray(row["sample_indices"])
+            indices = np.asarray(row["positions"])
             assert sorted(indices) == sorted(ids)
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), np.ravel(fitted.predict(x[indices])), rtol=TOLERANCE, atol=TOLERANCE)
-        for index, value in zip(indices, np.ravel(row["y_pred"]), strict=True):
-            pooled.setdefault(int(index), []).append(value)
-    final = rows["test", "final"]
+            np.testing.assert_allclose(np.ravel(row["predicted"]), np.ravel(fitted.predict(x[indices])), rtol=TOLERANCE, atol=TOLERANCE)
+        errors += (np.ravel(row["predicted"]) - y[indices]).tolist()
+    final = rows["test", "refit"]
     refit = clone(model).fit(x[kept], y[kept])
-    assert sorted(rows["train", "final"]["sample_indices"]) == sorted(kept)
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), np.ravel(refit.predict(x[final["sample_indices"]])), rtol=TOLERANCE, atol=TOLERANCE)
-    measured = sorted(pooled)
-    score = root_mean_squared_error(y[measured], [np.mean(pooled[index]) for index in measured])
-    assert final["val_score"] == pytest.approx(score, abs=TOLERANCE)
+    assert sorted(rows["train", "refit"]["positions"]) == sorted(kept)
+    np.testing.assert_allclose(np.ravel(final["predicted"]), np.ravel(refit.predict(x[final["positions"]])), rtol=TOLERANCE, atol=TOLERANCE)
+    score = float(np.sqrt(np.mean(np.square(errors))))  # A row that two folds predict counts twice.
+    assert rows["cv", "folds"]["score"] == pytest.approx(score, abs=TOLERANCE)
     return score
 
 
@@ -105,7 +104,7 @@ def test_fold_file_membership_drives_every_fit_and_replays(name: str, write: Any
         archive = result.export(tmp_path / "model.n4a")
     (tmp_path / name).unlink()  # Prediction needs the fitted model, never the fold file.
     replay = nirs4all.predict(archive, x[TRAIN:])
-    np.testing.assert_allclose(np.ravel(replay.y_pred), np.ravel(model.fit(x[:TRAIN], y[:TRAIN]).predict(x[TRAIN:])), rtol=TOLERANCE, atol=TOLERANCE)
+    np.testing.assert_allclose(numbers(replay.predicted), np.ravel(model.fit(x[:TRAIN], y[:TRAIN]).predict(x[TRAIN:])), rtol=TOLERANCE, atol=TOLERANCE)
 
 
 # --- Tags and exclusions ----------------------------------------------------------------------------
@@ -141,14 +140,14 @@ def test_exclusion_after_a_tag_removes_the_outliers_from_every_fit(cohort: Any, 
         rows = _rows(result)
     for fold, (fit, _) in enumerate(SHUFFLE.split(x[:TRAIN])):
         used = np.setdiff1d(fit, outliers)
-        assert sorted(rows["train", f"fold{fold}"]["sample_indices"]) == sorted(used)
-        validation = rows["val", f"fold{fold}"]
-        points = make_pipeline(MinMaxScaler(), PLSRegression(5)).fit(x[used], y[used]).predict(x[validation["sample_indices"]])
-        np.testing.assert_allclose(np.ravel(validation["y_pred"]), np.ravel(points), rtol=TOLERANCE, atol=TOLERANCE)
+        assert sorted(rows["train", f"fold{fold}"]["positions"]) == sorted(used)
+        validation = rows["cv", f"fold{fold}"]
+        points = make_pipeline(MinMaxScaler(), PLSRegression(5)).fit(x[used], y[used]).predict(x[validation["positions"]])
+        np.testing.assert_allclose(np.ravel(validation["predicted"]), np.ravel(points), rtol=TOLERANCE, atol=TOLERANCE)
     kept = np.setdiff1d(np.arange(TRAIN), outliers)
-    final = rows["test", "final"]
+    final = rows["test", "refit"]
     model = make_pipeline(MinMaxScaler(), PLSRegression(5)).fit(x[kept], y[kept])
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), np.ravel(model.predict(x[final["sample_indices"]])), rtol=TOLERANCE, atol=TOLERANCE)
+    np.testing.assert_allclose(np.ravel(final["predicted"]), np.ravel(model.predict(x[final["positions"]])), rtol=TOLERANCE, atol=TOLERANCE)
 
 
 # --- Generators, resampling and recommended preprocessing -------------------------------------------
@@ -170,8 +169,8 @@ def test_resampling_interpolates_each_source_and_writes_no_spectra_file(n_source
                       workspace_path=tmp_path, save_artifacts=save_artifacts, save_charts=False, verbose=0) as result:
         rows = _rows(result)
     x = np.hstack([np.stack([np.interp(target, grid, spectrum) for spectrum in block]) for block in sources])
-    for key, fit in [*((("val", f"fold{i}"), fit) for i, (fit, _) in enumerate(KFold(2).split(x[:18]))), (("test", "final"), np.arange(18))]:
-        np.testing.assert_allclose(np.ravel(rows[key]["y_pred"]), Ridge().fit(x[fit], y[fit]).predict(x[rows[key]["sample_indices"]]), atol=1e-5)
+    for key, fit in [*((("cv", f"fold{i}"), fit) for i, (fit, _) in enumerate(KFold(2).split(x[:18]))), (("test", "refit"), np.arange(18))]:
+        np.testing.assert_allclose(np.ravel(rows[key]["predicted"]), Ridge().fit(x[fit], y[fit]).predict(x[rows[key]["positions"]]), atol=1e-5)
     assert not list(tmp_path.rglob("*.csv"))
 
 
@@ -197,23 +196,27 @@ def test_classifier_labels_probabilities_and_scores_match_direct_fits(steps: lis
     y = np.digitize(continuous, np.quantile(continuous, [0.35, 0.7]))
     with _run(steps, x, y, tmp_path) as result:
         rows = _rows(result)
-        assert result.cv_best_score == rows["val", "avg"]["val_score"]
-    scopes = [(("val", f"fold{i}"), fit, ids) for i, (fit, ids) in enumerate(SHUFFLE.split(x[:TRAIN]))]
+        assert result.best.score() == rows["cv", "folds"]["score"]
+    scopes = [(("cv", f"fold{i}"), fit, ids) for i, (fit, ids) in enumerate(SHUFFLE.split(x[:TRAIN]))]
     repeated: dict[int, list[np.ndarray]] = {}
-    for key, fit, ids in [*scopes, (("test", "final"), np.arange(TRAIN), np.arange(TRAIN, TOTAL))]:
+    pooled: list[np.ndarray] = []
+    for key, fit, ids in [*scopes, (("test", "refit"), np.arange(TRAIN), np.arange(TRAIN, TOTAL))]:
         row = rows[key]
-        indices = np.asarray(row["sample_indices"])
+        indices = np.asarray(row["positions"])
         assert sorted(indices) == sorted(ids)
         fitted = clone(model).fit(x[fit], y[fit])
-        np.testing.assert_array_equal(np.ravel(row["y_pred"]), fitted.predict(x[indices]))
-        np.testing.assert_allclose(row["y_proba"], fitted.predict_proba(x[indices]), atol=TOLERANCE)
-        assert row[f"{key[0]}_score"] == pytest.approx(balanced_accuracy_score(y[indices], fitted.predict(x[indices])), abs=1e-9)
-        if key[0] == "val":
+        np.testing.assert_array_equal(np.ravel(row["predicted"]), fitted.predict(x[indices]))
+        np.testing.assert_allclose(row["probabilities"], fitted.predict_proba(x[indices]), atol=TOLERANCE)
+        assert row["score"] == pytest.approx(balanced_accuracy_score(y[indices], fitted.predict(x[indices])), abs=1e-9)
+        if key[0] == "cv":
+            pooled.append(np.c_[y[indices], fitted.predict(x[indices])])
             for index, values in zip(indices, fitted.predict_proba(x[indices]), strict=True):
                 repeated.setdefault(int(index), []).append(values)
     measured = sorted(repeated)  # A row that several folds validate has the best class of its mean probabilities.
     labels = [int(np.mean(repeated[index], axis=0).argmax()) for index in measured]
-    assert rows["val", "avg"]["val_score"] == pytest.approx(balanced_accuracy_score(y[measured], labels), abs=1e-9)
+    assert rows["cv", "average"]["score"] == pytest.approx(balanced_accuracy_score(y[measured], labels), abs=1e-9)
+    # The score that chooses counts each prediction of a fold.
+    assert rows["cv", "folds"]["score"] == pytest.approx(balanced_accuracy_score(*np.vstack(pooled).T), abs=1e-9)
 
 
 def test_spxy_holds_out_its_own_rows_for_a_classifier(cohort: Any, tmp_path: Path) -> None:
@@ -225,10 +228,10 @@ def test_spxy_holds_out_its_own_rows_for_a_classifier(cohort: Any, tmp_path: Pat
     assert not set(fit) & set(held_out) and len(fit) + len(held_out) == TRAIN
     with _run([splitter, _forest()], x, y, tmp_path) as result:
         rows = _rows(result)
-    validation, train = rows["val", "fold0"], rows["train", "fold0"]
-    assert sorted(validation["sample_indices"]) == sorted(held_out) and sorted(train["sample_indices"]) == sorted(fit)
+    validation, train = rows["cv", "fold0"], rows["train", "fold0"]
+    assert sorted(validation["positions"]) == sorted(held_out) and sorted(train["positions"]) == sorted(fit)
     fitted = _forest().fit(x[fit], y[fit])
-    np.testing.assert_array_equal(np.ravel(validation["y_pred"]), fitted.predict(x[validation["sample_indices"]]))
+    np.testing.assert_array_equal(np.ravel(validation["predicted"]), fitted.predict(x[validation["positions"]]))
 
 
 def test_folds_after_a_declared_split_are_kept(cohort: Any, tmp_path: Path) -> None:
@@ -238,9 +241,9 @@ def test_folds_after_a_declared_split_are_kept(cohort: Any, tmp_path: Path) -> N
     with _run([roles.SPXY(test_size=0.25), SHUFFLE, _forest()], x, y, tmp_path) as result:
         rows = _rows(result)
     for fold, (fit, validation) in enumerate(SHUFFLE.split(x[:TRAIN])):
-        row = rows["val", f"fold{fold}"]
-        assert sorted(row["sample_indices"]) == sorted(validation)
-        np.testing.assert_array_equal(np.ravel(row["y_pred"]), _forest().fit(x[fit], y[fit]).predict(x[row["sample_indices"]]))
+        row = rows["cv", f"fold{fold}"]
+        assert sorted(row["positions"]) == sorted(validation)
+        np.testing.assert_array_equal(np.ravel(row["predicted"]), _forest().fit(x[fit], y[fit]).predict(x[row["positions"]]))
 
 
 # --- Tuning -----------------------------------------------------------------------------------------

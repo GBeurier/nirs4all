@@ -13,19 +13,20 @@ nirs4all_retrain(
 )
 }
 \arguments{
-\item{source}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, a session, or the path of a \code{.n4a} file.}
+\item{source}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, one of its \link[=nirs4all_models]{models}, a session, or the path of a \code{.n4a} file.}
 
 \item{data}{The new data, with its target. Full training uses its folds, repetition and aggregate settings.}
 
-\item{mode}{\code{"full"} trains the whole recipe with its folds. \code{"transfer"} keeps the fitted steps before the model and
+\item{mode}{\code{"full"} trains the whole recipe again, with its variants and its search: another variant can win. \code{"model"} trains the steps
+and the parameters of this model alone, on the same folds. \code{"transfer"} keeps the fitted steps before the model and
 fits the last model once on all the rows, without scores.}
 
 \item{new_model}{Another model for a transfer, as a step.}
 
-\item{random_state}{The seed of a full training. By default the one of the recipe.}
+\item{random_state}{The seed of a training with folds. By default the one of the recipe.}
 }
 \value{
-A result as the one of \code{\link[=nirs4all_run]{nirs4all_run()}}, or after a transfer a model that predicts and that \code{\link[=nirs4all_export]{nirs4all_export()}} writes.
+The \link[=nirs4all_results]{results}. After a transfer, or for a recipe without folds, a \link[=nirs4all_models]{model}.
 }
 \description{
 Train a model again on new data

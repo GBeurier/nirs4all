@@ -32,7 +32,7 @@ nirs4all_explain(
 )
 }
 \arguments{
-\item{model}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, a session, or the path of a \code{.n4a} file.}
+\item{model}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, one of its \link[=nirs4all_models]{models}, a session, or the path of a \code{.n4a} file.}
 
 \item{data}{The rows to explain, as in \code{\link[=nirs4all_predict]{nirs4all_predict()}}.}
 
@@ -58,7 +58,7 @@ nirs4all_explain(
 
 \item{engine}{The explainer library, by default \code{"n4m"}.}
 
-\item{include_rows}{Keep the input rows.}
+\item{include_rows}{Keep the input rows, which the charts \code{beeswarm}, \code{waterfall} and \code{spectral} of rows draw.}
 
 \item{sample_ids}{Names of the rows of a matrix.}
 

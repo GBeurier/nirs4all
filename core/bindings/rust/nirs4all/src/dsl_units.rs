@@ -3,23 +3,26 @@
 //! module reads the units and gives the weights to the steps that learn. A method without weights
 //! learns when every unit has the same number of rows.
 use super::*;
+use crate::ask::ScanMethod;
 use crate::methods_contracts::{MethodStep, N4mManifestMethod};
+use crate::n4a_owner_portable::io_package_provider::RunProvider;
 use dag_ml_core::{
     ControllerCapability, NodeKind, SampleRelationSet, TrainingTask, INDEPENDENT_UNIT_KEY,
 };
+use nirs4all_io_core::dataset::CheckedDataset;
 use serde_json::json;
 
 /// Whether an independent unit has several of these rows.
 fn repeats(relations: &SampleRelationSet) -> bool {
     let units = relations.records.iter();
     let units = units.filter_map(|row| row.metadata.get(INDEPENDENT_UNIT_KEY));
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = std::collections::HashSet::new();
     let mut units = units.filter_map(Value::as_str);
     units.any(|unit| !seen.insert(unit))
 }
 
 /// Whether a unit has several training rows, so that the fits need weights.
-pub(super) fn weigh_fits(provider: &DatasetPackageMethodsProvider) -> bool {
+pub(super) fn weigh_fits(provider: &RunProvider) -> bool {
     repeats(provider.relations())
 }
 
@@ -49,23 +52,21 @@ pub(super) fn weigh_step(method: &N4mManifestMethod, step: &mut MethodStep) -> R
 /// The rows of each unit, whose mean prediction or most frequent class has the scores of the results,
 /// as in the choice of the model.
 pub(super) fn units(
-    record: &Value,
+    data: &CheckedDataset,
     task: TrainingTask,
 ) -> Result<super::dsl_aggregation::Scans, String> {
     let method = match task {
-        TrainingTask::Classification => "vote",
-        TrainingTask::Regression => "mean",
+        TrainingTask::Classification => ScanMethod::Vote,
+        TrainingTask::Regression => ScanMethod::Mean,
     };
-    super::dsl_aggregation::Aggregate::deserialize(&json!({"method": method}))
-        .map_err(|error| error.to_string())?
-        .scans(record)
+    super::dsl_aggregation::units(data, method)
 }
 
 /// Ask DAG-ML to count each unit once, when a unit has several training or test rows. False when
 /// every row is a unit.
 pub(super) fn count_once(
     request: &mut TrainingRequest,
-    provider: &DatasetPackageMethodsProvider,
+    provider: &RunProvider,
 ) -> Result<bool, String> {
     if !provider.run_relations().into_iter().any(repeats) {
         return Ok(false);

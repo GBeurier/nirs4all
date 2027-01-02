@@ -10,8 +10,9 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold
 
 import nirs4all
-from nirs4all import RunResult
+from nirs4all import Results
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
 
 
 @pytest.mark.parametrize("refit", [True, False])
@@ -58,32 +59,32 @@ def test_grouped_selection_uses_oof_and_refits_only_the_winner(tmp_path: Path, m
         return original(model, X, y, **kwargs)
 
     monkeypatch.setattr(Ridge, "fit", track)
-    result = nirs4all.run(pipeline, data, refit=refit, workspace_path=tmp_path, save_charts=False, verbose=0)
-    assert isinstance(result, RunResult)
+    result = nirs4all.run(pipeline, data, refit=refit, workspace_path=tmp_path, save_charts=False, verbose=0, keep_predictions="all")
+    assert isinstance(result, Results)
     with result:
         assert Counter(observed[:len(expected)]) == Counter(expected)
         assert observed[len(expected):] == ([(alphas["strong"], tuple(train))] if refit else [])
-        assert result.cv_best_score == pytest.approx(rmse["strong"], abs=1e-6)
-        rows = result.predictions.to_dicts()
+        assert result.best.score_on("scan").score() == pytest.approx(rmse["strong"], abs=1e-6)
+        rows = lines(result.models.score_on("scan"))
         variants = {}
         for name in alphas:
-            cv = [row for row in rows if row["model_name"] == name and row["fold_id"] != "final"]
-            variants[name], = {row["variant_id"] for row in cv}
+            cv = [row for row in rows if row["name"] == name and row["fold"] != "refit"]
+            variants[name], = {row["variant"] for row in cv}
             for fold, (fit, valid) in enumerate(folds):
-                for part, indices in (("train", fit), ("val", valid)):
-                    row, = [r for r in cv if r["fold_id"] == f"fold{fold}" and r["partition"] == part]
-                    assert sorted(row["sample_indices"]) == list(indices)
-            avg, = [row for row in cv if row["fold_id"] == "avg" and row["partition"] == "val"]
-            ids = avg["sample_indices"]
+                for part, indices in (("train", fit), ("cv", valid)):
+                    row, = [r for r in cv if r["fold"] == f"fold{fold}" and r["partition"] == part]
+                    assert sorted(row["positions"]) == list(indices)
+            avg, = [row for row in cv if row["fold"] == "folds" and row["partition"] == "cv"]
+            ids = avg["positions"]
             assert sorted(ids) == list(train)
-            np.testing.assert_allclose(np.ravel(avg["y_pred"]), oof[name][ids], rtol=0, atol=1e-6)
-            assert avg["val_score"] == pytest.approx(rmse[name], abs=1e-6)
+            np.testing.assert_allclose(np.ravel(avg["predicted"]), oof[name][ids], rtol=0, atol=1e-6)
+            assert avg["score"] == pytest.approx(rmse[name], abs=1e-6)
         assert variants["light"] != variants["strong"]
-        final = [row for row in rows if row["fold_id"] == "final"]
+        final = [row for row in rows if row["fold"] == "refit"]
         assert sorted(row["partition"] for row in final) == (["test", "train"] if refit else [])
         for row in final:
-            assert row["model_name"] == "strong"
-            assert row["variant_id"] == variants["strong"]
-            ids = row["sample_indices"]
+            assert row["name"] == "strong"
+            assert row["variant"] == variants["strong"]
+            ids = row["positions"]
             assert sorted(ids) == list(train if row["partition"] == "train" else test)
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), full["strong"][ids], rtol=0, atol=1e-6)
+            np.testing.assert_allclose(np.ravel(row["predicted"]), full["strong"][ids], rtol=0, atol=1e-6)

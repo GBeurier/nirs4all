@@ -27,7 +27,7 @@ def _run(steps: list[Any], tmp_path: Path) -> tuple[float, list[str]]:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         with nirs4all.run([KFold(4), *steps], _data(), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-            score = result.cv_best_score
+            score = result.best.score()
     return score, [str(item.message) for item in caught if "finds only" in str(item.message)]
 
 

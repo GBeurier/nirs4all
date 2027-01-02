@@ -21,15 +21,15 @@ result = nirs4all.run(
     "sample_data/regression.yaml",
     random_state=1,
 )
-print(result.operators)
+print(result.best.name, result.best.score("cv.rmse"))
+print(result.best.steps)
 result.export("model.n4a")
 ```
 
 `NIRS4ALL_HOST_R` is the path of the `Rscript` of an R that has the packages `nirs4all` and
 `mixOmics`. Without it, the recipe is refused before any fit.
 
-`result.operators` gives, for each step that a library ran, the `operator`, the `library` with its
-version, the path of the `program` and the `version` of the language.
+`result.best.steps` names the operator of each step, with its parameters and its seed.
 
 | Name | Model |
 | --- | --- |

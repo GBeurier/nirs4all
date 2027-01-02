@@ -5,8 +5,6 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
-from tests._core_reads import score_set
-
 
 def test_shared_stacking_prefix_equals_explicit_branch_prefixes(monkeypatch):
     import nirs4all
@@ -32,7 +30,7 @@ def test_shared_stacking_prefix_equals_explicit_branch_prefixes(monkeypatch):
         [StandardScaler(), split, {"branch": [[Ridge(1)], [Ridge(2)]]}, {"merge": "predictions"}, Ridge(0.1)],
         (X, y), save_artifacts=False,
     )
-    assert score_set(shared) is not None
+    assert np.isfinite(shared.best.score())
     assert fitted_rows.count(36) == 1  # one final fit for both branches, and none before the folds
     assert any(size < 24 for size in fitted_rows)  # nested inner training views actually ran
-    assert shared.cv_best_score == explicit.cv_best_score
+    assert shared.best.score() == explicit.best.score()

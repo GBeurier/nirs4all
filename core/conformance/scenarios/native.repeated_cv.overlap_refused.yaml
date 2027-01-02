@@ -14,4 +14,4 @@ recipe:
   dsl:
     - {model: {class: 'n4m:models.pls.pls_regression', params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}}
 expect:
-  outcome: {refused: "has train/validation overlap at sample"}
+  outcome: {refused: "in its training and in its validation"}

@@ -21,6 +21,7 @@ from sklearn.pipeline import make_pipeline, make_union
 from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, QuantileTransformer, StandardScaler
 
 import nirs4all
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -64,19 +65,19 @@ def _check(steps: list[Any], oracle: Any, cohort: tuple[np.ndarray, np.ndarray],
     x, y = cohort
     splitter = KFold(3, shuffle=True, random_state=1)
     with nirs4all.run([splitter, *steps], (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        rows = {(row["partition"], str(row["fold_id"])): row for row in result.predictions.to_dicts()}
+        rows = {(row["partition"], str(row["fold"])): row for row in lines(result)}
         archive = result.export(tmp_path / "merged.n4a")
     train = np.arange(TRAIN)
-    scopes = [("val", f"fold{fold}", fit, held_out) for fold, (fit, held_out) in enumerate(splitter.split(train))]
-    for partition, fold, fit, query in [*scopes, ("test", "final", train, np.arange(TRAIN, TOTAL))]:
+    scopes = [("cv", f"fold{fold}", fit, held_out) for fold, (fit, held_out) in enumerate(splitter.split(train))]
+    for partition, fold, fit, query in [*scopes, ("test", "refit", train, np.arange(TRAIN, TOTAL))]:
         row = rows[partition, fold]
-        ids = np.asarray(row["sample_indices"])
+        ids = np.asarray(row["positions"])
         assert sorted(ids) == sorted(query)
         expected = np.ravel(clone(oracle).fit(x[fit], y[fit]).predict(x[ids]))
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=5e-6)
-        assert row[f"{partition}_score"] == pytest.approx(root_mean_squared_error(y[ids], expected), rel=1e-5)
+        np.testing.assert_allclose(np.ravel(row["predicted"]), expected, rtol=5e-6)
+        assert row["score"] == pytest.approx(root_mean_squared_error(y[ids], expected), rel=1e-5)
     unseen = x[TRAIN:][::-1] + 0.25
-    replayed = nirs4all.predict(archive, unseen).y_pred
+    replayed = nirs4all.predict(archive, unseen).predicted
     np.testing.assert_allclose(np.ravel(replayed), np.ravel(clone(oracle).fit(x[:TRAIN], y[:TRAIN]).predict(unseen)), rtol=5e-6)
 
 
@@ -101,8 +102,8 @@ def test_model_choices_after_a_feature_merge_are_applied(model: dict[str, Any], 
     best = min(errors, key=errors.__getitem__)
     with nirs4all.run([KFold(3, shuffle=True, random_state=1), BRANCHES, {"merge": "features"}, model], (x, y, {"train": TRAIN}),
                       workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        final = result.final
-    expected = make_pipeline(clone(UNION), Ridge(best)).fit(x[:TRAIN], y[:TRAIN]).predict(x[final["sample_indices"]])
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=5e-6)
+        final = result.best
+    expected = make_pipeline(clone(UNION), Ridge(best)).fit(x[:TRAIN], y[:TRAIN]).predict(x[final.predictions("test").positions])
+    np.testing.assert_allclose(np.ravel(final.predictions("test").predicted), expected, rtol=5e-6)
 
 

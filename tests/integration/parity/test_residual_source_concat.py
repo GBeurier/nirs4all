@@ -26,10 +26,10 @@ def _assert_replay_matches_training(native, replayed: np.ndarray, targets: np.nd
     absolute 1e-5 (7e-7 relative) held on some machines only. Compare the predictions within
     2**-10 and the RMSE at 1e-5 relative.
     """
-    stored = np.asarray(native.final["y_pred"]).ravel()
+    stored = np.asarray(native.best.predictions("test").predicted).ravel()
     assert replayed.shape == stored.shape == targets.shape
     np.testing.assert_allclose(replayed, stored, rtol=0, atol=2.0**-10)
-    assert np.sqrt(np.mean((targets - replayed) ** 2)) == pytest.approx(native.best_rmse, rel=1e-5)
+    assert np.sqrt(np.mean((targets - replayed) ** 2)) == pytest.approx(native.best.score("test.rmse"), rel=1e-5)
 
 
 @pytest.mark.parity
@@ -55,14 +55,14 @@ def test_residual_after_by_source_concat_refit_and_replay(tmp_path, source_style
         pipeline, source, refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
-    assert np.isfinite(native.cv_best_score)
-    assert np.isfinite(native.best_rmse)
+    assert np.isfinite(native.best.score())
+    assert np.isfinite(native.best.score("test.rmse"))
     archive = native.export(tmp_path / "residual_by_source.n4a")
     dataset = DatasetConfigs(source).get_dataset_at(0)
     features = {"X": dataset.x({"partition": "test"}, layout="2d", concat_source=False)}
     targets = np.asarray(dataset.y({"partition": "test"})).ravel()
     replay = nirs4all.predict(archive, features)
-    _assert_replay_matches_training(native, np.asarray(replay.y_pred).ravel(), targets)
+    _assert_replay_matches_training(native, np.asarray(replay.predicted).ravel(), targets)
     native.close()
 
 

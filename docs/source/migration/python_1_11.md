@@ -4,6 +4,9 @@ This page is for people with scripts written for nirs4all 1.10. For a script of 
 to do with saved work. The [changelog](https://github.com/GBeurier/nirs4all/blob/main/CHANGELOG.md) has the full list,
 with the rare cases and the reasons.
 
+The names of the results on this page, such as `RunResult`, `result.best_score` or `top`, are those of 1.11. Then read
+{doc}`from_1_11`: it has the names of this version.
+
 **Before you upgrade**, keep the environment you used for your [saved work](#saved-work).
 
 ## Shared function names
@@ -589,8 +592,8 @@ result.interval(0.9).lower, result.interval(0.9).upper
 | `result.interval(0.9).qhat` | `(interval.upper - interval.lower) / 2`, for each row and target |
 | `run(..., tuning=..., calibration=...)` | Run the search, then `calibrate(result, other_rows)` with rows that the search did not see |
 
-The model must not have seen the calibration samples. A result of a run and its `.n4a` file know their samples. They compare
-names: give them in a `sample_id` column of the metadata, for the run and for the calibration rows. For an estimator, give
+The model must not have seen the calibration samples. A result of a run knows its samples. A `.n4a`
+file knows them only with the part `samples`: `export("model.n4a", contents=["model", "samples"])`. Core compares names: give them in a `sample_id` column of the metadata, for the run and for the calibration rows. For an estimator, give
 `training_ids`. Without names, the calibration says `not checked`, except for rows of the dataset of the run itself.
 
 ### Robustness reports

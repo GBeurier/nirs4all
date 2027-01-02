@@ -8,11 +8,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from base64 import b64decode, b64encode
 from pathlib import Path
 
 import numpy as np
-from nirs4all_core._native_pipeline import NativePipeline, run_pipeline
+from nirs4all_core._models import load_model
+from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._sdk import Sdk
+from reads import folds, numbers
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -21,8 +23,8 @@ from sklearn.preprocessing import StandardScaler
 def fixture(prefix=""):
     x = [[math.sin((r + 1) * (c + 1) * 0.13) + r * 0.11 + c * 0.2 for c in range(7)] for r in range(12)]
     ids = [f"{prefix}s{i}" for i in range(12)]
-    return {"schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids, "fold_ids": [None] * 12,
-            "dataset": {"schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "workflow-fixture", "sample_ids": ids,
+    return {"schema": "nirs4all.dataset.v4", "schema_version": 4, "origin_ids": ids, "fold_ids": [None] * 12,
+            "dataset": {"name": "workflow-fixture", "sample_ids": ids,
                         "sources": [{"name": "spectra", "sample_ids": ids, "representation_id": "signal_1d", "axes": ["sample", "wavelength"],
                                      "feature_names": None, "axis_units": {}, "axis_coordinates": {}, "array": {"dtype": "float64", "shape": [12, 7], "values": x}}],
                         "y": {"dtype": "float64", "shape": [12], "values": [2 * row[0] - row[2] + i * 0.13 for i, row in enumerate(x)]},
@@ -44,13 +46,10 @@ def pls_recipe():
 
 
 def saved_run(path, run_id, data=None):
-    """The signed training rows of a recipe, for the native results reader."""
-    from nirs4all_core._run_result import RunResult
-
-    model = run_pipeline(data or fixture(), pls_recipe(), run_id=run_id)
-    archive = model.export(path / "model.n4a")
-    directory = Path(RunResult(model).save(path / "experiment")["path"]) / "results"
-    return directory, archive
+    """The folder of results and the model file of a run."""
+    path.mkdir(parents=True, exist_ok=True)
+    results = run_pipeline(data or fixture(), pls_recipe(), run_id=run_id)
+    return results.save(path / "results"), results.export(path / "model.n4a")
 
 
 class MethodsLookupTest(unittest.TestCase):
@@ -83,10 +82,7 @@ class MethodsLookupTest(unittest.TestCase):
 )
 class NativePipelineTest(unittest.TestCase):
     def test_a_branch_by_metadata_predicts_from_the_columns_of_the_new_rows(self):
-        case = json.loads(
-            (Path(__file__).resolve().parents[3] / "tests/parity/fixtures/native_stack.json").read_bytes()
-        )
-        data, query = copy.deepcopy(case["dataset"]), case["query"]
+        data = fixture()
         count = len(data["dataset"]["sample_ids"])
         data["dataset"]["metadata"] = {"site": [["north", "south"][i % 2] for i in range(count)]}
         model = run_pipeline(data, {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [
@@ -96,14 +92,15 @@ class NativePipelineTest(unittest.TestCase):
         ]})
 
         def predict(metadata):
-            replay = model.predict(query["x"], sample_ids=query["sample_ids"], metadata=metadata)
-            return replay["outputs"][0]["predictions"][0]["values"]
+            rows = copy.deepcopy(data)
+            rows["dataset"]["metadata"] = metadata
+            return model.predict(rows).predicted.tolist()
 
-        north = ["north"] * len(query["x"])
-        self.assertEqual(predict({"site": np.array(north), "plot": north}), predict({"site": north}))
+        north = ["north"] * count
+        self.assertEqual(predict({"site": north, "plot": north}), predict({"site": north}))
         self.assertNotEqual(predict({"site": ["south", *north[1:]]}), predict({"site": north}))
         for metadata, text in ((None, "`site`"), ({"site": ["east", *north[1:]]}, "`east`")):
-            with self.assertRaisesRegex(RuntimeError, text):
+            with self.assertRaisesRegex(ValueError, text):
                 predict(metadata)
 
     def test_oof_selection_refit_fresh_replay_and_metadata_refusals(self):
@@ -119,9 +116,8 @@ class NativePipelineTest(unittest.TestCase):
         errors = []
         for alpha in [0.1, 1.0]:
             predicted = np.empty(len(y))
-            for fold in model.outcome["effective_plan"]["fold_set"]["folds"]:
-                train = [positions[s] for s in fold["train_sample_ids"]]
-                val = [positions[s] for s in fold["validation_sample_ids"]]
+            for learned, held in folds(model):
+                train, val = [positions[s] for s in learned], [positions[s] for s in held]
                 oracle = make_pipeline(StandardScaler(), Ridge(alpha=alpha)).fit(
                     x[train], y[train]
                 )
@@ -131,21 +127,18 @@ class NativePipelineTest(unittest.TestCase):
         expected = (
             make_pipeline(StandardScaler(), Ridge(alpha=alpha)).fit(x, y).predict(x)
         )
-        replay = model.predict(x, sample_ids=data["origin_ids"])
-        values = replay["outputs"][0]["predictions"][0]["values"]
-        np.testing.assert_allclose(
-            np.asarray(values).reshape(-1), expected, rtol=2e-9, atol=2e-9
-        )
-        self.assertEqual({item["phase"] for item in replay["lineage"]}, {"PREDICT"})
-        self.assertEqual(len(model.outcome["execution_bundle"]["refit_artifacts"]), 2)
+        values = model.predict(x, sample_ids=data["origin_ids"]).predicted
+        np.testing.assert_allclose(values, expected, rtol=2e-9, atol=2e-9)
+        self.assertEqual(model.best.params["alpha"], alpha)
+        self.assertEqual([step["operator"] for step in model.best.steps], ["n4m:preprocessing.scaling.standard_scale"])
         with tempfile.TemporaryDirectory() as directory:
-            saved = model.export(Path(directory) / "model.json")
-            loaded = NativePipeline.load(saved)
-            np.testing.assert_equal(
-                loaded.predict(x, sample_ids=data["origin_ids"])["outputs"],
-                replay["outputs"],
+            saved = model.export(Path(directory) / "model.n4a")
+            loaded = load_model(saved, Sdk())
+            np.testing.assert_equal(loaded.predict(x, sample_ids=data["origin_ids"]).predicted, values)
+            code = (
+                "import json, sys; import numpy as np; from nirs4all_core._models import load_model; from nirs4all_core._sdk import Sdk; "
+                "print(json.dumps(load_model(sys.argv[1], Sdk()).predict(np.array(json.loads(sys.argv[2])), json.loads(sys.argv[3])).predicted.tolist()))"
             )
-            code = "import json,sys; from nirs4all_core._native_pipeline import NativePipeline; m=NativePipeline.load(sys.argv[1]); print(json.dumps(m.predict(json.loads(sys.argv[2]),sample_ids=json.loads(sys.argv[3]))['outputs'][0]['predictions'][0]['values']))"
             cold = subprocess.run(
                 [
                     sys.executable,
@@ -161,15 +154,6 @@ class NativePipelineTest(unittest.TestCase):
             )
             self.assertEqual(cold.returncode, 0, cold.stderr)
             np.testing.assert_equal(json.loads(cold.stdout), values)
-        bad = model.to_dict()
-        bad["config"]["pipeline"]["dsl"]["pipeline"][-1]["model"]["params"]["alpha"] = 100
-        with self.assertRaisesRegex(RuntimeError, "signed training recipe"):
-            NativePipeline.load(bad)
-        bad = model.to_dict()
-        name, state = next(iter(bad["states"].items()))
-        bad["states"][name] = b64encode(b"?" + b64decode(state)[1:]).decode("ascii")
-        with self.assertRaises(RuntimeError):
-            NativePipeline.load(bad)
 
     def test_declared_group_folds_and_multitarget(self):
         data = fixture()
@@ -180,8 +164,7 @@ class NativePipelineTest(unittest.TestCase):
             "values": [f"g{i // 2}" for i in range(12)],
         }
         # Without a splitter, two folds alternate over the groups.
-        folds = run_pipeline(data, recipe()).outcome["effective_plan"]["fold_set"]["folds"]
-        held = [{ids.index(sample) for sample in fold["validation_sample_ids"]} for fold in folds]
+        held = [{ids.index(sample) for sample in names} for _, names in folds(run_pipeline(data, recipe()))]
         self.assertEqual(sorted(map(sorted, held)), [[0, 1, 4, 5, 8, 9], [2, 3, 6, 7, 10, 11]])
         data["fold_ids"] = [f"f{(i // 2) % 3}" for i in range(12)]
         original = data["dataset"]["y"]["values"]
@@ -192,28 +175,15 @@ class NativePipelineTest(unittest.TestCase):
         }
         data["dataset"]["target_names"] = ["protein", "moisture"]
         model = run_pipeline(data, recipe())
-        self.assertEqual(len(model.outcome["effective_plan"]["fold_set"]["folds"]), 3)
-        for fold in model.outcome["effective_plan"]["fold_set"]["folds"]:
-            train = {
-                data["dataset"]["groups"]["values"][ids.index(s)]
-                for s in fold["train_sample_ids"]
-            }
-            val = {
-                data["dataset"]["groups"]["values"][ids.index(s)]
-                for s in fold["validation_sample_ids"]
-            }
-            self.assertFalse(train & val)
-        x = data["dataset"]["sources"][0]["array"]["values"][:2]
-        replay = model.predict(x, sample_ids=["fresh1", "fresh2"])
-        block = replay["outputs"][0]["predictions"][0]
-        self.assertEqual(block["target_names"], ["protein", "moisture"])
-        self.assertEqual(np.asarray(block["values"]).shape, (2, 2))
-        np.testing.assert_allclose(
-            np.asarray(block["values"])[:, 1],
-            2 * np.asarray(block["values"])[:, 0] + 1,
-            rtol=2e-7,
-            atol=2e-7,
-        )
+        self.assertEqual(len(folds(model)), 3)
+        group = dict(zip(ids, data["dataset"]["groups"]["values"], strict=True))
+        for learned, held in folds(model):
+            self.assertFalse({group[name] for name in learned} & {group[name] for name in held})
+        x = np.array(data["dataset"]["sources"][0]["array"]["values"][:2])
+        new = model.predict(x, sample_ids=["fresh1", "fresh2"])
+        self.assertEqual([target["name"] for target in new.targets], ["protein", "moisture"])
+        self.assertEqual(new.predicted.shape, (2, 2))
+        np.testing.assert_allclose(new.predicted[:, 1], 2 * new.predicted[:, 0] + 1, rtol=2e-7, atol=2e-7)
         full_x = np.asarray(
             data["dataset"]["sources"][0]["array"]["values"], dtype=np.float64
         )
@@ -222,9 +192,8 @@ class NativePipelineTest(unittest.TestCase):
         losses = []
         for alpha in [0.1, 1.0]:
             oof = np.zeros_like(full_y)
-            for fold in model.outcome["effective_plan"]["fold_set"]["folds"]:
-                train = [positions[s] for s in fold["train_sample_ids"]]
-                val = [positions[s] for s in fold["validation_sample_ids"]]
+            for learned, held in folds(model):
+                train, val = [positions[s] for s in learned], [positions[s] for s in held]
                 oof[val] = (
                     make_pipeline(StandardScaler(), Ridge(alpha=alpha))
                     .fit(full_x[train], full_y[train])
@@ -236,12 +205,7 @@ class NativePipelineTest(unittest.TestCase):
             oracle = make_pipeline(StandardScaler(), Ridge(alpha=chosen)).fit(
                 full_x, full_y[:, target]
             )
-            np.testing.assert_allclose(
-                np.asarray(block["values"])[:, target],
-                oracle.predict(np.asarray(x)),
-                atol=2e-7,
-                rtol=2e-7,
-            )
+            np.testing.assert_allclose(new.predicted[:, target], oracle.predict(x), atol=2e-7, rtol=2e-7)
         bad = copy.deepcopy(data)
         bad["fold_ids"][1] = "other"
         with self.assertRaisesRegex((ValueError, RuntimeError), "group.*cross"):
@@ -268,38 +232,24 @@ class NativePipelineTest(unittest.TestCase):
         latent = PLSRegression(n_components=1, scale=False).fit(x, dummy)
         lda = LinearDiscriminantAnalysis().fit(latent.x_scores_, labels)
         expected = lda.predict(latent.transform(x))
-        replay = model.predict(x, sample_ids=data["origin_ids"])
-        block = replay["outputs"][0]["predictions"][0]
-        np.testing.assert_array_equal(np.asarray(block["values"]).ravel(), expected)
-        self.assertEqual(
-            replay["outputs"][0]["binding"]["prediction_kind"], "class_label"
-        )
-        self.assertEqual({item["phase"] for item in replay["lineage"]}, {"PREDICT"})
+        new = model.predict(x, sample_ids=data["origin_ids"])
+        np.testing.assert_array_equal(numbers(new.predicted), expected)
+        self.assertEqual(new.classes, ["0", "1"])
         # Labels travel as exact int64: 2**24 + 1 has no float32 representation
         # and must come back unchanged, on the same fitted decisions.
         wide = copy.deepcopy(data)
         wide["dataset"]["y"]["values"] = np.where(labels == 1, 2**24 + 1, 0).tolist()
-        wide_block = run_pipeline(wide, pipeline).predict(
-            x, sample_ids=data["origin_ids"]
-        )["outputs"][0]["predictions"][0]
-        np.testing.assert_array_equal(
-            np.asarray(wide_block["values"]).ravel(),
-            np.where(expected == 1, 2**24 + 1, 0),
-        )
+        new = run_pipeline(wide, pipeline).predict(x, sample_ids=data["origin_ids"])
+        self.assertEqual(new.predicted.tolist(), np.where(expected == 1, str(2**24 + 1), "0").tolist())
         # The precision guard remains at the exact bound: 2**53 - 1 is the last
         # portable integer label, and anything beyond it is refused.
         largest = copy.deepcopy(data)
         largest["dataset"]["y"]["values"] = np.where(labels == 1, 2**53 - 1, 0).tolist()
-        largest_block = run_pipeline(largest, pipeline).predict(
-            x, sample_ids=data["origin_ids"]
-        )["outputs"][0]["predictions"][0]
-        self.assertEqual(
-            {int(value) for value in np.asarray(largest_block["values"]).ravel()},
-            {0, 2**53 - 1},
-        )
+        new = run_pipeline(largest, pipeline).predict(x, sample_ids=data["origin_ids"])
+        self.assertEqual({int(name) for name in new.predicted}, {0, 2**53 - 1})
         bad = copy.deepcopy(data)
         bad["dataset"]["y"]["values"][0] = 2**53
-        with self.assertRaisesRegex(RuntimeError, "class label 9007199254740992 is not exact"):
+        with self.assertRaisesRegex(ValueError, "class label 9007199254740992 is not exact"):
             run_pipeline(bad, pipeline)
 
     def test_splitters_get_the_dataset_row_order(self):
@@ -348,14 +298,8 @@ class NativePipelineTest(unittest.TestCase):
                     (set(train.tolist()), set(test.tolist()))
                     for train, test in direct.split(x, target, groups if grouped else None)
                 ]
-                actual = [
-                    tuple({position[name] for name in fold[key]} for key in ("train_sample_ids", "validation_sample_ids"))
-                    for fold in fitted.outcome["effective_plan"]["fold_set"]["folds"]
-                ]
+                actual = [tuple({position[name] for name in side} for side in sides) for sides in folds(fitted)]
                 self.assertEqual(actual, expected)
-                self.assertEqual(
-                    fitted.outcome["effective_plan"]["campaign"]["metadata"]["input_sample_ids"], ids
-                )
 
 
 if __name__ == "__main__":

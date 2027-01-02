@@ -1,0 +1,41 @@
+schema: nirs4all.test-scenario.v0
+id: results.scans
+title: "Average the repeated scans of a sample, with and without outliers"
+families: [T05]
+origin:
+  kind: new
+  ref: "tools/derive_result_scenarios.py"
+route: calls
+data: data/results_16x2.json
+operations: [predictions]
+recipe:
+  pipeline:
+    schema: dag-ml.pipeline-dsl.v1
+    dsl:
+      - model:
+          _or_:
+            - {class: "n4m:models.regularized.ridge", params: {alpha: 0.5, scale_x: false}}
+            - {class: "n4m:models.regularized.ridge", params: {alpha: 60.0, scale_x: false}}
+  steps:
+    - call: predictions
+      args:
+        predicted: [10.0, 20.0, 10.2, 22.0, 9.8, 30.0, 16.0, 21.0]
+        sample_ids: [a, b, a, b, a, c, a, b]
+        measured: [10.5, 20.0, 10.5, 20.0, 10.5, 31.0, 10.5, 20.0]
+      keep: scans
+    - {from: scans, chain: [{name: average_scans, args: {method: mean}}], keep: by_mean}
+    - {from: by_mean, chain: [{name: table, args: {}}], answer: mean}
+    - {from: by_mean, chain: [{name: score, args: {metric: rmse}}], answer: mean_rmse}
+    - {from: scans, chain: [{name: average_scans, args: {method: median}}], keep: by_median}
+    - {from: by_median, chain: [{name: table, args: {}}], answer: median}
+    - {from: by_median, chain: [{name: score, args: {metric: rmse}}], answer: median_rmse}
+    - {from: scans, chain: [{name: average_scans, args: {method: mean, exclude_outliers: true, outlier_level: 0.95}}], keep: cleaned}
+    - {from: cleaned, chain: [{name: table, args: {}}], answer: without_outliers}
+    - {from: cleaned, chain: [{name: score, args: {metric: rmse}}], answer: without_outliers_rmse}
+# By hand: the means are 11.5, 21 and 30, and 10 without the scan at 16. Errors 1, 1 and -1 give 1.
+# Errors -0.5, 1 and -1 give the root of 0.75.
+expect:
+  outcome: run
+  anchor: anchors/results.scans.json
+  atol: 1.0e-12
+  cross_host: {numeric_atol: 1.0e-9}

@@ -13,6 +13,7 @@ from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import KFold, ShuffleSplit
 
 import nirs4all
+from tests._core_reads import lines, searches
 
 
 @pytest.mark.parametrize("state", [7, 8])
@@ -31,7 +32,7 @@ def test_random_state_fixes_the_folds_of_unmerged_branches(tmp_path, state):
         [ShuffleSplit(3), {"branch": [[Ridge(1.0)], [Ridge(2.0)]]}], (x, y, {"train": 48}),
         random_state=42, workspace_path=tmp_path, save_charts=False, verbose=0,
     ) as result:
-        rows = [row["val_score"] for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] in ("fold0", "fold1", "fold2")]
+        rows = [row["score"] for row in lines(result, partition="cv") if row["fold"] in ("fold0", "fold1", "fold2")]
 
     np.testing.assert_allclose(rows, expected, rtol=1e-5)
 
@@ -48,7 +49,7 @@ rng = np.random.default_rng(0)
 x = rng.normal(size=(620, 600))
 seed = None if sys.argv[1] == "None" else int(sys.argv[1])
 with nirs4all.run([KFold(3, shuffle=True), PCA(5), {"model": RandomForestRegressor(5)}], (x, x[:, 0]), random_state=seed, save_charts=False, verbose=0) as result:
-    print("SCORE", repr(result.cv_best_score))
+    print("SCORE", repr(result.best.score()))
 """
 
 
@@ -71,14 +72,14 @@ def _forest_run(random_state=None, steps=()):
 @pytest.mark.parametrize(("random_state", "recorded"), [(None, 91), (7, 7)])
 def test_the_archive_holds_the_seed_and_retrain_uses_it(tmp_path, random_state, recorded):
     result, data = _forest_run(random_state)
-    assert result.random_state["seed"] == recorded
+    assert result.random_state == recorded
     archive = result.export(tmp_path / "model.n4a")
     np.random.seed(5)
     before = np.random.get_state()
     again = nirs4all.retrain(archive, data, verbose=0)
     np.testing.assert_equal(np.random.get_state(), before)
-    assert again.cv_best_score == result.cv_best_score != _forest_run(3)[0].cv_best_score
-    expected, repeated = (nirs4all.predict(path, data[0]).y_pred for path in (archive, again.export(tmp_path / "again.n4a")))
+    assert again.best.score() == result.best.score() != _forest_run(3)[0].best.score()
+    expected, repeated = (nirs4all.predict(path, data[0]).predicted for path in (archive, again.export(tmp_path / "again.n4a")))
     np.testing.assert_array_equal(repeated, expected)
 
 
@@ -88,19 +89,19 @@ def test_a_run_without_a_seed_keeps_the_generators_of_the_caller():
         np.random.seed(state)
         random.seed(state)
         before = np.random.get_state(), random.getstate()
-        scores.append(_forest_run()[0].cv_best_score)
+        scores.append(_forest_run()[0].best.score())
         np.testing.assert_equal(np.random.get_state(), before[0])
         assert random.getstate() == before[1]
     assert scores[0] == scores[1]
 
 
 def test_a_python_operator_with_its_own_generator_follows_the_seed_of_the_run():
-    first, second, other = (_forest_run(seed, [RBFSampler(n_components=20)])[0].cv_best_score for seed in (4, 4, 5))
+    first, second, other = (_forest_run(seed, [RBFSampler(n_components=20)])[0].best.score() for seed in (4, 4, 5))
     assert first == second != other
 
 
 def test_two_models_after_an_unseeded_splitter_follow_the_seed_of_the_run():
-    first, second = (_forest_run(4, [{"model": Ridge()}])[0].cv_best_score for _ in range(2))
+    first, second = (_forest_run(4, [{"model": Ridge()}])[0].best.score() for _ in range(2))
     assert first == second
 
 
@@ -115,6 +116,6 @@ def test_tuning_on_score_data_follows_the_seed_of_the_run(sampler):
         tuning = {"engine": "optuna", "sampler": sampler, "n_trials": 3, "metric": "rmse", "direction": "minimize",
                   "space": {"max_depth": {"type": "int", "low": 1, "high": 60}}, "score_data": {"X": x[40:], "y": y[40:]}}
         result = nirs4all.run(RandomForestRegressor(5), {"X": x[:40], "y": y[:40]}, tuning=tuning, random_state=random_state, verbose=0)
-        return [(trial["params"], trial["score"]) for trial in result.searches[0]["trials"]]
+        return [(trial["params"], trial["score"]) for trial in searches(result)[0]["trials"]]
 
     assert trials(0) == trials(0) != trials(1)

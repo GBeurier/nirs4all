@@ -12,6 +12,7 @@ from sklearn.preprocessing import KBinsDiscretizer
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines, numbers
 
 RNG = np.random.default_rng(3)
 CONTENT = RNG.normal(10, 2, 120)
@@ -38,13 +39,12 @@ def test_recipes_with_other_classes_or_tasks_give_their_results_without_a_common
 
     for recipes in ([recipe(2), recipe(3)], [recipe(3), [FOLDS, {"model": Ridge()}]]):
         result = nirs4all.run(recipes, (X, CONTENT), verbose=0, save_artifacts=False, save_charts=False)
-        for run, one in zip(result.runs, recipes, strict=True):
+        for model, one in zip(result.models, recipes, strict=True):
             alone = nirs4all.run(one, (X, CONTENT), verbose=0, save_artifacts=False, save_charts=False)
-            assert run.cv_best_score == alone.cv_best_score
-        with pytest.raises(ValueError, match="other classes|different metrics"):
-            _ = result.cv_best
-        assert any("other classes" in text or "different metrics" in text for text in result.notices)
-        assert "best_score=nan" in repr(result) and "Best:" not in str(result)
+            assert model.score() == alone.best.score()
+        with pytest.raises(ValueError, match="did not choose a model together"):
+            _ = result.best
+        assert "No best model" in repr(result)
 
 
 @pytest.mark.parametrize("case", ["fixed cut points", "a bin without rows", "learned without folds"])
@@ -59,9 +59,9 @@ def test_archive_returns_the_probability_of_each_bin(tmp_path: Path, case: str) 
     with nirs4all.run(recipe, _dataset(), verbose=0, save_charts=False) as result:
         archive = result.export(tmp_path / "model.n4a")
     prediction = nirs4all.predict(str(archive), X[90:])
-    np.testing.assert_array_equal(np.ravel(prediction.y_pred), model.predict(X[90:]))
-    assert prediction.class_names == model.classes_.tolist()  # As in scikit-learn, a bin without rows has no column.
-    np.testing.assert_allclose(prediction.y_proba, expected, atol=1e-5)
+    np.testing.assert_array_equal(numbers(prediction.predicted), model.predict(X[90:]))
+    np.testing.assert_array_equal(numbers(prediction.classes), model.classes_)  # As in scikit-learn, a bin without rows has no column.
+    np.testing.assert_allclose(prediction.probabilities, expected, atol=1e-5)
 
 
 @pytest.mark.parametrize("cut", [_learned(), roles.RangeDiscretizer(edges=[9.0, 11.0])], ids=["learned", "written"])
@@ -74,22 +74,18 @@ def test_new_measurements_are_scored_with_the_classes_of_the_training(tmp_path: 
     measured[3] = np.nan  # Not measured: no class.
     known = np.arange(30) != 3
     for prediction in predictions:
-        scoring = prediction.scoring_targets(measured)
-        assert scoring["task_type"] == "multiclass_classification"
-        np.testing.assert_array_equal(np.ravel(scoring["validity_mask"]), known)
-        np.testing.assert_array_equal(np.ravel(scoring["values"])[known], np.digitize(measured[known], points))
-        masked = prediction.scoring_targets(np.ma.array(CONTENT[90:], mask=~known), [True] * 29 + [False])
-        kept = known & (np.arange(30) != 29)
-        np.testing.assert_array_equal(np.isnan(masked["values"]), ~kept)
-        np.testing.assert_array_equal(masked["validity_mask"], kept)
-        with pytest.raises(ValueError, match="true or false"):
-            prediction.scoring_targets(CONTENT[90:], [np.nan] + [True] * 29)
+        classes = np.digitize(CONTENT[90:], points)
+        for given in (measured, np.ma.array(CONTENT[90:], mask=~known)):
+            scored = prediction.with_measured(given)
+            assert [value is not None for value in scored.measured] == known.tolist()
+            np.testing.assert_array_equal(numbers(scored.measured[known]), classes[known])
+            assert scored.score("accuracy") == pytest.approx(np.mean(numbers(prediction.predicted)[known] == classes[known]))
         with pytest.raises(ValueError, match="7 measured values for 30 predicted rows"):
-            prediction.scoring_targets(CONTENT[:7])
-        with pytest.raises(ValueError, match="the row 1 has 2"):
-            prediction.scoring_targets(np.c_[CONTENT[90:], CONTENT[90:]])
+            prediction.with_measured(CONTENT[:7])
+        with pytest.raises(ValueError, match="no measured value is one of"):
+            prediction.with_measured(np.c_[CONTENT[90:], CONTENT[90:]])
     plain = nirs4all.run([Ridge()], (X[:90], CONTENT[:90]), verbose=0, save_charts=False)
-    assert nirs4all.predict(plain, X[90:]).scoring_targets(measured) is None
+    np.testing.assert_array_equal(nirs4all.predict(plain, X[90:]).with_measured(measured).measured, measured)
 
 
 @pytest.mark.parametrize("strategy", ["uniform", "quantile"])
@@ -104,19 +100,19 @@ def test_the_points_of_a_cut_are_learned_once_before_the_folds(package: str, str
         edges = cut.fit(CONTENT[:90, None]).bin_edges_[0][1:-1]
     result = nirs4all.run([{"y_processing": cut}, FOLDS, {"model": LogisticRegression()}], _dataset(), verbose=0, save_charts=False)
     classes = np.digitize(CONTENT, edges)
-    rows = {str(row["fold_id"]): row for row in result.predictions.filter_predictions(partition="val")}
+    rows = {str(row["fold"]): row for row in lines(result, partition="cv")}
     for fold, (train, held) in enumerate(FOLDS.split(X[:90])):
         model = LogisticRegression().fit(X[train], classes[train])
-        np.testing.assert_array_equal(np.ravel(rows[f"fold{fold}"]["y_true"]), classes[held])
-        np.testing.assert_array_equal(np.ravel(rows[f"fold{fold}"]["y_pred"]), model.predict(X[held]))
-        np.testing.assert_allclose(rows[f"fold{fold}"]["y_proba"], model.predict_proba(X[held]), atol=1e-5)
-    final, = [row for row in result.predictions.filter_predictions(partition="test") if row["fold_id"] == "final"]
-    np.testing.assert_array_equal(np.ravel(final["y_true"]), classes[90:])
-    np.testing.assert_array_equal(np.ravel(final["y_pred"]), LogisticRegression().fit(X[:90], classes[:90]).predict(X[90:]))
+        np.testing.assert_array_equal(np.ravel(rows[f"fold{fold}"]["measured"]), classes[held])
+        np.testing.assert_array_equal(np.ravel(rows[f"fold{fold}"]["predicted"]), model.predict(X[held]))
+        np.testing.assert_allclose(rows[f"fold{fold}"]["probabilities"], model.predict_proba(X[held]), atol=1e-5)
+    final, = [row for row in lines(result, partition="test") if row["fold"] == "refit"]
+    np.testing.assert_array_equal(np.ravel(final["measured"]), classes[90:])
+    np.testing.assert_array_equal(np.ravel(final["predicted"]), LogisticRegression().fit(X[:90], classes[:90]).predict(X[90:]))
 
 
 def test_a_stack_on_a_cut_target_is_the_stack_on_the_classes() -> None:
     stack = [FOLDS, {"branch": [[{"model": GaussianNB()}], [{"model": LogisticRegression()}]]}, {"merge": "predictions"}, {"model": GaussianNB()}]
     cut = nirs4all.run([{"y_processing": roles.RangeDiscretizer(edges=[9.0, 11.0])}, *stack], _dataset(), verbose=0, save_charts=False)
     known = nirs4all.run(stack, (X[:90], np.digitize(CONTENT[:90], [9.0, 11.0])), verbose=0, save_charts=False)
-    assert cut.cv_best_score == pytest.approx(known.cv_best_score, abs=1e-12)
+    assert cut.best.score() == pytest.approx(known.best.score(), abs=1e-12)

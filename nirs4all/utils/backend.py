@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from collections.abc import Callable
+from contextlib import suppress
 from functools import cache
 from typing import Any, TypeVar, cast
 
@@ -52,6 +53,15 @@ def is_gpu_available(backend: str | None = None) -> bool:
     return _finds_gpu("torch" if backend == "pytorch" else backend)
 
 
+def load_tensorflow() -> Any:
+    """Import TensorFlow after Triton. `torch` loads Triton later, and the process crashes when TensorFlow came first."""
+    with suppress(ImportError):
+        import triton  # noqa: F401
+    import tensorflow
+
+    return tensorflow
+
+
 @cache
 def _finds_gpu(library: str) -> bool:
     if not is_available(library):
@@ -61,9 +71,7 @@ def _finds_gpu(library: str) -> bool:
 
         return bool(torch.cuda.is_available())
     if library == "tensorflow":
-        import tensorflow
-
-        return bool(tensorflow.config.list_physical_devices("GPU"))
+        return bool(load_tensorflow().config.list_physical_devices("GPU"))
     if library == "jax":
         import jax
 

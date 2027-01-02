@@ -497,10 +497,10 @@
   },
   "columns_from_zero": [
    [
-    2,
-    3,
     4,
-    0
+    3,
+    2,
+    1
    ]
   ],
   "expanded": [

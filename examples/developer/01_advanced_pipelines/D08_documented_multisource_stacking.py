@@ -53,7 +53,7 @@ fusion = [
     {"model": Ridge(alpha=1.0)},
 ]
 result = nirs4all.run(fusion, one_source, name="fusion", verbose=0)
-print(f"   test RMSE {result.best_rmse:.3f}")
+print(f"   test RMSE {result.best.score('test.rmse'):.3f}")
 
 print("2. Two models, and a third one that learns from their predictions")
 stacking = [
@@ -68,7 +68,7 @@ stacking = [
 result = nirs4all.run(stacking, one_source, name="stacking", verbose=0)
 with tempfile.TemporaryDirectory() as folder:
     prediction = nirs4all.predict(result.export(Path(folder) / "stacked.n4a"), spectra[40:])
-print(f"   test RMSE {result.best_rmse:.3f}, {len(prediction.y_pred)} predictions from the file")
+print(f"   test RMSE {result.best.score('test.rmse'):.3f}, {len(prediction)} predictions from the file")
 
 print("3. Two sources, and a model of the residuals")
 two_sources = SpectroDataset("spectra_and_markers")
@@ -84,5 +84,5 @@ residual = [
 result = nirs4all.run(residual, two_sources, name="residual", verbose=0)
 new_samples = SpectroDataset("new_samples")
 new_samples.add_samples([spectra[40:], markers[40:]], {"partition": "test"})
-prediction = nirs4all.predict(result, new_samples)
-print(f"   test RMSE {result.best_rmse:.3f}, {len(prediction.y_pred)} predictions")
+prediction = result.predict(new_samples)
+print(f"   test RMSE {result.best.score('test.rmse'):.3f}, {len(prediction)} predictions")

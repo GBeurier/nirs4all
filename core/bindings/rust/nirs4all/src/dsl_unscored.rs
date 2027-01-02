@@ -5,15 +5,13 @@ use dag_ml_core as dag;
 use dag_ml_core::{
     NodeKind, NodeResult, PredictionBlock, PredictionPartition, StateBytes, TrainingRequest,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::path::Path;
 
 use super::{fit_without_folds, prepare_operation, UnscoredRetrain};
-use crate::n4a_owner_portable::io_package_provider::DatasetPackageMethodsProvider;
+use crate::n4a_owner_portable::io_package_provider::RunProvider;
 use crate::runs::RunError;
 
-/// The field of a run with the SHA-256 of its archive, which is one of its `states`.
-pub(crate) const ARCHIVE: &str = "archive";
 /// The signed key with the `prediction_names` of the run, for another fit of its model.
 pub(crate) const OUTPUTS: &str = "unscored_outputs";
 const REFUSED: &str = "unscored predictions require unique output names and one fixed model";
@@ -63,7 +61,7 @@ fn rows(
 /// Train each fold of the request, without a score.
 fn fold_results(
     request: &mut TrainingRequest,
-    provider: &DatasetPackageMethodsProvider,
+    provider: &RunProvider,
     names: &[String],
     library: &Path,
     run_id: &str,
@@ -95,16 +93,16 @@ fn fold_results(
     Ok(fit().map_err(|error| error.to_string())?)
 }
 
-/// The fields `archive` and `states` of the record of the run, and its predictions: those of each
-/// fold, then those of the refit. The request has its folds.
+/// The `.n4a` file of the model, and its predictions: those of each fold, then those of the refit.
+/// The request has its folds.
 pub(super) fn run(
     mut request: TrainingRequest,
-    provider: &DatasetPackageMethodsProvider,
+    provider: &RunProvider,
     names: &[String],
     recipe: &Value,
     library: &Path,
     run_id: &str,
-) -> Result<(serde_json::Map<String, Value>, Vec<PredictionBlock>), RunError> {
+) -> Result<(StateBytes, Vec<PredictionBlock>), RunError> {
     let results = fold_results(&mut request, provider, names, library, run_id)?;
     let mut blocks = rows(&results, &request, PredictionPartition::Validation);
     request.campaign.split_invocation = None;
@@ -125,22 +123,5 @@ pub(super) fn run(
     )
     .map_err(|error| error.to_string())?;
     let archive = StateBytes::from(archive.into_archive_bytes().into_vec());
-    let sha256 = archive.sha256().to_owned();
-    let mut record = serde_json::Map::new();
-    record.insert(ARCHIVE.into(), json!(sha256));
-    let states = dag::StatesBeside::from([(sha256, archive)]);
-    record.insert("states".into(), crate::run_states::write(states));
-    Ok((record, blocks))
-}
-
-/// The archive that is the model of this run, when the run has no score.
-pub(crate) fn archive_of(record: &Value) -> Result<Option<Vec<u8>>, String> {
-    let Some(sha256) = record[ARCHIVE].as_str() else {
-        return Ok(None);
-    };
-    let mut states = crate::run_states::read(record)?;
-    let archive = states
-        .remove(sha256)
-        .ok_or("the record of this run does not have its model")?;
-    Ok(Some(archive.to_vec()))
+    Ok((archive, blocks))
 }

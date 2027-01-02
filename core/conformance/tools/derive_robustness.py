@@ -23,13 +23,13 @@ def dataset(rng, name, size):
         "array": {"dtype": "float64", "shape": x.shape, "values": x.tolist()},
     }
     rows = {
-        "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": name, "sample_ids": ids, "sources": [source],
+        "name": name, "sample_ids": ids, "sources": [source],
         "y": {"dtype": "float64", "shape": y.shape, "values": y.tolist()}, "groups": None, "task_type": "regression",
         "metadata": {"site": ["north", "south"] * (size // 2)},
         "partitions": {"dtype": "<U5", "shape": [size], "values": ["train"] * size},
     }
     write(f"data/robustness.{name}.json", {
-        "schema": "nirs4all.dataset.v1", "schema_version": 1, "dataset": rows, "origin_ids": ids, "fold_ids": [None] * size,
+        "schema": "nirs4all.dataset.v4", "schema_version": 4, "dataset": rows, "origin_ids": ids, "fold_ids": [None] * size,
     })
     return x, y
 

@@ -40,10 +40,11 @@ fn a_run_without_refit_has_its_scores_and_no_model() {
     let [own, other] = [&without, &with].map(|run| run.store().selection.as_ref().unwrap());
     assert_eq!((own.chosen, &own.ranked), (other.chosen, &other.ranked));
     assert!(own.refits.is_empty());
-    assert_eq!(without["package"], Value::Null);
+    assert!(without.fitted.is_none());
     assert_eq!((archives(&without), archives(&with)), (0, 1));
-    let question = json!({"model": without, "sample_ids": ["q"], "x": [vec![0.5; 7]]});
-    let refusal = crate::pipeline_workflow::predict(&question, &library(), "none").unwrap_err();
+    let question = request(json!({"sample_ids": ["q"], "x": [vec![0.5; 7]]}));
+    let refusal = crate::pipeline_workflow::predict(&without, &question, &library(), "none");
+    let refusal = refusal.unwrap_err();
     assert!(refusal.contains("no fitted model") && refusal.contains("`refit: true`"));
 }
 
@@ -63,10 +64,10 @@ fn a_ranked_refit_gives_each_of_the_best_pipelines_as_a_model() {
     alone.sort_by(|a, b| a.0.total_cmp(&b.0));
     let store = record.store();
     let selection = store.selection.as_ref().unwrap();
-    let models = [&*record, &record["other_refits"][0]];
-    assert_eq!(record["other_refits"].as_array().unwrap().len(), 1);
+    let models = &record.0.runs[0].models;
+    assert_eq!(models.len(), 2);
     assert_eq!(selection.refits.len(), 2);
-    for (rank, (model, refit)) in models.into_iter().zip(&selection.refits).enumerate() {
+    for (rank, (model, refit)) in models.iter().zip(&selection.refits).enumerate() {
         let (score, one) = &alone[rank];
         assert_eq!(predict(model), predict(one), "rank {}", rank + 1);
         assert_eq!(refit.selected_by, "cv.rmse");
@@ -116,16 +117,12 @@ fn a_ranked_refit_keeps_the_final_search_of_the_winner() {
         {"model": {"class": RIDGE}, "finetune_params": search}]);
     let last = |refit: Value| {
         let record = run(dsl.clone(), refit).unwrap();
-        let outcome = &record["training_outcome"];
-        let searches = outcome["fold_searches"].as_array().unwrap();
-        let last = searches.last().unwrap();
-        assert_eq!(last["fold_id"], Value::Null);
-        let last = [last["params"].clone(), last["score"].clone()];
-        (
-            outcome["selected_variant_id"].clone(),
-            last,
-            predict(&record),
-        )
+        let outcome = outcome(&record);
+        let last = outcome.fold_searches.last().unwrap();
+        assert_eq!(last.fold_id, None);
+        let last = (last.params.clone(), last.score);
+        let winner = outcome.selected_variant_id.clone();
+        (winner, last, predict(&record))
     };
     assert_eq!(last(json!({"top_k": 2})), last(json!(true)));
 }
@@ -136,7 +133,7 @@ fn a_ranked_refit_needs_several_pipelines_of_a_sweep() {
         return;
     }
     let record = run(ridges(), json!({"top_k": 5})).unwrap();
-    assert_eq!(record["other_refits"].as_array().unwrap().len(), 1);
+    assert_eq!(record.0.runs[0].models.len(), 2);
     assert_eq!(record.store().selection.as_ref().unwrap().refits.len(), 2);
     let warnings = record.store().run.warnings.join("\n");
     assert!(warnings.contains("the 5 best pipelines, but the cross-validation ranks 2"));
@@ -161,7 +158,7 @@ fn each_model_of_the_recipe_has_a_final_model() {
         names.collect::<BTreeSet<_>>(),
         BTreeSet::from(["pls_regression", "ridge"])
     );
-    assert_eq!(record["other_refits"].as_array().unwrap().len(), 1);
+    assert_eq!(record.0.runs[0].models.len(), 2);
     // The final PLS is the one of its recipe alone.
     let alone = run(json!([{"class": SCALE}, pls]), json!(true)).unwrap();
     let train = |run: &Run| {

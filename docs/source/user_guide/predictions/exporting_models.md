@@ -1,7 +1,7 @@
 # Exporting Models
 
-A `.n4a` file holds a trained recipe: its fitted steps, its final model and the facts of its run. It predicts on
-another computer, without the workspace.
+A `.n4a` file holds a trained recipe: its fitted steps, its final model and its scores. It predicts on another computer,
+without your data.
 
 ## Write the best model
 
@@ -11,23 +11,86 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler
 
-result = nirs4all.run([MinMaxScaler(), KFold(5), PLSRegression(8)], "sample_data/regression.yaml")
+result = nirs4all.run([MinMaxScaler(), KFold(5), PLSRegression(8)], "sample_data/regression.yaml", random_state=1)
 result.export("best_model.n4a")
 ```
 
-The file holds the final model, which learned from all training rows. The models of the folds only give the scores.
-With `refit=False` there is no final model, and `export` says so.
+The file holds the refit, which learned from all the training rows. With `refit=False` there is no such model, and `export`
+says so.
+
+## Open it
+
+```python
+model = nirs4all.load_model("best_model.n4a")
+print(model.name, model.preprocessings)
+model.score("test.rmse")                  # the scores of the run are in the file
+model.predict(X_new).predicted
+```
+
+`nirs4all.predict("best_model.n4a", X_new)` predicts in one line.
+
+## What the file says about your data
+
+By default, the file holds **no data of your laboratory**: no spectra, no measured values, no names of samples. It holds the
+model, its recipe, its scores, how it was chosen, its calibration when it has one, and the versions of the programs.
+
+Some models are made of their training spectra, such as nearest neighbours, support vector machines and Gaussian processes. Their
+file holds these spectra, because they cannot predict without them. `export` warns you. Choose a PLS or a ridge for a file that you
+cannot share otherwise.
+
+## Put more in the file
+
+`contents` decides what the file holds.
+
+```python
+result.export("for_a_colleague.n4a", contents="results")
+opened = nirs4all.load_model("for_a_colleague.n4a")
+opened.predictions("test").table()
+opened.chart("measured_predicted", partition="test", file="test.svg")
+```
+
+| `contents` | The file holds |
+| --- | --- |
+| `"model"` | The model, its recipe and its scores. This is the default |
+| `"results"` | Also the names of the samples, their measured values and the predictions |
+| `"all"` | Every part that the run has |
+| A list | The parts that you name: `["model", "scores", "folds"]` |
+| A dictionary | The same, with options |
+
+Choose the columns and the partitions with a dictionary. This file shows the test predictions, without the names of the
+samples:
+
+```python
+result.export("anonymous.n4a", contents={
+    "model": True,
+    "scores": True,
+    "measured": True,
+    "predictions": ["test"],
+})
+```
+
+| Part | What it is | Options |
+| --- | --- | --- |
+| `model` | The fitted steps and the model, with the recipe | |
+| `scores`, `selection` | The scores, and what chose the model | |
+| `calibration` | The calibration of its intervals | |
+| `samples` | Who the samples are | A list among `name`, `group`, `repetition` and your metadata columns |
+| `measured` | The measured values | |
+| `predictions` | The predicted values | A list among `cv`, `validation`, `test`, `train`, `new`, `refit`, `folds` |
+| `folds` | Which samples each fold learned | |
+| `refits` | The other refitted models | |
+| `searches` | The trials of the searches | |
+| `data`, `explanations`, `robustness`, `charts`, `files` | Files of yours | The list of the files, such as `["protocol.pdf"]` |
 
 ## Write another model
 
-Each model of the recipe has a final model, made with its best variant. Give the row of the one that you want. `top_k`
-also makes those of the best variants:
+Any model with a refit can be exported. `refit={"top_k": 2}` refits the two best:
 
 ```python
 steps = [KFold(5), {"model": PLSRegression(), "_grid_": {"n_components": [2, 4, 6, 8]}}]
-result = nirs4all.run(steps, "sample_data/regression.yaml", refit={"top_k": 2})
-for row in result.top(2, score_scope="refit"):
-    result.export(f"{row['variant_id'].replace(':', '_')}.n4a", source=row)
+result = nirs4all.run(steps, "sample_data/regression.yaml", refit={"top_k": 2}, random_state=1)
+for model in result.models.filter(refitted=True):
+    model.export(f"pls_{model.params['n_components']}.n4a")
 ```
 
 ## Write the model alone
@@ -38,7 +101,7 @@ preprocessing:
 ```python
 import joblib
 
-model = joblib.load(result.export_model("model.joblib"))
+model = joblib.load(result.best.export_model("model.joblib"))
 ```
 
 | File | Model |
@@ -53,20 +116,17 @@ The model reads the rows that the steps before it give: `result.transform(X)[-1]
 recipe has such steps, when it transforms the target, and when the model gives numbers in place of the names of the
 classes. These files are also steps of a new recipe, as `{"model": "model.joblib"}`.
 
+`result.best.fitted_step("PLSRegression")` gives the fitted object of one step without a file.
+
 ## Write the model of a stored run
 
 ```python
-from nirs4all import open_workspace
-
-with open_workspace(nirs4all.get_active_workspace()) as workspace:
-    run_id = workspace.find_runs()[0]["run_id"]
-    workspace.export_model(run_id, "stored.n4a")
+with nirs4all.open_workspace(nirs4all.get_active_workspace()) as workspace:
+    last = workspace.results().runs.sort_values("started")["run"].iloc[-1]
+    workspace.results(run=last).best.export("stored.n4a")
 ```
 
-The command `nirs4all workspace-export-model` does the same.
-
-The workspace keeps the best final model of a run. Write the others with `result.export(..., source=row)` before you leave
-the result.
+The command `nirs4all workspace-export-model` does the same. {doc}`saving_results` explains workspaces.
 
 ## Look into a file
 
@@ -85,7 +145,7 @@ the files of people you trust.
 | Operators of `n4m` only | Python, R, Octave, JavaScript and the command line |
 | Operators of a Python library | Python, with the library installed. Give your own classes with the file |
 
-A model file from an earlier version is refused, so train again or predict with the version that wrote it.
+A model file from an earlier version is refused: train again, or predict with the version that wrote it.
 
 ## Give a model to scikit-learn
 
@@ -100,4 +160,5 @@ See {doc}`/api/sklearn_integration`.
 ## See Also
 
 - {doc}`making_predictions` - Predict with a file
+- {doc}`saving_results` - Keep all the results, and not one model
 - {doc}`/user_guide/deployment/retrain_transfer` - Train a saved model on new data

@@ -68,7 +68,7 @@ What a pipeline, a dataset, a fold and a result are.
 | --- | --- | --- |
 | Pipeline, or recipe | The list of the steps: those on the spectra, the folds, the model | `[roles.SNV(), KFold(5), PLSRegression(10)]` |
 | Dataset | The spectra and the measured values, with training rows and sometimes test rows | `"data/wheat/"`, `"wheat.yaml"` or `(X, y)` |
-| Result | What `nirs4all.run` returns: the scores, the predictions and the final model | `result.cv_best_score`, `result.export("model.n4a")` |
+| Result | What `nirs4all.run` returns: the models, their scores and their predictions | `result.best.score("cv.rmse")`, `result.export("model.n4a")` |
 
 ## Next steps
 

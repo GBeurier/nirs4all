@@ -15,7 +15,7 @@ explanation.base_value          # the mean prediction of the background
 explanation.top_features[:5]
 ```
 
-The model is a result of `nirs4all.run`, one of its rows (`result.best`), or a `.n4a` file.
+The model is a result of `nirs4all.run`, one of its models such as `result.models[1]`, or a `.n4a` file.
 By default the explanation goes through the complete recipe, so it is about the columns of your data and
 not about those of a transformed table. A regression is explained in the unit of its target, a
 classifier by the probability of each class. Nothing is trained and no target is read.

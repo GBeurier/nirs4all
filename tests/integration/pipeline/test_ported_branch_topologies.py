@@ -23,6 +23,7 @@ from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, RobustScaler, Stan
 
 import nirs4all
 from nirs4all.operators.models import MetaModel
+from tests._core_reads import lines, numbers
 
 pytestmark = pytest.mark.sklearn
 
@@ -136,13 +137,13 @@ def _point(model: Pipeline, x: np.ndarray, y: np.ndarray, fit: np.ndarray, evalu
 
 
 def _check_row(row: dict[str, Any], ids: np.ndarray, expected: np.ndarray, y: np.ndarray) -> None:
-    indices = np.asarray(row["sample_indices"])
+    indices = np.asarray(row["positions"])
     assert sorted(indices) == sorted(ids) and len(set(indices)) == len(indices)
     by_id = dict(zip(ids, expected, strict=True))
     aligned = np.array([by_id[index] for index in indices])
-    np.testing.assert_array_equal(np.ravel(row["y_true"]), y[indices])
-    np.testing.assert_allclose(np.ravel(row["y_pred"]), aligned, rtol=TOLERANCE, atol=TOLERANCE)
-    assert row[f"{row['partition']}_score"] == pytest.approx(_rmse(y[indices], aligned), abs=TOLERANCE)
+    np.testing.assert_array_equal(np.ravel(row["measured"]), y[indices])
+    np.testing.assert_allclose(np.ravel(row["predicted"]), aligned, rtol=TOLERANCE, atol=TOLERANCE)
+    assert row["score"] == pytest.approx(_rmse(y[indices], aligned), abs=TOLERANCE)
 
 
 def _check_branches(steps: list[Any], splitter: Any, expected: list[tuple[Any, Pipeline]], cohort: Any,
@@ -153,44 +154,47 @@ def _check_branches(steps: list[Any], splitter: Any, expected: list[tuple[Any, P
     references, scores = [], []
     names = [name if isinstance(name, str) else f"choice{branch}" for branch, (name, _) in enumerate(expected)]
     with nirs4all.run([splitter, *steps], (x, y, {"train": TRAIN}), workspace_path=tmp_path / "workspace",
-                      save_charts=False, verbose=0) as result:
-        assert {row["branch_name"] for row in result.predictions.filter_predictions()} == set(names)
+                      save_charts=False, verbose=0, keep_predictions="all") as result:
+        assert {row["branch"] for row in lines(result)} == set(names)
         for name, (_, model) in zip(names, expected, strict=True):
-            selected = result.predictions.filter_predictions(branch_name=name)
-            best, = result.predictions.top(n=1, rank_metric="rmse", branch_name=name)
-            assert best["branch_name"] == name
-            by_scope = {(row["partition"], str(row["fold_id"])): row for row in selected}
+            selected = lines(result, branch=name)
+            best, = result.models.filter(branch=name).top(1, by="cv.rmse")
+            assert best.branch == [name]
+            by_scope = {(row["partition"], str(row["fold"])): row for row in selected}
             assert len(by_scope) == len(selected)
 
             oof: dict[int, list[float]] = {}
+            errors: list[float] = []
             for fold, (fit, validation) in enumerate(folds):
                 points = _point(model, x, y, fit, validation)
-                _check_row(by_scope["val", f"fold{fold}"], validation, points, y)
+                _check_row(by_scope["cv", f"fold{fold}"], validation, points, y)
                 for part, ids in (("train", fit), ("test", test)):
                     _check_row(by_scope[part, f"fold{fold}"], ids, np.ravel(model.predict(x[ids])), y)
+                errors += (points - y[validation]).tolist()
                 for index, value in zip(validation, points, strict=True):
                     oof.setdefault(int(index), []).append(value)
             measured = np.array(sorted(oof))
             pooled = np.array([np.mean(oof[index]) for index in measured])
-            _check_row(by_scope["val", "avg"], measured, pooled, y)
-            scores.append(_rmse(y[measured], pooled))
+            _check_row(by_scope["cv", "average"], measured, pooled, y)
+            # The score that chooses counts each prediction of a fold: a row that two folds predict counts twice.
+            scores.append(float(np.sqrt(np.mean(np.square(errors)))))
+            assert by_scope["cv", "folds"]["score"] == pytest.approx(scores[-1], abs=TOLERANCE)
 
             final_points = _point(model, x, y, train, test)
             references.append(np.ravel(model.predict(unseen)))
-            _check_row(by_scope["test", "final"], test, final_points, y)
-            _check_row(by_scope["train", "final"], train, np.ravel(model.predict(x[train])), y)
+            _check_row(by_scope["test", "refit"], test, final_points, y)
+            _check_row(by_scope["train", "refit"], train, np.ravel(model.predict(x[train])), y)
         winner = int(np.argmin(scores))
-        assert result.cv_best_score == pytest.approx(min(scores), abs=TOLERANCE)
-        assert result.cv_best["branch_name"] == names[winner]
-        assert result.final["variant_id"] == result.cv_best["variant_id"]
+        assert result.best.score() == pytest.approx(min(scores), abs=TOLERANCE)
+        assert result.best.branch == [names[winner]] and result.best.refitted
         archive = result.export(tmp_path / "model.n4a")
 
     for cls in (StandardScaler, MinMaxScaler, RobustScaler, MaxAbsScaler, PCA, SelectKBest, Ridge, PLSRegression):
         monkeypatch.setattr(cls, "fit", lambda *args, **kwargs: pytest.fail("prediction fitted an operator"))
     ids = [f"unseen-{index}" for index in reversed(range(len(unseen)))]
     replay = nirs4all.predict(archive, {"X": unseen[::-1], "sample_ids": ids})
-    assert replay.sample_ids == ids
-    np.testing.assert_allclose(np.ravel(replay.y_pred), references[winner][::-1], rtol=TOLERANCE, atol=TOLERANCE)
+    assert list(replay.sample_ids) == ids
+    np.testing.assert_allclose(numbers(replay.predicted), references[winner][::-1], rtol=TOLERANCE, atol=TOLERANCE)
 
 
 @pytest.mark.parametrize("name", SUPPORTED)
@@ -200,12 +204,8 @@ def test_each_branch_is_fitted_scored_and_replayed_independently(name, cohort, t
 
 
 def _pooled_error(model: Pipeline, splitter: Any, x: np.ndarray, y: np.ndarray) -> float:
-    oof: dict[int, list[float]] = {}
-    for fit, validation in splitter.split(x[:TRAIN]):
-        for index, value in zip(validation, _point(model, x, y, fit, validation), strict=True):
-            oof.setdefault(int(index), []).append(value)
-    measured = np.array(sorted(oof))
-    return _rmse(y[measured], np.array([np.mean(oof[index]) for index in measured]))
+    errors = [_point(model, x, y, fit, validation) - y[validation] for fit, validation in splitter.split(x[:TRAIN])]
+    return float(np.sqrt(np.mean(np.square(np.concatenate(errors)))))
 
 
 @pytest.mark.parametrize("name", GENERATED)
@@ -213,10 +213,10 @@ def test_generated_and_consecutive_branches_give_one_model_for_each_path(name, c
     x, y, _ = cohort
     splitter, steps, models = GENERATED[name]
     with nirs4all.run([splitter, *steps], (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(partition="val", fold_id="avg")
+        rows = lines(result, partition="cv", fold="folds")
     expected = sorted(_pooled_error(model, splitter, x, y) for model in models)
     # A path that several choices share has one row for each choice.
-    found = np.unique(np.round([row["val_score"] for row in rows], 7))
+    found = np.unique(np.round([row["score"] for row in rows], 7))
     np.testing.assert_allclose(found, expected, rtol=TOLERANCE, atol=TOLERANCE)
 
 
@@ -226,8 +226,8 @@ def test_generated_branch_count_keeps_that_many_distinct_alternatives(cohort, tm
     errors = [_pooled_error(_ridge(cls()), splitter, x, y) for cls in (StandardScaler, MinMaxScaler, MaxAbsScaler, RobustScaler)]
     pipeline = [splitter, {"branch": {"_or_": [STD, MINMAX, MAXABS, ROBUST], "count": 2}}, RIDGE]
     with nirs4all.run(pipeline, (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(partition="val", fold_id="avg")
-    assert len({int(np.argmin(np.abs(np.subtract(errors, row["val_score"])))) for row in rows}) == len(rows) == 2
+        rows = lines(result, partition="cv", fold="folds")
+    assert len({int(np.argmin(np.abs(np.subtract(errors, row["score"])))) for row in rows}) == len(rows) == 2
 
 
 def test_a_named_stack_replays_from_its_archive(cohort: Any, tmp_path: Path, monkeypatch: Any) -> None:
@@ -245,17 +245,17 @@ def test_a_named_stack_replays_from_its_archive(cohort: Any, tmp_path: Path, mon
         {"model": Ridge(alpha=0.1), "name": "Last"},
     ]
     with nirs4all.run(steps, (x, y, {"train": TRAIN}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(partition="test", fold_id="final")
-        last = next(row for row in rows if row["model_name"] == "Last")
-        files = [(row, result.export(tmp_path / f"{index}.n4a", source=row)) for index, row in enumerate(rows)]
-    assert {(row["branch_name"], row["model_name"]) for row in rows} == {
+        rows = lines(result, partition="test", fold="refit")
+        last = next(row for row in rows if row["name"] == "Last")
+        files = [(row, row["model"].export(tmp_path / f"{index}.n4a")) for index, row in enumerate(rows)]
+    assert {(row["branch"], row["name"]) for row in rows} == {
         ("latent", "PLS"), ("latent", "Meta"), ("ridge", "Base"), ("ridge", "Meta"), (None, "Last")}
     for model in (PLSRegression, PCA, SelectKBest, Ridge, StandardScaler, MinMaxScaler):
         monkeypatch.setattr(model, "fit", lambda *args, **kwargs: pytest.fail("a replay must not fit"))
     for row, archive in files:
-        spectra, expected = x[row["sample_indices"]], np.ravel(row["y_pred"])
+        spectra, expected = x[row["positions"]], np.ravel(row["predicted"])
         for batch in (slice(None), slice(0, 1), slice(1, None), slice(None, None, -1)) if row is last else (slice(None),):
-            np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, spectra[batch]).y_pred), expected[batch], rtol=1e-6)
+            np.testing.assert_allclose(numbers(nirs4all.predict(archive, spectra[batch]).predicted), expected[batch], rtol=1e-6)
 
 
 def test_a_base_model_answers_alone_and_after_a_training_on_other_rows(cohort: Any, tmp_path: Path) -> None:
@@ -265,15 +265,15 @@ def test_a_base_model_answers_alone_and_after_a_training_on_other_rows(cohort: A
     branches = {name: [scaler, {"name": name, "model": model}] for name, (scaler, model) in models.items()}
     steps = [KFold(3), {"branch": branches}, {"merge": "predictions"}, {"model": LogisticRegression(), "name": "Last"}]
     with nirs4all.run(steps, (x[:TRAIN], labels[:TRAIN]), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(fold_id="final")
-        files = {row["model_name"]: result.export(tmp_path / f"{row['model_name']}.n4a", source=row) for row in rows}
+        rows = lines(result, fold="refit")
+        files = {row["name"]: row["model"].export(tmp_path / f"{row['name']}.n4a") for row in rows}
     assert files.keys() == {"A", "B", "Last"}
     for name, chain in models.items():
-        for file, first in ((files[name], 0), (nirs4all.retrain(files[name], (x[10:], labels[10:])), 10)):
+        for file, first in ((nirs4all.load_model(files[name]), 0), (nirs4all.retrain(files[name], (x[10:], labels[10:])).best, 10)):
             alone = make_pipeline(*chain).fit(x[first:TRAIN if first == 0 else None], labels[first:TRAIN if first == 0 else None])
             answer = nirs4all.predict(file, x)
-            np.testing.assert_array_equal(np.ravel(answer.y_pred), alone.predict(x))
-            assert answer.model_name == name
+            np.testing.assert_array_equal(numbers(answer.predicted), alone.predict(x))
+            assert file.name == name
 
 
 # id: (steps, base models, whether the last model also reads the scaled spectra). Two models of "homonyms" share a name.

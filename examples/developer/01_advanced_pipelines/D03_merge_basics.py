@@ -116,7 +116,7 @@ result_feature = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nPredictions after feature merge: {result_feature.num_predictions}")
+print(f"\nModels after feature merge: {len(result_feature.models)}")
 # After merge, we're back to single-path (no branch column)
 print("Branch mode: exited (single pipeline path)")
 
@@ -163,7 +163,7 @@ result_prediction = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nMeta-model predictions: {result_prediction.num_predictions}")
+print(f"\nMeta-models: {len(result_prediction.models)}")
 print("This is basic 2-level stacking!")
 
 # =============================================================================
@@ -202,7 +202,7 @@ result_mixed = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nMixed merge predictions: {result_mixed.num_predictions}")
+print(f"\nMixed merge models: {len(result_mixed.models)}")
 
 # =============================================================================
 # Section 4: Per-Branch Selection
@@ -233,7 +233,7 @@ result_selection = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nSelected branch merge: {result_selection.num_predictions}")
+print(f"\nSelected branch merge: {len(result_selection.models)} models")
 
 # =============================================================================
 # Section 5: Aggregation Instead of Concatenation
@@ -265,7 +265,7 @@ result_aggregation = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nMean prediction fusion: {result_aggregation.num_predictions}")
+print(f"\nMean prediction fusion: {len(result_aggregation.models)} models")
 
 # =============================================================================
 # Section 6: Nested Branching with Sequential Merges
@@ -298,7 +298,7 @@ result_nested = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nNested branching predictions: {result_nested.num_predictions}")
+print(f"\nNested branching models: {len(result_nested.models)}")
 
 # =============================================================================
 # Section 7: Merge with Original Features
@@ -332,7 +332,7 @@ result_with_original = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nMerge with original: {result_with_original.num_predictions}")
+print(f"\nMerge with original: {len(result_with_original.models)} models")
 
 # =============================================================================
 # Section 8: Concat Merge for Separation Branches

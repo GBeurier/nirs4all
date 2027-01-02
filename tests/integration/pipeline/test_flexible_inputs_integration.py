@@ -13,6 +13,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from tests._core_reads import lines
 
 
 def _run(pipeline, dataset, *, name="", save_artifacts=False):
@@ -31,15 +32,15 @@ def _ridge_oracle(X, y, training, request, *, alpha=1.0, scaled=True):
 
 def _assert_held_out(result, X, y, train_count, *, test_start=None, alpha=1.0, scaled=True):
     with result:
-        assert result.predictions.num_predictions > 0
-        row = result.final
-        indices = np.asarray(row["sample_indices"])
+        assert len(result.models) > 0
+        row = result.best
+        indices = np.asarray(row.predictions("test").positions)
         expected_indices = np.arange(train_count if test_start is None else test_start, len(X))
         np.testing.assert_array_equal(indices, expected_indices)
-        assert len(set(row["sample_ids"])) == len(indices)
-        np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel(), y[expected_indices])
+        assert len(set(row.predictions("test").sample_ids)) == len(indices)
+        np.testing.assert_array_equal(np.asarray(row.predictions("test").measured).ravel(), y[expected_indices])
         expected = _ridge_oracle(X, y, slice(train_count), expected_indices, alpha=alpha, scaled=scaled)
-        np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel(), expected, rtol=0, atol=1e-6)
+        np.testing.assert_allclose(np.asarray(row.predictions("test").predicted).ravel(), expected, rtol=0, atol=1e-6)
 
 
 class TestFlexibleInputsIntegration:
@@ -163,16 +164,15 @@ class TestFlexibleInputsIntegration:
         )
 
         validation = np.arange(70, 85)
-        val_rows = result.predictions.filter_predictions(partition="val")
-        measured = [row for row in val_rows if str(row["fold_id"]) == "fold0"]
-        assert len(measured) == 1, "The explicit validation observations must be evaluated separately"
-        row, = measured
-        np.testing.assert_array_equal(row["sample_indices"], validation)
-        np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel(), y[validation])
-        assert all(set(item["sample_indices"]) == set(validation) for item in val_rows)
-        assert len(set(row["sample_ids"])) == len(validation)
+        assert not lines(result, partition="cv")
+        measured = lines(result, partition="validation")
+        assert measured, "The explicit validation observations must be evaluated separately"
         expected = _ridge_oracle(X, y, slice(70), validation)
-        np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel(), expected, rtol=0, atol=1e-6)
+        for row in measured:
+            np.testing.assert_array_equal(row["positions"], validation)
+            np.testing.assert_array_equal(np.asarray(row["measured"]).ravel(), y[validation])
+            assert len(set(row["sample_ids"])) == len(validation)
+            np.testing.assert_allclose(np.asarray(row["predicted"]).ravel(), expected, rtol=0, atol=1e-6)
         _assert_held_out(result, X, y, 70, test_start=85)
 
     def test_cross_validation_with_numpy(self, sample_numpy_data):
@@ -192,13 +192,13 @@ class TestFlexibleInputsIntegration:
         )
 
         with result:
-            assert result.predictions.num_predictions >= 3
+            assert len(result.models) == 1
             for fold, (train, validation) in enumerate(KFold(n_splits=3).split(X[:80])):
-                record, = result.predictions.filter_predictions(partition="val", fold_id=f"fold{fold}")
-                np.testing.assert_array_equal(record["sample_indices"], validation)
-                np.testing.assert_array_equal(np.asarray(record["y_true"]).ravel(), y[validation])
+                record, = lines(result, partition="cv", fold=f"fold{fold}")
+                np.testing.assert_array_equal(record["positions"], validation)
+                np.testing.assert_array_equal(np.asarray(record["measured"]).ravel(), y[validation])
                 expected = _ridge_oracle(X, y, train, validation)
-                np.testing.assert_allclose(np.asarray(record["y_pred"]).ravel(), expected, rtol=0, atol=1e-6)
+                np.testing.assert_allclose(np.asarray(record["predicted"]).ravel(), expected, rtol=0, atol=1e-6)
 
     def test_minimal_numpy_input(self, sample_numpy_data):
         """Fit Ridge directly on the NumPy arrays with a training count."""
@@ -237,14 +237,14 @@ class TestFlexibleInputsIntegration:
         expected = _ridge_oracle(X, y, slice(70), slice(80, None))
         raw = nirs4all.predict(best_pred, X_new)
         assert len(raw) == len(X_new)
-        np.testing.assert_allclose(np.asarray(raw.y_pred).ravel(), expected, rtol=0, atol=1e-6)
+        np.testing.assert_allclose(np.asarray(raw.predicted).ravel(), expected, rtol=0, atol=1e-6)
 
         ids = [f"fresh.{i}" for i in reversed(range(len(X_new)))]
         labelled = nirs4all.predict(
             best_pred, {"X": X_new[::-1], "sample_ids": ids},
         )
-        assert labelled.sample_ids == ids
-        np.testing.assert_allclose(np.asarray(labelled.y_pred).ravel(), expected[::-1], rtol=0, atol=1e-6)
+        assert list(labelled.sample_ids) == ids
+        np.testing.assert_allclose(np.asarray(labelled.predicted).ravel(), expected[::-1], rtol=0, atol=1e-6)
 
     def test_mixed_input_formats(self, sample_numpy_data):
         """Test mixing different input formats."""
@@ -292,7 +292,7 @@ class TestFlexibleInputsIntegration:
 
         X, y = sample_numpy_data
         project = tmp_path / "workspace"
-        nirs4all.create_workspace(project, project_id="bad-array-shapes").close()
+        nirs4all.create_workspace(project, name="bad-array-shapes").close()
         before = nirs4all.workspace(project, "list", read_only=True, verify_objects=True)
 
         def unexpected_fit(*args, **kwargs):

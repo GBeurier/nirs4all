@@ -162,8 +162,9 @@ pipeline = [
 
 result = nirs4all.run(pipeline, "sample_data/regression.yaml", random_state=1)
 
-print(f"Cross-validation: RMSE {result.cv_best_score:.2f}")
-print(f"Test rows: RMSE {result.best_rmse:.2f}, R2 {result.best_r2:.2f}")
+best = result.best  # the model that the cross-validation chose
+print(f"Cross-validation: RMSE {best.score('cv.rmse'):.2f}")
+print(f"Test rows: RMSE {best.score('test.rmse'):.2f}, R2 {best.score('test.r2'):.2f}")
 
 result.export("model.n4a")
 ```
@@ -173,13 +174,14 @@ takes a folder of files, a YAML file that describes them, or two arrays `(X, y)`
 columns, a decimal point and a header line. For another format, see
 [loading data](docs/source/user_guide/data/loading_data.md).
 
-`best_rmse` and `best_r2` are measured on the test rows. Without test rows, they are `nan`: use `cv_best_score`.
+`cv.rmse` is measured on the rows that each fold left out, and it chooses the model. `test.rmse` is measured on the test
+rows, which take no part in this choice. Without test rows it is `nan`, with a warning.
 
 ### Predict new spectra
 
 ```python
 prediction = nirs4all.predict("model.n4a", X_new)  # one row for each sample, the raw spectra
-prediction.to_dataframe()
+prediction.predicted
 ```
 
 ### Compare several recipes
@@ -192,8 +194,8 @@ pipeline = [
     {"_range_": [5, 15, 5], "param": "n_components", "model": PLSRegression},
 ]
 result = nirs4all.run(pipeline, "sample_data/regression.yaml", random_state=1)
-for row in result.top(3):
-    print(row["params"]["n_components"], row["preprocessings"], row["val_score"])
+for model in result.models.top(3):
+    print(model.params["n_components"], model.preprocessings, model.score("cv.rmse"))
 ```
 
 ### Explain the model with SHAP
@@ -220,9 +222,10 @@ other tools.
 | `nirs4all.robustness("model.n4a", labelled)` | Measure the errors on changed spectra |
 | `nirs4all.session(...)`, `nirs4all.load_session("model.n4a")` | Share options between runs, or open a model to predict and train again |
 
-A `RunResult` has `best_score`, `cv_best_score`, `best_rmse`, `best_r2`, `best_accuracy`, `top(n)`, `filter(...)`, `report()`,
-`get_models()` and `export(path)`. A `PredictResult` has `y_pred`, `y_proba` and `to_dataframe()`. An `ExplainResult` has
-`values`, `top_features` and `to_dataframe()`.
+`run` gives a `Results`. `result.best` is the chosen model and `result.models` has them all, with `top`, `filter`, `table`,
+`compare` and `chart`. A `Model` has `score`, `predictions`, `predict` and `export`, and `predict` gives a `Predictions` with
+`predicted`, `sample_ids` and `probabilities`. See [the results of a run](docs/source/reference/predictions_api.md). An
+`ExplainResult` has `values`, `top_features` and `to_dataframe()`.
 
 ---
 

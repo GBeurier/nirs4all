@@ -27,6 +27,7 @@ from sklearn.preprocessing import MinMaxScaler, PowerTransformer, QuantileTransf
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -132,33 +133,31 @@ def _check(case: Case, blocks: list[np.ndarray], y: np.ndarray, unseen: list[np.
     scale_y = any(step is SCALE_Y for step in steps)
     folds, train, test = list(SPLITTER.split(np.arange(TRAIN))), np.arange(TRAIN), np.arange(TRAIN, TOTAL)
     with nirs4all.run(steps, _dataset(blocks, y), workspace_path=tmp_path / "workspace", refit={"top_k": len(expected)}, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions()
-        ranked = result.predictions.top(n=len(expected), rank_metric="rmse")
-        final = result.final
-    assert {(row["branch_name"] or "", row["model_name"]) for row in rows} == set(expected)
+        rows = lines(result)
+        ranked = [model.score("cv.rmse") for model in result.models.top(len(expected), by="cv.rmse")]
+        final = result.best
+    assert {(row["branch"] or "", row["name"]) for row in rows} == set(expected)
     pooled = {}
     for (branch, model), (views, estimator) in expected.items():
-        mine = {(row["partition"], str(row["fold_id"])): row for row in rows if (row["branch_name"] or "", row["model_name"]) == (branch, model)}
-        errors: dict[int, list[float]] = {}
-        for partition, fold, fit, ids in [*(("val", f"fold{i}", *fold) for i, fold in enumerate(folds)), ("test", "final", train, test)]:
+        mine = {(row["partition"], str(row["fold"])): row for row in rows if (row["branch"] or "", row["name"]) == (branch, model)}
+        errors: list[float] = []
+        for partition, fold, fit, ids in [*(("cv", f"fold{i}", *fold) for i, fold in enumerate(folds)), ("test", "refit", train, test)]:
             row = mine[partition, fold]
-            indices = np.asarray(row["sample_indices"])
+            indices = np.asarray(row["positions"])
             assert sorted(indices) == sorted(ids)
             points = _points(views, estimator, blocks, y, fit, [block[indices] for block in blocks], scale_y)
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), points, rtol=TOLERANCE, atol=TOLERANCE)
-            assert row[f"{partition}_score"] == pytest.approx(root_mean_squared_error(y[indices], points), abs=TOLERANCE)
-            if partition == "val":
-                for index, value in zip(indices, points, strict=True):
-                    errors.setdefault(int(index), []).append(value)
-        measured = sorted(errors)
-        pooled[branch, model] = root_mean_squared_error(y[measured], [np.mean(errors[index]) for index in measured])
+            np.testing.assert_allclose(np.ravel(row["predicted"]), points, rtol=TOLERANCE, atol=TOLERANCE)
+            assert row["score"] == pytest.approx(root_mean_squared_error(y[indices], points), abs=TOLERANCE)
+            if partition == "cv":
+                errors += (points - y[indices]).tolist()
+        pooled[branch, model] = float(np.sqrt(np.mean(np.square(errors))))  # A row that two folds predict counts twice.
     winner = min(pooled, key=pooled.__getitem__)
-    assert (final["branch_name"] or "", final["model_name"]) == winner
-    assert final["val_score"] == pytest.approx(pooled[winner], abs=TOLERANCE)
-    assert ranked and all(np.isfinite(row["rank_score"]) for row in ranked)
+    assert ("/".join(final.branch), final.name) == winner
+    assert final.score() == pytest.approx(pooled[winner], abs=TOLERANCE)
+    assert ranked and np.isfinite(ranked).all()
 
     replay = nirs4all.predict(final, {"X": unseen} if len(unseen) > 1 else unseen[0])
-    np.testing.assert_allclose(np.ravel(replay.y_pred), _points(*expected[winner], blocks, y, train, unseen, scale_y), rtol=TOLERANCE, atol=TOLERANCE)
+    np.testing.assert_allclose(np.ravel(replay.predicted), _points(*expected[winner], blocks, y, train, unseen, scale_y), rtol=TOLERANCE, atol=TOLERANCE)
 
 
 @pytest.mark.parametrize("name", CASES)
@@ -206,14 +205,14 @@ def _check_stack(models: dict[str, Any], named: bool, order: list[str] | None, p
     bases = [{"model": model, "name": name} if named else model for name, model in models.items()]
     pipeline = [*prefix, *([SCALE_Y] if scale_y else []), splitter, *bases, {"model": MetaModel(Ridge(), **({"source_models": order} if order else {}))}]
     with nirs4all.run(pipeline, _dataset(blocks[:sources], y), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        rows = {(row["partition"], str(row["fold_id"])): row for row in result.predictions.filter_predictions()
-                if row["model_name"].startswith("MetaModel")}
+        rows = {(row["partition"], str(row["fold"])): row for row in lines(result)
+                if row["name"].startswith("MetaModel")}
     folds, train = list(splitter.split(np.arange(TRAIN))), np.arange(TRAIN)
     kept = [models[name] for name in order or models]
-    for key, fit, splits in [*((("val", f"fold{i}"), fold[0], _halves(fold[0])) for i, fold in enumerate(folds)), (("test", "final"), train, folds)]:
-        indices = np.asarray(rows[key]["sample_indices"])
+    for key, fit, splits in [*((("cv", f"fold{i}"), fold[0], _halves(fold[0])) for i, fold in enumerate(folds)), (("test", "refit"), train, folds)]:
+        indices = np.asarray(rows[key]["positions"])
         points = _stack(kept, prefix, scale_y, x, y, fit, splits, indices)
-        np.testing.assert_allclose(np.ravel(rows[key]["y_pred"]), points, rtol=TOLERANCE, atol=TOLERANCE)
+        np.testing.assert_allclose(np.ravel(rows[key]["predicted"]), points, rtol=TOLERANCE, atol=TOLERANCE)
 
 
 def _bases() -> dict[str, Any]:
@@ -248,14 +247,14 @@ def test_grouped_stacking_never_splits_a_group_between_fit_and_validation(cohort
         fitted.append(frozenset(row_of[np.asarray(row).tobytes()] for row in features)), original(model, features, target, **kwargs))[1])
     pipeline = [{"split": GroupKFold(3), "group": "group"}, _pls(), {"model": MetaModel(Ridge())}]
     with nirs4all.run(pipeline, _dataset([x], y, groups), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        rows = {str(row["fold_id"]): row for row in result.predictions.filter_predictions(partition="val")
-                if row["model_name"].startswith("MetaModel")}
-        final = result.final
+        rows = {str(row["fold"]): row for row in lines(result, partition="cv")
+                if row["name"].startswith("MetaModel")}
+        final = result.best
     folds = list(GroupKFold(3).split(np.arange(TRAIN), groups=groups[:TRAIN]))
     everything = frozenset(range(TRAIN))
     for index, (fit, validation) in enumerate(folds):
         row = rows[f"fold{index}"]
-        assert sorted(row["sample_indices"]) == sorted(validation)
+        assert sorted(row["positions"]) == sorted(validation)
         scope = frozenset(fit.tolist())
         halves = {rows for rows in fitted if rows < scope}
         assert len(halves) == 2 and scope in fitted
@@ -265,14 +264,14 @@ def test_grouped_stacking_never_splits_a_group_between_fit_and_validation(cohort
         for inner, held_out in [(first, second), (second, first)]:
             columns[held_out] = np.ravel(original(_pls(), x[inner], y[inner]).predict(x[held_out]))
         meta = Ridge().fit(columns[fit, None], y[fit])
-        points = meta.predict(original(_pls(), x[fit], y[fit]).predict(x[row["sample_indices"]]).reshape(-1, 1))
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), points, rtol=TOLERANCE, atol=TOLERANCE)
+        points = meta.predict(original(_pls(), x[fit], y[fit]).predict(x[row["positions"]]).reshape(-1, 1))
+        np.testing.assert_allclose(np.ravel(row["predicted"]), points, rtol=TOLERANCE, atol=TOLERANCE)
     assert everything in fitted
     assert all(not set(groups[list(everything - rows)]) & set(groups[list(rows)]) or any(rows < frozenset(fit.tolist()) for fit, _ in folds) for rows in fitted)
     outer = np.empty(TOTAL)
     for fit, validation in folds:
         outer[validation] = np.ravel(original(_pls(), x[fit], y[fit]).predict(x[validation]))
-    points = Ridge().fit(outer[:TRAIN, None], y[:TRAIN]).predict(original(_pls(), x[:TRAIN], y[:TRAIN]).predict(x[final["sample_indices"]]).reshape(-1, 1))
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), points, rtol=TOLERANCE, atol=TOLERANCE)
+    points = Ridge().fit(outer[:TRAIN, None], y[:TRAIN]).predict(original(_pls(), x[:TRAIN], y[:TRAIN]).predict(x[final.predictions("test").positions]).reshape(-1, 1))
+    np.testing.assert_allclose(np.ravel(final.predictions("test").predicted), points, rtol=TOLERANCE, atol=TOLERANCE)
 
 

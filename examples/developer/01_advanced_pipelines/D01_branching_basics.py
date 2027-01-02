@@ -45,12 +45,11 @@ from sklearn.preprocessing import StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all import chart
 
 
 def branch_names(result):
     """The names of the branches of a run."""
-    return sorted({row["branch_name"] for row in result.filter() if row.get("branch_name")})
+    return sorted({model.branch for model in result.models if model.branch})
 
 
 # Parse command-line arguments
@@ -105,7 +104,7 @@ result_basic = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nTotal predictions: {result_basic.num_predictions}")
+print(f"\nCompared models: {len(result_basic.models)}")
 branches = branch_names(result_basic)
 print(f"Branches: {branches}")
 
@@ -169,7 +168,7 @@ result_generator = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nGenerated configurations: {result_generator.predictions.get_unique_values('config_name')}")
+print(f"\nPreprocessings: {sorted({model.preprocessings for model in result_generator.models})}")
 
 # =============================================================================
 # Section 4: Multi-Step Branches with Y Processing
@@ -246,7 +245,7 @@ result_in_branch = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nIn-branch model predictions: {result_in_branch.num_predictions}")
+print(f"\nIn-branch models: {len(result_in_branch.models)}")
 print(f"Branches: {branch_names(result_in_branch)}")
 
 # =============================================================================
@@ -299,16 +298,16 @@ print("Example 7: Branch Comparison Visualization")
 print("-" * 60)
 
 print("""
-Each row of a result names its branch, and a heatmap compares the branches fold by fold:
-chart("score_heatmap", result, x="steps", y="fold")
+Each model of a result names its branch, and a heatmap compares the branches fold by fold:
+result.models.chart("score_heatmap", x="branch", y="fold")
 """)
 
 print("\nBest validation score of each branch:")
-for row in result_in_branch.top(20):
-    print(f"  {row['branch_name']}: {row['model_name']} {row['val_score']:.4f}")
+for model in result_in_branch.models.top(20):
+    print(f"  {model.branch}: {model.name} {model.score('cv.rmse'):.4f}")
 
 if args.plots or args.show:
-    heatmap = chart("score_heatmap", result_in_branch, x="steps", y="fold", scope="cv", partition="val")
+    heatmap = result_in_branch.models.chart("score_heatmap", x="branch", y="fold")
     heatmap.save("charts/branch_heatmap.svg")
     if args.show:
         heatmap.figure()

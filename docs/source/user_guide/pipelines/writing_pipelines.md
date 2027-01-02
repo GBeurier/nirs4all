@@ -18,7 +18,7 @@ pipeline = [
     {"model": PLSRegression(n_components=10), "name": "PLS-10"},  # learn
 ]
 result = nirs4all.run(pipeline, "sample_data/regression.yaml", random_state=1, verbose=0)
-print(result.cv_best_score)
+print(result.best.score("cv.rmse"))
 ```
 
 ## Put the steps in a good order
@@ -88,7 +88,7 @@ A wrong name of a parameter is refused too.
 ## Run several recipes
 
 `nirs4all.run([recipe_a, recipe_b], data)` trains the two recipes on the same data. A list of datasets works in the same
-way. The rows of `result.top()` say which recipe and which dataset they come from.
+way. `result.models.table(columns=["name", "recipe_id", "dataset", "cv.rmse"])` says which recipe and which dataset each model comes from.
 
 ## See also
 

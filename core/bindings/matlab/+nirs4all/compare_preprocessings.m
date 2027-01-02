@@ -4,7 +4,7 @@ function answer = compare_preprocessings(raw, preprocessed, varargin)
 %   Keep samples in the same order. Options components and neighbors default to 10.
 %   The summary ranks the mean fraction of the raw distance removed by metric,
 %   'centroid_improvement' (default) or 'spread_improvement'. A zero distance has no ratio.
-%   Use ANSWER as the result of preprocessing_planes, preprocessing_measures or dataset_distances.
+%   Give ANSWER to nirs4all.chart as explanation for preprocessing_planes, preprocessing_measures or dataset_distances.
 request = nirs4all.internal.options(struct('components', 10, 'neighbors', 10, 'metric', 'centroid_improvement'), varargin);
 request.raw = entries(raw);
 request.preprocessed = entries(preprocessed);

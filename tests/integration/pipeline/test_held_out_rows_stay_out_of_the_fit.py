@@ -31,6 +31,7 @@ import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.residual import ResidualModel
+from tests._core_reads import lines
 
 N_TRAIN, N_ROWS, WIDTH = 54, 72, 14
 CV = KFold(3, shuffle=True, random_state=42)
@@ -129,17 +130,17 @@ def _dataset(X: np.ndarray, y: np.ndarray, order: np.ndarray, sources: bool = Fa
 
 
 def _rows(shape: str, folder: Any, X: np.ndarray, y: np.ndarray, order: np.ndarray) -> dict[tuple[Any, ...], tuple[Any, dict[int, Any]]]:
-    """Each stored row of the run: its validation score, and its prediction for each row of the cohort."""
+    """Each line of the run: its score, and its prediction for each row of the cohort."""
     steps, options = SHAPES[shape]
-    with nirs4all.run(steps(), _dataset(X, y, order, **options), workspace_path=folder, save_charts=False, verbose=0, random_state=0) as result:
+    with nirs4all.run(steps(), _dataset(X, y, order, **options), workspace_path=folder, save_charts=False, verbose=0, random_state=0, keep_predictions="all") as result:
         found = {}
-        for row in result.predictions.filter_predictions():
-            predicted = np.asarray(row["y_pred"], dtype=float)
+        for row in lines(result.models.score_on("scan")):
+            predicted = row["predicted"].astype(float)
             # A synthetic row has a number after those of the cohort.
-            samples = np.array([order[index] if index < N_ROWS else index for index in row["sample_indices"]], dtype=int)
-            key = (row["model_name"], row["branch_name"], row["fold_id"], row["partition"], row["config_name"])
-            found[key] = (row["val_score"], dict(zip(samples.tolist(), predicted.reshape(len(predicted), -1), strict=True)))
-        found["best"] = (result.best["val_score"], {})
+            samples = np.array([order[index] if index < N_ROWS else index for index in row["positions"]], dtype=int)
+            key = (row["name"], row["branch"], row["fold"], row["partition"], row["variant"])
+            found[key] = (row["score"], dict(zip(samples.tolist(), predicted.reshape(len(predicted), -1), strict=True)))
+        found["best"] = (result.best.score(), {})
         return found
 
 
@@ -154,13 +155,13 @@ def test_held_out_rows_do_not_change_a_fit(tmp_path, shape):
     other = _rows(shape, tmp_path / "test", extreme, _other(y, test), order)
     assert other.keys() == base.keys()
     for key, (score, predicted) in base.items():
-        assert other[key][0] == pytest.approx(score, abs=1e-6), key
-        if "test" not in key:
+        if "test" not in key:  # The score of the test rows reads their new targets.
+            assert other[key][0] == pytest.approx(score, abs=1e-6), key
             assert other[key][1].keys() == predicted.keys(), key
             for row, value in predicted.items():
                 np.testing.assert_allclose(other[key][1][row], value, atol=1e-5, err_msg=f"{key} row {row}")
 
-    validation = next(sorted(predicted) for key, (_, predicted) in base.items() if key[2:4] == ("fold0", "val") and predicted)
+    validation = next(sorted(predicted) for key, (_, predicted) in base.items() if key[2:4] == ("fold0", "cv") and predicted)
     half = np.array(validation[:9])
     changed = X.copy()
     changed[half] = 3 * X[half] + np.sin(np.arange(23))
@@ -185,8 +186,8 @@ def test_another_dataset_of_the_run_does_not_change_a_result(tmp_path, shape):
         datasets = [_dataset(X, y, rows), _dataset(spectra, targets, rows)]
         datasets[0].name, datasets[1].name = "own", "foreign"
         with nirs4all.run(SHAPES[shape][0](), datasets, workspace_path=tmp_path / str(number), save_charts=False, verbose=0, random_state=0) as result:
-            found.append({(row["fold_id"], row["partition"], row["variant_id"]): [row["val_score"], *np.ravel(row["y_pred"])]
-                          for row in result.predictions.filter_predictions(dataset="own")})
+            found.append({(row["fold"], row["partition"], row["variant"]): [row["score"], *np.ravel(row["predicted"])]
+                          for row in lines(result, dataset="own")})
     own, other = found
     assert len(own) >= 6
     assert own.keys() == other.keys()
@@ -206,8 +207,8 @@ def test_rows_predicted_together_do_not_change_each_other(tmp_path, shape):
     with nirs4all.retrain(archive, data, verbose=0) as result:
         result.export(again)
     for source in (archive, again):
-        together = np.asarray(nirs4all.predict(source, new).y_pred)
+        together = np.asarray(nirs4all.predict(source, new).predicted)
         assert together.shape == (len(new), 2)
         for spectra, rows in ((extreme, [0]), (new[:1], [0]), (new[::-1], range(len(new))[::-1])):
-            predicted = np.asarray(nirs4all.predict(source, spectra).y_pred)
+            predicted = np.asarray(nirs4all.predict(source, spectra).predicted)
             np.testing.assert_allclose(predicted[:len(rows)], together[list(rows)], atol=1e-5)

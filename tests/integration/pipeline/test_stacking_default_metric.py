@@ -18,6 +18,7 @@ from sklearn.tree import DecisionTreeClassifier
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -56,7 +57,7 @@ def _final_row(x: np.ndarray, y: np.ndarray, first: dict[str, Any], second: dict
         {"model": last},
     ]
     with nirs4all.run(pipeline, dataset, random_state=0, workspace_path=path, save_charts=False, verbose=0) as result:
-        return result.predictions.filter_predictions(partition="test", fold_id="final")[-1]
+        return lines(result, partition="test", fold="refit")[-1]
 
 
 def _fold_scores(x: np.ndarray, y: np.ndarray) -> np.ndarray:
@@ -78,7 +79,7 @@ def test_the_best_classifiers_have_the_best_balanced_accuracy(
     reference = StackingClassifier([(str(index), model) for index, model in enumerate(models)], cv=_splitter(), stack_method="predict_proba",
                                    final_estimator=DecisionTreeClassifier(random_state=0)).fit(x[:TRAIN], y[:TRAIN])
     row = _final_row(x, y, {"select": select, **metric}, {}, DecisionTreeClassifier(random_state=0), tmp_path)
-    np.testing.assert_array_equal(np.ravel(row["y_pred"]), reference.predict(x[TRAIN:]))
+    np.testing.assert_array_equal(np.ravel(row["predicted"]), reference.predict(x[TRAIN:]))
 
 
 @pytest.mark.parametrize("aggregate", ["separate", "proba_mean"])
@@ -89,7 +90,7 @@ def test_the_choice_is_the_same_when_the_stack_reads_probabilities(aggregate: st
                                    final_estimator=LogisticRegression()).fit(x[:TRAIN], y[:TRAIN])
     row = _final_row(x, y, {"select": "best", "aggregate": aggregate, "proba": True}, {"proba": True}, LogisticRegression(), tmp_path)
     expected = reference.predict_proba(x[TRAIN:])
-    np.testing.assert_allclose(np.asarray(row["y_proba"]).reshape(expected.shape), expected, atol=1e-4)
+    np.testing.assert_allclose(np.asarray(row["probabilities"]).reshape(expected.shape), expected, atol=1e-4)
 
 
 def test_a_weighted_mean_of_probabilities_counts_the_models_equally(tmp_path: Path) -> None:
@@ -102,4 +103,4 @@ def test_a_weighted_mean_of_probabilities_counts_the_models_equally(tmp_path: Pa
     expected = LogisticRegression().fit(train, y[:TRAIN]).predict_proba(test)
     with pytest.warns(UserWarning, match="counts the models equally"):
         row = _final_row(x, y, {"aggregate": "weighted_mean", "proba": True}, {"proba": True}, LogisticRegression(), tmp_path)
-    np.testing.assert_allclose(np.asarray(row["y_proba"]).reshape(expected.shape), expected, atol=1e-4)
+    np.testing.assert_allclose(np.asarray(row["probabilities"]).reshape(expected.shape), expected, atol=1e-4)

@@ -17,7 +17,7 @@ expect:
   outcome: run
   conformal_rows:
     guarantee: invalidated
-    warnings: ["2 of 5 calibration samples were used to train or select this model: s10, s7"]
+    warnings: ["2 of 5 calibration samples were used to train or select this model", "the calibration samples that the model knows already are s10, s7"]
   cross_host:
     fields: []
     numeric_atol: 0.0

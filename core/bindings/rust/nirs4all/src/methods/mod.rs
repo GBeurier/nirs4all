@@ -24,4 +24,4 @@ pub use runtime_config::{MethodsRuntime, MethodsRuntimeIdentity, MethodsRuntimeL
 #[cfg(test)]
 #[path = "../../tests/support/methods.rs"]
 pub(crate) mod test_runtime;
-pub use crate::methods_library::configure_methods_runtime_for_source;
+pub use crate::methods_library::{configure_methods_runtime_for_source, find_methods_library_with};

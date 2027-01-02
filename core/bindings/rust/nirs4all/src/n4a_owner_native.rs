@@ -14,6 +14,9 @@ pub use crate::n4a_owner_portable::{
     NativeActionError, NativeActionReceipt, NativeBindingReceipt, NATIVE_ACTION_FEATURES,
 };
 use crate::pipeline_workflow::dsl_cut_target::{CUT_POINTS, CUT_TARGETS};
+use crate::pipeline_workflow::dsl_pipeline::CLASS_VALUES;
+use crate::pipeline_workflow::training_dataset::UNNAMED_TARGETS;
+use nirs4all_io_core::dataset::CheckedDataset;
 
 #[path = "recipe_archive.rs"]
 pub(crate) mod recipe_archive;
@@ -25,7 +28,7 @@ pub(crate) use fitted_model::keep_trained;
 pub(crate) use fitted_model::model_fields;
 pub use fitted_model::{
     host_model, host_step, model_steps, predict_model, predict_request, predict_rows,
-    retrain_model, retrain_request, transform_rows, ModelFile, ModelSource,
+    retrain_model, retrain_request, transform_rows, LoadedModel, ModelFile, ModelSource,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use fitted_model::{is_external_model, predict_external};
@@ -39,8 +42,8 @@ pub struct NativeRuntime<'a> {
 
 pub struct NativeActionRequest<'a> {
     pub entrypoint: &'a str,
-    /// The new rows, as the JSON of an IO record.
-    pub record: &'a [u8],
+    /// The new rows.
+    pub record: &'a CheckedDataset,
     pub source_id: &'a str,
     pub partition: &'a str,
     pub request_id: &'a str,
@@ -78,7 +81,7 @@ fn prepare(container: &OwnedN4a, request: &NativeActionRequest<'_>) -> ActionRes
         container,
         &ActionInput {
             entrypoint: request.entrypoint,
-            record: request.record,
+            rows: request.record,
             source_id: request.source_id,
             partition: request.partition,
             memory_budget: request.memory_budget,
@@ -172,6 +175,8 @@ pub struct ModelPrediction {
     /// The names of the training classes of each target, by predicted class number. Empty when
     /// the numbers are the classes.
     pub class_labels: Vec<Vec<String>>,
+    /// The numbers of the training classes of each target, when they have no names.
+    pub class_values: Option<serde_json::Value>,
     /// The points where a step of the model cuts its measured target into classes.
     pub cut_points: Option<serde_json::Value>,
     /// The targets in the order of the learned cuts.
@@ -239,22 +244,22 @@ pub(crate) fn predict_prepared_model(
     Ok(ModelPrediction {
         replay,
         class_labels,
+        class_values: cuts.and_then(|m| m.get(CLASS_VALUES)).cloned(),
         cut_points: cuts.and_then(|m| m.get(CUT_POINTS)).cloned(),
         cut_targets: cuts.and_then(|m| m.get(CUT_TARGETS)).cloned(),
-        unnamed_targets: cuts
-            .is_some_and(|m| m.contains_key(nirs4all_io_core::public_dataset::UNNAMED_TARGETS)),
+        unnamed_targets: cuts.is_some_and(|m| m.contains_key(UNNAMED_TARGETS)),
         receipt: prepared.receipt,
         sample_ids: prepared.sample_ids,
     })
 }
 
-/// New training bytes for a stored model. Recipe and source come from the
+/// New training rows for a stored model. Recipe and source come from the
 /// validated owner package of `container`, never from the caller.
 pub struct NativeRetrainRequest<'a> {
     pub mode: RetrainMode,
-    /// The seed of a full training, in place of the one of the recipe.
+    /// The seed of a full training or of a model alone, in place of the one of the recipe.
     pub random_state: Option<u64>,
-    pub record: &'a [u8],
+    pub record: &'a CheckedDataset,
     pub runtime: NativeRuntime<'a>,
     pub run_id: &'a str,
     pub container_id: &'a str,
@@ -266,6 +271,9 @@ pub enum RetrainMode {
     /// Every step is fitted again.
     #[default]
     Full,
+    /// The steps and the parameters of the model alone are fitted again, without the variants and
+    /// the search of its recipe.
+    Model,
     /// The fitted transformers and selectors are kept. Filters and augmenters run
     /// again, and the model, or `new_model`, is fitted. `new_model` is a step in the
     /// language of the stored recipe.
@@ -276,7 +284,7 @@ pub enum RetrainMode {
 
 pub(super) const NEW_MODEL: &str = "new_model must be one model with fixed parameters";
 
-const SEED_OF_A_TRANSFER: &str = "`random_state` is the seed of a full training, and a transfer fits one model on all the rows: write the seed in `new_model`, or use mode full";
+const SEED_OF_A_TRANSFER: &str = "`random_state` is the seed of a training with mode full or model, and a transfer fits one model on all the rows: write the seed in `new_model`, or use another mode";
 
 impl RetrainMode {
     /// The mode that a host names, with the JSON text of its new model.
@@ -291,12 +299,16 @@ impl RetrainMode {
             ("full", _) => {
                 refuse("new_model needs mode transfer: a full retrain fits the stored recipe")
             }
+            ("model", None) => Ok(Self::Model),
+            ("model", _) => {
+                refuse("new_model needs mode transfer: mode model fits the steps of this model")
+            }
             ("transfer", text) => Ok(Self::Transfer {
                 new_model: text
                     .map(|text| parse_closed_json(text, NEW_MODEL, budget))
                     .transpose()?,
             }),
-            _ => refuse("mode must be full or transfer"),
+            _ => refuse("mode must be full, model or transfer"),
         }
     }
 }
@@ -317,17 +329,18 @@ impl NativeRetrained {
     /// The file of the new model.
     pub fn file(self) -> ActionResult<OwnedN4a> {
         match (self.container, self.run) {
-            (None, Some(run)) => recipe_archive(&run.record, N4aMemoryBudget::host_allocator()),
+            (None, Some(run)) => {
+                let model = run.model(None).map_err(NativeActionError::Record)?;
+                recipe_archive(&model, N4aMemoryBudget::host_allocator())
+            }
             (made, _) => Ok(made.expect("a fit without folds has its file")),
         }
     }
 }
 
-/// Fit the stored recipe on `request.record` and seal a new archive. A full retrain
-/// of a model with folds goes through the producer and its native policy. A transfer,
-/// or a model without folds, gives one fit of the selected configuration on every
-/// training row, without a score. `container` stays immutable; the result is a new
-/// model, not a continuation of the stored fit.
+/// Train the stored recipe on `request.record`. A full retrain, or a new training of this model
+/// alone, runs it as the first time. A transfer gives one fit of the selected configuration on
+/// every training row, without a score, and a new archive. `container` stays immutable.
 pub fn retrain_n4a_native(
     container: &OwnedN4a,
     request: NativeRetrainRequest<'_>,
@@ -349,14 +362,11 @@ pub(crate) fn retrain_stored(
         return Err(NativeActionError::Record(SEED_OF_A_TRANSFER.into()));
     }
     // The kept steps read the bands of their training. The new archive keeps the rows as read.
-    let given = normalized_record(&decode_record(request.record, request.memory_budget)?)?;
-    let (read, warnings) = stored.with_training_bands(&given)?;
-    let record;
-    let mut request = request;
-    if read != given {
-        record = serde_json::to_vec(&read).map_err(|e| NativeActionError::Record(e.to_string()))?;
-        request.record = &record;
-    }
+    let (rows, warnings) = stored.with_training_bands(request.record)?;
+    let request = NativeRetrainRequest {
+        record: &rows,
+        ..request
+    };
     let mut made = recipe_archive::retrain(stored, request)?;
     made.warnings.extend(warnings);
     Ok(made)

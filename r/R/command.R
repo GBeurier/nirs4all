@@ -31,9 +31,10 @@
 
 .nirs4all_read_text <- function(path) paste(readLines(path, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
 
-# `record` is the text of the request, or a list. The answer keeps its exact text. With `file`, Core writes this file.
-# `follow` has functions that receive the tasks and the trials of a run while it goes on.
-.nirs4all_call <- function(command, options = list(), record = NULL, file = NULL, follow = NULL) {
+# `record` is the text of the request, a list, or a frame. `data` has the datasets, the matrices and the files of Core that the
+# request names with .nirs4all_frames(). An answer in JSON keeps its exact text, and a frame comes as its tables. With `file`, Core
+# writes this file. `follow` has functions that receive the tasks and the trials of a run while it goes on.
+.nirs4all_call <- function(command, options = list(), record = NULL, file = NULL, follow = NULL, data = NULL) {
   cli <- .nirs4all_cli()
   directory <- tempfile("nirs4all-")
   dir.create(directory)
@@ -41,9 +42,15 @@
   output <- if (is.null(file)) file.path(directory, "output") else .nirs4all_full_path(file)
   args <- c(command, "--output", output)
   if (!is.null(record)) {
-    input <- file.path(directory, "input.json")
-    writeLines(enc2utf8(.nirs4all_json(record)), input, useBytes = TRUE)
+    input <- file.path(directory, "input")
+    if (inherits(record, "nirs4all_frame")) .nirs4all_write_frame(record, input) else writeLines(enc2utf8(.nirs4all_json(record)), input, useBytes = TRUE)
     args <- c(args, "--input", input)
+  }
+  for (i in seq_along(data)) {
+    own <- file.path(directory, paste0("data-", i))
+    if (inherits(data[[i]], "nirs4all_frame")) .nirs4all_write_frame(data[[i]], own) else
+      own <- if (is.character(data[[i]])) data[[i]] else .nirs4all_data_file(data[[i]])
+    args <- c(args, "--data", own)
   }
   options <- options[!vapply(options, is.null, logical(1))]
   for (name in names(options))
@@ -61,10 +68,14 @@
     stop(sub("^Core archive refusal: ", "", paste(said, collapse = "\n")), call. = FALSE)
   if (length(said)) warning(paste(said, collapse = "\n"), call. = FALSE)
   if (!is.null(file)) return(file)
+  if (.nirs4all_is_frame(output)) return(.nirs4all_read_frame(output))
   text <- .nirs4all_read_text(output)
   if (!grepl("^\\s*[[{\"0-9tfn-]", text) || !jsonlite::validate(text)) return(text)
   .nirs4all_with_text(.nirs4all_decode(text), text)
 }
+
+# The names of `count` files of `data` in a request, after the first `from` ones.
+.nirs4all_frames <- function(count, from = 0L) sprintf('{"frame":%d}', from + seq_len(count) - 1L)
 
 # Run Core and give each finished task to `follow$task` and the trials to `follow$trials`. An error of these
 # functions stops the run, and so does FALSE from `follow$trials`.
@@ -111,6 +122,9 @@
   result
 }
 
+# What a table or an answer tells its reader.
+.nirs4all_say <- function(notes) for (note in unlist(notes)) message(note)
+
 .nirs4all_run_id <- function(what) paste0("run:r:", what, ":", basename(tempfile()))
 
 .nirs4all_full_path <- function(path) {
@@ -149,15 +163,18 @@ nirs4all_command <- function(name, options = list(), record = NULL) .nirs4all_ca
 
 .nirs4all_quote <- function(value) as.character(jsonlite::toJSON(value, auto_unbox = TRUE, null = "null"))
 
-# A name, or an option with its parts.
-.nirs4all_name_or <- function(value) if (is.character(value)) .nirs4all_quote(value) else .nirs4all_json(value)
-
 # An object whose members are JSON texts. A member that is NULL is left out.
 .nirs4all_object <- function(...) {
   given <- Filter(Negate(is.null), list(...))
   if (!length(given)) return("{}")
   paste0("{", paste0('"', names(given), '":', given, collapse = ","), "}")
 }
+
+# A whole number without an exponent: Core refuses 1e+05 as a count.
+.nirs4all_whole <- function(n) if (is.double(n) && length(n) == 1L && isTRUE(n == trunc(n)) && abs(n) <= .Machine$integer.max) as.integer(n) else n
+
+# The arguments that the user gave.
+.nirs4all_given <- function(...) lapply(Filter(Negate(is.null), list(...)), .nirs4all_whole)
 
 .nirs4all_maybe <- function(value, write = .nirs4all_json) if (!is.null(value)) write(value)
 
@@ -185,17 +202,16 @@ print.nirs4all_native_json <- function(x, ...) {
   invisible(x)
 }
 
-#' The exact JSON that Core wrote for a result
+#' The exact JSON that Core wrote for an answer
 #'
-#' A result is an R list. R cannot keep every distinction of JSON: a list of one number and a
+#' An answer, as an explanation or a calibration, is an R list. R cannot keep every distinction of JSON: a list of one number and a
 #' number, or an integer above 2^53. This function returns the unchanged text of Core, for storage
 #' or exchange.
-#' @param object A result of a function of this package.
+#' @param object An answer of a function of this package.
 #' @return One JSON text.
 #' @export
 nirs4all_native_json <- function(object) {
   json <- attr(object, "native_json", exact = TRUE)
-  if (is.null(json) && is.list(object)) json <- object[["native_json"]]
   if (!is.character(json) || length(json) != 1L) stop("this object holds no JSON of Core", call. = FALSE)
   as.vector(unclass(json))
 }

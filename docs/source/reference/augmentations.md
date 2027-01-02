@@ -153,9 +153,9 @@ Entries beginning with `augmentation.` are Methods IDs. Use
 
 ## Mixup
 
-Both mixup methods require numeric targets. Use a catalog step with
-`role="augmenter"` and `augmentation_policy={"sample_scope": "train_only", "feature_scope": "none"}`.
-See {doc}`/user_guide/augmentation/augmentations` for the two-parent result.
+Both mixup methods require numeric targets. Write them in a `sample_augmentation` step, such as
+`{"sample_augmentation": {"transformers": [roles.Mixup(alpha=0.2)], "count": 1}}`. Only training rows get copies, and the
+target of a copy is mixed with the same weight as its spectrum. See {doc}`/user_guide/augmentation/augmentations`.
 
 | Class or method ID | Key Parameters | Description |
 |-------|---------------|-------------|

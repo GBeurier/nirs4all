@@ -12,13 +12,11 @@ function explained = explain(model, data, varargin)
 %   bin_size, bin_stride, bin_aggregation and max_display take a value or a struct by chart.
 %   A waterfall uses disjoint sums and ignores a shared stride or aggregation.
 %   Row explanations have attributions, expected_value, and the method and the rows that Core used.
-model = nirs4all.internal.asModel(model);
-if ~any(strcmp(model.kind, {'run', 'runs'})), error('nirs4all:Argument', 'Only the model of a run has an explanation'); end
 o = nirs4all.internal.options(struct('method', 'auto', 'n_background', 100, 'background_indices', [], 'sample_indices', [], ...
     'output', [], 'feature_names', [], 'group_width', [], 'group_ranges', [], 'baseline', 'background', 'n_permutations', [], ...
     'n_coalitions', [], 'lime_kernel_width', [], 'lime_ridge', [], 'random_state', [], 'engine', 'n4m', 'include_rows', false, 'sample_ids', [], ...
     'visualizations', [], 'bin_size', [], 'bin_stride', [], 'bin_aggregation', [], 'max_display', []), varargin);
-rows = nirs4all.internal.newRows(data, o.sample_ids);
+[flags, kept] = nirs4all.internal.modelFlags(model, 'explain'); [rows, flags] = nirs4all.internal.newRows(data, o.sample_ids, flags); %#ok<ASGLU>
 o = rmfield(o, 'sample_ids'); pairs = {};
 for name = fieldnames(o).'
     value = o.(name{1}); if isempty(value), continue; end
@@ -27,5 +25,5 @@ for name = fieldnames(o).'
     else, value = nirs4all.internal.toJSON(value); end
     pairs = [pairs {name{1}, value}]; %#ok<AGROW>
 end
-explained = nirs4all.internal.warn(nirs4all.internal.call('explain', nirs4all.internal.ask('explain'), nirs4all.internal.object('model', model.native_json, rows{:}, 'options', nirs4all.internal.object(pairs{:}))));
+explained = nirs4all.internal.warn(nirs4all.internal.call('explain', flags, nirs4all.internal.object(rows{:}, 'options', nirs4all.internal.object(pairs{:}))));
 end

@@ -46,9 +46,9 @@ pipeline = [
 
 result = nirs4all.run(pipeline, dataset="sample_data/regression.yaml")
 
-# fold_id="avg" gives one row for each variant, best first
-for row in result.top(10, fold_id="avg"):
-    print(row["preprocessings"], row["val_score"])
+# One model for each variant, the best first
+for model in result.models.top(10):
+    print(model.preprocessings, model.score("cv.rmse"))
 # → 3 variants: SNV, MSC, Detrend
 ```
 
@@ -456,7 +456,7 @@ variant is chosen among the 2 that worked.
 ```
 
 A search with `finetune_params` goes on in the same way after a trial that fails. This trial is in
-`result.searches`, with its `status`.
+`result.searches`, with its `state` and its `error`.
 
 The run still stops:
 
@@ -583,11 +583,9 @@ result = nirs4all.run(
     verbose=1
 )
 
-# One row for each variant, best first
-variants = result.top(100, fold_id="avg")
-print(f"Tested {len(variants)} variants")
-print(f"Best preprocessing: {variants[0]['preprocessings']}")
-print(f"RMSECV: {result.cv_best_score:.4f}")
+print(f"Tested {len(result.models)} variants")
+print(f"Best preprocessing: {result.best.preprocessings}")
+print(f"RMSECV: {result.best.score('cv.rmse'):.4f}")
 
 # Export the best variant, trained again on all training samples
 result.export("best_model.n4a")

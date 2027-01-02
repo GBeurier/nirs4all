@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { foldsOf } from './folds.mjs';
 
 const root = new URL('../../../', import.meta.url), read = (file) => fs.readFileSync(new URL(file, root), 'utf8');
 const pages = ['bindings/wasm/README.md', 'docs/getting_started.md', 'docs/datasets_and_folds.md', 'docs/native_workspace.md', 'docs/WORKSPACE_BROWSER_TRANSPORT.md', 'docs/browser-native-pipeline.md'];
@@ -18,7 +19,7 @@ const y = X.map((row) => row[0] * 2 - row[2] + 0.7);
 
 /** The files that the pages take as known: the tables, and the workspace `fruit` with a run. */
 async function files() {
-  const { create_workspace, operator, run, save_experiment } = await import('nirs4all');
+  const { create_workspace, operator, run } = await import('nirs4all');
   const table = (rows, name) => rows.map((row, i) => [`${name}${i}`, ...row.map((value) => value.toFixed(6).replace('.', ','))].join(';'));
   const head = ['sample_id', ...X[0].map((_, j) => 1100 + 20 * j)].join(';');
   fs.writeFileSync('spectra.csv', [`${head};protein`, ...table(X.map((row, i) => [...row, y[i]]), 's')].join('\n'));
@@ -26,13 +27,13 @@ async function files() {
   fs.writeFileSync('wheat.csv', [`plot,${X[0].map((_, j) => 1100 + 20 * j)},protein`, ...X.map((row, i) => `p${i % 6},${row},${y[i]}`)].join('\n'));
   await create_workspace('fruit', 'fruit');
   const recipe = [{ split: 'n4m:splitters.spxy_fold', params: { n_splits: 3 } }, { model: operator('n4m:models.regularized.ridge') }];
-  await save_experiment(await run(recipe, { X, y }, { workspace_path: 'fruit' }), 'experiment');
+  await (await run(recipe, { X, y }, { workspace_path: 'fruit' })).save('saved');
 }
 
-/** What docs/WORKSPACE_BROWSER_TRANSPORT.md gives to `open_experiment`. */
-const experiment = () => ({ X: X.slice(0, 2), files: Object.fromEntries(fs.readdirSync('experiment', { recursive: true, withFileTypes: true })
+/** What docs/WORKSPACE_BROWSER_TRANSPORT.md gives to `open_results`. */
+const saved = () => ({ X: X.slice(0, 2), files: Object.fromEntries(fs.readdirSync('saved', { recursive: true, withFileTypes: true })
   .filter((item) => item.isFile()).map((item) => path.join(item.parentPath, item.name))
-  .map((file) => [path.relative('experiment', file), new Uint8Array(fs.readFileSync(file))])) });
+  .map((file) => [path.relative('saved', file), new Uint8Array(fs.readFileSync(file))])) });
 
 async function hostContainer() {
   const hostModelBytes = Uint8Array.of(0, 255, 13, 10), member = 'payloads/model.bin', chunks = [];
@@ -51,12 +52,12 @@ const receipts = [];
 // `has` is a text of the block, `inputs` what the page takes as known, and `check` what the page says about the result.
 const examples = [
   { has: 'write_n4a_stream(', inputs: hostContainer, check: ({ same }, { chunks, hostModelBytes }) => { assert.deepEqual(chunks, [...hostModelBytes]); assert.deepEqual([...same], chunks); } },
-  { has: 'open_experiment(files)', page: true, inputs: experiment, check: ({ rows, prediction }) => { assert.ok(rows.length); assert.equal(prediction.y_pred.length, 2); } },
-  { has: 'const bytes = await save(model); // a .n4a', page: true, inputs: () => ({ X, y }), check: ({ prediction }) => assert.equal(prediction.y_pred.length, 2) },
+  { has: 'open_results(files)', page: true, inputs: saved, check: async ({ rows, prediction }) => { assert.ok(rows.rows); assert.equal(await prediction.length, 2); } },
+  { has: 'const bytes = await save(model); // a .n4a', page: true, inputs: () => ({ X, y }), check: async ({ prediction }) => assert.equal(await prediction.length, 2) },
   { has: 'on_training_augmentation', page: true, inputs: () => ({ X, y, keep: (receipt) => receipts.push(receipt) }), check: () => assert.ok(receipts.length) },
   { has: 'const data = await dataset(wheat', check: ({ data }) => assert.equal(data.toJSON().dataset.groups.values[6], 'p0') },
   { has: "group_by: 'plot'", inputs: async () => ({ data: { X, y, metadata: { plot: X.map((_, i) => `p${i % 6}`) }, groups: 'plot' } }),
-    check: ({ result }) => assert.equal(result.outcome.effective_plan.fold_set.folds.length, 5) },
+    check: async ({ result }) => assert.equal((await foldsOf(result)).length, 5) },
   { has: 'native_json(view)', check: ({ exact, view }) => assert.deepEqual(Object.keys(JSON.parse(exact)), Object.keys(view)) },
 ];
 
@@ -89,10 +90,9 @@ test('the ONNX examples share an archive between the typed and row APIs', async 
   assert.ok(result.values.every(Number.isFinite));
   assert.equal(result.container_sha256, info.container_sha256);
   const { rows } = await runBlock(neural[1].code, { archive, ort });
-  assert.deepEqual(rows.sample_ids, ['s9']);
-  assert.equal(rows.container_sha256, info.container_sha256);
-  assert.deepEqual(rows.y_pred, [[...result.values]]);
-  assert.deepEqual(rows.raw_values, rows.y_pred);
+  assert.deepEqual(await rows.sample_ids, ['s9']);
+  const { y1, y2 } = await rows.predicted;
+  assert.deepEqual([...y1, ...y2], [...result.values]);
 });
 
 test('the JavaScript examples of the pages run', { skip: missing.length > 0 && `not available: ${missing.join(', ')}` }, async (t) => {
@@ -112,7 +112,7 @@ test('the JavaScript examples of the pages run', { skip: missing.length > 0 && `
       if (example.page) use_wasm();
       try {
         const inputs = await example.inputs?.() ?? {};
-        example.check(await runBlock(code, inputs), inputs);
+        await example.check(await runBlock(code, inputs), inputs);
       } finally { use_wasm(false); }
     });
   }

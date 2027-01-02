@@ -9,15 +9,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-pytest.importorskip("sklearn")
-from sklearn.cross_decomposition import PLSRegression
-
-from nirs4all_core._fitted_model import load_model
+sklearn = pytest.importorskip("sklearn")
+from nirs4all_core import _models
 from nirs4all_core._native_pipeline import run_pipeline
-from nirs4all_core._run_result import RunResult
+from nirs4all_core._sdk import Sdk
 from nirs4all_core._sklearn_host import SklearnHost
-from nirs4all_core.host import _HostProgram
-from nirs4all_core.host import read_answer, write_call
+from nirs4all_core.host import _HostProgram, read_answer, write_call
+from reads import fits as fits_of
+from sklearn.cross_decomposition import PLSRegression
 
 pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
 needs_r = pytest.mark.skipif(not os.environ.get("NIRS4ALL_HOST_R"), reason="needs NIRS4ALL_HOST_R, an Rscript with nirs4all and mixOmics")
@@ -36,16 +35,26 @@ def python_program(monkeypatch):
     monkeypatch.setenv("NIRS4ALL_HOST_PYTHON", sys.executable)
 
 
+def load_model(path, host=None):
+    return _models.load_model(path, Sdk(host))
+
+
 def rows(run):
-    return run._record["results"]["predictions"]
+    """The predictions of each fold, then those of the final model."""
+    return [*(run.best.predictions("cv", fold) for fold in run.best.folds()["fold"]), run.best.predictions("test")]
+
+
+def texts(run):
+    return [one.table().to_csv() for one in rows(run)]
 
 
 def values(model):
-    return np.array(model.predict(QUERY)["outputs"][0]["predictions"][0]["values"])[:, 0]
+    return model.predict(QUERY).predicted
 
 
 def operators(run):
-    return {step["operator"]: step for step in RunResult([run]).operators.values()}
+    """What ran each operator, by its name in the recipe."""
+    return {f"{line['language']}:{line['operator']}": line for line in run.models.provenance().to_dict("records")}
 
 
 @pytest.mark.parametrize("n_jobs", [1, 2])
@@ -53,11 +62,11 @@ def test_a_program_gives_the_numbers_of_the_host_in_the_process(python_program, 
     steps = [SCALE, RANGE, RIDGE]
     inside = run_pipeline(RECORD, steps, host=SklearnHost(), run_id="run:one")
     outside = run_pipeline(RECORD, steps, run_id="run:one", n_jobs=n_jobs)
-    assert rows(outside) == rows(inside)
+    assert texts(outside) == texts(inside)
     ran = operators(outside)[RIDGE["model"]["class"]]
     assert ran == operators(inside)[RIDGE["model"]["class"]]
-    assert ran["library"].startswith("scikit-learn ")
-    assert ran["program"] == sys.executable and ran["version"] == f"Python {sys.version.split()[0]}"
+    assert (ran["library"], ran["version"]) == ("scikit-learn", sklearn.__version__)
+    assert ran["program"] == f"Python {sys.version.split()[0]}"
 
 
 def test_a_model_file_predicts_with_the_program(python_program, tmp_path, monkeypatch):
@@ -163,10 +172,10 @@ def test_a_recipe_of_three_languages_gives_the_numbers_of_each_part(python_progr
     known = run_pipeline(RECORD, [PLSRegression(2)], host=SklearnHost())
     for one, two, three in zip(rows(run), rows(alone), rows(known), strict=True):
         # A PLS that scales its columns does not see the two steps before it.
-        np.testing.assert_allclose(one["y_pred"], three["y_pred"], atol=1e-9)
-        np.testing.assert_allclose(two["y_pred"], three["y_pred"], atol=1e-9)
+        np.testing.assert_allclose(one.predicted, three.predicted, atol=1e-9)
+        np.testing.assert_allclose(two.predicted, three.predicted, atol=1e-9)
     ran = operators(run)["r:mixOmics::pls"]
-    assert ran["library"].startswith("mixOmics ") and ran["version"].startswith("R ")
+    assert ran["library"] == "mixOmics" and ran["version"] and ran["program"].startswith("R ")
 
     path = tmp_path / "model.n4a"
     run.export(path)
@@ -181,10 +190,10 @@ def test_classes_seeds_and_refusals_of_r():
     record = json.loads((DATA / "native_composition_12x3.classes.json").read_text())
     forest = {"model": {"class": "r:ranger::ranger", "params": {"num.trees": 20}}}
     one, two = (run_pipeline(record, {"schema": "dag-ml.pipeline-dsl.v1", "generation": {"profile": "ordered-python-v1", "seed": 5}, "dsl": [forest]}, run_id="run:r") for _ in range(2))
-    assert rows(one) == rows(two)
-    fits = RunResult([one]).random_state["fits"]
+    assert texts(one) == texts(two)
+    fits = fits_of(one)
     assert fits and all(fit["received"] == ["seed"] for fit in fits)
-    found, known = ({label for row in rows(one) for label in np.ravel(row[side])} for side in ("y_pred", "y_true"))
+    found, known = ({label for own in rows(one) for label in getattr(own, side)} for side in ("predicted", "measured"))
     assert found and found <= known
     with pytest.raises((RuntimeError, ValueError), match="glmnet.* refuses its parameters: .*lambda"):
         run_pipeline(RECORD, [{"model": {"class": "r:glmnet::glmnet"}}])
@@ -194,7 +203,7 @@ def test_classes_seeds_and_refusals_of_r():
 
 def check_small_program(run, path, expected, code):
     """Each fit received a seed. The run, and its model file read again, give these predictions."""
-    fits = run._record["results"]["manifest"]["run"]["random_state"]["fits"]
+    fits = fits_of(run)
     assert len({fit["seed"] for fit in fits}) == len(fits) > 0
     np.testing.assert_allclose(values(run), expected, atol=1e-9)
     run.export(path)
@@ -222,7 +231,7 @@ def test_a_model_of_octave(monkeypatch, tmp_path, training_rows):
     code.write_text((FIXTURES / "line_model.m").read_text())
     monkeypatch.setenv("OCTAVE_PATH", os.pathsep.join([str(bindings / "matlab"), str(tmp_path)]))
     run = run_pipeline(RECORD, [{"model": {"class": "octave:line_model", "params": {"alpha": 0.5}}}])
-    assert operators(run)["octave:line_model"]["version"].startswith("Octave ")
+    assert operators(run)["octave:line_model"]["program"].startswith("Octave ")
     check_small_program(run, tmp_path / "model.n4a", Ridge(alpha=0.5).fit(*training_rows).predict(QUERY), code)
 
 
@@ -234,5 +243,5 @@ def test_a_model_of_node(monkeypatch, tmp_path, training_rows):
     monkeypatch.chdir(tmp_path)
     model = "javascript:./models.mjs#mean"
     run = run_pipeline(RECORD, [{"model": {"class": model, "params": {"shift": 2}}}])
-    assert operators(run)[model]["version"].startswith("Node.js ")
+    assert operators(run)[model]["program"].startswith("Node.js ")
     check_small_program(run, tmp_path / "model.n4a", [training_rows[1].mean() + 2] * len(QUERY), tmp_path / "models.mjs")

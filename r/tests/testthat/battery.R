@@ -159,11 +159,11 @@ battery_recipe <- function(node, case, data) {
         lapply(data$train, function(i) as.list(data$X_target[i, ])), data$ids[data$train])))))
 }
 
-battery_values <- function(block) {
-  ids <- vapply(block$unit_ids, function(id) id$id, "")
-  values <- do.call(rbind, lapply(block$values, function(row) as.numeric(unlist(row))))
-  dimnames(values) <- list(ids, NULL)
-  values
+# The predictions of a run, as a matrix of numbers. Classes come back as their names, which are numbers here.
+battery_values <- function(predictions) {
+  values <- predictions$predicted
+  if (is.character(values)) values <- as.numeric(values)
+  matrix(values, length(predictions$sample_ids), dimnames = list(predictions$sample_ids, NULL))
 }
 
 # A refusal is a value: the caller compares it with the declared one.
@@ -214,14 +214,13 @@ battery_run <- function(node, case, directory) {
 
   out <- list(reference = battery_try(battery_reference(node, case, data)))
   fitted <- battery_try(suppressWarnings(nirs4all_run(recipe$pipeline,
-    nirs4all_dataset(record, operands = recipe$operands), save_artifacts = FALSE, save_charts = FALSE)))
+    nirs4all_dataset(record, operands = recipe$operands), save_artifacts = FALSE, save_charts = FALSE, verbose = 0)))
   if (battery_refused(fitted)) return(c(out, list(pipeline = fitted)))
-  out$folds <- lapply(fitted$outcome$effective_plan$fold_set$folds, function(fold)
-    list(train = sort(unlist(fold$train_sample_ids), method = "radix"),
-         validation = sort(unlist(fold$validation_sample_ids), method = "radix")))
-  out$oof <- battery_values(fitted$outcome$oof_averages[[1L]]$predictions)
-  # Only a run of the recipe language has an archive.
-  for (route in c("json", if (case$role != "augmenter") "n4a")) out[[route]] <- battery_try(nirs4all_export(fitted, file_in(paste0("model.", route))))
+  rows <- fitted$fold_samples
+  of_fold <- function(fold, role) sort(rows$sample_ids[rows$fold == fold & rows$role == role], method = "radix")
+  out$folds <- lapply(unique(rows$fold), function(fold) list(train = of_fold(fold, "learned"), validation = of_fold(fold, "predicted")))
+  out$oof <- battery_values(fitted$best$predictions(c("cv", "validation"), "average"))
+  out$n4a <- battery_try(nirs4all_export(fitted, file_in("model.n4a")))
   out
 }
 
@@ -255,13 +254,9 @@ battery_problems <- function(case, run, replay, declared = NULL) {
   if (!setequal(rownames(run$oof), rownames(reference$oof))) note("out-of-fold rows differ") else
     if (!identical(unname(run$oof[rownames(reference$oof), , drop = FALSE]), unname(reference$oof)))
       note("out-of-fold predictions differ")
-  for (route in c("json", if (case$role != "augmenter") "n4a")) {
-    exported <- run[[route]]
-    result <- replay[[route]]
-    if (battery_refused(exported)) note(route, " refused: ", exported$message) else
-      if (is.null(result)) note(route, " is missing") else
-        if (battery_refused(result)) note(route, " replay refused: ", result$message) else
-          if (!identical(result, unname(reference$refit))) note(route, " replay differs")
-  }
+  if (battery_refused(run$n4a)) note("the export refused: ", run$n4a$message) else
+    if (is.null(replay)) note("the replay is missing") else
+      if (battery_refused(replay)) note("the replay refused: ", replay$message) else
+        if (!identical(replay, unname(reference$refit))) note("the replay differs")
   problems
 }

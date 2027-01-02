@@ -7,8 +7,11 @@ import pytest
 
 pytest.importorskip("sklearn")
 from nirs4all_core._dataset import dataset
-from nirs4all_core._native_pipeline import NativePipeline, run_pipeline
+from nirs4all_core._models import load_model
+from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._sdk import Sdk
 from nirs4all_core._sklearn_host import SklearnHost
+from reads import held_out
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
@@ -24,16 +27,6 @@ COPIED = np.array([0, 3, 3, 9, 17, 20])
 NOISY = X[COPIED] + RNG.normal(size=(6, 5)) * 0.3
 
 
-def held_out(result):
-    blocks = [entry["predictions"] for entry in result.outcome["oof_averages"]]
-    block = next(block for block in blocks if block["fold_id"] == "avg")
-    return {unit["id"]: value[0] for unit, value in zip(block["unit_ids"], block["values"], strict=True)}
-
-
-def predicted(result, x):
-    return np.array(result.predict(x)["outputs"][0]["predictions"][0]["values"])[:, 0]
-
-
 def by_hand(fit, query):
     of_fit = np.isin(COPIED, fit)
     rows, targets = np.concatenate([X[fit], NOISY[of_fit]]), np.concatenate([Y[fit], Y[COPIED[of_fit]]])
@@ -45,15 +38,15 @@ def test_copies_train_with_their_row_in_the_folds_the_final_model_and_the_file(t
     copy_of = [None] * 24 + [NAMES[row] for row in COPIED]
     data = dataset({"spectra": np.concatenate([X, NOISY])}, y=np.concatenate([Y, Y[COPIED]]), sample_ids=names, copy_of=copy_of)
     result = run_pipeline(data.to_dict(), [KFold(4), StandardScaler(), {"model": Ridge()}], host=SklearnHost())
-    rows = held_out(result)
+    rows = held_out(result.best)
     assert set(rows) == set(NAMES)
     for fit, held in KFold(4).split(X):
         np.testing.assert_allclose([rows[NAMES[row]] for row in held], by_hand(fit, X[held]), rtol=0, atol=1e-9)
     new = X[:4] + 0.5
     expected = by_hand(np.arange(24), new)
-    saved = NativePipeline.load(result.export(tmp_path / "model.n4a"), host=SklearnHost())
+    saved = load_model(result.export(tmp_path / "model.n4a"), Sdk(SklearnHost()))
     for model in (result, saved, result.retrain(data.to_dict())):
-        np.testing.assert_allclose(predicted(model, new), expected, rtol=0, atol=1e-9)
+        np.testing.assert_allclose(model.predict(new).predicted, expected, rtol=0, atol=1e-9)
 
 
 def test_a_copy_adds_no_weight_to_its_unit():
@@ -73,4 +66,4 @@ def test_a_copy_adds_no_weight_to_its_unit():
         weights = 1 / np.bincount(unit[rows])[unit[rows]]
         return Ridge().fit(np.concatenate([X, NOISY])[rows], targets[rows], sample_weight=weights).predict(query)
 
-    np.testing.assert_allclose(predicted(result, X), weighted(np.arange(24), X), rtol=0, atol=1e-9)
+    np.testing.assert_allclose(result.predict(X).predicted, weighted(np.arange(24), X), rtol=0, atol=1e-9)

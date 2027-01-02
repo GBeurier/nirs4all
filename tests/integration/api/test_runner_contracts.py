@@ -19,6 +19,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs, SpectroDataset
+from tests._core_reads import lines, numbers
 
 N_TRAIN = 24
 
@@ -36,7 +37,7 @@ def _run(pipeline, dataset, workspace: Path, **options):
 
 
 def _rows(result, **filters) -> list[dict]:
-    return result.predictions.filter_predictions(**filters)
+    return lines(result, **filters)
 
 
 def _rmse(truth: np.ndarray, predicted: np.ndarray) -> float:
@@ -45,22 +46,22 @@ def _rmse(truth: np.ndarray, predicted: np.ndarray) -> float:
 
 def _assert_matches_sklearn(result, estimator, x, y, folds, *, model_name: str | None = None, dataset_name: str | None = None) -> None:
     """Compare every fold and the final fit with independent estimators."""
-    filters = {key: value for key, value in {"model_name": model_name, "dataset_name": dataset_name}.items() if value}
+    filters = {key: value for key, value in {"name": model_name, "dataset": dataset_name}.items() if value}
     train_x, train_y = x[:N_TRAIN], y[:N_TRAIN]
     for fold, (fit, held) in enumerate(folds):
-        (row,) = _rows(result, partition="val", fold_id=f"fold{fold}", **filters)
-        np.testing.assert_array_equal(np.sort(row["sample_indices"]), held)
-        ids = np.asarray(row["sample_indices"])
-        np.testing.assert_array_equal(np.ravel(row["y_true"]), train_y[ids])
+        (row,) = _rows(result, partition="cv", fold=f"fold{fold}", **filters)
+        np.testing.assert_array_equal(np.sort(row["positions"]), held)
+        ids = np.asarray(row["positions"])
+        np.testing.assert_array_equal(np.ravel(row["measured"]), train_y[ids])
         expected = clone(estimator).fit(train_x[fit], train_y[fit]).predict(train_x[ids])
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), np.ravel(expected), rtol=1e-5, atol=1e-5)
-        assert row["val_score"] == pytest.approx(_rmse(train_y[ids], expected), abs=1e-5)
-    (row,) = _rows(result, partition="test", fold_id="final", **filters)
-    np.testing.assert_array_equal(row["sample_indices"], np.arange(N_TRAIN, len(x)))
-    np.testing.assert_array_equal(np.ravel(row["y_true"]), y[N_TRAIN:])
+        np.testing.assert_allclose(np.ravel(row["predicted"]), np.ravel(expected), rtol=1e-5, atol=1e-5)
+        assert row["score"] == pytest.approx(_rmse(train_y[ids], expected), abs=1e-5)
+    (row,) = _rows(result, partition="test", fold="refit", **filters)
+    np.testing.assert_array_equal(row["positions"], np.arange(N_TRAIN, len(x)))
+    np.testing.assert_array_equal(np.ravel(row["measured"]), y[N_TRAIN:])
     expected = clone(estimator).fit(train_x, train_y).predict(x[N_TRAIN:])
-    np.testing.assert_allclose(np.ravel(row["y_pred"]), np.ravel(expected), rtol=1e-5, atol=1e-5)
-    assert row["test_score"] == pytest.approx(_rmse(y[N_TRAIN:], expected), abs=1e-5)
+    np.testing.assert_allclose(np.ravel(row["predicted"]), np.ravel(expected), rtol=1e-5, atol=1e-5)
+    assert row["score"] == pytest.approx(_rmse(y[N_TRAIN:], expected), abs=1e-5)
 
 
 def _spectro(x, y) -> SpectroDataset:
@@ -107,8 +108,8 @@ def test_every_model_is_scored_and_the_lowest_cv_error_wins(tmp_path: Path) -> N
         for name, model in models.items():
             _assert_matches_sklearn(result, model, x, y, folds, model_name=name)
         assert min(scores, key=scores.get) == "ridge"
-        assert result.cv_best["model_name"] == "ridge"
-        assert result.cv_best_score == pytest.approx(scores["ridge"], abs=1e-5)
+        assert result.best.name == "ridge"
+        assert result.best.score() == pytest.approx(scores["ridge"], abs=1e-5)
 
 
 @pytest.mark.parametrize("model", [LogisticRegression(), KNeighborsClassifier(3)], ids=["logistic", "knn"])
@@ -124,15 +125,14 @@ def test_classifier_folds_and_final_model_match_sklearn(tmp_path: Path, model) -
     with _run([StandardScaler(), splitter, clone(model)], dataset, tmp_path / "workspace") as result:
         estimator = make_pipeline(StandardScaler(), model)
         for fold, (fit, held) in enumerate(splitter.split(x[:N_TRAIN], y[:N_TRAIN])):
-            (row,) = _rows(result, partition="val", fold_id=f"fold{fold}")
-            ids = np.asarray(row["sample_indices"])
+            (row,) = _rows(result, partition="cv", fold=f"fold{fold}")
+            ids = np.asarray(row["positions"])
             np.testing.assert_array_equal(np.sort(ids), held)
             expected = clone(estimator).fit(x[fit], y[fit]).predict(x[ids])
-            names = np.array(row["class_names"])  # A row holds the codes of the classes.
-            np.testing.assert_array_equal(names[np.ravel(row["y_true"]).astype(int)], y[ids])
-            np.testing.assert_array_equal(names[np.ravel(row["y_pred"]).astype(int)], expected)
+            np.testing.assert_array_equal(numbers(row["measured"]), y[ids])
+            np.testing.assert_array_equal(numbers(row["predicted"]), expected)
             recall = np.mean([np.mean(expected[y[ids] == label] == label) for label in np.unique(y[ids])])
-            assert row["val_score"] == pytest.approx(recall)
-        (row,) = _rows(result, partition="test", fold_id="final")
-        np.testing.assert_array_equal(names[np.ravel(row["y_true"]).astype(int)], y[N_TRAIN:])
-        np.testing.assert_array_equal(names[np.ravel(row["y_pred"]).astype(int)], clone(estimator).fit(x[:N_TRAIN], y[:N_TRAIN]).predict(x[N_TRAIN:]))
+            assert row["score"] == pytest.approx(recall)
+        (row,) = _rows(result, partition="test", fold="refit")
+        np.testing.assert_array_equal(numbers(row["measured"]), y[N_TRAIN:])
+        np.testing.assert_array_equal(numbers(row["predicted"]), clone(estimator).fit(x[:N_TRAIN], y[:N_TRAIN]).predict(x[N_TRAIN:]))

@@ -56,18 +56,8 @@ pub fn direct_run(case: &Value, data: Direct) -> Output {
     Ok(out)
 }
 
-pub fn sdk(case: &Value, record: &Value, path: &std::path::Path) -> Output {
-    let source = &case["dataset"]["dataset"];
-    let replay = nirs4all::pipeline_workflow::predict(
-        &json!({"model":record,"sample_ids":source["sample_ids"],"x":source["sources"][0]["array"]["values"]}),
-        path,
-        "cold",
-    )?;
-    project(record, &replay)
-}
-
-// The same projection also accepts records returned by other public SDKs.
-// Only DAG-ML knows how to reconstruct the nested FoldSets.
+/// The folds and the predictions of a stack, from the `record` of its training and the `replay` of
+/// its training rows. Another SDK gives both as JSON. Only DAG-ML can make the folds inside a fold.
 pub fn project(record: &Value, replay: &Value) -> Output {
     let plan: dag_ml_core::ExecutionPlan =
         serde_json::from_value(record["package"]["effective_plan"].clone())?;

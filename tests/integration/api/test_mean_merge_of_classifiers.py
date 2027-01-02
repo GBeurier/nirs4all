@@ -11,6 +11,7 @@ from sklearn.tree import DecisionTreeClassifier
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import numbers
 
 TRAIN = 90
 
@@ -45,8 +46,8 @@ def test_mean_merge_of_classifiers_averages_their_probabilities(labels, by_sourc
     with _run([KFold(3), {"branch": branch}, {"merge": "mean"}], dataset, tmp_path) as result:
         predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), {"X": [block[TRAIN:] for block in blocks]} if by_source else X[TRAIN:])
     probabilities = np.mean([model.fit(block[:TRAIN], y[:TRAIN]).predict_proba(block[TRAIN:]) for model, block in zip(models, blocks, strict=True)], axis=0)
-    np.testing.assert_allclose(predicted.y_proba, probabilities, atol=1e-5)
-    np.testing.assert_array_equal(np.ravel(predicted.y_pred), np.unique(y)[probabilities.argmax(axis=1)])
+    np.testing.assert_allclose(predicted.probabilities, probabilities, atol=1e-5)
+    np.testing.assert_array_equal(numbers(predicted.predicted), np.unique(y)[probabilities.argmax(axis=1)])
 
 
 class _RegressorWithClasses(BaseEstimator, RegressorMixin):
@@ -64,7 +65,7 @@ def test_a_mean_of_regressors_with_an_attribute_classes_predicts(tmp_path):
     X = rng.normal(size=(60, 5))
     y = X @ np.arange(5) + rng.normal(size=60)
     with _run([KFold(3), {"branch": [[_RegressorWithClasses()], [Ridge(50.0)]]}, {"merge": "mean"}], (X[:45], y[:45]), tmp_path) as result:
-        predicted = nirs4all.predict(model=result.export(tmp_path / "model.n4a"), data=X[45:]).y_pred
+        predicted = nirs4all.predict(model=result.export(tmp_path / "model.n4a"), data=X[45:]).predicted
     expected = np.mean([Ridge(alpha).fit(X[:45], y[:45]).predict(X[45:]) for alpha in (1.0, 50.0)], axis=0)
     np.testing.assert_allclose(np.ravel(predicted), expected, rtol=1e-4)
 
@@ -74,7 +75,7 @@ def test_the_voting_classifier_that_the_refusal_names_runs(voting, tmp_path):
     dataset, X, _, y = _cohort(["barley", "oat", "wheat"])
     ensemble = VotingClassifier([(str(index), model) for index, model in enumerate(_models())], voting=voting)
     with _run([KFold(3), ensemble], dataset, tmp_path) as result:
-        predicted = nirs4all.predict(model=result.export(tmp_path / "model.n4a"), data=X[TRAIN:]).y_pred
+        predicted = nirs4all.predict(model=result.export(tmp_path / "model.n4a"), data=X[TRAIN:]).predicted
     np.testing.assert_array_equal(np.ravel(predicted), ensemble.fit(X[:TRAIN], y[:TRAIN]).predict(X[TRAIN:]))
 
 
@@ -83,6 +84,6 @@ def test_the_stack_that_the_refusal_names_runs(by_source, tmp_path):
     dataset, X, _, y = _cohort(["barley", "oat", "wheat"], sources=by_source)
     branch = {"by_source": True, "steps": [LogisticRegression()]} if by_source else [[model] for model in _models()[:2]]
     with _run([KFold(3), {"branch": branch}, {"merge": "predictions"}, LogisticRegression()], dataset, tmp_path) as result:
-        predicted = nirs4all.predict(model=result.export(tmp_path / "model.n4a"), data={"X": [X[TRAIN:, :3], X[TRAIN:, 3:]]} if by_source else X[TRAIN:]).y_pred
+        predicted = nirs4all.predict(model=result.export(tmp_path / "model.n4a"), data={"X": [X[TRAIN:, :3], X[TRAIN:, 3:]]} if by_source else X[TRAIN:]).predicted
     assert set(np.ravel(predicted)) <= {"barley", "oat", "wheat"}
     assert np.mean(np.ravel(predicted) == y[TRAIN:]) > 0.5

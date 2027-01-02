@@ -8,7 +8,10 @@ const scale = { class: 'n4m:preprocessing.scaling.standard_scale' }, folds = { s
 const ridge = (alpha) => ({ model: { class: 'n4m:models.regularized.ridge', params: { alpha } } });
 
 const ids = (rows) => rows.map((row) => `s${row}`), rowsOf = (rows) => rows.map((row) => X[row]);
-const values = ({ outputs: [{ predictions: [{ sample_ids, values }] }], y_proba: probabilities }) => ({ sample_ids, values, probabilities });
+const values = async (found) => {
+  const [sample_ids, predicted, probabilities] = await Promise.all([found.sample_ids, found.predicted, found.probabilities]);
+  return { sample_ids, values: Array.from(predicted), probabilities: probabilities && Object.values(probabilities).map((cells) => Array.from(cells)) };
+};
 
 /** One recipe by the common functions, saved as the bytes of a .n4a file. */
 function pipeline(recipe, y = Y) {

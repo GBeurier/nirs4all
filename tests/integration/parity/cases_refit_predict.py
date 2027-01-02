@@ -3,7 +3,7 @@
 CLAUDE.md freezes the nirs4all 0.9.x public API. The dag-ml bridge has to
 reproduce every entry point: `nirs4all.run`, `nirs4all.predict`,
 `nirs4all.explain`, `nirs4all.retrain`, `nirs4all.session`.
-The `RunResult.export()` / `BundleLoader.load()`
+The `Results.export()` / `load_model()`
 round-trip is the bundle-IO contract.
 
 Cases here look like ordinary training pipelines, but they are tagged

@@ -92,7 +92,7 @@ result_no_session = nirs4all.run(
     verbose=0,
     plots_visible=False
 )
-print(f"  RMSE: {result_no_session.best_rmse:.4f}")
+print(f"  RMSE: {result_no_session.best.score('test.rmse'):.4f}")
 
 # With session - runs share configuration
 print("\nWith session (shared configuration):")
@@ -104,7 +104,7 @@ with nirs4all.session(verbose=0, save_artifacts=True, plots_visible=False) as s:
         name="Session_PLS",
         session=s
     )
-    print(f"  PLS: RMSE = {result1.best_rmse:.4f}")
+    print(f"  PLS: RMSE = {result1.best.score('test.rmse'):.4f}")
 
     # Run 2: Ridge
     result2 = nirs4all.run(
@@ -113,7 +113,7 @@ with nirs4all.session(verbose=0, save_artifacts=True, plots_visible=False) as s:
         name="Session_Ridge",
         session=s
     )
-    print(f"  Ridge: RMSE = {result2.best_rmse:.4f}")
+    print(f"  Ridge: RMSE = {result2.best.score('test.rmse'):.4f}")
 
 print("Session closed - resources cleaned up")
 
@@ -154,8 +154,8 @@ with nirs4all.session(verbose=0, save_artifacts=False, plots_visible=False) as s
             session=s
         )
 
-        results[name] = result.cv_best_score
-        print(f"  {name:15s} validation RMSE: {result.cv_best_score:.4f}")
+        results[name] = result.best.score("cv.rmse")
+        print(f"  {name:15s} validation RMSE: {result.best.score('cv.rmse'):.4f}")
 
 # Find best
 best_name = min(results, key=lambda k: results[k])
@@ -191,8 +191,8 @@ with nirs4all.session(verbose=0, save_artifacts=False, plots_visible=False) as s
             session=s
         )
 
-        sweep_results[n_comp] = result.cv_best_score
-        print(f"  n_components={n_comp:2d}: validation RMSE = {result.cv_best_score:.4f}")
+        sweep_results[n_comp] = result.best.score("cv.rmse")
+        print(f"  n_components={n_comp:2d}: validation RMSE = {result.best.score('cv.rmse'):.4f}")
 
 # Find optimal
 best_n = min(sweep_results, key=lambda k: sweep_results[k])
@@ -279,8 +279,8 @@ with nirs4all.session(verbose=0, save_artifacts=False, plots_visible=False) as s
         )
         all_results.append({
             'n_components': n,
-            'rmse': result.cv_best_score,
-            'r2': result.best_r2
+            'rmse': result.best.score("cv.rmse"),
+            'r2': result.best.score("test.r2")
         })
 
 # Process collected results
@@ -358,7 +358,7 @@ Session and Workspace Workflow:
          for config in configs:
              result = nirs4all.run(..., session=s)
              all_results.append(result)
-     best = min(all_results, key=lambda x: x.cv_best_score)  # never the test score
+     best = min(all_results, key=lambda x: x.best.score("cv.rmse"))  # never the test score
 
   4. OVERRIDE PER RUN:
      with nirs4all.session(verbose=0) as s:

@@ -13,6 +13,7 @@ from n4m.roles import Gaussian
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.model_selection import RepeatedKFold, ShuffleSplit
+from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
@@ -54,8 +55,8 @@ class TestPredictionReuseIntegration:
         # Predict twice with same model
         prediction_dataset = DatasetConfigs(predict_folder)
 
-        pred1 = nirs4all.predict(best_prediction, prediction_dataset).y_pred
-        pred2 = nirs4all.predict(best_prediction, prediction_dataset).y_pred
+        pred1 = nirs4all.predict(best_prediction, prediction_dataset).predicted
+        pred2 = nirs4all.predict(best_prediction, prediction_dataset).predicted
 
         # Should be identical
         np.testing.assert_allclose(pred1, pred2, rtol=1e-10)
@@ -90,12 +91,12 @@ class TestPredictionReuseIntegration:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Get best TensorFlow model
-        best_prediction = result.top(n=1, rank_partition="test")[0]
+        best_prediction = result.best
 
         # Predict with TensorFlow model
         prediction_dataset = DatasetConfigs(predict_folder)
 
-        tf_predictions = nirs4all.predict(best_prediction, prediction_dataset).y_pred
+        tf_predictions = nirs4all.predict(best_prediction, prediction_dataset).predicted
 
         # Verify TensorFlow predictions
         assert tf_predictions is not None
@@ -121,15 +122,12 @@ class TestPredictionReuseIntegration:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Test prediction with each preprocessing variant
-        top_3 = result.top(n=2, rank_partition="test")
 
         prediction_dataset = DatasetConfigs(predict_folder)
 
-        for pred_entry in top_3:
-            pred_result = nirs4all.predict(pred_entry, prediction_dataset).y_pred
-            assert pred_result is not None
+        for model in result.models.filter(refitted=True):
+            pred_result = nirs4all.predict(model, prediction_dataset).predicted
             assert np.isfinite(pred_result).all()
-            print(f"Preprocessing: {pred_entry['preprocessings']}")
 
     def test_prediction_with_multiple_models(self, test_data_manager):
         """Test prediction reuse with multiple trained models."""
@@ -152,35 +150,20 @@ class TestPredictionReuseIntegration:
         # Test prediction with each model type
         prediction_dataset = DatasetConfigs(predict_folder)
 
-        # Get predictions from different models
-        all_preds = result.predictions.filter_predictions()
-        unique_models = {pred['model_name']: pred for pred in all_preds}
-
-        for model_name, pred_entry in unique_models.items():
-            pred_result = nirs4all.predict(pred_entry, prediction_dataset).y_pred
-            assert pred_result is not None
-            assert np.isfinite(pred_result).all()
-            print(f"Model: {model_name}")
+        assert {model.name for model in result.models} == {"PLS_5", "GBR"}
+        for model in result.models:
+            assert np.isfinite(nirs4all.predict(model, prediction_dataset).predicted).all()
 
     def test_prediction_error_handling_missing_model(self, test_data_manager):
         """Test error handling when model file is missing."""
         predict_folder = str(test_data_manager.get_temp_directory() / "regression_val")
 
-        # Create fake prediction entry with non-existent model ID
-        fake_prediction = {
-            'id': 'nonexistent_model_id_12345',
-            'model_name': 'FakeModel',
-            'preprocessings': []
-        }
-
-        prediction_dataset = DatasetConfigs(predict_folder)
-
-        # Should handle missing model gracefully
-        with pytest.raises(Exception):  # Could be FileNotFoundError or custom exception
-            nirs4all.predict(fake_prediction, prediction_dataset)
+        missing = test_data_manager.get_temp_directory() / "missing.n4a"
+        with pytest.raises((FileNotFoundError, ValueError), match="missing.n4a"):
+            nirs4all.predict(missing, DatasetConfigs(predict_folder))
 
     def test_prediction_with_fold_id(self, test_data_manager):
-        """The rows of all the folds give the final model, and the row of one fold is refused."""
+        """A run keeps its final model alone, and with ``keep_models="all"`` the model of each fold predicts too."""
         train_folder = str(test_data_manager.get_temp_directory() / "regression")
         predict_folder = str(test_data_manager.get_temp_directory() / "regression_val")
 
@@ -196,15 +179,20 @@ class TestPredictionReuseIntegration:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         prediction_dataset = DatasetConfigs(predict_folder)
-        expected = nirs4all.predict(result, prediction_dataset).y_pred
-        rows = {row["fold_id"]: row for row in result.predictions.filter_predictions()}
-        assert {"fold0", "fold1", "avg", "final"} <= rows.keys()
-        for fold, row in rows.items():
-            if fold.startswith("fold"):  # A run keeps no model of a single fold.
-                with pytest.raises(ValueError, match=f"model of the fold `{fold}` alone"):
-                    nirs4all.predict(row, prediction_dataset)
-            else:
-                np.testing.assert_array_equal(nirs4all.predict(row, prediction_dataset).y_pred, expected)
+        with pytest.raises(ValueError, match="`fold0` needs the fitted models of the folds"):
+            nirs4all.predict(result, prediction_dataset, predictor="fold0")
+
+        kept = nirs4all.run(pipeline_config, dataset_config, keep_models="all", verbose=0)
+        np.testing.assert_array_equal(nirs4all.predict(kept, prediction_dataset).predicted, nirs4all.predict(result, prediction_dataset).predicted)
+        train = dataset_config.get_dataset_at(0)
+        x, y = train.x({"partition": "train"}), train.y({"partition": "train"}).ravel()
+        new = prediction_dataset.get_dataset_at(0).x({})
+        of_folds = []
+        for fold, (fit, _) in enumerate(pipeline[1].split(x)):
+            model = make_pipeline(MinMaxScaler(), PLSRegression(n_components=5)).fit(x[fit], y[fit])
+            of_folds.append(np.ravel(model.predict(new)))
+            np.testing.assert_allclose(nirs4all.predict(kept, prediction_dataset, predictor=f"fold{fold}").predicted, of_folds[-1], rtol=1e-8)
+        np.testing.assert_allclose(kept.best.predict(prediction_dataset, predictor="average").predicted, np.mean(of_folds, axis=0), rtol=1e-8)
 
     def test_prediction_with_new_data_format(self, test_data_manager):
         """Test prediction with different data formats."""
@@ -225,13 +213,13 @@ class TestPredictionReuseIntegration:
 
         # Create numpy array data for prediction with same number of features as training data
         np.random.seed(42)
-        n_features = best_prediction['n_features']
+        n_features = best_prediction.n_features
         X_new = np.random.randn(20, n_features)  # 20 samples, same features as training
 
         # Predict with numpy arrays
 
         # For prediction, pass numpy array as a dict or tuple
         # Since we only have X_new, pass it as test_x
-        pred_result = nirs4all.predict(best_prediction, {"test_x": X_new}).y_pred
+        pred_result = nirs4all.predict(best_prediction, {"test_x": X_new}).predicted
         assert pred_result is not None
         assert len(pred_result) == 20

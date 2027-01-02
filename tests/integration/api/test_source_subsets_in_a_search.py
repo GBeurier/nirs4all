@@ -18,6 +18,7 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.models.multimodal import MultimodalRegressor, TensorPCA
+from tests._core_reads import lines, searches
 
 RNG = np.random.default_rng(17)
 GROUPS = np.repeat(np.arange(12), 4)
@@ -75,14 +76,14 @@ def test_the_order_of_the_sources_comes_before_the_first_transform(tmp_path: Pat
     result = _search(blocks, Y, tmp_path / "ws")
     expected = {(order, alpha): _by_hand(order, alpha) for order in ((0,), (0, 2), (2, 0)) for alpha in (0.01, 10.0)}
     assert abs(expected[(0, 2), 0.01][0][0] - expected[(2, 0), 0.01][0][0]) > 1e-4  # The smoothing crosses the border of the sources.
-    trials = result.searches[0]["trials"]
+    trials = searches(result)[0]["trials"]
     scores = sorted(float(np.mean(errors)) for errors, _ in expected.values())
     assert sorted(trial["score"] for trial in trials) == pytest.approx(scores, rel=1e-9)
     best = min(expected.values(), key=lambda one: np.mean(one[0]))
     file = result.export(tmp_path / "winner.n4a")
     new = [block[TEST] for block in blocks]
     for rows in (_dataset(new, None), np.hstack(new)):  # Each source, or the columns side by side as in the training.
-        np.testing.assert_allclose(np.ravel(nirs4all.predict(file, rows).y_pred), best[1], rtol=1e-9)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(file, rows).predicted), best[1], rtol=1e-9)
     with pytest.raises(ValueError, match=r"14 columns where the sources of the training have 6 \+ 3 \+ 6"):
         nirs4all.predict(file, np.hstack(new)[:, 1:])
 
@@ -90,11 +91,11 @@ def test_the_order_of_the_sources_comes_before_the_first_transform(tmp_path: Pat
 def test_a_source_that_no_choice_reads_and_the_test_targets_change_nothing(tmp_path: Path) -> None:
     truth = np.r_[Y[TRAIN], Y[TEST] + 1000]
     searched = [_search([FIRST, UNUSED, THIRD], Y, tmp_path / "a"), _search([FIRST, UNUSED * -12 + 300, THIRD], truth, tmp_path / "b")]
-    first, second = ([(trial["params"], trial["score"]) for trial in one.searches[0]["trials"]] for one in searched)
+    first, second = ([(trial["params"], trial["score"]) for trial in searches(one)[0]["trials"]] for one in searched)
     assert first == second
-    rows = [one.predictions.filter_predictions(partition="test", fold_id="final")[0] for one in searched]
-    np.testing.assert_array_equal(rows[0]["y_pred"], rows[1]["y_pred"])
-    assert rows[0]["test_score"] < 1 < rows[1]["test_score"]
+    rows = [lines(one, partition="test", fold="refit")[0] for one in searched]
+    np.testing.assert_array_equal(rows[0]["predicted"], rows[1]["predicted"])
+    assert rows[0]["score"] < 1 < rows[1]["score"]
 
 
 @pytest.mark.parametrize("kind", ["source_name", "source_ids"])
@@ -118,7 +119,7 @@ def test_the_names_of_the_sources_protect_against_an_exchange(tmp_path: Path, ki
     expected = make_pipeline(StandardScaler(), Ridge()).fit(x[TRAIN], Y[TRAIN]).predict(x[TEST])
     for order in ([0, 1, 2], [2, 1, 0]):
         given = dataset([new[source] for source in order], tuple(names[source] for source in order), None)
-        np.testing.assert_allclose(np.ravel(nirs4all.predict(file, given).y_pred), expected, rtol=1e-9)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(file, given).predicted), expected, rtol=1e-9)
     with pytest.raises(ValueError, match='the source "nir"'):
         nirs4all.predict(file, dataset(new, ("mir", "auxiliary", "reference"), None))
 
@@ -145,7 +146,7 @@ def test_a_model_of_blocks_gets_them_in_the_order_of_its_transforms(tmp_path: Pa
     fitted = joblib.load(result.export_model(tmp_path / "model.joblib"))
     assert fitted.model_.shapes_ == [(6,), (4, 3), (3,)]
     errors = [Ridge().fit(FIRST[fit], Y[fit]).predict(FIRST[held]) - Y[held] for fit, held in KFold(3).split(FIRST)]
-    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean(np.concatenate(errors) ** 2)), rel=1e-9)
+    assert result.best.score() == pytest.approx(np.sqrt(np.mean(np.concatenate(errors) ** 2)), rel=1e-9)
 
 
 IMAGE = LATENT[:, None, :] * RNG.normal(size=(1, 4, 3)) + RNG.normal(scale=0.1, size=(48, 4, 3))
@@ -179,8 +180,8 @@ def test_a_search_compares_fusions_of_other_sources(tmp_path: Path, place: str) 
         for alpha in (0.1, 50.0):
             errors = [by_hand(names, 0.5, alpha, fit, held) - Y[held] for fit, held in FOLDS]
             scores[names, alpha] = float(np.mean([np.sqrt(np.mean(error**2)) for error in errors]))
-    assert sorted(trial["score"] for trial in result.searches[0]["trials"]) == pytest.approx(sorted(scores.values()), rel=1e-9)
+    assert sorted(trial["score"] for trial in searches(result)[0]["trials"]) == pytest.approx(sorted(scores.values()), rel=1e-9)
     names, alpha = min(scores, key=scores.__getitem__)
     new = MultimodalDataset({name: TensorSource(source.values[TEST], ids[36:], representation_id=source.representation_id) for name, source in sources.items()}, sample_ids=ids[36:], partitions=["predict"] * 12)
     answer = nirs4all.predict(result.export(tmp_path / "winner.n4a"), new)
-    np.testing.assert_allclose(np.ravel(answer.y_pred), by_hand(names, 0.5, alpha, TRAIN, TEST), rtol=1e-9)
+    np.testing.assert_allclose(np.ravel(answer.predicted), by_hand(names, 0.5, alpha, TRAIN, TEST), rtol=1e-9)

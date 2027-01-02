@@ -44,8 +44,8 @@ def _train(tmp_path, controls):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         with nirs4all.run(pipeline, (X, y), verbose=0, save_charts=False, random_state=0, workspace_path=tmp_path / "run") as result:
-            predicted = nirs4all.predict(model=result.export(tmp_path / "model.n4a"), data=new).y_pred
-    return np.ravel(predicted), sum(TRAINING_ROWS), [str(item.message) for item in caught if "patience" in str(item.message)]
+            predicted = nirs4all.predict(model=result.export(tmp_path / "model.n4a"), data=new).predicted
+    return np.ravel(predicted), sum(TRAINING_ROWS), [str(item.message) for item in caught if "patience" in str(item.message).replace(__name__, "")]
 
 
 def test_patience_stops_the_training_of_a_torch_model(tmp_path):
@@ -68,7 +68,7 @@ def test_a_trained_network_gives_a_warning_and_given_initial_weights_do_not(tmp_
             warnings.simplefilter("always")
             result = nirs4all.run([*splitter, {"model": network, "train_params": {"epochs": 60 if splitter else 300, "lr": 0.01}}], (X, y),
                                   verbose=0, save_charts=False, random_state=0, workspace_path=tmp_path / name)
-        score = result.cv_best_score
+        score = result.best.score()
         result.close()
         return score, [str(item.message) for item in caught if "trained before this run" in str(item.message)]
 
@@ -110,6 +110,6 @@ def test_choices_before_a_network_keep_its_layers_and_weights(tmp_path):
     def run(steps, name):
         return nirs4all.run([KFold(3), *steps], (X, y, {"train": 30}), verbose=0, save_charts=False, random_state=0, workspace_path=tmp_path / name)
 
-    final = run([{"_or_": [MinMaxScaler(), StandardScaler()]}, model], "scalers").final
-    expected = line.predict(StandardScaler().fit(X[:30]).transform(X[final["sample_indices"]]))
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, atol=1e-5)
+    final = run([{"_or_": [MinMaxScaler(), StandardScaler()]}, model], "scalers").best
+    expected = line.predict(StandardScaler().fit(X[:30]).transform(X[final.predictions("test").positions]))
+    np.testing.assert_allclose(np.ravel(final.predictions("test").predicted), expected, atol=1e-5)

@@ -26,6 +26,7 @@ from sklearn.svm import SVR
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -51,25 +52,25 @@ def _run(steps: list[Any], cohort: Any, folder: Path, **options: Any) -> list[di
     data.add_samples(x[TRAIN:], {"partition": "test"})
     data.add_targets(y)
     with nirs4all.run(steps, data, workspace_path=folder, save_artifacts=False, save_charts=False, verbose=0, **options) as result:
-        return result.predictions.filter_predictions()
+        return lines(result)
 
 
 def _scopes(x: np.ndarray) -> dict[tuple[str, str], np.ndarray]:
-    return {**{("val", f"fold{fold}"): fit for fold, (fit, _) in enumerate(SPLIT.split(x[:TRAIN]))}, ("test", "final"): np.arange(TRAIN)}
+    return {**{("cv", f"fold{fold}"): fit for fold, (fit, _) in enumerate(SPLIT.split(x[:TRAIN]))}, ("test", "refit"): np.arange(TRAIN)}
 
 
 def _matches(rows: list[dict[str, Any]], model: Any, cohort: Any, *, final: bool = True) -> bool:
     """Whether each fold, and the final model, equal ``model`` fitted on their training rows."""
     x, y = cohort
-    measured = {(row["partition"], str(row["fold_id"])): row for row in rows}
+    measured = {(row["partition"], str(row["fold"])): row for row in rows}
     for scope, fit in _scopes(x).items():
-        if scope == ("test", "final") and not final:
+        if scope == ("test", "refit") and not final:
             continue
-        indices = np.asarray(measured[scope]["sample_indices"])
+        indices = np.asarray(measured[scope]["positions"])
         if set(indices) & set(fit):
             return False
         expected = np.ravel(clone(model).fit(x[fit], y[fit]).predict(x[indices]))
-        if not np.allclose(np.ravel(measured[scope]["y_pred"]), expected, rtol=2e-5, atol=2e-4):
+        if not np.allclose(np.ravel(measured[scope]["predicted"]), expected, rtol=2e-5, atol=2e-4):
             return False
     return True
 
@@ -82,12 +83,12 @@ def test_each_model_of_a_sequence_is_fitted_alone_on_the_shared_preprocessing(co
     }
     steps = [MinMaxScaler(feature_range=(0.1, 0.8)), roles.MSC(), SPLIT, {"y_processing": MinMaxScaler()}, *({"model": model, "name": name} for name, model in models.items())]
     rows = _run(steps, cohort, tmp_path)
-    assert {row["model_name"] for row in rows} == set(models)
+    assert {row["name"] for row in rows} == set(models)
     # After min-max scaling the MSC reference is nearly flat, so single precision is not enough for the oracle.
     double = cohort[0].astype(np.float64), cohort[1]
     for name, model in models.items():
         oracle = TransformedTargetRegressor(make_pipeline(MinMaxScaler(feature_range=(0.1, 0.8)), roles.MSC(), model), transformer=MinMaxScaler())
-        assert _matches([row for row in rows if row["model_name"] == name], oracle, double), name
+        assert _matches([row for row in rows if row["name"] == name], oracle, double), name
 
 
 def test_target_scaling_reaches_the_models_inside_each_branch(cohort: Any, tmp_path: Path) -> None:
@@ -95,9 +96,9 @@ def test_target_scaling_reaches_the_models_inside_each_branch(cohort: Any, tmp_p
     branches = {"standard": (StandardScaler(), Lasso(alpha=0.02)), "wide": (MinMaxScaler(feature_range=(0, 2)), Lasso(alpha=0.01))}
     steps = [MinMaxScaler(), {"y_processing": MinMaxScaler()}, SPLIT, {"branch": {name: list(branch) for name, branch in branches.items()}}]
     rows = _run(steps, cohort, tmp_path)
-    assert {row["branch_name"] for row in rows} == set(branches)
+    assert {row["branch"] for row in rows} == set(branches)
     for name, branch in branches.items():
-        own = [row for row in rows if row["branch_name"] == name]
+        own = [row for row in rows if row["branch"] == name]
         chain = make_pipeline(MinMaxScaler(), *map(clone, branch))
         assert _matches(own, TransformedTargetRegressor(chain, transformer=MinMaxScaler()), cohort), name
         assert not _matches(own, chain, cohort), name
@@ -121,7 +122,7 @@ def test_sampled_views_are_distinct_declared_combinations(pick: Any, count: int,
     rows = _run(steps, cohort, tmp_path, random_state=42, refit=False)
     variants: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
-        variants.setdefault(row["variant_id"], []).append(row)
+        variants.setdefault(row["variant"], []).append(row)
     assert len(variants) == count
     sizes = (1,) if pick == 1 else (1, 2)
     declared = [views for size in sizes for views in combinations(range(len(operators)), size)]
@@ -143,14 +144,14 @@ def test_discretized_targets_train_a_classifier_on_the_declared_ranges(cohort: A
     edges = [15, 25, 35, 45]
     classes = np.digitize(y, edges)
     rows = _run([StandardScaler(), SPLIT, {"y_processing": roles.RangeDiscretizer(edges=edges)}, RandomForestClassifier(n_estimators=15, max_depth=5, random_state=42)], cohort, tmp_path)
-    measured = {(row["partition"], str(row["fold_id"])): row for row in rows}
+    measured = {(row["partition"], str(row["fold"])): row for row in rows}
     for scope, fit in _scopes(x).items():
         row = measured[scope]
-        indices = np.asarray(row["sample_indices"])
+        indices = np.asarray(row["positions"])
         assert not set(indices) & set(fit)
         fitted = make_pipeline(StandardScaler(), RandomForestClassifier(n_estimators=15, max_depth=5, random_state=42)).fit(x[fit], classes[fit])
-        np.testing.assert_array_equal(np.ravel(row["y_true"]), classes[indices])
-        np.testing.assert_array_equal(np.ravel(row["y_pred"]), fitted.predict(x[indices]))
+        np.testing.assert_array_equal(np.ravel(row["measured"]), classes[indices])
+        np.testing.assert_array_equal(np.ravel(row["predicted"]), fitted.predict(x[indices]))
 
 
 @pytest.mark.parametrize("augmenters", [
@@ -181,7 +182,7 @@ def test_environmental_augmenters_add_changed_copies_of_training_rows_only(augme
         assert sorted(parents[originals]) == sorted(parents[~originals])  # One changed child per training row.
         assert np.isfinite(features).all()
         scope = expected.pop(tuple(sorted(parents[originals])))
-        row, = [row for row in rows if (row["partition"], str(row["fold_id"])) == scope]
-        points = Ridge().fit(features, target).predict(x[row["sample_indices"]])
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), points, rtol=1e-4, atol=1e-3)  # Held-out rows stay unchanged.
+        row, = [row for row in rows if (row["partition"], str(row["fold"])) == scope]
+        points = Ridge().fit(features, target).predict(x[row["positions"]])
+        np.testing.assert_allclose(np.ravel(row["predicted"]), points, rtol=1e-4, atol=1e-3)  # Held-out rows stay unchanged.
     assert not expected

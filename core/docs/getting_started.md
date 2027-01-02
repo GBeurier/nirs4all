@@ -18,7 +18,11 @@ recipe = [
 result = nirs4all.run(recipe, (X, y))
 result.export("model.n4a")
 prediction = nirs4all.predict("model.n4a", X_new)
+prediction.predicted
 ```
+
+`result.models` has the scores and the predictions of each model. The
+[guide to the results](https://github.com/GBeurier/nirs4all/blob/main/docs/source/guide/results.md) shows how to read them in each language.
 
 ## Choose where to split
 
@@ -85,12 +89,12 @@ recipe <- list(
   "n4m:preprocessing.scatter.snv",
   list(model = "n4m:models.pls.pls_regression", n_components = list(`_or_` = 2:5)))
 result <- nirs4all_run(recipe, data)
-for (row in nirs4all_results(result, "top"))
-  cat(row$params$n_components, "components, RMSE", row$rank_score, "\n")
-nirs4all_export(result, "model.n4a")
+for (model in as.list(result$models$sort("cv.rmse")))
+  cat(model$params$n_components, "components, RMSE", model$score("cv.rmse"), "\n")
+result$export("model.n4a")
 
 prediction <- nirs4all_predict("model.n4a", as.matrix(new), sample_ids = rownames(new))
-data.frame(sample = prediction$sample_ids, protein = prediction$y_pred)
+data.frame(sample = prediction$sample_ids, protein = prediction$predicted)
 ```
 
 ### JavaScript (Node.js)
@@ -100,7 +104,7 @@ npm install nirs4all
 ```
 
 ```js
-import { export as save, operator, predict, results, run } from 'nirs4all';
+import { operator, predict, run } from 'nirs4all';
 
 const table = (file, columns) => ({ sources: [{ id: 'table', role: 'mixed', input: file, params: { delimiter: ';', decimal_separator: ',' },
   columns: { metadata: ['sample_id'], ...columns, features: 'rest' } }] });
@@ -109,11 +113,12 @@ const recipe = [
   operator('n4m:preprocessing.scatter.snv'),
   { _range_: [2, 5], param: 'n_components', model: operator('n4m:models.pls.pls_regression') }];
 const result = await run(recipe, table('spectra.csv', { targets: ['protein'] }));
-for (const row of await results(result, 'top', { n: 4 })) console.log(row.params.n_components, 'components, RMSE', row.rank_score);
-await save(result, 'model.n4a');
+for await (const model of result.models.sort('cv.rmse')) console.log(model.params.n_components, 'components, RMSE', await model.score('cv.rmse'));
+await result.export('model.n4a');
 
 const prediction = await predict('model.n4a', table('new.csv'));
-prediction.sample_ids.forEach((id, row) => console.log(id, prediction.y_pred[row]));
+const [names, predicted] = [await prediction.sample_ids, await prediction.predicted];
+names.forEach((name, row) => console.log(name, predicted[row]));
 ```
 
 ### MATLAB and Octave
@@ -127,12 +132,12 @@ new = table('new.csv', struct('metadata', {{'sample_id'}}, 'features', 'rest'));
 recipe = ['[{"split": "n4m:splitters.spxy_fold", "params": {"n_splits": 5}}, "n4m:preprocessing.scatter.snv", ' ...
     '{"_range_": [2, 5], "param": "n_components", "model": {"class": "n4m:models.pls.pls_regression"}}]'];
 result = nirs4all.run(recipe, data);
-rows = nirs4all.results(result, 'top', 'n', 4);
-for k = 1:4, printf('%d components, RMSE %g\n', rows{k}.params.n_components, rows{k}.rank_score); end
-nirs4all.export(result, 'model.n4a');
+models = result.models.sort('cv.rmse');
+for k = 1:4, printf('%d components, RMSE %g\n', models(k).params.n_components, models(k).score('cv.rmse')); end
+result.export('model.n4a');
 
 prediction = nirs4all.predict('model.n4a', new);
-[prediction.sample_ids(:), num2cell(prediction.y_pred)]
+[prediction.sample_ids(:), num2cell(prediction.predicted)]
 ```
 
 ### Command line
@@ -155,13 +160,16 @@ prediction = nirs4all.predict('model.n4a', new);
    "columns": {"metadata": ["sample_id"], "features": "rest"}}]}}
 ```
 
-The scores are in `trained.json`, under `training_outcome.score_set.reports`. The predictions are
-in `predicted.json`, under `sample_ids` and `y_pred`.
+`run` writes the folder `protein`, which every language opens with `open_results`. The page `protein.html` shows the
+scores and the charts. The predictions are in `predicted.json`, under `sample_ids` and `y_pred`. `export` takes its
+options as JSON text, and `{}` asks for none. [The commands](command_line.md) has the others.
 
 ```sh
 nirs4all-core-archive run --input train.json --methods-library "$N4M_LIBRARY_PATH" \
-  --run-id protein --output trained.json
-nirs4all-core-archive export --input trained.json --destination model.n4a
+  --run-id protein --destination protein
+echo '{"results": ["protein"]}' > results.json && echo '{}' > options.json
+nirs4all-core-archive save --input results.json --destination protein.html
+nirs4all-core-archive export --archive protein --input options.json --destination model.n4a
 nirs4all-core-archive predict --archive model.n4a --input new.json \
   --methods-library "$N4M_LIBRARY_PATH" --run-id new --output predicted.json
 ```
@@ -171,10 +179,11 @@ nirs4all-core-archive predict --archive model.n4a --input new.json \
 Add the crate with `cargo add nirs4all@0.11 serde_json`.
 
 ```rust
-use nirs4all::n4a::open_owned_n4a_bytes;
-use nirs4all::n4a_physical::N4aMemoryBudget;
+use nirs4all::model_contents::Contents;
+use nirs4all::open_model::OpenModel;
+use nirs4all::open_results::OpenResults;
 use serde_json::{json, Value};
-use std::{env, error::Error, fs, path::Path};
+use std::{env, error::Error, path::Path};
 
 fn table(file: &str, columns: Value) -> Result<Value, String> {
     let params = json!({"delimiter": ";", "decimal_separator": ","});
@@ -185,7 +194,7 @@ fn table(file: &str, columns: Value) -> Result<Value, String> {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let library = env::var("N4M_LIBRARY_PATH")?;
-    let (library, memory) = (Path::new(&library), N4aMemoryBudget::host_allocator());
+    let library = Path::new(&library);
     let columns = json!({"metadata": ["sample_id"], "targets": ["protein"], "features": "rest"});
     let request = json!({
         "pipeline": [
@@ -194,18 +203,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             {"_range_": [2, 5], "param": "n_components", "model": "n4m:models.pls.pls_regression"}],
         "dataset": table("spectra.csv", columns)?,
     });
-    let model = nirs4all::run(&request, "", library, "protein")?;
-    for score in model["training_outcome"]["score_set"]["reports"].as_array().into_iter().flatten() {
-        if score["partition"] == "validation" && score["fold_id"] == "avg" {
-            println!("{} RMSE {}", score["variant_id"], score["metrics"]["rmse"]);
-        }
-    }
-    fs::write("model.n4a", nirs4all::export(&model, memory)?.archive_bytes())?;
+    let results = OpenResults::of_run(nirs4all::run(&request, "", library, "protein")?, Default::default());
+    let question = json!({"select": [{"op": "sort", "by": "cv.rmse"}], "ask": {"what": "text"}});
+    println!("{}", results.ask(&serde_json::from_value(question)?)?.text.unwrap_or_default());
+    results.model(None)?.export(Path::new("model.n4a"), &Contents::default())?;
 
-    let model = open_owned_n4a_bytes(fs::read("model.n4a")?.into(), memory)?;
+    let model = OpenModel::open(Path::new("model.n4a"), None)?;
     let new = table("new.csv", json!({"metadata": ["sample_id"], "features": "rest"}))?;
-    let request = json!({"model": nirs4all::load_model(&model)?, "dataset": new});
-    let prediction = nirs4all::predict(&request, library, "new")?;
+    let prediction = model.predict(json!({"dataset": new}), None, library, "new")?;
     println!("{} {}", prediction["sample_ids"], prediction["y_pred"]);
     Ok(())
 }

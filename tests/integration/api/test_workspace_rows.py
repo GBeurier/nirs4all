@@ -1,4 +1,4 @@
-"""A result row names the same refit before and after a save."""
+"""A model is the same refit before and after a save."""
 
 import numpy as np
 import pandas as pd
@@ -18,50 +18,47 @@ def saved(tmp_path_factory):
     choices = [{"class": "n4m:models.regularized.ridge", "params": {"scale_x": False, "alpha": alpha}} for alpha in (0.1, 1000.0)]
     session = n4a.session([{"split": "kfold", "n_splits": 2}, {"model": {"_or_": choices}}], workspace_path=tmp_path / "ws", save_charts=False, verbose=0, random_state=7)
     run = session.run((x, y), refit={"top_k": 2})
-    experiment = n4a.save_experiment(run, tmp_path / "run")
+    folder = run.save(tmp_path / "run")
     with n4a.open_workspace(tmp_path / "ws") as workspace:
-        yield x, y, session, workspace, experiment
+        yield x, y, run, workspace, folder
 
 
-def test_each_saved_row_uses_its_own_model(saved, tmp_path):
-    x, y, session, workspace, experiment = saved
-    rows = n4a.results(workspace, n=2)
-    assert len(rows) == 2
-    archive = n4a.export(session, tmp_path / "run.n4a")
-    for row in rows[::-1]:
-        expected = Ridge(row["params"]["alpha"]).fit(x, y).predict(x)
-        for source in (workspace, session, experiment, experiment.path, archive, archive.read_bytes()):
-            np.testing.assert_allclose(n4a.predict(n4a.model(source, row), x).y_pred, expected)
-        np.testing.assert_allclose(n4a.predict(row, x).y_pred, expected)
-        path = workspace.export_model(row, tmp_path / f'{row["params"]["alpha"]}.n4a')
-        np.testing.assert_allclose(n4a.predict(path, x).y_pred, expected)
+def test_each_saved_model_is_its_own(saved, tmp_path):
+    x, y, run, workspace, folder = saved
+    ids = [model.id for model in workspace.results().models.top(2)]
+    assert len(ids) == 2
+    for name in ids[::-1]:
+        alpha = run.models.get(name).params["alpha"]
+        expected = Ridge(alpha).fit(x, y).predict(x)
+        file = workspace.results().models.get(name).export(tmp_path / f"{alpha}.n4a")
+        for model in (run.models.get(name), workspace.results().models.get(name), n4a.open_results(folder).models.get(name), file):
+            np.testing.assert_allclose(n4a.predict(model, x).predicted, expected)
 
 
-def test_query_and_best_rows_keep_their_run(saved):
-    x, y, _, workspace, experiment = saved
-    rows = workspace.predictions().filter_predictions(fold_id="final", partition="train", load_arrays=False)
-    assert len(rows) == 2
-    for row in [*rows, n4a.results(workspace, "best")["cv"], n4a.results(experiment, "best")["final"]]:
-        expected = Ridge(row["params"]["alpha"]).fit(x, y).predict(x)
-        np.testing.assert_allclose(n4a.predict(row, x).y_pred, expected)
-    fold = workspace.predictions().top(1, score_scope="folds")[0]
-    with pytest.raises(ValueError, match="single fold"):
-        n4a.model(workspace, fold)
+def test_the_best_models_keep_their_run(saved):
+    x, y, run, workspace, folder = saved
+    models = list(workspace.results().models.filter(refitted=True))
+    assert len(models) == 2
+    for model in [*models, workspace.results().best, n4a.open_results(folder).best]:
+        assert model.run == run.best.run
+        np.testing.assert_allclose(n4a.predict(model, x).predicted, Ridge(model.params["alpha"]).fit(x, y).predict(x))
+    with pytest.raises(ValueError, match="fold0"):
+        n4a.predict(models[0], x, predictor="fold0")
 
 
-def test_experiment_folder_robustness(saved):
-    x, y, session, _, experiment = saved
+def test_robustness_of_a_folder_of_results(saved):
+    x, y, run, _, folder = saved
     cohort = (x + 1, y + 1)
-    report = n4a.robustness(experiment.path, cohort)
-    expected = n4a.predict(session, x + 1).y_pred
+    report = n4a.robustness(folder, cohort)
+    expected = n4a.predict(run, x + 1).predicted
     assert report["reference"]["metrics"][0]["metrics"]["rmse"] == pytest.approx(np.mean((expected - y - 1) ** 2) ** 0.5)
 
 
 def test_explain_binds_dataframe_names_once(saved):
-    x, _, session, _, _ = saved
+    x, _, run, _, _ = saved
     ids = list("abcdef")
     frame = x.iloc[:, ::-1]
-    expected = n4a.predict(session, frame, sample_ids=ids)
-    why = n4a.explain(session, frame, sample_ids=ids, sample_indices=[0, 5], method="exact", verbose=0, plots_visible=False).to_explanation_v1()
+    expected = n4a.predict(run, frame, sample_ids=ids)
+    why = n4a.explain(run, frame, sample_ids=ids, sample_indices=[0, 5], method="exact", verbose=0, plots_visible=False).to_explanation_v1()
     assert why["rows"]["sample_ids"] == ["a", "f"]
-    np.testing.assert_allclose(np.ravel(why["prediction"]), expected.y_pred[[0, 5]])
+    np.testing.assert_allclose(np.ravel(why["prediction"]), expected.predicted[[0, 5]])

@@ -175,7 +175,7 @@ def _augmented_fits(case: dict[str, Any], data: battery.Fixture) -> tuple[list[n
     _RecordingRidge.fits.clear()
     steps = [*battery.pipeline(case, data)[:-1], {"model": _RecordingRidge()}]
     with battery.run(steps, battery.dataset(case, data)) as result:
-        return list(_RecordingRidge.fits), result.random_state["steps"]
+        return list(_RecordingRidge.fits), result._facts["runs"][0]["random_state"]["steps"]
 
 
 @pytest.mark.parametrize("case", _cases("augmenter"))

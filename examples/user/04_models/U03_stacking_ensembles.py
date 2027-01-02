@@ -50,7 +50,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all import chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U03 Stacking Ensembles Example')
@@ -141,9 +140,8 @@ result_stacking = nirs4all.run(
 )
 
 print("\nResults comparison:")
-for pred in result_stacking.top(5):
-    model = pred.get('model_name', 'Unknown')
-    print(f"   {model}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
+for model in result_stacking.models.top(5):
+    print(f"   {model.name}: RMSE={model.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 3: Voting Regressor
@@ -181,8 +179,8 @@ result_voting = nirs4all.run(
 )
 
 print("\nVoting results:")
-for pred in result_voting.top(5):
-    print(f"   {pred.get('model_name', 'Unknown')}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
+for model in result_voting.models.top(5):
+    print(f"   {model.name}: RMSE={model.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 4: Stacking Classifier
@@ -233,10 +231,9 @@ Stacking for classification with Logistic Regression meta-learner.
     )
 
     print("\nClassification results:")
-    for pred in result_stacking_clf.top(5, rank_metric="accuracy"):
-        model = pred.get('model_name', 'Unknown')
-        accuracy = pred["scores"]["val"]["accuracy"] * 100
-        print(f"   {model}: Accuracy={accuracy:.1f}%")
+    for model in result_stacking_clf.models.top(5, by="cv.accuracy"):
+        accuracy = model.score("cv.accuracy") * 100
+        print(f"   {model.name}: Accuracy={accuracy:.1f}%")
 
 # =============================================================================
 # Section 5: Voting Classifier
@@ -284,10 +281,9 @@ VotingClassifier supports:
     )
 
     print("\nVoting classifier results:")
-    for pred in result_voting_clf.top(5, rank_metric="accuracy"):
-        model = pred.get('model_name', 'Unknown')
-        accuracy = pred["scores"]["val"]["accuracy"] * 100
-        print(f"   {model}: Accuracy={accuracy:.1f}%")
+    for model in result_voting_clf.models.top(5, by="cv.accuracy"):
+        accuracy = model.score("cv.accuracy") * 100
+        print(f"   {model.name}: Accuracy={accuracy:.1f}%")
 
 # =============================================================================
 # Section 6: Custom Ensemble Configuration
@@ -337,8 +333,8 @@ Customize ensemble parameters:
     )
 
     print("\nCustom ensemble results:")
-    for pred in result_custom.top(5):
-        print(f"   {pred.get('model_name', 'Unknown')}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
+    for model in result_custom.models.top(5):
+        print(f"   {model.name}: RMSE={model.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 7: Visualization
@@ -349,12 +345,12 @@ print("-" * 60)
 
 if args.plots or args.show:
     # Visualize regression results
-    top_models = chart("top_models", result_stacking, k=4)
+    top_models = result_stacking.models.chart("top_models", n=4)
     top_models.save("workspace/figures/U03_stacking_top_models.svg")
     if args.show:
         top_models.figure()
 
-    chart("score_distribution", result_stacking, partition="test").save("workspace/figures/U03_stacking_scores.svg")
+    result_stacking.models.chart("score_distribution", folds=True, file="workspace/figures/U03_stacking_scores.svg")
 
     print("Charts generated (use --show to display)")
 

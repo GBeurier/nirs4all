@@ -5,9 +5,10 @@ from __future__ import annotations
 import os
 import warnings
 
-from nirs4all_core import _conformal, _native_pipeline, _robustness, _run_result, _sklearn_host
 import numpy as np
 import pytest
+from nirs4all_core import _conformal, _native_pipeline, _robustness, _sklearn_host
+from nirs4all_io import Dataset, load_rows
 
 pytest.importorskip("nirs4all_core._native")
 pytest.importorskip("sklearn")
@@ -25,7 +26,7 @@ def record(prefix, x, y, partition="train", **metadata):
             "feature_names": None, "axis_units": {}, "axis_coordinates": {}}
     y = np.asarray(y)
     classes = y.dtype.kind != "f"
-    raw = {"schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "rows", "sample_ids": ids,
+    raw = {"name": "rows", "sample_ids": ids,
            "sources": [{"name": "nir", "sample_ids": ids, **axis,
                         "array": {"dtype": "float64", "shape": list(x.shape), "values": x.tolist()}}],
            "y": {"dtype": str(y.dtype), "shape": [len(ids)], "values": y.tolist()}, "groups": None,
@@ -33,7 +34,7 @@ def record(prefix, x, y, partition="train", **metadata):
            "partitions": {"dtype": "<U5", "shape": [len(ids)], "values": [partition] * len(ids)}}
     if metadata:
         raw["metadata"] = {name: np.asarray(cells).tolist() for name, cells in metadata.items()}
-    return {"schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids, "fold_ids": [None] * len(ids), "dataset": raw}
+    return {"schema": "nirs4all.dataset.v4", "schema_version": 4, "origin_ids": ids, "fold_ids": [None] * len(ids), "dataset": raw}
 
 
 def rows(rng, samples, scans=1):
@@ -77,12 +78,15 @@ def test_a_model_is_calibrated_by_leaf_in_each_site(data, step, host):
     assert level["n_units"] == 20
 
 
-@pytest.mark.parametrize("numbered, overlap", [(False, "none"), (True, "not checked")])
-def test_a_file_whose_training_rows_had_no_name_cannot_tell_new_rows(data, tmp_path, numbered, overlap):
+@pytest.mark.parametrize("prefix, numbered, contents, overlap", [
+    ("t", False, ["model", "samples"], "none"), ("s", False, ["model", "samples"], "none"), ("s", True, ["model", "samples"], "not checked"),
+    ("t", False, "model", "not checked"),  # The default file names no sample of the training.
+])
+def test_a_file_whose_training_rows_had_no_name_cannot_tell_new_rows(data, tmp_path, prefix, numbered, contents, overlap):
     """The mark says that nobody named the rows, not the look of `s12`. The first training rows calibrate here under other names."""
     x, y = data["train"]
-    result = _native_pipeline.run_pipeline({**record("s", x, y), "numbered_rows": numbered}, [{"model": NATIVE}])
-    path = result.export(tmp_path / "model.n4a")
+    result = _native_pipeline.run_pipeline({**record(prefix, x, y), "numbered_rows": numbered}, [{"model": NATIVE}])
+    path = result.export(tmp_path / "model.n4a", contents)
     points = Ridge(alpha=1.0).fit(x, y).predict(x)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -92,7 +96,7 @@ def test_a_file_whose_training_rows_had_no_name_cannot_tell_new_rows(data, tmp_p
 
 def test_the_run_knows_the_samples_that_made_its_model(data):
     x, y = data["train"]
-    result = _run_result.RunResult(_native_pipeline.run_pipeline(record("t", x, y), [{"model": NATIVE}]))
+    result = _native_pipeline.run_pipeline(record("t", x, y), [{"model": NATIVE}])
     with pytest.warns(UserWarning, match="30 of 30 calibration samples were used to train or select"):
         calibration = _conformal.calibrate_pipeline(result, record("t", x, y))
     assert calibration["guarantee"] == "invalidated"
@@ -102,33 +106,41 @@ def test_the_run_knows_the_samples_that_made_its_model(data):
         assert _conformal.calibrate_pipeline(result, record("c", x[::3], y[::3]))["guarantee"] == "active"
 
 
+def declared(names, x, y, **fields):
+    """The dataset of a user who names the column of the samples."""
+    return Dataset.of_rows(*load_rows({"X": x, "y": y, "sample_ids": names, "repetition": "leaf", **fields}))
+
+
 def test_the_scans_that_a_dataset_declares_are_one_unit(data):
     known = record("t", *data["train"])
     x, y = data["calibration"]
     rows = record("c", x, y, leaf=data["leaf"])
+    rows["origin_ids"] = data["leaf"].tolist()
+    names = rows["dataset"]["sample_ids"]
     model = _native_pipeline.run_pipeline(known, [{"model": NATIVE}])
     with pytest.warns(UserWarning, match="nobody could check"):
         expected = _conformal.calibrate_pipeline(model, rows, coverages=0.8, unit="leaf")
     with pytest.warns(UserWarning, match="nobody could check"):
-        assert _conformal.calibrate_pipeline(model, rows, coverages=0.8, repetition="leaf") == expected
-    # A column that is not there names no unit.
-    assert _conformal.calibrate_pipeline(model, rows, coverages=0.8, repetition="plant")["options"].get("unit") is None
-    # The units of the record come first.
-    rows["dataset"]["independent_unit_ids"] = [f"plot{row}" for row in range(120)]
+        assert _conformal.calibrate_pipeline(model, declared(names, x, y, metadata={"leaf": data["leaf"]}), coverages=0.8) == expected
+    # A dataset that declares no column names no unit.
+    assert _conformal.calibrate_pipeline(model, rows, coverages=0.8)["options"].get("unit") is None
+    # The units of the dataset come first: plots of two leaves.
+    plots = declared(names, x, y, metadata={"leaf": data["leaf"], "plot": [f"plot{row // 6}" for row in range(120)]}, independent_unit_ids="plot")
     with pytest.warns(UserWarning, match="nobody could check"):
-        made = _conformal.calibrate_pipeline(model, rows, coverages=0.8, repetition="leaf")
+        made = _conformal.calibrate_pipeline(model, plots, coverages=0.8)
     assert made["options"]["unit"] == "independent_unit_ids"
+    errors = np.abs(y - Ridge(alpha=1.0).fit(*data["train"]).predict(x)).reshape(20, 6).max(axis=1)
+    np.testing.assert_allclose(made["calibrators"][0]["[]"]["radii"][0]["value"], radius(errors, 0.8), rtol=0, atol=1e-9)
 
-    # A record with the training rows says which units have trained the model: one new scan of a known leaf.
-    whole = record("w", np.concatenate([data["train"][0], x]), np.concatenate([data["train"][1], y]), leaf=[f"old{row}" for row in range(30)] + data["leaf"].tolist())
-    names = known["dataset"]["sample_ids"] + rows["dataset"]["sample_ids"]
-    whole["origin_ids"] = whole["dataset"]["sample_ids"] = whole["dataset"]["sources"][0]["sample_ids"] = names
-    whole["dataset"]["partitions"]["values"] = ["train"] * 30 + ["test"] * 120
-    for leaf, overlap in (("leaf0", "none"), ("old0", "3 of 120")):
-        whole["dataset"]["metadata"]["leaf"][30:33] = [leaf] * 3
+    # A dataset with the training rows says which units have trained the model: one new scan of a known leaf.
+    x, y = np.concatenate([data["train"][0], x]), np.concatenate([data["train"][1], y])
+    names = known["dataset"]["sample_ids"] + names
+    for leaf, overlap in (("leaf0", "none"), ("old0", "1 of 40")):
+        leaves = [*(f"old{row}" for row in range(30)), *[leaf] * 3, *data["leaf"][3:]]
+        whole = declared(names, x, y, metadata={"leaf": leaves})
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            made = _conformal.calibrate_pipeline(model, whole, coverages=0.8, repetition="leaf", selector={"partition": "test"})
+            made = _conformal.calibrate_pipeline(model, whole, coverages=0.8, selector={"sample": names[30:]})
         assert overlap in made["training_overlap"], made["training_overlap"]
 
 
@@ -168,17 +180,29 @@ def test_one_partition_calibrates(data):
 @pytest.mark.parametrize("step, host", [(NATIVE, None), (Ridge(alpha=1.0), _sklearn_host.SklearnHost())])
 def test_a_file_holds_the_model_and_its_calibration(data, tmp_path, step, host):
     result = _native_pipeline.run_pipeline(record("t", *data["train"]), [{"model": step}], host=host)
-    model = result.export(tmp_path / "model.n4a")
+    model = result.export(tmp_path / "model.n4a", ["model", "samples"])
     x, y = data["calibration"]
     one = record("c", x[::3], y[::3])
     calibration = _conformal.calibrate_pipeline(model, one, archive=tmp_path / "calibrated.n4a", host=host)
     assert calibration["training_overlap"] == "none"
     x, y = data["new"]
     new = record("n", x[::3], y[::3])
-    stored = _conformal._on_dataset(tmp_path / "calibrated.n4a", new, None, host, None, None)
-    assert stored == _conformal._on_dataset(result, new, None, host, None, None, calibration=_conformal.calibrate_pipeline(result, one))
-    with pytest.raises(Exception, match="give options and a destination"):
-        _conformal.calibrate_pipeline(model, one, host=host)
+    # The file keeps the radii, and no name of a calibration sample.
+    with pytest.warns(UserWarning, match="does not name its calibration samples, so nobody could check"):
+        stored = _conformal._on_dataset(tmp_path / "calibrated.n4a", new, None, host, None, None)
+    told = stored.pop("warnings")
+    direct = _conformal._on_dataset(result, new, None, host, None, None, calibration=_conformal.calibrate_pipeline(result, one))
+    assert (len(told), direct.pop("warnings")) == (1, [])
+    assert stored == direct
+    # Without a new file, the calibration names no model.
+    made = _conformal.calibrate_pipeline(model, one, host=host)
+    assert list(calibration["models"]) == ["model"] and made["models"] == {}
+    assert made | {name: calibration[name] for name in ("models", "fingerprint")} == calibration
+    # By default a file holds no name of the laboratory: the numbers are the same, and nobody could check the samples.
+    alone = result.export(tmp_path / "alone.n4a")
+    with pytest.warns(UserWarning, match="nobody could check"):
+        made = _conformal.calibrate_pipeline(alone, one, host=host)
+    assert (made["training_overlap"], made["calibrators"]) == ("not checked", calibration["calibrators"])
 
 
 @pytest.mark.parametrize("names", [("a", "b"), (2, 5)])

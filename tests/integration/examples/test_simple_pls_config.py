@@ -11,6 +11,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from tests._core_reads import lines
 
 
 def test_simple_pls_yaml_keeps_headerless_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -19,18 +20,18 @@ def test_simple_pls_yaml_keeps_headerless_rows(tmp_path: Path, monkeypatch: pyte
     dataset_path = "examples/configs/datasets/regression_basic.yaml"
     dataset = DatasetConfigs(dataset_path)
     result = nirs4all.run(pipeline_path, dataset, workspace_path=tmp_path, verbose=0, save_charts=False)
-    assert isinstance(result, nirs4all.RunResult)
+    assert isinstance(result, nirs4all.Results)
     with result:
-        assert result.best["model_name"] == "PLSRegression"
-        test, = result.predictions.filter_predictions(partition="test", fold_id="final")
+        assert result.best.name == "PLSRegression"
+        test, = lines(result, partition="test", fold="refit")
 
     data = Path("examples/sample_data/regression")
     # The run keeps the values of the files: a target is 27.53, where 1.10.0 gave 27.530000686645508.
     x_train, y_train, x_test, y_test = [np.loadtxt(data / f"{name}.csv.gz", delimiter=";") for name in ("Xcal", "Ycal", "Xval", "Yval")]
     assert (len(x_train), len(x_test)) == (131, 60)
     reference = make_pipeline(MinMaxScaler(), PLSRegression(n_components=10)).fit(x_train, y_train)
-    np.testing.assert_array_equal(test["y_true"], y_test)
-    np.testing.assert_allclose(test["y_pred"], reference.predict(x_test).ravel(), rtol=1e-5, atol=1e-5)
+    np.testing.assert_array_equal(test["measured"], y_test)
+    np.testing.assert_allclose(test["predicted"], reference.predict(x_test).ravel(), rtol=1e-5, atol=1e-5)
 
 
 @pytest.mark.parametrize(("name", "variants"), [("advanced_preprocessing.yaml", 1), ("generator_search.yaml", 10), ("multi_model.json", 3), ("documented_multisource_residual.yaml", 1)])
@@ -42,8 +43,8 @@ def test_each_example_recipe_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     if "multisource" in name:
         x = [x[:, :60], x[:, 60:]]
     with nirs4all.run(f"examples/configs/pipelines/{name}", (x, y, {"train": list(range(131))}), workspace_path=tmp_path, verbose=0, save_charts=False) as result:
-        assert len({row["variant_id"] for row in result.filter()}) == variants
-        predicted = result.final["y_pred"].ravel()
+        assert len(set(result.models.filter(role=["candidate", "input"]).table(columns=["variant"])["variant"])) == variants
+        predicted = result.best.predictions("test").predicted.ravel()
         assert np.isfinite(predicted).all()
     if name.startswith("advanced"):
         snv = (x - x.mean(axis=1, keepdims=True)) / x.std(axis=1, keepdims=True)

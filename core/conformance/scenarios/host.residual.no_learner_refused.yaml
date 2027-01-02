@@ -17,3 +17,6 @@ recipe:
 # nirs4all 1.10.0 refuses with the same text.
 expect:
   outcome: {refused: "a residual model needs both `base` and `learner`"}
+hosts:
+  browser:
+    pending: {refused: "needs a `python` host", gap: "A page has no Python"}

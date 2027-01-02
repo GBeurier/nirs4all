@@ -48,7 +48,7 @@ def _run(steps: list[Any], path: Path, repetition: bool = True) -> tuple[list[st
         warnings.simplefilter("always")
         with nirs4all.run([KFold(3, shuffle=True, random_state=0), *steps], dataset, random_state=0, workspace_path=path,
                           save_charts=False, verbose=0) as result:
-            predictions = np.ravel(nirs4all.predict(result.export(path / "model.n4a"), x).y_pred)
+            predictions = np.ravel(nirs4all.predict(result.export(path / "model.n4a"), x).predicted)
     return [str(entry.message) for entry in caught if "its own `cv`" in str(entry.message)], predictions
 
 

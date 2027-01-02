@@ -317,20 +317,18 @@ dataset_config = DatasetConfigs(
 
 | Option | Description |
 |-------------|-------------|
-| `repetition="sample_id"` | Use a metadata column as the default aggregation key |
-| `predictions.top(..., by_repetition=False)` | Rank using raw per-spectrum metrics |
-| `predictions.top(..., by_repetition="sample_id")` | Rank using sample-level metrics |
-| `predictions.top(..., by_repetition="lot_id")` | Rank using another metadata grouping |
+| `repetition="sample_id"` in the dataset | The run keeps the scans of a sample in one fold, and scores by sample |
+| `result.models.score_on(unit="scan")` | Read the error of each scan |
+| `result.models.average_scans()` | One prediction for each sample |
+| `result.models.average_scans("lot_id")` | One prediction for each value of another metadata column |
 
 ### Visualization with Aggregation
 
 ```python
-from nirs4all import chart
-
 result = nirs4all.run([KFold(3), PLSRegression(5)], dataset_config)
-chart("top_models", result, k=3, by_repetition=False)  # One point for each spectrum
-chart("top_models", result, k=3, by_repetition="sample_id")  # One point for each sample
-chart("score_heatmap", result, x="partition", y="model", by_repetition="lot_id")
+result.models.chart("top_models", n=3)                     # one point for each scan
+result.models.average_scans().chart("top_models", n=3)     # one point for each sample
+result.models.average_scans("lot_id").chart("score_heatmap", x="partition", y="name")
 ```
 
 ### When to Use It

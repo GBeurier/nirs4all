@@ -13,7 +13,10 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from tests._core_reads import lines
+
 from ._datasets import dataset_path
+from ._reference import reference_lines
 
 
 @pytest.fixture(scope="module")
@@ -24,7 +27,7 @@ def cv_holdout_reference():
 
 
 def _reference_rows(reference):
-    return {(f"fold{row['fold_id']}" if row["fold_id"].isdigit() else row["fold_id"], row["partition"]): row for row in reference["rows"]}
+    return {(row["fold"], row["partition"]): row for row in reference_lines(reference["rows"])}
 
 
 @pytest.mark.parity
@@ -44,16 +47,16 @@ def test_single_fold_file_with_existing_test_keeps_validation_and_test(
     native = nirs4all.run(pipeline, (x, y, {"train": 24}), refit=False,
                           workspace_path=tmp_path / "run", save_artifacts=False, save_charts=False, verbose=0)
     try:
-        assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
-        assert native.best_rmse == pytest.approx(reference["best_rmse"], abs=1e-5)
-        expected_partitions = {("fold0", "train"), ("fold0", "val"), ("fold0", "test")}
+        assert native.best.score() == pytest.approx(reference["cv_best_score"], abs=1e-5)
+        expected_partitions = {("fold0", "train"), ("fold0", "cv"), ("fold0", "test")}
         reference_rows = _reference_rows(reference)
-        native_rows = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions()}
+        native_rows = {(row["fold"], row["partition"]): row for row in lines(native)}
         assert reference_rows.keys() == expected_partitions <= native_rows.keys()
+        assert native_rows["fold0", "test"]["score"] == pytest.approx(reference["best_rmse"], abs=1e-5)
         for key in expected_partitions:
-            assert list(native_rows[key]["sample_indices"]) == reference_rows[key]["sample_indices"]
-            np.testing.assert_allclose(np.asarray(native_rows[key]["y_pred"]).ravel(),
-                                       np.asarray(reference_rows[key]["y_pred"]).ravel(), atol=1e-5)
+            assert list(native_rows[key]["positions"]) == reference_rows[key]["positions"]
+            np.testing.assert_allclose(np.asarray(native_rows[key]["predicted"]).ravel(),
+                                       np.asarray(reference_rows[key]["predicted"]).ravel(), atol=1e-5)
     finally:
         native.close()
 
@@ -84,14 +87,14 @@ def test_fold_file_formats_keep_native_cv_and_test_rows(tmp_path, fold_format: s
                           refit=False, save_artifacts=False, save_charts=False, verbose=0,
                           workspace_path=tmp_path / "native")
     try:
-        assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
+        assert native.best.score() == pytest.approx(reference["cv_best_score"], abs=1e-5)
         reference_rows = _reference_rows(reference)
-        native_rows = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions()}
-        for key in (("fold0", "val"), ("fold1", "val"), ("fold0", "test"), ("fold1", "test")):
+        native_rows = {(row["fold"], row["partition"]): row for row in lines(native)}
+        for key in (("fold0", "cv"), ("fold1", "cv"), ("fold0", "test"), ("fold1", "test")):
             assert key in reference_rows and key in native_rows
-            assert list(native_rows[key]["sample_indices"]) == reference_rows[key]["sample_indices"]
-            np.testing.assert_allclose(np.asarray(native_rows[key]["y_pred"]).ravel(),
-                                       np.asarray(reference_rows[key]["y_pred"]).ravel(), atol=1e-5)
+            assert list(native_rows[key]["positions"]) == reference_rows[key]["positions"]
+            np.testing.assert_allclose(np.asarray(native_rows[key]["predicted"]).ravel(),
+                                       np.asarray(reference_rows[key]["predicted"]).ravel(), atol=1e-5)
     finally:
         native.close()
 
@@ -117,24 +120,26 @@ def test_fold_file_filters_a_small_number_of_unknown_sample_ids(tmp_path, cv_hol
         workspace_path=tmp_path / "run", save_artifacts=False, save_charts=False, verbose=0,
     )
     try:
-        assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
+        assert native.best.score() == pytest.approx(reference["cv_best_score"], abs=1e-5)
         reference_rows = _reference_rows(reference)
         native_rows = {
-            (row["fold_id"], row["partition"]): row
-            for row in native.predictions.filter_predictions()
+            (row["fold"], row["partition"]): row
+            for row in lines(native)
         }
+        # A held-out row has one prediction, so weights of the folds change nothing there.
+        del reference_rows["weighted_average", "cv"]
         assert reference_rows.keys() == native_rows.keys()
         for key, row in reference_rows.items():
             native_row = native_rows[key]
-            native_order = np.argsort(np.asarray(native_row["sample_indices"]).ravel())
-            reference_order = np.argsort(np.asarray(row["sample_indices"]).ravel())
+            native_order = np.argsort(np.asarray(native_row["positions"]).ravel())
+            reference_order = np.argsort(np.asarray(row["positions"]).ravel())
             np.testing.assert_array_equal(
-                np.asarray(native_row["sample_indices"]).ravel()[native_order],
-                np.asarray(row["sample_indices"]).ravel()[reference_order],
+                np.asarray(native_row["positions"]).ravel()[native_order],
+                np.asarray(row["positions"]).ravel()[reference_order],
             )
             np.testing.assert_allclose(
-                np.asarray(native_row["y_pred"]).ravel()[native_order],
-                np.asarray(row["y_pred"]).ravel()[reference_order], atol=1e-5,
+                np.asarray(native_row["predicted"]).ravel()[native_order],
+                np.asarray(row["predicted"]).ravel()[reference_order], atol=1e-5,
             )
     finally:
         native.close()
@@ -163,7 +168,7 @@ def test_single_fold_file_augments_only_its_training_partition(tmp_path, preproc
                           save_artifacts=False, save_charts=False, verbose=0, workspace_path=tmp_path / "native")
     try:
         assert reference["test_folds"]
-        test = native.predictions.filter_predictions(partition="val", fold_id="fold0")
+        test = lines(native, partition="cv", fold="fold0")
         assert len(test) == 1
         if preprocessing:
             scaler = StandardScaler().fit(X[18:])
@@ -171,8 +176,8 @@ def test_single_fold_file_augments_only_its_training_partition(tmp_path, preproc
         else:
             train_x, test_x = X[18:], X[:18]
         expected = Ridge(alpha=0.5).fit(np.vstack([train_x, train_x]), np.concatenate([y[18:], y[18:]])).predict(test_x)
-        np.testing.assert_allclose(np.asarray(test[0]["y_pred"]).ravel(), expected, atol=1e-5)
-        assert list(test[0]["sample_indices"]) == list(range(18))
+        np.testing.assert_allclose(np.asarray(test[0]["predicted"]).ravel(), expected, atol=1e-5)
+        assert list(test[0]["positions"]) == list(range(18))
     finally:
         native.close()
 
@@ -187,18 +192,18 @@ def test_cv_test_fold_and_ensemble_parity(tmp_path, refit: bool, cv_holdout_refe
     reference = cv_holdout_reference["ensemble"]
     native = nirs4all.run(pipeline, source, refit=refit, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path / "native")
-    assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
+    assert native.best.score() == pytest.approx(reference["cv_best_score"], abs=1e-5)
     reference_rows = _reference_rows(reference)
-    native_rows = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions()}
-    for key in (("fold0", "test"), ("fold1", "test"), ("avg", "test"), ("w_avg", "test")):
+    native_rows = {(row["fold"], row["partition"]): row for row in lines(native)}
+    for key in (("fold0", "test"), ("fold1", "test"), ("average", "test"), ("weighted_average", "test")):
         assert key in native_rows and key in reference_rows
-        assert list(native_rows[key]["sample_indices"]) == list(range(*reference["held_out_range"]))
-        assert native_rows[key]["test_score"] == pytest.approx(reference_rows[key]["test_score"], abs=1e-5)
-        np.testing.assert_allclose(np.asarray(native_rows[key]["y_pred"]).ravel(),
-                                   np.asarray(reference_rows[key]["y_pred"]).ravel(), atol=1e-5)
-    assert native.best_rmse == pytest.approx(reference["best_rmse"]["refit" if refit else "cv"], abs=1e-5)
+        assert list(native_rows[key]["positions"]) == list(range(*reference["held_out_range"]))
+        assert native_rows[key]["score"] == pytest.approx(reference_rows[key]["score"], abs=1e-5)
+        np.testing.assert_allclose(np.asarray(native_rows[key]["predicted"]).ravel(),
+                                   np.asarray(reference_rows[key]["predicted"]).ravel(), atol=1e-5)
+    assert native.best.score("test.rmse" if refit else "test_average.rmse") == pytest.approx(reference["best_rmse"]["refit" if refit else "cv"], abs=1e-5)
     if refit:
-        assert ("final", "test") in native_rows
+        assert ("refit", "test") in native_rows
     native.close()
 
 
@@ -221,17 +226,16 @@ def test_fold_file_with_existing_test_keeps_fold_estimator_test_scores(tmp_path,
     native = nirs4all.run(pipeline, dataset, refit=False, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path / "native")
     if not preprocessing:
-        assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
-    reference_tests = _reference_rows(reference) if not preprocessing else {
-        (f"fold{fold}" if fold.isdigit() else fold, "test"): None for fold in reference["test_folds"]
-    }
-    native_tests = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions()}
-    for key in (("fold0", "test"), ("fold1", "test"), ("avg", "test"), ("w_avg", "test")):
+        assert native.best.score() == pytest.approx(reference["cv_best_score"], abs=1e-5)
+    rows = [{"fold": fold, "partition": "test"} for fold in reference["test_folds"]] if preprocessing else reference["rows"]
+    reference_tests = _reference_rows({"rows": rows})
+    native_tests = {(row["fold"], row["partition"]): row for row in lines(native)}
+    for key in (("fold0", "test"), ("fold1", "test"), ("average", "test"), ("weighted_average", "test")):
         assert key in native_tests and key in reference_tests
         if not preprocessing:
-            assert native_tests[key]["test_score"] == pytest.approx(reference_tests[key]["test_score"], abs=1e-5)
+            assert native_tests[key]["score"] == pytest.approx(reference_tests[key]["score"], abs=1e-5)
         else:
-            assert np.isfinite(native_tests[key]["test_score"])
+            assert np.isfinite(native_tests[key]["score"])
     if preprocessing:
         # Legacy applies StandardScaler to the whole train partition before CV,
         # leaking validation rows. Native correctly fits it per fold.
@@ -244,6 +248,6 @@ def test_fold_file_with_existing_test_keeps_fold_estimator_test_scores(tmp_path,
             estimator.fit(x_train[fit_rows], y_train[fit_rows])
             val_rmse = np.sqrt(np.mean((estimator.predict(x_train[val_rows]) - y_train[val_rows]) ** 2))
             test_rmse = np.sqrt(np.mean((estimator.predict(x_test) - y_test) ** 2))
-            assert native_tests[(f"fold{fold}", "val")]["val_score"] == pytest.approx(val_rmse, abs=1e-5)
-            assert native_tests[(f"fold{fold}", "test")]["test_score"] == pytest.approx(test_rmse, abs=1e-5)
+            assert native_tests[(f"fold{fold}", "cv")]["score"] == pytest.approx(val_rmse, abs=1e-5)
+            assert native_tests[(f"fold{fold}", "test")]["score"] == pytest.approx(test_rmse, abs=1e-5)
     native.close()

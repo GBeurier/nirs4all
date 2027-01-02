@@ -17,13 +17,14 @@
 | See its columns after each step | `nirs4all_pipeline_columns()` |
 | See its variants | `nirs4all_generate()`, `nirs4all_expand_recipe()`, `nirs4all_generate_variants()`, `nirs4all_get_keyword_registry()` |
 | Compare preprocessings | `nirs4all_compare_preprocessings(raw, preprocessed)` |
-| Score predictions or folds | `nirs4all_diagnostics(request)` |
-| Read the scores | `nirs4all_results()`, `nirs4all_chart()` |
-| Use a model | `nirs4all_model()`, `nirs4all_predict()`, `nirs4all_transform()`, `nirs4all_export()`, `nirs4all_load_model()`, `nirs4all_inspect_n4a()` |
-| Understand it | `nirs4all_explain()`, `nirs4all_trained_on()`, `nirs4all_training_columns()`, `nirs4all_scoring_targets()` |
+| Read the results | `result$best`, `result$models`, `model$score()`, `model$predictions()`, `$chart()`: see `?nirs4all_results`, `?nirs4all_models` |
+| Score the predictions of another program | `nirs4all_predictions()`, `result$add()` |
+| Draw a dataset or an explanation | `nirs4all_chart()` |
+| Use a model | `nirs4all_predict()`, `nirs4all_transform()`, `nirs4all_export()`, `nirs4all_load_model()`, `nirs4all_inspect_n4a()` |
+| Understand it | `nirs4all_explain()`, `nirs4all_trained_on()`, `nirs4all_training_columns()` |
 | Intervals | `nirs4all_calibrate()`, `nirs4all_predict_calibrated()`, `nirs4all_conformal_metrics()` |
 | Robustness | `nirs4all_robustness()`, `nirs4all_robustness_report()`, `nirs4all_change_spectra()` |
-| Keep the work | `nirs4all_workspace()`, `nirs4all_open_workspace()`, `nirs4all_save_experiment()` |
+| Keep the work | `result$save()`, `nirs4all_open_results()`, `nirs4all_create_workspace()`, `nirs4all_open_workspace()`, `nirs4all_import_workspace()`, `nirs4all_workspace()` |
 | Another command of Core | `nirs4all_command()` |
 
 ## Data
@@ -57,10 +58,14 @@ folds <- list(split = "kfold", params = list(n_splits = 3))
 result <- nirs4all_run(list(folds, list(model = nirs4all_operator("stats::lm"))), data)
 nirs4all_predict(result, X[1:2, 4:1])
 
-# Rank and draw one prediction per plant.
-nirs4all_results(result, "top", by_repetition = TRUE)
-nirs4all_chart("observed_predicted", result, by_repetition = "plant", scope = "average")
+# One prediction for each plant: the mean of its three scans.
+plants <- result$best$average_scans(by = "plant")
+plants$score("cv.rmse")
+plants$chart("measured_predicted", tempfile(fileext = ".png"))
 ```
+
+New rows with measured values give their score: `result$predict(new)$score("rmse")`, or later
+`predictions$with_measured(values)`. Positions and source numbers count from one, as in R.
 
 Files are datasets too: `nirs4all_dataset("spectra.jdx", target = "protein")`, a folder with files such as `Xtrain.csv` and
 `Ytrain.csv`, a configuration `"corn.yaml"`, or the same as a list, `list(train_x = "X.csv", train_y = "y.csv")`. Core reads

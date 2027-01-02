@@ -12,7 +12,7 @@ Key features:
 - **Flexible parameter types**: Integer ranges, float ranges, log-scale, categorical choices
 - **Pruning**: Early termination of unpromising trials (median, successive halving, hyperband)
 - **Multi-phase search**: Exploration followed by exploitation
-- **Custom metrics**: Optimize for RMSE, R2, MAE, accuracy, etc.
+- **Any metric**: RMSE, R2, MAE, accuracy and the others, or a function of yours
 - **Reproducibility**: Seed support for deterministic results
 - **Seamless integration**: Works with any sklearn-compatible model
 
@@ -43,7 +43,8 @@ result = nirs4all.run(
     name="HyperparameterTuning"
 )
 
-print(f"Best score: {result.best_score:.4f}")
+print(result.best.params)
+print(f"RMSECV: {result.best.score('cv.rmse'):.4f}")
 ```
 
 ## Configuration Options
@@ -60,7 +61,7 @@ print(f"Best score: {result.best_score:.4f}")
         "approach": "grouped",       # "grouped" (default) or "single"
         "eval_mode": "mean",         # For grouped: "mean" (default) or "best"
         "seed": 42,                  # Reproducible optimization
-        "metric": "rmse",           # Metric to optimize (auto-infers direction)
+        "metric": "rmse",            # Metric to optimize, or a function of yours with "direction"
         "pruner": "median",          # Prune unpromising trials
         "model_params": {            # Parameters to optimize
             "param1": ('int', 1, 10),
@@ -171,13 +172,45 @@ By default, a search minimizes the mean RMSE of the inner folds for a regression
 }
 ```
 
-Supported metrics and auto-inferred directions:
-
 | Metric | Direction | Task |
 |--------|-----------|------|
 | `mse`, `rmse`, `mae` | minimize | Regression |
 | `r2` | maximize | Regression |
 | `accuracy`, `balanced_accuracy`, `f1` | maximize | Classification |
+
+The other metrics of {doc}`/reference/metrics` work too, except `bias`, which has no best direction.
+
+**Your own metric** is a function of the measured and of the predicted values, or an object with a method
+`score(measured, predicted)`. Say its direction:
+
+```python
+import numpy as np
+
+
+def large_errors(measured, predicted):
+    """The error that 90 % of the samples do not exceed."""
+    return np.quantile(np.abs(predicted - measured), 0.9)
+
+
+result = nirs4all.run([
+    ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
+    {
+        "model": PLSRegression(),
+        "finetune_params": {
+            "n_trials": 10,
+            "metric": large_errors,
+            "direction": "minimize",
+            "model_params": {"n_components": ("int", 1, 10)},
+        },
+    },
+], "sample_data/regression.yaml", selection={"metric": large_errors, "direction": "minimize"}, random_state=1)
+
+result.searches[["fold", "trial", "params.n_components", "score"]]
+result.best.score("cv.large_errors")
+```
+
+`finetune_params` chooses the parameters with it, and `selection` the model that gets the refit. Write both, or only one.
+{doc}`/user_guide/predictions/custom_metrics` has more examples.
 
 ### Where the search runs
 
@@ -269,24 +302,18 @@ Use `seed` for deterministic optimization results:
 A search runs in each fold, and one more chooses the parameters of the final model.
 
 ```python
-print(result.tuning_best_params, result.tuning_best_value)  # the search of the final model
-for search in result.searches:                              # all searches
-    print(search.get("fold_id"), search["params"], search["score"])
-    for trial in search["trials"]:
-        print(trial["params"], trial["status"], trial["score"])
+result.best.params                     # the parameters of the final model
+result.best.search                     # its search: metric, score, number of trials
+
+trials = result.searches               # one line for each trial of each search
+trials[trials["fold"] == "refit"].sort_values("score").head()      # the search of the final model
+result.best.folds()                    # the parameters that each fold chose
 ```
 
-The search of the final model has no `fold_id`. With several tuned variants,
-read `searches`. A stopped trial has no score. The workspace keeps the searches:
+`fold` names the search: a fold, or `refit` for the final model. `state` is `completed`, `pruned` or `failed`, and a trial
+without a score says why in `error`. When the folds choose very different parameters, the model depends a lot on its training samples.
 
-```python
-from nirs4all import get_active_workspace, open_workspace
-
-with open_workspace(get_active_workspace()) as workspace:  # or the workspace_path of the run
-    run = workspace.find_runs()[-1]
-    searches = workspace.experiment(run["run_id"]).view["manifest"]["run"]["searches"]
-print(searches[0]["params"], searches[0]["score"], len(searches[0]["trials"]))
-```
+The table stays with the results, in a workspace or in a folder: see {doc}`/user_guide/predictions/saving_results`.
 
 ### Stacks of scikit-learn
 
@@ -413,26 +440,16 @@ pipeline = [
 | Reproducible benchmark | `_range_` / `_or_` |
 | Quick exploration | `finetune_params` with `random` |
 
-## Viewing Optimization Results
-
-Access optimization details from the predictions:
+## Compare the models
 
 ```python
 result = nirs4all.run(pipeline, dataset)
 
-# Best configuration
-print(f"Best score: {result.best_score:.4f}")
-
-# Top configurations
-for pred in result.top(5):
-    print(f"  {pred.get('model_name')}: RMSE={pred['scores']['val'].get('rmse'):.4f}")
-
-# Visualize results
-from nirs4all import chart
-
-chart("top_models", result, k=10).save("top_models.svg")
-chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")
+result.models.sort().table()
+result.models.chart("top_models", n=10, file="top_models.svg")
 ```
+
+See {doc}`/user_guide/predictions/analyzing_results`.
 
 ## The two engines
 
@@ -497,11 +514,11 @@ new search.
 2. **Use TPE for refinement**: Switch to `sampler="tpe"` with more trials for fine-tuning
 3. **Set reasonable bounds**: Keep parameter ranges realistic to avoid wasted trials
 4. **Use log-scale for regularization**: Parameters like `alpha`, `learning_rate` benefit from `('float_log', ...)`
-5. **Read the trials**: `result.searches` has the parameters and the score of each trial
+5. **Read the trials**: `result.searches` is a table with the parameters and the score of each trial
 6. **Use cross-validation**: Ensure robust evaluation with multiple folds
 7. **Seed for reproducibility**: Always set `seed` when comparing configurations
 8. **Multi-phase for large spaces**: Use random exploration followed by TPE exploitation
-9. **Custom metrics**: Use `metric` to align optimization with your evaluation criteria
+9. **Your own metric**: give `metric` the function that says what a good model is for you
 
 ## See Also
 

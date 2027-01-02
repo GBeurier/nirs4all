@@ -9,7 +9,7 @@ flowchart TD
     B --> C["Core: folds, variants, search, selection, final model, scores"]
     C --> D["Methods: the n4m operators"]
     C --> E["nirs4all.hosts: scikit-learn, PyTorch, TensorFlow, JAX, AutoGluon"]
-    C --> F["RunResult, workspace, .n4a file"]
+    C --> F["results, workspace, .n4a file"]
 ```
 
 ## Who owns what

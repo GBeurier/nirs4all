@@ -81,7 +81,7 @@ def check(work):
     print("Archive", info["container_sha256"])
     for count in (1, 7, 16):
         batch = held_out[:count]
-        expected = nirs4all.predict(model, batch).y_pred
+        expected = nirs4all.predict(model, batch).predicted
         if count > 1:
             assert np.unique(expected, axis=0).shape[0] > 1
         ids = [f"id-{i}" for i in reversed(range(1, count + 1))]
@@ -123,7 +123,12 @@ def check(work):
             subprocess.run(command, cwd=work, check=True)
         for host in ("python", *hosts):
             result = (
-                dict(py.metadata, values=py.y_pred)
+                dict(
+                    info,
+                    values=py.predicted,
+                    sample_ids=list(py.sample_ids),
+                    target_names=[target["name"] for target in py.targets],
+                )
                 if host == "python"
                 else json.loads((work / f"{host}.json").read_bytes())
             )

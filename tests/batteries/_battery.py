@@ -20,6 +20,8 @@ from typing import Any
 import numpy as np
 from sklearn.model_selection import PredefinedSplit
 
+from tests._core_reads import TOGETHER, lines, numbers
+
 PACK = Path(os.environ.get("NIRS4ALL_NODE_BATTERY", Path(__file__).parent / "pack"))
 
 
@@ -295,25 +297,21 @@ def run(steps: list[Any], stored: Any) -> Any:
 
 def pipeline_outcome(result: Any, data: Fixture, output: str = "predict") -> Outcome:
     """Validation and held-out predictions, joined by stored sample identity."""
-    rows = [row for row in result.predictions.filter_predictions() if row["fold_id"] not in ("avg", "w_avg")]
+    rows = [row for row in lines(result) if row["fold"] not in TOGETHER]
     stored = np.concatenate([data.train, data.test])
 
     def values(row: dict[str, Any]) -> dict[str, Any]:
-        indices = np.asarray(row["sample_indices"])
+        indices = np.asarray(row["positions"])
         assert len(set(indices.tolist())) == len(indices), "a sample is predicted twice"
         rows = stored[indices]
         if output == "predict_proba":
-            return by_id(data, rows, row["y_proba"])
+            return by_id(data, rows, row["probabilities"])
         if "labels" in data.raw:
-            # A row holds whole-number labels as they are, and the positions of text labels in `class_names`.
-            text = data.y.dtype.kind not in "iu"
-            y_true, y_pred = (np.asarray(row["class_names"])[np.asarray(row[key], dtype=int)] if text else np.asarray(row[key]) for key in ("y_true", "y_pred"))
-            np.testing.assert_array_equal(y_true, data.y[rows])
-            return by_id(data, rows, y_pred)
-        return by_id(data, rows, row["y_pred"])
+            np.testing.assert_array_equal(row["measured"], data.y[rows])
+        return by_id(data, rows, row["predicted"])
 
-    folds = {int(row["fold_id"].removeprefix("fold")): values(row) for row in rows if row["partition"] == "val"}
-    (final,) = [row for row in rows if row["fold_id"] == "final" and row["partition"] == "test"]
+    folds = {int(row["fold"].removeprefix("fold")): values(row) for row in rows if row["partition"] == "cv"}
+    (final,) = [row for row in rows if row["fold"] == "refit" and row["partition"] == "test"]
     return Outcome(folds=[folds[k] for k in sorted(folds)], held_out=values(final))
 
 
@@ -345,7 +343,7 @@ class ReplayProcess:
         if answer["status"] != "ok":
             raise RuntimeError(answer["message"])
         with np.load(output, allow_pickle=False) as arrays:
-            return dict(arrays)
+            return {name: numbers(values) for name, values in arrays.items()}
 
     def close(self) -> None:
         assert self.process.stdin is not None

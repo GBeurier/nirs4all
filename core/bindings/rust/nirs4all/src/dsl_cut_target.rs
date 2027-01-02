@@ -4,9 +4,8 @@
 use super::*;
 use crate::methods::host::{HostAction, HostRows, HostRun};
 use crate::methods_contracts::{N4mManifest, N4mManifestMethod};
-use crate::pipeline_workflow::dsl_rows::rows_of;
 use dag_ml_core::{NumericMatrix, SampleId};
-use nirs4all_io_core::fold_rows::target_values;
+use nirs4all_io_core::dataset::{CheckedDataset, Column, NamesFrom, Target, TargetNames, Task};
 use serde_json::json;
 
 /// The points of the cut, in the metadata of the campaign.
@@ -14,24 +13,20 @@ pub(crate) const CUT_POINTS: &str = "cut_points";
 /// The targets that have their own points in [`CUT_POINTS`], in the order of the lists.
 pub(crate) const CUT_TARGETS: &str = "cut_targets";
 
-/// Cut the measured target of `record` as the model of this campaign learned it.
+/// The dataset with its measured target cut as the model of this campaign learned it.
 pub(crate) fn cut_as_learned(
-    record: &mut Value,
+    data: &CheckedDataset,
     metadata: &BTreeMap<String, Value>,
-) -> Result<(), String> {
+) -> Result<CheckedDataset, String> {
     let Some(points) = metadata.get(CUT_POINTS) else {
-        return Ok(());
+        return Ok(data.clone());
     };
     let points: Vec<Vec<f64>> = Deserialize::deserialize(points).map_err(|e| e.to_string())?;
     let learned = metadata.get(CUT_TARGETS).map(Vec::<String>::deserialize);
     let learned = learned.transpose().map_err(|e| e.to_string())?;
-    nirs4all_io_core::training_record::cut_targets(
-        record,
-        &points,
-        &learned.unwrap_or_default(),
-        &mut vec![],
-    )
+    data.cut_targets(&points, &learned.unwrap_or_default(), &mut vec![])
 }
+
 const RANGES: &str = "n4m:preprocessing.resampling.range_discretizer";
 const BINS: &str = "n4m:preprocessing.resampling.kbins_discretizer";
 /// Capability of a transformer of a host that answers the number of an interval.
@@ -73,11 +68,11 @@ impl<'a> Cut<'a> {
     /// teaches its target once, whatever its rows. The text names learned points.
     pub(super) fn points(
         &self,
-        record: &Value,
+        data: &CheckedDataset,
         left_out: &BTreeMap<String, String>,
         units_once: bool,
     ) -> Result<(Vec<Vec<f64>>, Option<String>), String> {
-        refuse_classes(record)?;
+        refuse_classes(data)?;
         let Some(method) = self.learns else {
             let edges = self.params.get("edges").cloned().unwrap_or_default();
             let edges = serde_json::from_value(edges).ok();
@@ -87,13 +82,13 @@ impl<'a> Cut<'a> {
             )?;
             return Ok((vec![edges], None));
         };
-        let data = &record["dataset"];
-        let rows = rows_of(record, &[]);
-        let taught = rows.ids.iter().enumerate();
-        let taught = taught.filter(|(row, id)| rows.trains(*row) && !left_out.contains_key(**id));
-        let taught = taught.map(|(row, _)| row).collect::<Vec<_>>();
-        let units = units_once && data["independent_unit_ids"].is_array();
-        let columns = target_values(record, &taught, units_once)?;
+        let rows = &data.rows;
+        let left_out = rows.places(left_out.keys().map(String::as_str));
+        let left_out = left_out.into_iter().collect::<BTreeSet<_>>();
+        let mut taught = rows.of_partition("train");
+        taught.retain(|row| rows.copied(*row as usize).is_none() && !left_out.contains(row));
+        let units = units_once && rows.units.is_some();
+        let columns = data.known_targets(&taught, units_once)?;
         let width = columns.len();
         let (mut points, mut told) = (Vec::new(), Vec::new());
         for (column, known) in columns.into_iter().enumerate() {
@@ -113,8 +108,8 @@ impl<'a> Cut<'a> {
                     learned.len() + 1
                 ));
             }
-            let name = data["target_names"][column].as_str();
-            let name = name.filter(|_| width > 1);
+            let names = data.target.as_ref().map(|target| &target.names);
+            let name = names.filter(|_| width > 1).map(|names| &names[column]);
             let name = name.map_or(String::new(), |name| format!(" of `{name}`"));
             let words = learned.iter().map(f64::to_string).collect::<Vec<_>>();
             told.push(format!(
@@ -163,8 +158,8 @@ fn learn(
     serde_json::from_value(points.unwrap_or_default()).map_err(|error| error.to_string())
 }
 
-fn refuse_classes(record: &Value) -> Result<(), String> {
-    match record["dataset"]["task_type"] == "classification" {
+fn refuse_classes(data: &CheckedDataset) -> Result<(), String> {
+    match data.task == Some(Task::Classification) {
         true => Err(
             "`y_processing` cuts a target of numbers into classes, and the target of the \
              dataset already has classes: remove the step"
@@ -184,7 +179,6 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
     }
     let points: Vec<Vec<f64>> =
         Deserialize::deserialize(points).map_err(|e| format!("`{CUT_POINTS}`: {e}"))?;
-    use nirs4all_io_core::training_record::target_columns;
     let labels = |value: &Value| {
         Option::<Vec<String>>::deserialize(value)
             .map(Option::unwrap_or_default)
@@ -236,7 +230,8 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
             names.clone()
         };
         if counted && !learned.is_empty() {
-            let places = target_columns(&[], targets, &learned, learned.len(), false, &mut vec![])?;
+            let cuts = named(&learned, learned.len(), false);
+            let places = named(&[], targets, false).places_in(&cuts, &mut vec![])?;
             wanted = places.iter().map(|&at| learned[at].clone()).collect();
         }
         let width = if masks.is_empty() {
@@ -244,7 +239,8 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
         } else {
             masks.len()
         };
-        let order = target_columns(&wanted, targets, &masks, width, counted_mask, &mut warnings)?;
+        let masks = named(&masks, width, counted_mask);
+        let order = named(&wanted, targets, false).places_in(&masks, &mut warnings)?;
         for cells in rows.iter_mut().filter_map(Value::as_array_mut) {
             if width != cells.len() {
                 return Err("each mask column needs a name".into());
@@ -253,19 +249,57 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
         }
     }
     let valid = leave_out(&mut values, (!flags.is_null()).then_some(&flags), 2)?;
-    let mut record = json!({"dataset": {"y": {"values": values}, "target_names": names, "counted_targets": counted}});
-    nirs4all_io_core::training_record::cut_targets(&mut record, &points, &learned, &mut warnings)?;
+    let classes = measured(&values, targets, names, counted);
+    let classes = classes.cut(&points, &learned, &mut warnings)?;
     let task = match points.iter().any(|points| points.len() > 1) {
         true => "multiclass_classification",
         false => "binary_classification",
     };
-    let values = record["dataset"]["y"]["values"].take();
+    // The classes have the shape of the measured values.
+    let cells = values.as_array_mut().into_iter().flatten().enumerate();
+    for (row, cell) in cells {
+        let mut columns = classes.columns.iter().map(|cells| cells.cell(row).json());
+        *cell = match cell {
+            Value::Array(_) => columns.collect(),
+            _ => columns.next().unwrap_or_default(),
+        };
+    }
     let mut answer =
         json!({"scoring": {"values": values, "validity_mask": valid, "task_type": task}});
     if !warnings.is_empty() {
         answer["warnings"] = json!(warnings);
     }
     Ok(answer)
+}
+
+/// Names as a request gives them: none when nobody named the targets.
+fn named(names: &[String], width: usize, counted: bool) -> TargetNames {
+    TargetNames {
+        names: names.to_vec(),
+        width,
+        counted,
+    }
+}
+
+/// The measured values of a request, whose rows all have `width` numbers or nulls.
+fn measured(values: &Value, width: usize, names: Vec<String>, counted: bool) -> Target {
+    let rows = || values.as_array().into_iter().flatten();
+    let column = |at: usize| {
+        let cells = rows().map(|row| row.get(at).unwrap_or(row).as_f64());
+        let cells = cells.map(|cell| cell.unwrap_or(f64::NAN));
+        Column::of_numbers(cells.collect::<Vec<_>>())
+    };
+    let names_from = match (names.is_empty(), counted) {
+        (false, _) => NamesFrom::User,
+        (true, true) => NamesFrom::Counted,
+        (true, false) => NamesFrom::Nobody,
+    };
+    let shown = (0..width).map(|at| names.get(at).cloned().unwrap_or_else(|| format!("y{at}")));
+    Target {
+        columns: (0..width).map(column).collect(),
+        names: shown.map(Into::into).collect(),
+        names_from,
+    }
 }
 
 /// Write null for each value whose flag is false. The answer says which values stay. `depth` is 2

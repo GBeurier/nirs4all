@@ -30,7 +30,7 @@ from nirs4all.data import DatasetConfigs, SpectroDataset
 from nirs4all.operators.models.meta import MetaModel
 from nirs4all.operators.models.multimodal import MultimodalRegressor
 from nirs4all.operators.models.residual import ResidualModel
-from tests._core_reads import predict_stored
+from tests._core_reads import lines, numbers, predict_stored, searches
 
 pytestmark = [pytest.mark.sklearn, pytest.mark.filterwarnings("ignore::UserWarning")]
 
@@ -56,12 +56,12 @@ def _dataset(task: str | None = None, y: Any = MOISTURE) -> SpectroDataset:
 
 def _rows(pipeline: list[Any], data: Any, workspace: Path, **options: Any) -> dict[tuple[Any, ...], dict[str, Any]]:
     with nirs4all.run(pipeline, data, workspace_path=workspace, save_charts=False, verbose=0, random_state=0, **options) as result:
-        return {(row["model_name"], row["partition"], str(row["fold_id"]), row["branch_name"]): row
-                for row in result.predictions.filter_predictions()}
+        return {(row["name"], row["partition"], str(row["fold"]), row["branch"]): row
+                for row in lines(result)}
 
 
 def _pair(row: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
-    return np.asarray(row["y_true"], dtype=float).squeeze(), np.asarray(row["y_pred"], dtype=float).squeeze()
+    return numbers(row["measured"]).squeeze(), numbers(row["predicted"]).squeeze()
 
 
 class _OwnRegressor(BaseEstimator, RegressorMixin):
@@ -106,7 +106,7 @@ def test_folds_final_model_and_archive_match_direct_fits_on_the_measured_values(
         return np.asarray(estimator().fit(X[train], y[train]).predict(X[rows])).squeeze()
 
     with nirs4all.run([KFold(3), *steps()], _dataset(y=y), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        validation = {str(row["fold_id"]): row for row in result.predictions.filter_predictions(partition="val")}
+        validation = {str(row["fold"]): row for row in lines(result, partition="cv")}
         errors = []
         for fold, (train, held) in enumerate(KFold(3).split(TRAIN)):
             truth, predicted = _pair(validation[f"fold{fold}"])
@@ -114,10 +114,10 @@ def test_folds_final_model_and_archive_match_direct_fits_on_the_measured_values(
             np.testing.assert_array_equal(truth, y[held])
             np.testing.assert_allclose(predicted, expected, rtol=1e-4)
             errors.append(y[held] - expected)
-            assert validation[f"fold{fold}"]["metric"] == "rmse"
-        assert result.cv_best_score == pytest.approx(np.mean(np.sqrt(np.mean(np.square(np.concatenate(errors)), axis=0))), rel=1e-4)
+            assert set(validation[f"fold{fold}"]["model"].scores()["metric"]) >= {"rmse", "r2"}
+        assert result.best.score("cv.rmse") == pytest.approx(np.mean(np.sqrt(np.mean(np.square(np.concatenate(errors)), axis=0))), rel=1e-4)
         archive = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(np.squeeze(nirs4all.predict(archive, X[TEST]).y_pred), fit_predict(TRAIN, TEST), rtol=1e-4)
+    np.testing.assert_allclose(np.squeeze(nirs4all.predict(archive, X[TEST]).predicted), fit_predict(TRAIN, TEST), rtol=1e-4)
 
 
 def _multimodal(task: str | None) -> MultimodalDataset:
@@ -159,7 +159,7 @@ def test_every_route_gives_the_results_of_the_declared_regression(route: str, tm
     assert inferred.keys() == declared.keys()
     for key, row in inferred.items():
         truth, predicted = _pair(row)
-        assert row["metric"] == "rmse"
+        assert row["model"].task == "regression"
         assert row["partition"] == "train" or truth.min() >= 5
         for actual, expected in zip((truth, predicted), _pair(declared[key]), strict=True):
             np.testing.assert_array_equal(actual, expected)
@@ -183,16 +183,16 @@ def test_a_classifier_built_on_a_regressor_stays_a_classifier(labels: list[Any],
     for train, validation in KFold(3).split(X[TRAIN]):
         predicted[validation] = _PLSDA(3).fit(X[TRAIN][train], y[TRAIN][train]).predict(X[TRAIN][validation])
     with nirs4all.run([KFold(3), _PLSDA(3)], _dataset(y=y), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        row = next(row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] == "avg")
-        assert row["val_score"] == pytest.approx(balanced_accuracy_score(y[TRAIN], predicted))
+        row = next(row for row in lines(result, partition="cv") if row["fold"] == "folds")
+        assert row["score"] == pytest.approx(balanced_accuracy_score(y[TRAIN], predicted))
 
 
 @pytest.mark.parametrize("labels", [["low", "mid", "high"], [5, 8, 11]], ids=["text", "numbers"])
 def test_an_archive_of_an_own_classifier_predicts_the_labels(labels: list[Any], tmp_path: Path) -> None:
     y = np.array(labels)[np.digitize(MOISTURE, [27, 33])]
     with nirs4all.run([KFold(3), _OwnClassifier()], _dataset(y=y), workspace_path=tmp_path / "run", save_charts=False, verbose=0) as result:
-        predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), X[TEST]).y_pred
-    np.testing.assert_array_equal(np.ravel(predicted), LogisticRegression().fit(X[TRAIN], y[TRAIN]).predict(X[TEST]))
+        predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), X[TEST]).predicted
+    np.testing.assert_array_equal(np.ravel(predicted), LogisticRegression().fit(X[TRAIN], y[TRAIN]).predict(X[TEST]).astype(str))
 
 
 def test_durable_tuning_scores_the_measured_values(tmp_path: Path) -> None:
@@ -210,11 +210,11 @@ def test_durable_tuning_scores_the_measured_values(tmp_path: Path) -> None:
         errors = [y[held] - make_pipeline(StandardScaler(), Ridge(alpha)).fit(X[train], y[train]).predict(X[held]) for train, held in KFold(3).split(TRAIN)]
         alphas[alpha] = np.mean([np.sqrt(np.mean(np.square(fold))) for fold in errors])
     with tune(None) as inferred, tune("regression") as declared:
-        assert inferred.tuning_best_params == declared.tuning_best_params
-        assert inferred.tuning_best_value == declared.tuning_best_value
-        chosen, = inferred.tuning_best_params.values()
+        assert inferred.best.search["params"] == declared.best.search["params"]
+        assert inferred.best.search["score"] == declared.best.search["score"]
+        chosen, = inferred.best.search["params"].values()
         assert alphas[chosen] == min(alphas.values())
-        assert inferred.tuning_best_value == pytest.approx(alphas[chosen], rel=1e-3)
+        assert inferred.best.search["score"] == pytest.approx(alphas[chosen], rel=1e-3)
 
 
 @pytest.mark.parametrize("mode", ["full", "transfer"])
@@ -222,12 +222,12 @@ def test_retraining_learns_the_measured_values(mode: str, tmp_path: Path, monkey
     monkeypatch.setenv("NIRS4ALL_WORKSPACE", str(tmp_path / "retrained"))
     with nirs4all.run([StandardScaler(), Ridge()], _dataset(), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         archive = result.export(tmp_path / "model.n4a")
-    with nirs4all.retrain(archive, _dataset(y=PROTEIN), mode=mode, verbose=0) as retrained:
-        if mode == "full":
-            test, = retrained.predictions.filter_predictions(partition="test", fold_id="final")
-            np.testing.assert_array_equal(test["y_true"], PROTEIN[TEST])
-        again = retrained.export(tmp_path / "again.n4a")
-    predicted = np.ravel(nirs4all.predict(again, X[TEST]).y_pred)
+    retrained = nirs4all.retrain(archive, _dataset(y=PROTEIN), mode=mode, verbose=0)
+    if mode == "full":
+        test, = lines(retrained, partition="test", fold="refit")
+        np.testing.assert_array_equal(test["measured"], PROTEIN[TEST])
+    again = retrained.export(tmp_path / "again.n4a")
+    predicted = np.ravel(numbers(nirs4all.predict(again, X[TEST]).predicted))
     np.testing.assert_allclose(predicted, make_pipeline(StandardScaler(), Ridge()).fit(X[TRAIN], PROTEIN[TRAIN]).predict(X[TEST]), rtol=1e-4)
 
 
@@ -241,9 +241,9 @@ def test_one_loaded_dataset_serves_a_regressor_and_then_a_classifier(tmp_path: P
     regression = next(row for key, row in _rows([KFold(3), Ridge()], configs, tmp_path / "ridge").items() if key[1] == "test")
     np.testing.assert_array_equal(_pair(regression)[0], GRADE[TEST])
     with nirs4all.run([KFold(3), LogisticRegression()], configs, workspace_path=tmp_path / "logistic", save_charts=False, verbose=0) as result:
-        assert {row["metric"] for row in result.predictions.filter_predictions()} == {"balanced_accuracy"}
+        assert result.best.task == "classification"
         archive = result.export(tmp_path / "model.n4a")
-    predicted = np.ravel(nirs4all.predict(archive, X[TEST]).y_pred)
+    predicted = np.ravel(numbers(nirs4all.predict(archive, X[TEST]).predicted))
     np.testing.assert_array_equal(predicted, LogisticRegression().fit(X[TRAIN], GRADE[TRAIN]).predict(X[TEST]))
 
 
@@ -261,7 +261,7 @@ def test_missing_integer_targets_are_left_out_and_predicted(tmp_path: Path) -> N
     measured = np.setdiff1d(TRAIN, [4, 17])
     with nirs4all.run([Ridge()], _dataset(y=y), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         archive = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X[TEST]).y_pred), Ridge().fit(X[measured], y[measured]).predict(X[TEST]), rtol=1e-4)
+    np.testing.assert_allclose(np.ravel(numbers(nirs4all.predict(archive, X[TEST]).predicted)), Ridge().fit(X[measured], y[measured]).predict(X[TEST]), rtol=1e-4)
 
 
 @pytest.mark.parametrize("names", [[0, 1], [28, 40], ["no", "yes"]])
@@ -289,14 +289,13 @@ def test_a_choice_between_a_regressor_and_a_classifier_of_two_classes(names: lis
 
     with nirs4all.run([splitter, {"model": {"_or_": list(models.values())}}], dataset, workspace_path=tmp_path / "workspace",
                       save_charts=False, verbose=0, random_state=0) as result:
-        scores = {row["model_name"]: row["val_score"] for row in result.predictions.filter_predictions(partition="val", fold_id="avg")}
-        (final,) = result.predictions.filter_predictions(partition="test", fold_id="final")
-        predicted = np.ravel(nirs4all.predict(result.export(tmp_path / "model.n4a"), x[80:]).y_pred)
+        scores = {row["name"]: row["score"] for row in lines(result, partition="cv", fold="folds")}
+        (final,) = lines(result, partition="test", fold="refit")
+        predicted = np.ravel(numbers(nirs4all.predict(result.export(tmp_path / "model.n4a"), x[80:]).predicted))
     assert scores == pytest.approx(expected)
-    assert expected[final["model_name"]] == max(expected.values())
-    classes = (values(final["model_name"], np.arange(80), np.arange(80, 120)) > 0.5).astype(int)
-    # A row holds the numbers of a target, and the codes of names.
-    np.testing.assert_array_equal(_pair(final)[1], classes if isinstance(names[0], str) else np.array(names)[classes])
+    assert expected[final["name"]] == max(expected.values())
+    classes = (values(final["name"], np.arange(80), np.arange(80, 120)) > 0.5).astype(int)
+    np.testing.assert_array_equal(_pair(final)[1], np.array(names)[classes])
     np.testing.assert_array_equal(predicted, np.array(names)[classes])
 
 
@@ -312,14 +311,14 @@ def test_a_classifier_of_two_classes_behind_a_scaled_target(scaler: type, names:
     project = tmp_path / "workspace"
     with nirs4all.run([splitter, {"y_processing": scaler()}, model], _dataset(y=np.array(names)[codes]), workspace_path=project,
                       save_charts=False, verbose=0) as result:
-        rows = {str(row["fold_id"]): row for row in result.predictions.filter_predictions(partition="test")}
+        rows = {str(row["fold"]): row for row in lines(result, partition="test")}
         archive = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(np.reshape(rows["final"]["y_proba"], (-1, 2)), final, atol=1e-5)
-    assert rows["avg"]["test_score"] == pytest.approx(balanced_accuracy_score(codes[TEST], np.mean(folds, axis=0).argmax(axis=1)))
+    np.testing.assert_allclose(np.reshape(rows["refit"]["probabilities"], (-1, 2)), final, atol=1e-5)
+    assert rows["average"]["score"] == pytest.approx(balanced_accuracy_score(codes[TEST], np.mean(folds, axis=0).argmax(axis=1)))
     labels = np.array(names)[final.argmax(axis=1)]
-    np.testing.assert_array_equal(np.ravel(nirs4all.predict(archive, X[TEST]).y_pred), labels)
-    reopened = predict_stored(project, rows["final"]["run_id"], X[TEST])
-    np.testing.assert_array_equal(np.ravel(reopened.y_pred), labels)
+    np.testing.assert_array_equal(np.ravel(numbers(nirs4all.predict(archive, X[TEST]).predicted)), labels)
+    reopened = predict_stored(project, rows["refit"]["run"], X[TEST])
+    np.testing.assert_array_equal(np.ravel(numbers(reopened.predicted)), labels)
 
 
 def test_a_choice_between_a_regressor_and_a_classifier_of_more_classes_is_refused(tmp_path: Path) -> None:
@@ -333,7 +332,7 @@ def test_a_regressor_on_several_targets_that_are_already_0_1_2() -> None:
     folds = [Ridge().fit(X[train], y[train]).predict(X[validation]) - y[validation] for train, validation in KFold(3).split(X)]
     expected = np.sqrt(np.mean(np.concatenate(folds) ** 2, axis=0)).mean()
     result = nirs4all.run([KFold(3), Ridge()], (X, y), verbose=0, save_artifacts=False, save_charts=False)
-    assert result.cv_best_score == pytest.approx(expected, rel=1e-5)
+    assert result.best.task == "regression" and result.best.score("cv.rmse") == pytest.approx(expected, rel=1e-5)
 
 
 def test_a_choice_written_in_the_params_of_a_model_learns_the_measured_values(tmp_path: Path) -> None:
@@ -345,7 +344,7 @@ def test_a_choice_written_in_the_params_of_a_model_learns_the_measured_values(tm
                  for train, validation in KFold(3).split(X)]
         errors.append(np.sqrt(np.mean(np.concatenate(folds) ** 2)))
     result = nirs4all.run(steps, (X, MOISTURE), verbose=0, save_charts=False, workspace_path=tmp_path / "w")
-    assert result.cv_best_score == pytest.approx(min(errors), rel=1e-5)
+    assert result.best.score() == pytest.approx(min(errors), rel=1e-5)
 
 
 @pytest.mark.parametrize("first", [pytest.param(MOISTURE, id="numbers and text"), pytest.param(np.where(SITE == "a", "dry", "wet"), id="two texts")])
@@ -358,7 +357,7 @@ def test_a_regressor_learns_whole_numbers_beside_a_text_target(tmp_path: Path, f
     for train, validation in KFold(3).split(X):
         expected[validation] = Ridge().fit(X[train], numbers[train]).predict(X[validation])
     rows = _rows([KFold(3), Ridge()], data, tmp_path)
-    truth, predicted = _pair(next(row for (_, partition, fold, _), row in rows.items() if (partition, fold) == ("val", "avg")))
+    truth, predicted = _pair(next(row for (_, partition, fold, _), row in rows.items() if (partition, fold) == ("cv", "folds")))
     np.testing.assert_allclose(truth, numbers)
     np.testing.assert_allclose(predicted, expected, atol=1e-4)
 
@@ -371,7 +370,7 @@ def test_a_classifier_keeps_whole_numbers_beside_a_text_target_as_classes(tmp_pa
     for train, validation in KFold(3).split(X):
         held_out[validation] = clone(model).fit(X[train], y[train]).predict(X[validation])
     with nirs4all.run([KFold(3), model], data, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        assert result.cv_best_score == pytest.approx(np.mean([balanced_accuracy_score(y[:, column], held_out[:, column]) for column in (0, 1)]))
+        assert result.best.score() == pytest.approx(np.mean([balanced_accuracy_score(y[:, column], held_out[:, column]) for column in (0, 1)]))
 
 
 @pytest.mark.parametrize(("model", "params", "metric"), [
@@ -385,5 +384,5 @@ def test_finetune_ranks_the_trials_by_the_task_of_the_model(model: Any, params: 
     for search in ({}, {"metric": metric}):
         pipeline[1]["finetune_params"].update(search)
         with nirs4all.run(pipeline, (X, PROTEIN // 6 - 4), workspace_path=tmp_path / str(len(search)), save_charts=False, verbose=0, random_state=0) as result:
-            trials.append([trial["score"] for found in result.searches for trial in found["trials"]])
+            trials.append([trial["score"] for found in searches(result) for trial in found["trials"]])
     assert trials[0] == trials[1]

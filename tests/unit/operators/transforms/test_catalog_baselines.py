@@ -13,7 +13,7 @@ from nirs4all.operators.transforms import PYBASELINES_METHODS, PyBaselineCorrect
     (roles.ArPLS(lam=1000000.0), "arpls", {'lam': 1000000.0, 'max_iter': 50, 'tol': 0.001}, 5e-9),
     (roles.AsLS(), "asls", {'lam': 1000000.0, 'p': 0.01, 'max_iter': 50, 'tol': 0.001}, 5e-9),
     (roles.BEADS(lam_0=1.0, lam_1=1.0, lam_2=1.0, tol=0.01), "beads", {'lam_0': 1.0, 'lam_1': 1.0, 'lam_2': 1.0, 'tol': 0.01, 'max_iter': 50}, 5e-9),
-    (roles.IAsLS(), "iasls", {'lam': 1000000.0, 'p': 0.01, 'lam_1': 0.0001, 'max_iter': 50, 'tol': 0.001}, 1e-7),
+    (roles.IAsLS(), "iasls", {'lam': 1000000.0, 'p': 0.01, 'lam_1': 0.0001, 'max_iter': 50, 'tol': 0.001}, 2e-7),  # pybaselines itself is 1.4e-7 from the exact solution of its last system.
     (roles.IModPoly(polyorder=5, deviation_points='all', tol=0.001), "imodpoly", {'poly_order': 5, 'max_iter': 250, 'tol': 0.001}, 1e-12),
     (roles.ModPoly(polyorder=5, reference_spectrum='previous', stop_rule='baseline_change'), "modpoly", {'poly_order': 5, 'max_iter': 250, 'tol': 0.001}, 1e-12),
     (roles.RollingBall(half_window=50, smooth_half_window=50, edge_mode='linear_extrapolate'), "rolling_ball", {'half_window': 50}, 1e-12),

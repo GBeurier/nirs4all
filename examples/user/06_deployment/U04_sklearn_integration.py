@@ -100,8 +100,8 @@ result = nirs4all.run(
 )
 
 print("\nTraining complete!")
-print(f"  Best RMSE: {result.best_rmse:.4f}")
-r2_val = result.best_r2
+print(f"  Test RMSE: {result.best.score('test.rmse'):.4f}")
+r2_val = result.best.score("test.r2")
 print(f"  Best R²: {r2_val:.4f}" if not np.isnan(r2_val) else "  Best R²: (see test metrics)")
 
 # Wrap for sklearn compatibility

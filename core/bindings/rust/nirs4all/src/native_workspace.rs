@@ -8,6 +8,8 @@ pub(crate) mod runs;
 mod saved_predictions;
 mod snapshot;
 
+use dag_ml_data_crate::frame::Frame;
+use nirs4all_io_core::dataset::{Built, CheckedDataset, Dataset};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -20,6 +22,7 @@ use std::path::{Path, PathBuf};
 use crate::ask::question::OneOrMore;
 use crate::ask::Results;
 use crate::open_model::OpenModel;
+use crate::request::{Datasets, Request};
 pub use runs::{Dates, Filter, Order, Status};
 
 pub(crate) const SCHEMA: &str = "nirs4all.native-workspace.v1";
@@ -50,7 +53,7 @@ fn unsupported(code: &str, what: impl std::fmt::Display) -> Box<dyn std::error::
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Request {
+struct Call {
     schema: String,
     #[serde(default)]
     read_only: bool,
@@ -144,13 +147,17 @@ workspace_operations! {
     },
     write "register_dataset" => RegisterDataset {
         dataset_id: String,
-        artifact: PathBuf,
+        /// The file of a dataset, which the workspace keeps as it is.
+        artifact: Option<PathBuf>,
+        /// In place of a file: a dataset of the request, which the workspace keeps as its frame.
+        dataset: Option<Value>,
         #[serde(default)]
         retain: bool,
     },
     read "verify_dataset" => VerifyDataset {
         dataset_id: String,
-        artifact: PathBuf,
+        artifact: Option<PathBuf>,
+        dataset: Option<Value>,
     },
     read "export_dataset" => ExportDataset {
         dataset_id: String,
@@ -188,22 +195,25 @@ workspace_operations! {
     },
     read "projects" => Projects {},
     write "rename_project" => RenameProject {
-        old: String,
-        new: String,
+        project: String,
+        new_name: String,
     },
     write "retire_referenced_runs" => RetireReferencedRuns(records::Record),
     read "verify_objects" => VerifyObjects {},
     read "backup" => Backup {
-        destination: PathBuf,
+        path: PathBuf,
     },
     read "pack" => Pack {
-        destination: PathBuf,
+        path: PathBuf,
     },
     write "unpack" => Unpack {
         archive: PathBuf,
     },
     write "add" => Add {
-        folder: PathBuf,
+        /// A folder of results.
+        results: PathBuf,
+        /// The project of these runs.
+        project: Option<String>,
         /// A record that refers to these runs, visible with them.
         record: Option<records::Record>,
     },
@@ -235,11 +245,11 @@ workspace_operations! {
         verify_objects: bool,
     },
     read "find_runs" => FindRuns(runs::Filter),
-    // The name of the operation is in `name`, so that of the predictions has its own field.
     write "save_predictions" => SavePredictions {
-        predictions: String,
         /// A folder of results with the predictions of one model.
-        folder: PathBuf,
+        predictions: PathBuf,
+        /// The name that they get: `name` is the one of the operation.
+        saved_as: String,
         #[serde(default)]
         metadata: Value,
     },
@@ -258,9 +268,9 @@ workspace_operations! {
     read "predict_matrix" => PredictMatrix {
         run: String,
         model: Option<String>,
-        x: Option<Vec<Vec<f64>>>,
+        x: Option<Value>,
         // Without them, `predict:1`, `predict:2`...
-        sample_ids: Option<Vec<String>>,
+        sample_ids: Option<Value>,
         // The text columns that a branch by metadata reads.
         metadata: Option<Value>,
         // In place of the three others: the rows with their sources and metadata.
@@ -695,31 +705,78 @@ fn insert_entry(
     Ok(next)
 }
 
-// IO owns scientific content identity. The optional object digest protects
-// the exact source bytes independently of JSON layout and normalization.
-fn dataset_fingerprint(bytes: &[u8]) -> Result<String> {
-    let source = serde_json::from_slice(bytes)?;
-    let content = nirs4all_io_crate::core::public_dataset::dataset_content_bytes(&source)
-        .map_err(|error| format!("invalid_dataset: {error}"))?;
-    Ok(digest(&content))
+/// A dataset that a request gives.
+enum GivenDataset<'a> {
+    /// The file of a user: a frame, or the written form in JSON.
+    File(Vec<u8>),
+    /// The data of a program.
+    Typed(&'a CheckedDataset),
+}
+
+impl<'a> GivenDataset<'a> {
+    fn of(
+        artifact: Option<&Path>,
+        dataset: Option<&Value>,
+        datasets: &'a Datasets,
+    ) -> Result<Self> {
+        match (artifact, dataset) {
+            (Some(path), None) => {
+                regular_file(path)?;
+                Ok(Self::File(fs::read(path)?))
+            }
+            (None, Some(field)) => Ok(Self::Typed(datasets.of(field)?)),
+            _ => Err("give the dataset as `artifact`, its file, or as `dataset`".into()),
+        }
+    }
+
+    /// The identity of the content, which IO defines: a frame and a JSON file of one dataset have
+    /// the same one.
+    fn fingerprint(&self) -> Result<String> {
+        let identity = match self {
+            Self::File(bytes) => read_dataset(bytes)?.identity(),
+            Self::Typed(data) => data.identity(),
+        };
+        Ok(identity.iter().map(|byte| format!("{byte:02x}")).collect())
+    }
+
+    /// The bytes that the workspace keeps: the file of a user as it is, or a frame.
+    fn bytes(self) -> Vec<u8> {
+        match self {
+            Self::File(bytes) => bytes,
+            Self::Typed(data) => data.frame().frame().write(),
+        }
+    }
+}
+
+/// The dataset of a file that a workspace keeps.
+fn read_dataset(bytes: &[u8]) -> Result<CheckedDataset> {
+    let read = || -> std::result::Result<Built, String> {
+        if bytes.starts_with(b"N4F1") {
+            let frame = Frame::read(bytes).map_err(|error| error.to_string())?;
+            return crate::dataset_read::dataset_of_frame((frame, Vec::new()));
+        }
+        let written: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+        Dataset::from_record(&written)
+    };
+    let data = read().and_then(|built| built.dataset.check());
+    Ok(data.map_err(|error| format!("invalid_dataset: {error}"))?)
 }
 
 // A caller can register a dataset independently or supply it together with
-// a record. In both cases fingerprint and retain the same validated IO bytes.
+// a record. In both cases fingerprint and retain the same bytes.
 fn stage_dataset(
     root: &Path,
     dataset_id: &str,
-    artifact: &Path,
+    given: GivenDataset,
     retain: bool,
     expected_hash: Option<&str>,
 ) -> Result<Value> {
     identifier(dataset_id)?;
-    regular_file(artifact)?;
-    let bytes = fs::read(artifact)?;
     let mut entry = json!({
-        "dataset_id":dataset_id, "input_content_fingerprint":dataset_fingerprint(&bytes)?
+        "dataset_id":dataset_id, "input_content_fingerprint":given.fingerprint()?
     });
     if retain {
+        let bytes = given.bytes();
         let hash = digest(&bytes);
         if expected_hash.is_some_and(|expected| expected != hash) {
             return Err("record_reference_mismatch".into());
@@ -887,10 +944,11 @@ pub fn results(root: &Path, pins: &Pins, filter: &Filter) -> Result<Results> {
     runs::results(root, pins, filter)
 }
 
-/// A fitted model of a run: the one with this id, or the one that `best` predicts with.
-pub fn model(root: &Path, run: &str, id: Option<&str>) -> Result<OpenModel> {
+/// A fitted model of a run, as it is at `pins`: the one with this id, or the one that `best`
+/// predicts with.
+pub fn model(root: &Path, pins: &Pins, run: &str, id: Option<&str>) -> Result<OpenModel> {
     let root = folder_of(root);
-    let opened = open_catalog(root, false, &Pins::default())?;
+    let opened = open_catalog(root, false, pins)?;
     runs::model(root, &runs::entry(&opened.db, run)?, id)
 }
 
@@ -915,6 +973,11 @@ fn folder_of(root: &Path) -> &Path {
         Some(folder) if root.ends_with(CATALOG) && root.is_file() => folder,
         _ => root,
     }
+}
+
+/// Whether a path is the folder of a workspace, or its catalog.
+pub(crate) fn is_workspace(path: &Path) -> bool {
+    folder_of(path).join(CATALOG).is_file()
 }
 
 struct Opened {
@@ -979,7 +1042,14 @@ fn open_catalog(root: &Path, write: bool, pins: &Pins) -> Result<Opened> {
 /// Execute one versioned request. The caller supplies local paths separately.
 /// Each call closes its catalog connection before returning.
 pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Value> {
-    let mut request: Request = serde_json::from_str(request)?;
+    let request = Request::of_json(serde_json::from_str(request)?)?;
+    execute_request(root, request, library)
+}
+
+/// [`execute`] for a request that can name its datasets by their numbers.
+pub fn execute_request(root: &Path, request: Request, library: Option<&Path>) -> Result<Value> {
+    let datasets = request.datasets;
+    let mut request: Call = serde_json::from_value(request.fields)?;
     if request.schema != SCHEMA {
         return Err("unsupported_workspace_protocol".into());
     }
@@ -1019,7 +1089,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
                 create(&stage, project_id, false)?;
                 let mut db = Connection::open(stage.join(CATALOG))?;
                 for folder in folders {
-                    runs::add(&mut db, &stage, folder, None, None)?;
+                    runs::add(&mut db, &stage, folder, None, None, None)?;
                 }
                 backup(&stage, db, root)?;
             } else {
@@ -1056,9 +1126,11 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         RegisterDataset {
             dataset_id,
             artifact,
+            dataset,
             retain,
         } => {
-            let entry = stage_dataset(root, &dataset_id, &artifact, retain, None)?;
+            let given = GivenDataset::of(artifact.as_deref(), dataset.as_ref(), &datasets)?;
+            let entry = stage_dataset(root, &dataset_id, given, retain, None)?;
             revision = insert(
                 &mut db,
                 root,
@@ -1072,11 +1144,12 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         VerifyDataset {
             dataset_id,
             artifact,
+            dataset,
         } => {
             let entry = lookup(&db, &dataset_id, "dataset")?;
             drop(db);
-            regular_file(&artifact)?;
-            if entry["input_content_fingerprint"] != dataset_fingerprint(&fs::read(artifact)?)? {
+            let given = GivenDataset::of(artifact.as_deref(), dataset.as_ref(), &datasets)?;
+            if entry["input_content_fingerprint"] != given.fingerprint()? {
                 return Err("dataset_mismatch".into());
             }
             entry
@@ -1167,8 +1240,8 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             Value::Null
         }
         Projects {} => runs::projects(&db)?,
-        RenameProject { old, new } => {
-            revision = runs::rename_project(&mut db, root, &old, &new, expected)?;
+        RenameProject { project, new_name } => {
+            revision = runs::rename_project(&mut db, root, &project, &new_name, expected)?;
             Value::Null
         }
         RetireReferencedRuns(marker) => {
@@ -1200,13 +1273,18 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             let (count, bytes) = verified_inventory(root, &view)?;
             json!({"object_count":count,"total_bytes":bytes})
         }
-        Backup { destination } => {
-            backup(root, db, &destination)?;
+        Backup { path } => {
+            backup(root, db, &path)?;
             Value::Null
         }
-        Pack { destination } => snapshot::pack(root, db, &destination)?,
-        Add { folder, record } => {
-            let (committed, added) = runs::add(&mut db, root, &folder, record, expected)?;
+        Pack { path } => snapshot::pack(root, db, &path)?,
+        Add {
+            results,
+            project,
+            record,
+        } => {
+            let project = project.as_deref();
+            let (committed, added) = runs::add(&mut db, root, &results, project, record, expected)?;
             revision = committed;
             added
         }
@@ -1251,11 +1329,11 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         FindRuns(filter) => runs::find(&db, &filter)?.into(),
         SavePredictions {
             predictions,
-            folder,
+            saved_as,
             metadata,
         } => {
             let (committed, entry) =
-                saved_predictions::add(&mut db, root, &predictions, &folder, metadata, expected)?;
+                saved_predictions::add(&mut db, root, &saved_as, &predictions, metadata, expected)?;
             revision = committed;
             entry
         }
@@ -1300,25 +1378,21 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         } => {
             let entry = runs::entry(&db, &run)?;
             drop(db);
-            let (rows, x) = match (dataset, x, sample_ids, metadata) {
-                (Some(dataset), None, None, None) => (json!({"dataset": dataset}), None),
+            let rows = match (dataset, x, sample_ids, metadata) {
+                (Some(dataset), None, None, None) => Request {
+                    fields: json!({ "dataset": dataset }),
+                    datasets,
+                    rows: None,
+                },
                 (None, Some(x), ids, metadata) => {
-                    let x = crate::methods_library::matrix_from_rows(x, "prediction X");
-                    let x = x.map_err(|error| error.to_string())?;
-                    let mut rows = json!({});
-                    if let Some(ids) = ids {
-                        rows["sample_ids"] = json!(ids);
-                    }
-                    if let Some(metadata) = metadata {
-                        rows["metadata"] = metadata;
-                    }
-                    (rows, Some(x))
+                    let rows = json!({"x": x, "sample_ids": ids, "metadata": metadata});
+                    Request::of_json(rows)?
                 }
                 _ => return Err("give `dataset`, or `x` with `sample_ids` and `metadata`".into()),
             };
             let library = library.ok_or("methods_library_required")?;
             let model = runs::model(root, &entry, model.as_deref())?;
-            model.predict(rows, x, library, &format!("predict:{run}"))?
+            model.predict(rows, library, &format!("predict:{run}"))?
         }
     };
     Ok(
@@ -1367,6 +1441,81 @@ mod tests {
     }
 
     #[test]
+    fn a_dataset_is_kept_as_its_frame_and_a_file_as_it_is() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = &temp.path().join("project");
+        let data = crate::test_fixture::dataset(&crate::test_fixture::dense_training_record());
+        let call = |operation: Value| {
+            let fields = json!({"schema": SCHEMA, "operation": operation});
+            let request = Request::new(fields, vec![data.clone()])?;
+            Ok::<_, Box<dyn std::error::Error>>(
+                execute_request(root, request, None)?["result"].take(),
+            )
+        };
+        call(json!({"name": "create", "project_id": "lab"}))?;
+        assert!(is_workspace(root) && is_workspace(&root.join(CATALOG)));
+        assert!(!is_workspace(temp.path()));
+        let typed = call(json!({"name": "register_dataset", "dataset_id": "typed",
+            "dataset": {"frame": 0}, "retain": true}))?;
+        let object = |entry: &Value| fs::read(root.join("objects").join(reference(entry).unwrap()));
+        let kept = object(&typed)?;
+        assert_eq!(kept, data.frame().frame().write());
+        assert_eq!(read_dataset(&kept)?.record(), data.record());
+
+        // The user wrote this file with more blanks than Core.
+        let file = temp.path().join("corn.json");
+        fs::write(&file, serde_json::to_vec_pretty(&data.record())?)?;
+        let given = call(json!({"name": "register_dataset", "dataset_id": "file",
+            "artifact": file, "retain": true}))?;
+        assert_eq!(object(&given)?, fs::read(&file)?);
+        let content = "input_content_fingerprint";
+        assert_eq!(given[content], typed[content]);
+        call(json!({"name": "verify_dataset", "dataset_id": "file", "dataset": {"frame": 0}}))?;
+        call(json!({"name": "verify_dataset", "dataset_id": "typed", "artifact": file}))?;
+
+        fs::write(&file, "{}")?;
+        for (fields, reason) in [
+            (json!({"artifact": file}), "invalid_dataset"),
+            (json!({}), "give the dataset"),
+            (
+                json!({"artifact": file, "dataset": {"frame": 0}}),
+                "give the dataset",
+            ),
+        ] {
+            let mut operation = json!({"name": "register_dataset", "dataset_id": "other"});
+            let own = operation.as_object_mut().unwrap();
+            own.extend(fields.as_object().unwrap().clone());
+            let error = call(operation).unwrap_err().to_string();
+            assert!(error.contains(reason), "{error}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_workspace_opens_without_reading_its_objects() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = &temp.path().join("project");
+        let call = |operation: Value| {
+            let request = json!({"schema": SCHEMA, "operation": operation});
+            execute(root, &request.to_string(), None)
+        };
+        call(json!({"name": "create", "project_id": "lab"}))?;
+        let note = json!({"name": "append_record", "profile": "note.v1", "record_id": "one",
+            "fingerprint": "f", "payload_json": "{}"});
+        let saved = call(note)?["result"].take();
+        fs::write(root.join("objects").join(reference(&saved)?), "damaged")?;
+        let opened = crate::archive_command::project::open_workspace(root)?;
+        assert_eq!(opened["result"]["records"][0], saved);
+        for verify in [
+            json!({"name": "verify_objects"}),
+            json!({"name": "list", "verify_objects": true}),
+        ] {
+            assert_eq!(call(verify).unwrap_err().to_string(), "object_integrity");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn discovery_describes_catalog_access_for_wire_operations() {
         let description = describe();
         assert_eq!(
@@ -1379,9 +1528,12 @@ mod tests {
         for (request, read_only) in [
             (json!({"name":"identity"}), true),
             (json!({"name":"find_runs","order":"best"}), true),
-            (json!({"name":"add","folder":"run"}), false),
             (
-                json!({"name":"save_predictions","predictions":"plot 7","folder":"run"}),
+                json!({"name":"add","results":"run","project":"trial"}),
+                false,
+            ),
+            (
+                json!({"name":"save_predictions","predictions":"run","saved_as":"plot 7"}),
                 false,
             ),
             (json!({"name":"saved_predictions"}), true),
@@ -1577,7 +1729,7 @@ mod tests {
             verified_list,
             verify,
             register("one"),
-            json!({"name":"backup","destination":backup}),
+            json!({"name":"backup","path":backup}),
         ] {
             assert_eq!(
                 call(op, json!(0)).unwrap_err().to_string(),
@@ -1663,8 +1815,8 @@ mod tests {
                 list_only.clone(),
                 json!({"at_revision":4,"expected_revision":4}),
             ),
-            (json!({"name":"backup","destination":target}), at(4)),
-            (json!({"name":"pack","destination":target}), at(4)),
+            (json!({"name":"backup","path":target}), at(4)),
+            (json!({"name":"pack","path":target}), at(4)),
         ] {
             refused(operation, pins, "revision_not_applicable");
         }

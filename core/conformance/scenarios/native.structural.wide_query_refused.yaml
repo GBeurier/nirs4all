@@ -15,4 +15,4 @@ recipe:
     - {class: 'n4m:preprocessing.scaling.standard_scale'}
     - {model: {class: 'n4m:models.regularized.ridge', params: {scale_x: false, alpha: 1.0}}}
 expect:
-  outcome: {refused: {default: "X or output shape does not match the fitted estimator"}}
+  outcome: {refused: {default: "X or output shape does not match the fitted estimator", python: "has 4 columns and the training data has 3"}}

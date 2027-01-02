@@ -19,6 +19,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel
+from tests._core_reads import lines
 
 roles = pytest.importorskip("n4m.roles")
 pytestmark = pytest.mark.methods
@@ -113,9 +114,9 @@ SHAPES: dict[str, Callable[..., list[Any]]] = {
 
 def _final(result: Any) -> list[np.ndarray]:
     """The validation predictions of each fold and the final test predictions of each model, in the order of the rows."""
-    rows = result.predictions.filter_predictions()
-    return [np.ravel(row["y_pred"])[np.argsort(row["sample_indices"])] for row in rows
-            if (row["partition"], str(row["fold_id"])) in {("val", "fold0"), ("val", "fold1"), ("val", "fold2"), ("test", "final")}]
+    rows = lines(result)
+    return [np.ravel(row["predicted"])[np.argsort(row["positions"])] for row in rows
+            if (row["partition"], str(row["fold"])) in {("cv", "fold0"), ("cv", "fold1"), ("cv", "fold2"), ("test", "refit")}]
 
 
 @pytest.mark.filterwarnings("ignore")
@@ -126,8 +127,8 @@ def test_an_n4m_step_runs_where_a_python_step_runs(tmp_path, name: str) -> None:
     for snv, msc, pls in ((HostSNV, HostMSC, lambda: PLSRegression(3)), (roles.SNV, roles.MSC, lambda: roles.PLSRegression(n_components=3))):
         workspace = tmp_path / snv.__name__
         with nirs4all.run(SHAPES[name](snv, msc, pls), _dataset(name.startswith("sources")), workspace_path=workspace, save_charts=False, verbose=0) as result:
-            replay = nirs4all.predict(result.export(workspace / "model.n4a"), new).y_pred
-            predictions.append([*_final(result), np.ravel(replay), result.best_score])
+            replay = nirs4all.predict(result.export(workspace / "model.n4a"), new).predicted
+            predictions.append([*_final(result), np.ravel(replay), result.best.score(partition="test")])
     assert len(predictions[0]) == len(predictions[1]) > 2
     for expected, measured in zip(*predictions, strict=True):
         np.testing.assert_allclose(measured, expected, atol=2e-5)
@@ -150,16 +151,16 @@ def test_recipes_in_python_match_independent_fits() -> None:
     for fold, (fit, validation) in enumerate(folds):
         assert min(np.abs(row - np.ravel(scaled.fit(train[fit], targets[fit]).predict(train[validation]))).max() for row in measured if len(row) == 16) < 1e-6, fold
     # Without a source branch, a step reads each source alone, with or without copies.
-    lines = [HostMSC().fit(part) for part in (twice[:, :WIDTH], twice[:, WIDTH:])]
-    each = [np.hstack([lines[0].transform(rows[:, :WIDTH]), lines[1].transform(rows[:, WIDTH:])]) for rows in (twice, new)]
+    learned = [HostMSC().fit(part) for part in (twice[:, :WIDTH], twice[:, WIDTH:])]
+    each = [np.hstack([learned[0].transform(rows[:, :WIDTH]), learned[1].transform(rows[:, WIDTH:])]) for rows in (twice, new)]
     for step in (HostMSC(), roles.MSC()):
         (predicted,) = [row for row in final([CV, _copies(), step, Ridge()], sources=True) if len(row) == 12]
         np.testing.assert_allclose(predicted, Ridge().fit(each[0], both).predict(each[1]), atol=1e-5)
     # A model before the augmentation learns from the 48 measured rows alone. Its noisy copies would change it.
     noisy = {"sample_augmentation": {**_copies()["sample_augmentation"], "transformers": [roles.GaussianNoise(sigma=0.5)]}}
     result = nirs4all.run([CV, pls, noisy, Ridge(alpha=1e9)], _dataset(False), save_artifacts=False, save_charts=False, verbose=0)
-    (row,) = (row for row in result.predictions.filter_predictions(partition="test", fold_id="final") if row["model_name"] == "pls_regression")
-    np.testing.assert_allclose(np.ravel(row["y_pred"])[np.argsort(row["sample_indices"])], np.ravel(PLSRegression(3).fit(train, targets).predict(new)), atol=1e-5)
+    (row,) = (row for row in lines(result, partition="test", fold="refit") if row["name"] == "pls_regression")
+    np.testing.assert_allclose(np.ravel(row["predicted"])[np.argsort(row["positions"])], np.ravel(PLSRegression(3).fit(train, targets).predict(new)), atol=1e-5)
 
 
 FITS: list[int] = []
@@ -189,7 +190,7 @@ def test_a_choice_of_models_written_alone_is_a_choice_of_models(second):
     scores = []
     for step in ({"_or_": choices}, {"_or_": [{"model": model} for model in choices]}):
         with nirs4all.run([KFold(3), step], {"X": x, "y": y}, verbose=0, save_charts=False) as result:
-            scores.append({row["model_name"]: row["val_score"] for row in result.predictions.top(20) if row["fold_id"] == "avg"})
+            scores.append({model.name: model.score() for model in result.models})
     assert len(scores[0]) == 2 and scores[0] == scores[1]
 
 
@@ -200,4 +201,4 @@ def test_a_scikit_learn_model_reads_the_declared_column():
     for fit, rows in KFold(3).split(x):
         held[rows] = Ridge().fit(x[fit], y[fit], sample_weight=weights[fit]).predict(x[rows])
     result = nirs4all.run([KFold(3), _weighted(Ridge())], {"X": x, "y": y, "metadata": {"w": weights}}, verbose=0, save_charts=False)
-    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held - y) ** 2)), rel=1e-6)
+    assert result.best.score() == pytest.approx(np.sqrt(np.mean((held - y) ** 2)), rel=1e-6)

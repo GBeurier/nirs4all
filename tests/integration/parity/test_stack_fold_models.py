@@ -1,5 +1,7 @@
 """New rows of a stack that reads the models of the folds, against the same stack in scikit-learn."""
 
+import json
+import zipfile
 from collections.abc import Callable
 from typing import Any
 
@@ -15,6 +17,7 @@ from sklearn.neighbors import KNeighborsRegressor
 import nirs4all
 from nirs4all.operators.models import MetaModel, StackingConfig
 from nirs4all.operators.models.selection import TopKByMetricSelector
+from tests._core_reads import lines, numbers
 
 RNG = np.random.default_rng(3)
 X, NEW = RNG.normal(size=(60, 6)), RNG.normal(size=(8, 6))
@@ -89,14 +92,15 @@ def test_new_rows_read_the_fold_models(tmp_path, rule):
     meta = MetaModel(Ridge(0.1), stacking_config=StackingConfig(test_aggregation=rule))
     with nirs4all.run([split, *bases(), {"model": meta}], (X, Y), workspace_path=tmp_path / "workspace") as result:
         path = result.export(tmp_path / "stack.n4a")
-        states = result.pipeline.outcome["execution_bundle"]["refit_artifacts"]
+    with zipfile.ZipFile(path) as file:
+        states = json.loads(file.read("dagml/model.json"))["execution_bundle"]["refit_artifacts"]
     folds = [state.get("fold_id") for state in states]
     # The two base models of each fold, or the best fold of each one, then the final models.
     assert (len(folds) - folds.count(None), folds.count(None)) == (2 if rule == "best_fold" else 6, 3)
 
     stack = Stack(Y, bases, [(lambda: Ridge(0.1), rule)], rmse, highest=False)
     expected, = stack.predict(1, np.arange(60), list(split.split(X)), NEW)
-    np.testing.assert_allclose(nirs4all.predict(path, NEW).y_pred.ravel(), expected.ravel(), atol=1e-9)
+    np.testing.assert_allclose(numbers(nirs4all.predict(path, NEW).predicted), expected.ravel(), atol=1e-9)
 
 
 @pytest.mark.parametrize("rule", ["weighted_mean", "best_fold"])
@@ -108,7 +112,7 @@ def test_the_folds_are_ranked_by_the_metric_of_the_run(tmp_path, rule):
         path = result.export(tmp_path / "stack.n4a")
     said = {name: Stack(y, bases, levels, score, highest).predict(1, np.arange(60), list(split.split(X)), NEW)[0].ravel() for name, score, highest in (("r2", r2_score, True), ("rmse", rmse, False))}
     assert np.abs(said["r2"] - said["rmse"]).max() > 0.01
-    np.testing.assert_allclose(nirs4all.predict(path, NEW).y_pred.ravel(), said["r2"], atol=1e-9)
+    np.testing.assert_allclose(numbers(nirs4all.predict(path, NEW).predicted), said["r2"], atol=1e-9)
 
 
 @pytest.mark.parametrize("rules", [("best_fold", None), ("weighted_mean", "best_fold"), ("best_fold", "weighted_mean")])
@@ -128,16 +132,16 @@ def test_a_third_model_reads_the_complete_stacks_of_the_folds(tmp_path, rules):
     data = (np.vstack([X, NEW]), np.append(Y, np.zeros(8)), {"train": np.arange(60), "test": np.arange(60, 68)})
     stack, folds = Stack(Y, models, learners, rmse, highest=False), list(split.split(X))
     with nirs4all.run(steps, data) as result:
-        rows = [row for row in result.predictions.filter_predictions() if row["model_name"] == "second"]
-        final, = [row for row in rows if row["fold_id"] == "final" and row["partition"] == "test"]
+        rows = [row for row in lines(result) if row["name"] == "second"]
+        final, = [row for row in rows if row["fold"] == "refit" and row["partition"] == "test"]
         for number, (train, out) in enumerate(folds):
-            fold, = [row for row in rows if row["fold_id"] == f"fold{number}" and row["partition"] == "val"]
+            fold, = [row for row in rows if row["fold"] == f"fold{number}" and row["partition"] == "cv"]
             expected, = stack.predict(2, train, None, X[out])
-            np.testing.assert_allclose(np.ravel(fold["y_pred"]), expected.ravel()[np.argsort(np.argsort(fold["sample_indices"]))], atol=1e-9)
-        path = result.export(tmp_path / "stack.n4a", source=final)
+            np.testing.assert_allclose(np.ravel(fold["predicted"]), expected.ravel()[np.argsort(np.argsort(fold["positions"]))], atol=1e-9)
+        path = final["model"].export(tmp_path / "stack.n4a")
     expected, = stack.predict(2, np.arange(60), folds, NEW)
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), expected.ravel(), atol=1e-9)
-    np.testing.assert_allclose(nirs4all.predict(path, NEW).y_pred.ravel(), expected.ravel(), atol=1e-9)
+    np.testing.assert_allclose(np.ravel(final["predicted"]), expected.ravel(), atol=1e-9)
+    np.testing.assert_allclose(numbers(nirs4all.predict(path, NEW).predicted), expected.ravel(), atol=1e-9)
 
 
 @pytest.mark.parametrize("rule", ["weighted_mean", "best_fold"])
@@ -153,8 +157,8 @@ def test_a_stack_of_classifiers_reads_the_probabilities_of_the_folds(tmp_path, r
     stack = Stack(y, models, [(LogisticRegression, rule)], balanced_accuracy_score, highest=True)
     expected, = stack.predict(1, np.arange(60), list(split.split(X, y)), NEW)
     answer = nirs4all.predict(path, NEW)
-    np.testing.assert_allclose(answer.y_proba, expected, atol=2e-3)
-    np.testing.assert_array_equal(np.ravel(answer.y_pred), expected.argmax(axis=1))
+    np.testing.assert_allclose(answer.probabilities, expected, atol=2e-3)
+    np.testing.assert_array_equal(numbers(answer.predicted), expected.argmax(axis=1))
 
 
 @pytest.mark.parametrize("choice", ["top_two", "each_class", "best_of_a_branch"])
@@ -173,6 +177,6 @@ def test_a_saved_stack_keeps_the_choice_of_each_fold(tmp_path, choice):
         with nirs4all.run([KFold(3), *first, last], (x, y, {"train": np.arange(48), "test": np.arange(48, 64)})) as result:
             path = result.export(tmp_path / f"{seed}.n4a")
             final = result.best
-        assert final["fold_id"] == "final" and final["model_name"].startswith("MetaModel")
-        order = np.asarray(final["sample_indices"]) - 48
-        np.testing.assert_allclose(nirs4all.predict(path, x[48:]).y_pred.ravel()[order], np.ravel(final["y_pred"]), atol=1e-9)
+        assert final.refitted and final.name.startswith("MetaModel")
+        order = np.asarray(final.predictions("test").positions) - 48
+        np.testing.assert_allclose(numbers(nirs4all.predict(path, x[48:]).predicted)[order], numbers(final.predictions("test").predicted), atol=1e-9)

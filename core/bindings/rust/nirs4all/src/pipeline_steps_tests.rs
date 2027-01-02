@@ -2,6 +2,8 @@
 use super::*;
 use crate::pipeline_workflow::pipeline_steps::steps_of;
 use crate::pipeline_workflow::transform;
+use crate::test_fixture::request;
+use crate::trained::Trained;
 
 type Table = Vec<Vec<f64>>;
 
@@ -14,10 +16,10 @@ fn new_rows() -> Table {
     (0..3).map(|at| row(at).collect()).collect()
 }
 
-fn ask(record: &Value, x: &Table, step: Value) -> Result<Vec<Value>, String> {
+fn ask(model: &Trained, x: &Table, step: Value) -> Result<Vec<Value>, String> {
     let ids = ["z", "a", "m"];
-    let request = json!({"model": record, "x": x, "sample_ids": ids, "step": step});
-    let answer = transform(&request, &library(), "transform")?;
+    let asked = request(json!({"x": x, "sample_ids": ids, "step": step}));
+    let answer = transform(model, &asked, &library(), "transform")?;
     let tables = answer["tables"].as_array().unwrap().clone();
     for table in &tables {
         assert_eq!(table["sample_ids"], json!(ids));
@@ -176,14 +178,14 @@ fn each_source_keeps_its_place_and_its_name() {
     let data = two_sources(0..3, 3..7);
     let dsl = json!([{"class": SNV}, model()]);
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl});
-    let request = json!({"dataset": data, "pipeline": recipe});
-    let record = crate::test_results::run(&request, "", &library(), "step-sources").unwrap();
+    let asked = json!({"dataset": data, "pipeline": recipe});
+    let record = crate::test_results::run(&asked, "", &library(), "step-sources").unwrap();
     let mut rows = data.clone();
     rows["dataset"]["partitions"]["values"] = json!(vec!["predict"; 12]);
     rows["dataset"]["partitions"]["dtype"] = json!("<U7");
     rows["fold_ids"] = json!(vec![Value::Null; 12]);
-    let request = json!({"model": record, "dataset": rows});
-    let answer = transform(&request, &library(), "transform").unwrap();
+    let asked = request(json!({"dataset": rows}));
+    let answer = transform(&record, &asked, &library(), "transform").unwrap();
     let read = &answer["tables"][0];
     assert_eq!(read["sample_ids"], data["dataset"]["sample_ids"]);
     let own = |at: usize| snv(&table(&data["dataset"]["sources"][at]["array"]["values"]));

@@ -11,6 +11,7 @@ from sklearn.preprocessing import MinMaxScaler
 from sklearn.svm import SVR
 
 import nirs4all
+from tests._core_reads import lines
 
 RIDGE = "sklearn.linear_model.Ridge"
 FOLDS = {"class": "sklearn.model_selection.KFold", "params": {"n_splits": 3}}
@@ -39,9 +40,9 @@ def test_scores_of_every_variant(sweep, data, tmp_path):
         for fold, (train, val) in enumerate(KFold(3).split(X)):
             model = Ridge(positive=True, fit_intercept=fit_intercept, alpha=alpha).fit(X[train], y[train])
             expected.append((f"fold{fold}", np.sqrt(np.mean((model.predict(X[val]) - y[val]) ** 2))))
-    rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"].startswith("fold")]
-    assert len({row["config_name"] for row in rows}) == len(variants)
-    actual = sorted((str(row["fold_id"]), row["val_score"]) for row in rows)
+    rows = [row for row in lines(result, partition="cv") if row["fold"][4:].isdigit()]
+    assert len({row["id"] for row in rows}) == len(variants)
+    actual = sorted((str(row["fold"]), row["score"]) for row in rows)
     assert [fold for fold, _ in actual] == [fold for fold, _ in sorted(expected)]
     np.testing.assert_allclose([score for _, score in actual], [score for _, score in sorted(expected)], rtol=1e-6)
 
@@ -69,7 +70,7 @@ def test_sweep_beside_a_target_or_class_step(sweep, data, tmp_path):
         np.sqrt(np.mean((reference.fit(X[train], y[train]).predict(X[val]) - y[val]) ** 2))
         for reference in references for train, val in KFold(3).split(X)
     ]
-    actual = [row["val_score"] for row in result.predictions.filter_predictions(partition="val") if row["fold_id"].startswith("fold")]
+    actual = [row["score"] for row in lines(result, partition="cv") if row["fold"][4:].isdigit()]
     np.testing.assert_allclose(sorted(actual), sorted(expected), rtol=1e-5)
 
 
@@ -86,10 +87,10 @@ def test_grid_beside_a_fixed_parameter_with_one_fold(tmp_path):
     step = {"_grid_": {"alpha": [0.1, 10.0]}, "model": Ridge(fit_intercept=False)}
     result = nirs4all.run([splitter, step], (X, y, {"train": 45}), workspace_path=tmp_path, verbose=0, save_charts=False)
     scores = [rmse(alpha, train, val) for alpha in (0.1, 10.0)]
-    rows = [row for row in result.predictions.filter_predictions(partition="val") if str(row["fold_id"]) == "fold0"]
-    np.testing.assert_allclose(sorted(row["val_score"] for row in rows), sorted(scores), rtol=1e-6)
+    rows = [row for row in lines(result, partition="cv") if str(row["fold"]) == "fold0"]
+    np.testing.assert_allclose(sorted(row["score"] for row in rows), sorted(scores), rtol=1e-6)
     best = (0.1, 10.0)[int(np.argmin(scores))]
-    assert result.best["test_score"] == pytest.approx(rmse(best, slice(45), slice(45, None)), rel=1e-6)
+    assert result.best.score(partition="test") == pytest.approx(rmse(best, slice(45), slice(45, None)), rel=1e-6)
 
 
 def test_run_warns_about_an_unknown_constraint_member(data, tmp_path):
@@ -97,7 +98,7 @@ def test_run_warns_about_an_unknown_constraint_member(data, tmp_path):
     generator = {"_or_": [scaler, "sklearn.preprocessing.StandardScaler", None], "pick": 2, "_mutex_": [["MinMaxScalr", None]]}
     with pytest.warns(UserWarning, match="'MinMaxScalr' not in choices.*Possible members: .*MinMaxScaler"):
         result = nirs4all.run([FOLDS, generator, {"model": RIDGE}], data, workspace_path=tmp_path, verbose=0, save_charts=False)
-    assert len({row["config_name"] for row in result.predictions.filter_predictions(partition="val")}) == 3
+    assert len(result.models) == 3
 
 
 @pytest.mark.parametrize(("sweep", "alone"), [
@@ -108,7 +109,7 @@ def test_step_sweep_in_a_branch_of_a_stack_scores_as_one_recipe_for_each_value(s
     def scores(step):
         branches = {"branch": [[step, {"model": SVR()}], [{"model": Ridge()}]]}
         result = nirs4all.run([FOLDS, branches, {"merge": "predictions"}, {"model": Ridge()}], data, workspace_path=tmp_path, verbose=0, save_charts=False)
-        return [row["val_score"] for row in result.top(None)]
+        return [model.score() for model in result.models]
 
     expected = [score for step in alone for score in scores(step)]
     np.testing.assert_allclose(sorted(scores(STEP_SWEEPS[sweep][0])), sorted(expected), rtol=1e-9)

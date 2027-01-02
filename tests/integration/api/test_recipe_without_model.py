@@ -15,8 +15,7 @@ STEPS = [roles.SNV(), roles.SavitzkyGolay(window_length=5, polyorder=2)]
 
 
 def rows(steps, data=X, **options):
-    [run] = nirs4all.run(steps, data, verbose=0, save_artifacts=False, **options)
-    [block] = run.blocks
+    [block] = nirs4all.run(steps, data, verbose=0, save_artifacts=False, **options).transformed
     return block
 
 
@@ -57,6 +56,6 @@ def test_only_a_step_that_reads_the_targets_needs_them(steps, text):
 
 
 def test_the_charts_of_the_steps_are_drawn(tmp_path):
-    [run] = nirs4all.run([STEPS[0], "chart_2d"], X, verbose=0, workspace_path=tmp_path)
-    assert run.blocks[0].values.shape == X.shape
+    result = nirs4all.run([STEPS[0], "chart_2d"], X, verbose=0, workspace_path=tmp_path)
+    assert result.transformed[0].values.shape == X.shape
     assert len(list(tmp_path.glob("charts/*/*.png"))) == 1

@@ -67,13 +67,11 @@ def record(x, y, ids, *, reverse_source=False, name="portable-split") -> dict:
     ids = list(ids)
     source_ids, values = (ids[::-1], x[::-1]) if reverse_source else (ids, x)
     return {
-        "schema": "nirs4all.dataset.v1",
-        "schema_version": 1,
+        "schema": "nirs4all.dataset.v4",
+        "schema_version": 4,
         "origin_ids": ids,
         "fold_ids": [None] * len(ids),
         "dataset": {
-            "schema": "nirs4all.multimodal-dataset",
-            "schema_version": 1,
             "name": name,
             "sample_ids": ids,
             "sources": [

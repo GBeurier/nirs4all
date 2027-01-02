@@ -14,5 +14,5 @@ recipe: {method_id: models.pls.pls_regression, params: {n_components: 2, solver:
 expect:
   outcome: run
   anchor: anchors/repeated_cv.unequal_visits.json
-  repeated_cv: {atol: 1.0e-12}
+  folds: {atol: 1.0e-12}
   cross_host: {numeric_atol: 1.0e-12}

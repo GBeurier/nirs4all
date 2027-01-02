@@ -43,11 +43,11 @@ def test_residual_public_instance_forms_refit_and_replay(tmp_path, syntax: str) 
     native = nirs4all.run(pipeline(), dataset(), refit=True,
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
     try:
-        assert np.isfinite(native.cv_best_score)
-        assert np.isfinite(native.best_rmse)
+        assert np.isfinite(native.best.score())
+        assert np.isfinite(native.best.score("test.rmse"))
         archive = native.export(tmp_path / "residual_instance.n4a")
-        predicted = np.asarray(nirs4all.predict(archive, features[24:]).y_pred).ravel()
-        assert np.sqrt(np.mean((targets[24:] - predicted) ** 2)) == pytest.approx(native.best_rmse, abs=1e-5)
+        predicted = np.asarray(nirs4all.predict(archive, features[24:]).predicted).ravel()
+        assert np.sqrt(np.mean((targets[24:] - predicted) ** 2)) == pytest.approx(native.best.score("test.rmse"), abs=1e-5)
     finally:
         native.close()
 

@@ -20,7 +20,7 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all import open_workspace
 from nirs4all.operators.models.multimodal import MultimodalRegressor
-from tests._core_reads import predict_stored
+from tests._core_reads import chosen, lines, predict_stored
 
 
 def _run(steps, data, workspace, **options):
@@ -46,7 +46,7 @@ def test_a_run_is_stored_when_the_user_changes_his_code_during_the_training(tmp_
     result = _run([KFold(2), mine(alpha=2.0)], (x, x[:, 0]), tmp_path / "project")
     monkeypatch.undo()
     expected = Ridge(alpha=2.0).fit(x, x[:, 0]).predict(x[:3])
-    np.testing.assert_allclose(np.ravel(predict_stored(tmp_path / "project", result.best["run_id"], x[:3]).y_pred), expected)
+    np.testing.assert_allclose(np.ravel(predict_stored(tmp_path / "project", result.best.run, x[:3]).predicted), expected)
 
 
 @pytest.mark.parametrize("name", ["sparse_coder", "scoring_function"])
@@ -61,13 +61,13 @@ def test_each_run_predicts_from_the_workspace_as_after_the_training(tmp_path: Pa
     for model in (Ridge(), LinearRegression()):
         result = _run([clone(transform), KFold(2), clone(model)], (x[:48], y[:48]), tmp_path / "project")
         for fold, (train, held_out) in enumerate(KFold(2).split(x[:48])):
-            (row,) = result.filter(partition="val", fold_id=f"fold{fold}")
+            (row,) = lines(result, partition="cv", fold=f"fold{fold}")
             expected = make_pipeline(clone(transform), clone(model)).fit(x[train], y[train]).predict(x[held_out])
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=1e-6)
-        stored[result.best["run_id"]] = make_pipeline(clone(transform), model).fit(x[:48], y[:48]).predict(x[48:])
+            np.testing.assert_allclose(np.ravel(row["predicted"]), expected, rtol=1e-6)
+        stored[result.best.run] = make_pipeline(clone(transform), model).fit(x[:48], y[:48]).predict(x[48:])
     assert len(stored) == 2
     for run_id, expected in stored.items():
-        np.testing.assert_allclose(np.ravel(predict_stored(tmp_path / "project", run_id, x[48:]).y_pred), expected, rtol=1e-6)
+        np.testing.assert_allclose(np.ravel(predict_stored(tmp_path / "project", run_id, x[48:]).predicted), expected, rtol=1e-6)
 
 
 def test_a_model_of_several_sources_predicts_from_the_workspace_in_the_order_of_the_new_samples(tmp_path):
@@ -86,26 +86,26 @@ def test_a_model_of_several_sources_predicts_from_the_workspace_in_the_order_of_
 
     order = [22, 18, 23]
     some, names = sources(order)
-    predicted = predict_stored(tmp_path / "project", result.best["run_id"], MultimodalDataset(some, sample_ids=names, partitions=["predict"] * 3))
+    predicted = predict_stored(tmp_path / "project", result.best.run, MultimodalDataset(some, sample_ids=names, partitions=["predict"] * 3))
     blocks = [(StandardScaler().fit(block[:18]), block) for block in (nir, vis)]
     train, new = (np.column_stack([scaler.transform(block[rows]) for scaler, block in blocks]) for rows in (slice(18), order))
     assert list(predicted.sample_ids) == names
-    np.testing.assert_allclose(np.ravel(predicted.y_pred), make_pipeline(StandardScaler(), Ridge(alpha=0.4)).fit(train, y[:18]).predict(new), rtol=1e-6)
+    np.testing.assert_allclose(np.ravel(predicted.predicted), make_pipeline(StandardScaler(), Ridge(alpha=0.4)).fit(train, y[:18]).predict(new), rtol=1e-6)
 
 
 def test_a_run_that_leaves_the_workspace_takes_nothing_from_its_twin(tmp_path):
     x = np.random.default_rng(42).normal(size=(24, 4))
     y = x[:, 0] + x[:, 1] ** 2
     steps = [StandardScaler(), KFold(3), LinearRegression()]
-    removed, kept = (_run(steps, (x, y), tmp_path / "project").best["run_id"] for _ in range(2))
+    removed, kept = (_run(steps, (x, y), tmp_path / "project").best.run for _ in range(2))
     assert removed != kept
     with open_workspace(tmp_path / "project") as workspace:
         workspace.remove_run(removed)
-        assert [run["run_id"] for run in workspace.find_runs()] == [kept]
+        assert list(workspace.results().runs["run"]) == [kept]
         workspace.backup(tmp_path / "copy")
     expected = make_pipeline(StandardScaler(), LinearRegression()).fit(x, y).predict(x[:4])
     for folder in ("project", "copy"):
-        np.testing.assert_allclose(np.ravel(predict_stored(tmp_path / folder, kept, x[:4]).y_pred), expected)
+        np.testing.assert_allclose(np.ravel(predict_stored(tmp_path / folder, kept, x[:4]).predicted), expected)
 
 
 @pytest.mark.parametrize(("recipes", "datasets"), [(1, 2), (2, 1), (2, 2)])
@@ -116,7 +116,6 @@ def test_several_recipes_on_several_datasets_give_one_run_for_each_pair(tmp_path
     data = [(x + index * 0.1, y + index * 0.2) for index in range(datasets)]
     result = _run(steps if recipes > 1 else steps[0], data if datasets > 1 else data[0], tmp_path)
     assert len(result.runs) == recipes * datasets
-    assert len({run.best["run_id"] for run in result.runs}) == recipes * datasets
-    assert result.num_predictions == sum(run.num_predictions for run in result.runs)
-    assert all(np.isfinite(run.cv_best_score) for run in result.runs)
-    assert len(result.per_dataset) == datasets
+    assert len({model.run for model in chosen(result)}) == len(result.models) == recipes * datasets
+    assert all(np.isfinite(model.score()) for model in chosen(result))
+    assert len(set(result.runs["dataset"])) == datasets

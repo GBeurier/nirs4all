@@ -45,7 +45,7 @@ y = 1.5 * X[:, 0] - 0.5 * X[:, 3] + rng.normal(scale=0.2, size=80)
 data = {"train_x": X[:60], "train_y": y[:60], "test_x": X[60:], "test_y": y[60:]}
 
 result = nirs4all.run([{"split": "kfold"}, {"model": {"class": "n4m:models.regularized.ridge"}}], data)
-print(result.cv_best_score, result.final_score)
+print(result.best.score("cv.rmse"), result.best.score("test.rmse"))
 ```
 
 :::
@@ -62,8 +62,7 @@ y <- 1.5 * X[, 1] - 0.5 * X[, 4] + rnorm(80, sd = 0.2)
 data <- list(X = X, y = y, partition = rep(c("train", "test"), c(60, 20)))
 
 result <- nirs4all_run(list(list(split = "kfold"), list(model = "n4m:models.regularized.ridge")), data)
-best <- nirs4all_results(result, "best")
-print(c(best$cv$val_score, best$final$test_score))
+print(c(result$best$score("cv.rmse"), result$best$score("test.rmse")))
 ```
 
 :::
@@ -78,7 +77,7 @@ partition = [repmat({'train'}, 1, 60), repmat({'test'}, 1, 20)];
 data = struct('X', X, 'y', y, 'partition', {partition});
 
 result = nirs4all.run('[{"split": "kfold"}, {"model": "n4m:models.regularized.ridge"}]', data);
-best = nirs4all.results(result, 'best'); disp([best.cv.val_score, best.final.test_score])
+disp([result.best.score('cv.rmse'), result.best.score('test.rmse')])
 ```
 
 :::
@@ -87,15 +86,14 @@ best = nirs4all.results(result, 'best'); disp([best.cv.val_score, best.final.tes
 :sync: javascript
 
 ```javascript
-import { run, results } from 'nirs4all';
+import { run } from 'nirs4all';
 
 const X = Array.from({ length: 80 }, (_, i) => Array.from({ length: 16 }, (_, j) => Math.sin(i * (j + 1) * 0.7)));
 const y = X.map((row, i) => 1.5 * row[0] - 0.5 * row[3] + 0.2 * Math.sin(i * 9));
 const partition = X.map((_, i) => (i < 60 ? 'train' : 'test'));
 
 const result = await run([{ split: 'kfold' }, { model: 'n4m:models.regularized.ridge' }], { X, y, partition });
-const best = await results(result, 'best');
-console.log(best.cv.val_score, best.final.test_score);
+console.log(await result.best.score('cv.rmse'), await result.best.score('test.rmse'));
 ```
 
 :::

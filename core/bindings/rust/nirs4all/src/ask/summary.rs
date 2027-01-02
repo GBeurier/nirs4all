@@ -316,7 +316,7 @@ pub fn summary(selected: &Selected, asked: &Summary) -> Result<Answer, String> {
             };
             made.push((spread, limits));
         }
-        lines.push((group[0], made));
+        lines.push((group, made));
     }
     lines.sort_by(|(_, left), (_, right)| {
         by_mean(objective.as_ref(), left[0].0.mean, right[0].0.mean)
@@ -324,12 +324,16 @@ pub fn summary(selected: &Selected, asked: &Summary) -> Result<Answer, String> {
 
     let mut columns = Vec::new();
     for (name, field) in each.iter().zip(&fields) {
-        let cells = lines.iter().map(|(place, _)| field.value(selected, *place));
+        let cells = lines
+            .iter()
+            .map(|(group, _)| field.value(selected, group[0]));
         columns.push((name.clone(), column(&cells.collect::<Vec<_>>())));
     }
-    let count = lines.iter().map(|(_, made)| Some(made[0].0.n as i64));
+    let count = lines.iter().map(|(group, _)| Some(group.len() as i64));
     columns.push(("n".into(), integers(count)));
     for (at, label) in labels.iter().enumerate() {
+        let count = lines.iter().map(|(_, made)| Some(made[at].0.n as i64));
+        columns.push((format!("{label}.n"), integers(count)));
         type Cell = fn(&(Spread, [f64; 2])) -> f64;
         let cells: [(&str, Cell); 9] = [
             ("mean", |(spread, _)| spread.mean),
@@ -351,7 +355,9 @@ pub fn summary(selected: &Selected, asked: &Summary) -> Result<Answer, String> {
         }
     }
     let what = if asked.folds { "folds" } else { "models" };
-    notes.insert(format!("`n` counts the {what}"));
+    notes.insert(format!(
+        "`n` counts the models of a line, and the `n` of a score the {what} that have it"
+    ));
     let table = Table {
         name: "summary".into(),
         rows: lines.len(),
@@ -370,6 +376,8 @@ pub fn summary(selected: &Selected, asked: &Summary) -> Result<Answer, String> {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use dag_ml_results::store::Partition;
+
     use super::*;
 
     /// The tests that need the Methods library run where its path is given.
@@ -453,7 +461,9 @@ pub(super) mod tests {
         let table = summary(&selected, &asked).unwrap().tables.remove(0);
         assert_eq!(table.rows, 2);
         // The smallest mean is first.
-        assert_eq!((number(&table, "n", 0), number(&table, "n", 1)), (3.0, 1.0));
+        for n in ["n", "test.rmse.n"] {
+            assert_eq!((number(&table, n, 0), number(&table, n, 1)), (3.0, 1.0));
+        }
         assert_eq!(number(&table, "test.rmse.mean", 0), 3.0);
         assert!((number(&table, "test.rmse.sd", 0) - 7_f64.sqrt()).abs() < 1e-12);
         assert!(number(&table, "test.rmse.sd", 1).is_nan());
@@ -470,5 +480,40 @@ pub(super) mod tests {
             .notes
             .iter()
             .any(|note| note.contains("different recipes") || note.contains("share their rows")));
+    }
+
+    #[test]
+    fn each_score_has_its_own_count() {
+        if !methods_library() {
+            return;
+        }
+        use crate::ask::compare::tests::{number, results, store};
+        // Both models have a score on the validation rows, 1 and 3, and one of them a test score.
+        let mut run = store("corn", &[0.0; 2], &[("A", &[1.0; 2]), ("B", &[3.0; 2])]);
+        let test = run.evaluations[0].clone();
+        for evaluation in &mut run.evaluations {
+            evaluation.partition = Partition::Validation;
+        }
+        run.evaluations.push(test);
+        run.seal();
+        let runs = results(vec![run]);
+        let asked = Summary {
+            scores: Some(OneOrMore::More(vec![
+                "validation.rmse".into(),
+                "test.rmse".into(),
+            ])),
+            ..Summary::default()
+        };
+        let selected = Selected::of(&runs, &[]).unwrap();
+        let table = summary(&selected, &asked).unwrap().tables.remove(0);
+        let of = |name: &str| number(&table, name, 0);
+        assert_eq!(
+            (of("n"), of("validation.rmse.n"), of("test.rmse.n")),
+            (2.0, 2.0, 1.0)
+        );
+        assert_eq!(
+            (of("validation.rmse.mean"), of("test.rmse.mean")),
+            (2.0, 1.0)
+        );
     }
 }

@@ -69,10 +69,10 @@ def _rmse(predicted: Any, y: Any = Y) -> float:
 def _run(steps: list[Any], dataset: Any, tmp_path: Path) -> tuple[float, np.ndarray]:
     """Return the score and the predictions, which the exported file must repeat."""
     result = nirs4all.run(steps, dataset, verbose=0, workspace_path=tmp_path, random_state=0)
-    predicted = np.ravel(nirs4all.predict(result, dataset).y_pred)
-    replayed = np.ravel(nirs4all.predict(result.export(tmp_path / "model.n4a"), dataset).y_pred)
+    predicted = np.ravel(nirs4all.predict(result, dataset).predicted)
+    replayed = np.ravel(nirs4all.predict(result.export(tmp_path / "model.n4a"), dataset).predicted)
     np.testing.assert_array_equal(replayed, predicted)
-    return result.cv_best_score, predicted
+    return result.best.score(), predicted
 
 
 @pytest.mark.parametrize("form", ["steps", "merge", "lane"])
@@ -127,7 +127,7 @@ def test_uneven_series_beside_spectra(tmp_path: Path) -> None:
     np.testing.assert_allclose(predicted, model.fit(table, Y).predict(table), rtol=1e-9)
     # Another session has not loaded Methods yet when it reads the series of the new rows.
     (tmp_path / "rows").write_bytes(pickle.dumps(dataset))
-    code = "import pickle, sys, numpy, nirs4all; numpy.save(sys.argv[3], nirs4all.predict(sys.argv[1], pickle.load(open(sys.argv[2], 'rb'))).y_pred)"
+    code = "import pickle, sys, numpy, nirs4all; numpy.save(sys.argv[3], nirs4all.predict(sys.argv[1], pickle.load(open(sys.argv[2], 'rb'))).predicted)"
     files = [str(tmp_path / name) for name in ("model.n4a", "rows", "answer.npy")]
     shown = subprocess.run([sys.executable, "-c", code, *files], capture_output=True, text=True, check=False)
     assert shown.returncode == 0, shown.stderr
@@ -172,9 +172,9 @@ def test_groups_stay_whole_and_samples_keep_their_rows(tmp_path: Path) -> None:
     dataset = _spectra(groups=GROUPS)
     result = nirs4all.run([GroupKFold(3), StandardScaler(), {"model": Ridge()}], dataset, verbose=0, workspace_path=tmp_path)
     model = make_pipeline(StandardScaler(), Ridge())
-    np.testing.assert_allclose(result.cv_best_score, _rmse(cross_val_predict(model, REFERENCE_SPECTRA, Y, groups=GROUPS, cv=GroupKFold(3))), rtol=1e-6)
+    np.testing.assert_allclose(result.best.score(), _rmse(cross_val_predict(model, REFERENCE_SPECTRA, Y, groups=GROUPS, cv=GroupKFold(3))), rtol=1e-6)
     order = RNG.permutation(N)
-    predicted = nirs4all.predict(result, dataset.take([IDS[index] for index in order])).y_pred
+    predicted = nirs4all.predict(result, dataset.take([IDS[index] for index in order])).predicted
     np.testing.assert_allclose(np.ravel(predicted), model.fit(REFERENCE_SPECTRA, Y).predict(REFERENCE_SPECTRA)[order], rtol=1e-6)
 
 
@@ -263,7 +263,7 @@ def test_a_file_can_be_trained_again(tmp_path: Path) -> None:
     result = nirs4all.run([KFold(3), StandardScaler(), CONCAT, {"model": Ridge()}], _spectra(), verbose=0, workspace_path=tmp_path)
     again = nirs4all.retrain(result.export(tmp_path / "model.n4a"), _spectra(y=2 * Y), mode="full", verbose=0)
     expected = make_pipeline(StandardScaler(), Ridge()).fit(REFERENCE_SPECTRA, 2 * Y).predict(REFERENCE_SPECTRA)
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(again, _spectra()).y_pred), expected, rtol=1e-6)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(again, _spectra()).predicted), expected, rtol=1e-6)
 
 
 @pytest.mark.parametrize("end", [[], [CONCAT], [{"merge": "mean"}]], ids=["alone", "concat", "mean"])
@@ -318,7 +318,7 @@ def test_a_table_names_the_columns_of_a_column_transformer(tmp_path: Path) -> No
         scores = []
         for index, chosen in enumerate(([2, 0], [columns[2], columns[0]])):
             step = ColumnTransformer([("chosen", StandardScaler(), chosen)])
-            scores.append(nirs4all.run([KFold(3), step, Ridge()], (table, target), verbose=0, workspace_path=tmp_path / str(index)).cv_best_score)
+            scores.append(nirs4all.run([KFold(3), step, Ridge()], (table, target), verbose=0, workspace_path=tmp_path / str(index)).best.score())
         assert scores[0] == scores[1]
     late = ColumnTransformer([("chosen", StandardScaler(), ["a"])])
     with pytest.raises(ValueError, match="Only a first step can name its columns"):

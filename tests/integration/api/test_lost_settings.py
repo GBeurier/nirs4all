@@ -22,6 +22,7 @@ from sklearn.preprocessing import FunctionTransformer
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from tests._core_reads import numbers, searches
 
 
 class Holder(TransformerMixin, BaseEstimator):
@@ -61,12 +62,12 @@ def test_one_column_is_not_all_columns(tmp_path, place):
     forest = RandomForestRegressor(n_estimators=10, max_features=1, random_state=0)
     step = {"alone": forest, "pipeline": make_pipeline(forest), "choice": {"_or_": [forest]}, "retrain": forest}[place]
     with _run([KFold(3), step], tmp_path) as result:
-        score = result.cv_best_score
+        score = result.best.score()
         if place == "retrain":
             path = result.export(tmp_path / "model.n4a")
     if place == "retrain":
         with nirs4all.retrain(path, (X, Y), verbose=0, save_charts=False) as again:
-            score = again.cv_best_score
+            score = again.best.score()
     assert score == pytest.approx(_by_hand(forest), rel=1e-6)
 
 
@@ -80,22 +81,22 @@ def _forest():
 ], ids=["pipeline", "inside a model", "choice", "splitter beside a range"])
 def test_a_random_state_object_runs_and_is_saved(tmp_path, recipe):
     with _run(recipe, tmp_path) as result:
-        predicted = nirs4all.predict(result, X[:4]).y_pred
-        np.testing.assert_array_equal(nirs4all.predict(result.export(tmp_path / "model.n4a"), X[:4]).y_pred, predicted)
+        predicted = nirs4all.predict(result, X[:4]).predicted
+        np.testing.assert_array_equal(numbers(nirs4all.predict(result.export(tmp_path / "model.n4a"), X[:4]).predicted), predicted)
 
 
 @pytest.mark.parametrize("value", [{3}, [1, {3}], pathlib.Path("a"), decimal.Decimal(3), b"a", 3 + 1j, slice(3), np.random.default_rng(4), expit], ids=lambda value: type(value).__name__)
 @pytest.mark.parametrize("place", [lambda step: make_pipeline(step, Ridge()), lambda step: {"model": make_pipeline(step, Ridge())}], ids=["alone", "model"])
 def test_a_value_without_text_form_stays_in_the_operator(tmp_path, value, place):
     with _run([KFold(3), place(Holder(value))], tmp_path) as result:
-        assert result.cv_best_score == pytest.approx(_by_hand(Ridge()), rel=1e-5)
+        assert result.best.score() == pytest.approx(_by_hand(Ridge()), rel=1e-5)
 
 
 @pytest.mark.parametrize("step", [FunctionTransformer(np.fix), FunctionTransformer(operator.neg), Holder(np.dtype("float32")), Holder(set()), Holder((1, "a")), Holder(np.arange(3))],
                          ids=["numpy function", "operator", "dtype", "empty set", "tuple", "array"])
 def test_a_value_with_a_text_form_still_runs_in_a_pipeline(tmp_path, step):
     with _run([KFold(3), make_pipeline(step, Ridge())], tmp_path) as result:
-        assert result.cv_best_score == pytest.approx(_by_hand(step, Ridge()), rel=1e-5)
+        assert result.best.score() == pytest.approx(_by_hand(step, Ridge()), rel=1e-5)
 
 
 class Kind(enum.Enum):
@@ -137,18 +138,18 @@ def near(distances):
 def test_an_object_or_a_function_as_an_argument_is_used(tmp_path, steps, place):
     *before, model = steps
     with _run([KFold(3), *before, {"_or_": [model]} if place == "choice" else model], tmp_path) as result:
-        assert result.cv_best_score == pytest.approx(_by_hand(*steps), rel=1e-5)
+        assert result.best.score() == pytest.approx(_by_hand(*steps), rel=1e-5)
         path = result.export(tmp_path / "model.n4a")
     fitted = X
     for step in before:
         fitted = step.fit_transform(fitted)
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(path, X[:4]).y_pred), copy.deepcopy(model).fit(fitted, Y).predict(fitted[:4]), rtol=1e-4)
+    np.testing.assert_allclose(numbers(nirs4all.predict(path, X[:4]).predicted), copy.deepcopy(model).fit(fitted, Y).predict(fitted[:4]), rtol=1e-4)
 
 
 def test_a_search_tries_the_objects_that_it_names(tmp_path):
     def search(model, **space):
         with _run([KFold(3), {"model": model, "finetune_params": {"n_trials": 2, "sampler": "grid", "model_params": space}}], tmp_path) as result:
-            return result.cv_best_score
+            return result.best.score()
 
     assert search(PowerRidge(), kind=[Kind.PLAIN, Kind.CUBE]) == pytest.approx(_by_hand(PowerRidge(Kind.CUBE)), rel=1e-5)
     with pytest.raises(Exception, match="lambda"):
@@ -169,7 +170,7 @@ def test_a_random_state_of_the_splitter_alone_still_runs(tmp_path):
     for train, test in copy.deepcopy(folds).split(X):
         predicted[test] = Ridge().fit(X[train], Y[train]).predict(X[test])
     with _run([folds, Ridge()], tmp_path) as result:
-        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((predicted - Y) ** 2)), rel=1e-5)
+        assert result.best.score() == pytest.approx(np.sqrt(np.mean((predicted - Y) ** 2)), rel=1e-5)
 
 
 @pytest.mark.parametrize("model", [LogisticRegression(class_weight={0: 1, 1: 40}), make_pipeline(LogisticRegression(class_weight={0: 1, 1: 40})),
@@ -177,10 +178,10 @@ def test_a_random_state_of_the_splitter_alone_still_runs(tmp_path):
 def test_a_class_weight_with_number_keys_can_be_trained_again(tmp_path, model):
     labels = (Y > np.quantile(Y, 0.8)).astype(int)
     with _run([KFold(3), model], tmp_path, (X, labels)) as result:
-        score, path = result.cv_best_score, result.export(tmp_path / "model.n4a")
+        score, path = result.best.score(), result.export(tmp_path / "model.n4a")
     for again in ("again.n4a", "third.n4a"):
         with nirs4all.retrain(path, (X, labels), verbose=0, save_charts=False) as trained:
-            assert trained.cv_best_score == score
+            assert trained.best.score() == score
             path = trained.export(tmp_path / again)
 
 
@@ -200,7 +201,7 @@ def test_a_compiled_keras_network_keeps_its_optimizer_and_loss(tmp_path):
     def score(network, **train_params):
         fit = {"epochs": 20, "batch_size": 8, "validation_split": 0, "best_model_memory": False, "fit": {"shuffle": False}, **train_params}
         with _run([KFold(3), {"model": network, "train_params": fit}], tmp_path) as result:
-            return result.cv_best_score
+            return result.best.score()
 
     def compiled():
         return _network(optimizer=keras.optimizers.SGD(0.05), loss="mae")
@@ -222,7 +223,7 @@ def test_the_settings_of_a_step_replace_only_those_that_they_name(tmp_path):
     def predicted(network, y, **named):
         with _run([KFold(3), {"model": network, "train_params": {"epochs": 5, "batch_size": 8, **named}}], tmp_path, (X, y)) as result:
             answer = nirs4all.predict(result, X)
-            return np.ravel(answer.y_proba if y is labels else answer.y_pred)
+            return numbers(answer.probabilities if y is labels else answer.predicted)
 
     def compiled(rate):
         return _network(optimizer=sgd(rate, momentum=0.5), loss="mae")
@@ -301,9 +302,9 @@ class Renamed(Power):
 def test_an_argument_passed_to_the_parent_class_is_used(tmp_path, step, place):
     recipe = {"alone": [step, Ridge()], "pipeline": [make_pipeline(step, Ridge())], "choice": [{"_or_": [step]}, Ridge()]}[place]
     with _run([KFold(3), *recipe], tmp_path) as result:
-        assert result.cv_best_score == pytest.approx(_by_hand(step, Ridge()), rel=1e-5)
+        assert result.best.score() == pytest.approx(_by_hand(step, Ridge()), rel=1e-5)
         path = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(nirs4all.predict(path, X[:4]).y_pred.ravel(), Ridge().fit(X**3, Y).predict(X[:4] ** 3), rtol=1e-4)
+    np.testing.assert_allclose(numbers(nirs4all.predict(path, X[:4]).predicted), Ridge().fit(X**3, Y).predict(X[:4] ** 3), rtol=1e-4)
 
 
 @pytest.mark.parametrize("recipe", [[Renamed(3.0), Ridge()], [make_pipeline(Renamed(3.0), Ridge())]], ids=["alone", "pipeline"])
@@ -316,14 +317,14 @@ def test_the_training_settings_of_a_search_keep_number_keys(tmp_path):
     labels = (Y > np.median(Y)).astype(int)
     search = {"n_trials": 1, "sampler": "grid", "model_params": {"C": [0.3]}, "train_params": {"class_weight": {0: 1, 1: 40}}}
     with _run([KFold(3), {"model": LogisticRegression(), "finetune_params": search}], tmp_path, (X, labels)) as result:
-        score = result.cv_best_score
-        trial = result.searches[0]["trials"][0]
-        assert trial["params"] == {"C": 0.3, "class_weight": {"dict": [[0, 1], [1, 40]]}}
+        score = result.best.score()
+        trial = searches(result)[0]["trials"][0]
+        assert trial["params"]["C"] == 0.3 and trial["params"]["class_weight"] == "{0=1, 1=40}"
         fit = next(KFold(3).split(X))[0]  # The search of the first fold reads its training rows.
         weighted = LogisticRegression(C=0.3, class_weight={0: 1, 1: 40})
         assert trial["score"] == pytest.approx(cross_val_score(weighted, X[fit], labels[fit], cv=KFold(3), scoring="balanced_accuracy").mean())
     with _run([KFold(3), LogisticRegression(C=0.3)], tmp_path, (X, labels)) as result:  # These settings serve the search only.
-        assert score == result.cv_best_score
+        assert score == result.best.score()
 
 
 @pytest.mark.parametrize("kind", ["datetime64[ns]", "datetime64[D]", object])
@@ -333,4 +334,4 @@ def test_a_date_with_a_time_is_refused_as_a_class_and_its_text_is_used(tmp_path,
         _run([KFold(3), LogisticRegression()], tmp_path, (X, days))
     with _run([KFold(3), LogisticRegression()], tmp_path, (X, days.astype(str))) as result:
         path = result.export(tmp_path / "model.n4a")
-    assert nirs4all.predict(path, X).y_pred.ravel().tolist() == LogisticRegression().fit(X, days.astype(str)).predict(X).tolist()
+    assert numbers(nirs4all.predict(path, X).predicted).tolist() == LogisticRegression().fit(X, days.astype(str)).predict(X).tolist()

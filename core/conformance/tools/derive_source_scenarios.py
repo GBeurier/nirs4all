@@ -178,7 +178,6 @@ def sources(data: Path, anchors: Path) -> None:
     asked = {1: (0,), 2: (1,)}
     for part, rows, names in ((record, lost, ids), (query, asked, new_ids)):
         dataset = part["dataset"]
-        part |= {"schema": "nirs4all.dataset.v2", "schema_version": 2}
         dataset["source_alignment"] = "left"
         named = {entry["name"]: entry for entry in dataset["sources"]}
         for k, gone in rows.items():
@@ -262,7 +261,6 @@ def series(data: Path, anchors: Path) -> None:
 
     def with_series(part, first):
         dataset = part["dataset"]
-        part |= {"schema": "nirs4all.dataset.v2", "schema_version": 2}
         ids, made = dataset["sample_ids"], curves(len(dataset["sample_ids"]), first)
         # The file has the series in another order than the samples.
         order = list(range(len(ids)))[::-1]
@@ -315,9 +313,9 @@ def scans(x, y, ids, folds, parts, rows, *, name, y_of=lambda i, r: 0.0):
     values = np.array([tables[r][i] for i, r in rows])
     y = None if y is None else np.array([y[i] + y_of(i, r) for i, r in rows])
     return {
-        "schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": names, "fold_ids": [folds[i] for i, _ in rows],
+        "schema": "nirs4all.dataset.v4", "schema_version": 4, "origin_ids": names, "fold_ids": [folds[i] for i, _ in rows],
         "dataset": {
-            "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": name,
+            "name": name,
             "sample_ids": names, "sources": [source("spectra", values, names)],
             "y": None if y is None else {"dtype": "float64", "shape": [len(rows)], "values": y.tolist()},
             "groups": None,

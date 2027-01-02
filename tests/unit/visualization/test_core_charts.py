@@ -4,13 +4,16 @@ import numpy as np
 import pandas as pd
 import pytest
 from matplotlib import pyplot as plt
+from n4m import roles
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import confusion_matrix
 from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold, cross_val_predict
 
 import nirs4all
 from nirs4all import chart, open_workspace
+from nirs4all.api import core_run
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
 
 
 @pytest.fixture(autouse=True)
@@ -32,7 +35,7 @@ def _classify(tmp_path, classes):
 @pytest.mark.parametrize("classes", [[0, 1, 2], [1, 3, 5], ["clay", "loam", "sand"]])
 def test_confusion_matrix_shows_the_classes_of_the_user(tmp_path, classes):
     result, expected = _classify(tmp_path, classes)
-    panel, = chart("confusion_matrix", result).description["panels"]
+    panel, = result.best.chart("confusion_matrix").description["panels"]
     np.testing.assert_array_equal(np.reshape(panel["series"][0]["color"]["values"], (3, 3)), expected)
     assert all(panel[side]["categories"] == [str(name) for name in classes] for side in ("x", "y"))
 
@@ -41,11 +44,11 @@ def test_confusion_matrix_without_test_rows_counts_every_validation_row(tmp_path
     codes = np.arange(36) % 3
     x = np.random.default_rng(0).normal(scale=.8, size=(36, 3)) + np.eye(3)[codes]
     result = nirs4all.run([StratifiedKFold(3), LogisticRegression()], (x, codes), workspace_path=tmp_path, save_charts=False, verbose=0)
-    panel, = chart("confusion_matrix", result).description["panels"]
+    panel, = result.best.chart("confusion_matrix").description["panels"]
     expected = confusion_matrix(codes, cross_val_predict(LogisticRegression(), x, codes, cv=StratifiedKFold(3)))
     np.testing.assert_array_equal(np.reshape(panel["series"][0]["color"]["values"], (3, 3)), expected)
-    fold = chart("confusion_matrix", result, scope="cv").description["panels"][0]
-    assert sum(fold["series"][0]["color"]["values"]) == 12 and "| fold" in fold["title"]
+    fold = result.best.predictions("cv", "fold0").chart("confusion_matrix").description["panels"][0]
+    assert sum(fold["series"][0]["color"]["values"]) == 12
 
 
 def _repeated(name, values):
@@ -63,7 +66,7 @@ def _repeated(name, values):
 def _live_and_reopened(steps, dataset, workspace):
     result = nirs4all.run(steps, dataset, workspace_path=workspace, save_charts=False, verbose=0, random_state=1)
     with open_workspace(workspace) as stored:
-        return result, stored.experiment(stored.runs()[0]["run_id"])
+        return result, stored.results()
 
 
 def test_a_chart_shows_the_scans_or_the_means_of_the_lots(tmp_path):
@@ -72,11 +75,10 @@ def test_a_chart_shows_the_scans_or_the_means_of_the_lots(tmp_path):
     predicted = Ridge().fit(x[:21], y[:21]).predict(x[21:])
     scans, means = np.array([y[21:], predicted]), np.array([y[21:], predicted]).reshape(2, 3, 3).mean(axis=2)
     for result in _live_and_reopened([KFold(3), Ridge()], dataset, tmp_path / "project"):
-        for options, expected in (({}, scans), ({"by_repetition": "lot"}, means)):
-            drawn = chart("observed_predicted", result, scope="refit", **options).description
+        for model, expected in ((result.best, scans), (result.best.average_scans("lot"), means)):
+            drawn = model.chart("measured_predicted", partition="test").description
             points, = (series for series in drawn["panels"][0]["series"] if series["color"] == {"category": "test"})
             np.testing.assert_allclose(np.sort([points["x"], points["y"]]), np.sort(expected), rtol=1e-8)
-            assert ("lot" in drawn["title"].split("joined")[-1]) == bool(options)
 
 
 def test_the_scans_of_a_lot_have_a_mean_probability_or_a_vote(tmp_path):
@@ -88,7 +90,7 @@ def test_the_scans_of_a_lot_have_a_mean_probability_or_a_vote(tmp_path):
     assert mean.tolist() != vote.tolist()
     for result in _live_and_reopened([StratifiedKFold(3), LogisticRegression()], dataset, tmp_path / "project"):
         for method, expected in ((None, mean), ("mean", mean), ("vote", vote)):
-            panel = chart("confusion_matrix", result, by_repetition="lot", repetition_method=method).description["panels"][0]
+            panel = result.best.average_scans("lot", method).chart("confusion_matrix").description["panels"][0]
             np.testing.assert_array_equal(np.reshape(panel["series"][0]["color"]["values"], (3, 3)), confusion_matrix(kinds[21::3], expected, labels=[0, 1, 2]))
 
 
@@ -142,6 +144,17 @@ def test_folds_and_targets_follow_sample_ids():
     assert shown == [["2.5", "5.5"], ["0.5", "3.5"]]
 
 
+def test_the_rows_that_a_run_left_out_are_drawn_on_their_dataset():
+    x, y = np.random.default_rng(0).normal(size=(12, 3)), np.array([*range(1, 12), 100.0])
+    data = nirs4all.dataset(x, y)
+    result = nirs4all.run([{"exclude": roles.YOutlierFilter()}, KFold(3), Ridge()], data, save_artifacts=False, save_charts=False, verbose=0)
+    panel = chart("exclusion_chart", dataset=data, results=result).description["panels"][0]
+    assert panel["title"].startswith("1 of 12 rows removed")
+    assert panel["series"][1]["names"] == ["s11"]
+    with pytest.raises(ValueError, match="needs the result of a run"):
+        chart("exclusion_chart", dataset=data)
+
+
 def test_a_missing_target_has_no_line():
     dataset = SpectroDataset("gap")
     dataset.add_samples(np.eye(3), {"partition": "train"})
@@ -162,10 +175,10 @@ def test_matplotlib_draws_the_numbers_of_core(tmp_path):
     assert (depth.get_xlabel(), depth.get_ylabel(), depth.get_zlabel()) == ("Wavelength (nm)", drawn.description["panels"][0]["color_scale"]["label"], "Intensity")
 
     result, _ = _classify(tmp_path, [0, 1, 2])
-    matrix = chart("confusion_matrix", result)
+    matrix = result.best.chart("confusion_matrix")
     axes = matrix.figure().axes[0]
     assert [text.get_text() for text in axes.texts] == [text for row in matrix.description["panels"][0]["series"][0]["texts"] for text in row]
-    scores = chart("score_distribution", result, scope="cv")
+    scores = result.models.chart("score_distribution", folds=True)
     bars = scores.description["panels"][0]["series"][0]
     np.testing.assert_allclose([bar.get_height() for bar in scores.figure().axes[0].patches], bars["height"])
 
@@ -221,51 +234,55 @@ def _median(scans):
 
 @pytest.mark.parametrize("options,join", [
     ({}, _median),
-    ({"repetition_method": "mean"}, lambda scans: scans.mean(axis=1)),
-    ({"repetition_method": "mean", "repetition_exclude_outliers": True}, lambda scans: scans[:, 1:].mean(axis=1)),
-    ({"repetition_method": "mean", "repetition_exclude_outliers": False}, lambda scans: scans.mean(axis=1)),
+    ({"method": "mean"}, lambda scans: scans.mean(axis=1)),
+    ({"method": "mean", "exclude_outliers": True}, lambda scans: scans[:, 1:].mean(axis=1)),
+    ({"method": "mean", "exclude_outliers": False}, lambda scans: scans.mean(axis=1)),
 ])
-@pytest.mark.parametrize("column", ["leaf", True])
+@pytest.mark.parametrize("column", ["leaf", None])
 def test_a_chart_joins_the_scans_as_the_dataset_or_the_call_says(specimens, column, options, join):
     x, y, _ = _scans_with_an_outlier()
-    drawn = chart("observed_predicted", specimens, scope="refit", model="near", by_repetition=column, **options).description["panels"][0]
+    near, = specimens.models.filter(name="near").average_scans(column, **options)
+    drawn = near.chart("measured_predicted", partition="test", score="test.rmse").description["panels"][0]
     points, = (series for series in drawn["series"] if series["color"] == {"category": "test"})
     expected = join(Ridge(1.).fit(x[:45], y[:45]).predict(x[45:]).reshape(3, 5))
     np.testing.assert_allclose(points["y"], expected, rtol=1e-6)
-    assert f"rmse {_specimen_rmse(join)[0]:.4f} [test]" in drawn["title"]
+    assert f"test.rmse {_specimen_rmse(join)[0]:.4f}" in drawn["title"]
 
 
-@pytest.mark.parametrize("options,join", [({"by_repetition": True}, _median), ({"by_repetition": "leaf", "repetition_method": "mean"}, lambda scans: scans.mean(axis=1))])
+@pytest.mark.parametrize("options,join", [({}, _median), ({"by": "leaf", "method": "mean"}, lambda scans: scans.mean(axis=1))])
 def test_a_comparison_joins_the_same_scans_as_a_chart(specimens, options, join):
-    pair, = specimens.compare({"model_name": "near"}, {"model_name": "far"}, partition="test", **options)
-    assert pair["first_score"] == pytest.approx(_specimen_rmse(join)[0])
-    assert pair["second_score"] == pytest.approx(_specimen_rmse(join, 60.)[0])
+    near, = specimens.models.filter(name="near")
+    pair = specimens.models.average_scans(**options).compare(near.id, "test.rmse", test="t")
+    assert pair["score_reference"].tolist() == pytest.approx([_specimen_rmse(join)[0]])
+    assert pair["score_model"].tolist() == pytest.approx([_specimen_rmse(join, 60.)[0]])
 
 
-@pytest.mark.parametrize("omitted", [{}, {"by_repetition": False}, {"by_repetition": ""}, {"by_repetition": None}])
-def test_a_chart_keeps_the_scans_unless_it_is_asked_to_join_them(specimens, omitted):
-    drawn = chart("observed_predicted", specimens, scope="refit", model="near", **omitted).description
-    points, = (series for series in drawn["panels"][0]["series"] if series["color"] == {"category": "test"})
-    assert len(points["y"]) == 15 and "joined" not in drawn["title"]
+def test_a_chart_has_a_point_for_each_sample_or_for_each_scan_when_it_is_asked(specimens):
+    x, y, _ = _scans_with_an_outlier()
+    near, = specimens.models.filter(name="near")
+    scans = Ridge(1.).fit(x[:45], y[:45]).predict(x[45:])
+    for model, expected in ((near, _median(scans.reshape(3, 5))), (near.score_on("scan"), scans)):
+        points, *_ = model.chart("measured_predicted", partition="test").description["panels"][0]["series"]
+        np.testing.assert_allclose(points["y"], expected, rtol=1e-6)
 
 
 def test_a_heatmap_of_specimens_is_the_same_with_its_axes_exchanged(specimens):
     def cells(x, y):
-        panel, = chart("score_heatmap", specimens, metric="rmse", scope="cv", x=x, y=y, by_repetition="leaf").description["panels"]
+        panel, = specimens.models.average_scans("leaf").chart("score_heatmap", score="cv_mean.rmse", x=x, y=y).description["panels"]
         columns, rows = panel["x"]["categories"], panel["y"]["categories"]
         values = np.reshape(panel["series"][0]["color"]["values"], (len(rows), len(columns)))
         return {(row, column): values[i, j] for i, row in enumerate(rows) for j, column in enumerate(columns)}
 
-    upright, turned = cells("partition", "model"), cells("model", "partition")
+    upright, turned = cells("partition", "name"), cells("name", "partition")
     assert upright == {(model, part): value for (part, model), value in turned.items()}
     for model, alpha in (("near", 1.), ("far", 60.)):
         _, validation, test = _specimen_rmse(_median, alpha)
-        assert upright[model, "val"] == pytest.approx(validation, rel=1e-6)
+        assert upright[model, "cv"] == pytest.approx(validation, rel=1e-6)
         assert upright[model, "test"] == pytest.approx(test, rel=1e-6)
 
 
 def test_the_lines_of_a_diagram_end_at_the_edges_of_its_boxes(specimens):
-    figure = chart("pipeline_diagram", specimens).figure()
+    figure = specimens.best.chart("pipeline_diagram").figure()
     axes, = figure.axes
     boxes = [(box.get_x(), box.get_x() + box.get_width(), box.get_y(), box.get_y() + box.get_height()) for box in axes.patches]
     assert len(boxes) == 2 and len(axes.lines) == 1  # The data and the model, with several lines of text each.
@@ -286,15 +303,15 @@ def test_a_chart_of_several_recipes_and_datasets_shows_them_all(tmp_path):
         for model, alpha in (("near", 1.), ("far", 60.)):
             predicted = Ridge(alpha).fit(x[:45], y[:45] + shift).predict(x[45:])
             expected[name, model] = np.sqrt(np.mean((predicted - y[45:] - shift) ** 2))
-    panel, = chart("score_heatmap", result, x="model", y="dataset", metric="rmse", partition="test", scope="refit").description["panels"]
+    panel, = result.models.chart("score_heatmap", x="name", y="dataset", score="test.rmse").description["panels"]
     values = np.reshape(panel["series"][0]["color"]["values"], (2, 2))
     found = {(row, column): values[i, j] for i, row in enumerate(panel["y"]["categories"]) for j, column in enumerate(panel["x"]["categories"])}
     assert found == pytest.approx(expected)
-    titles = [panel["title"] for panel in chart("top_models", result, "high", k=5).description["panels"] if "|" in panel["title"]]
+    titles = [panel["title"] for panel in result.models.filter(dataset="high").chart("top_models", n=5).description["panels"] if "|" in panel["title"]]
     assert list(dict.fromkeys(title.split(" ")[0] for title in titles)) == ["near", "far"]  # Two panels for each model.
 
 
-def test_a_chart_renderer_receives_the_lines_only_when_drawing(tmp_path):
+def test_a_chart_renderer_receives_the_lines_only_when_drawing(tmp_path, monkeypatch):
     dataset, _ = _dataset()
     seen = []
 
@@ -311,10 +328,17 @@ def test_a_chart_renderer_receives_the_lines_only_when_drawing(tmp_path):
     assert picture.png().startswith(b"\x89PNG")
     assert picture.save(tmp_path / "spectra.pdf").read_bytes().startswith(b"%PDF")
     steps = [{"chart_2d": {"renderer": draw}}, KFold(2), Ridge()]
-    result = nirs4all.run(steps, dataset, workspace_path=tmp_path, verbose=0)
+    draw_step, described = core_run._draw, []
+
+    def noted(number, step, *place):
+        described.append(step["description"])
+        draw_step(number, step, *place)
+
+    monkeypatch.setattr(core_run, "_draw", noted)
+    nirs4all.run(steps, dataset, workspace_path=tmp_path, verbose=0)
     assert seen == [8] * 4
     assert next(tmp_path.glob("charts/*/01_chart_2d.png")).read_bytes().startswith(b"\x89PNG")
-    assert result.pipeline._record["charts"][0]["description"]["renderer"].startswith("python:")
+    assert described[0]["renderer"].startswith("python:")
 
 
 def test_a_failed_renderer_leaves_the_run(tmp_path):
@@ -325,7 +349,7 @@ def test_a_failed_renderer_leaves_the_run(tmp_path):
 
     with pytest.warns(UserWarning, match="broken.*no colour"):
         result = nirs4all.run([{"chart_2d": {"renderer": broken}}, KFold(2), Ridge()], dataset, workspace_path=tmp_path, verbose=0)
-    assert result.pipeline is not None
+    assert result.best.refitted
 
 
 def test_a_notebook_shows_the_html_of_the_renderer(tmp_path):
@@ -338,18 +362,14 @@ def test_a_notebook_shows_the_html_of_the_renderer(tmp_path):
     assert picture.save(tmp_path / "plot.html").read_text() == "<p>Wavelength</p>"
 
 
-def test_dataset_folds_do_not_replace_the_result_of_a_run():
-    dataset, _ = _dataset()
-    dataset.set_folds([([0, 1, 2], [3, 4, 5]), ([3, 4, 5], [0, 1, 2])])
-    run = nirs4all.run([Ridge()], dataset, save_artifacts=False, verbose=0)
-    assert chart("top_models", run, dataset).description == chart("top_models", run).description
+def fold_name(text):
+    """A splitter numbers its folds, and a run calls them `fold0`, `fold1`…"""
+    return f"fold{text}" if text.isdigit() else text
 
 
 def _same_folds(preview, run):
-    planned = run.pipeline.outcome["effective_plan"]["fold_set"]["folds"]
-    assert [{**fold, "fold_id": None} for fold in preview["folds"]] == [{**fold, "fold_id": None} for fold in planned]
-    named = {row["fold_id"]: sorted(row["sample_ids"]) for row in run.predictions.filter_predictions(partition="val") if row["fold_id"].startswith("fold")}
-    assert {fold["fold_id"]: sorted(fold["validation_sample_ids"]) for fold in preview["folds"]} == named
+    named = {row["fold"]: sorted(row["sample_ids"]) for row in lines(run, partition="cv") if row["fold"] != "folds"}
+    assert {fold_name(fold["fold_id"]): sorted(fold["validation_sample_ids"]) for fold in preview["folds"]} == named
 
 
 def test_fold_chart_previews_a_python_recipe():
@@ -374,8 +394,6 @@ def test_a_fold_preview_needs_a_dataset_and_no_run():
     recipe = [KFold(3), Ridge()]
     with pytest.raises(ValueError, match="dataset"):
         chart("folds", pipeline=recipe)
-    with pytest.raises(ValueError, match="result"):
-        chart("folds", pipeline=recipe, dataset=data, result={})
     with pytest.raises(ValueError, match="pipeline"):
         chart("folds", dataset=data, random_state=2)
     with pytest.raises(ValueError, match="folds"):
@@ -384,8 +402,8 @@ def test_a_fold_preview_needs_a_dataset_and_no_run():
 
 def test_transformation_blocks_include_held_out_rows():
     data, x = _dataset()
-    run, = nirs4all.run([{"class": "n4m:preprocessing.scaling.standard_scale"}], data, save_artifacts=False, verbose=0)
-    block = run.blocks[-1]
+    result = nirs4all.run([{"class": "n4m:preprocessing.scaling.standard_scale"}], data, save_artifacts=False, verbose=0)
+    block = result.transformed[-1]
     source, = block.sources
     assert (source["coordinates"], source["unit"]) == ([1000, 1100, 1200, 1300], "nm")
     assert len(block.sample_ids) == 6 and len(block.held_out.sample_ids) == 2

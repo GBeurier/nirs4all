@@ -1,14 +1,20 @@
 //! Recipe references and provider data. Only references belong in a DAG node.
 use super::{N4mManifestMethod, METHODS_ESTIMATOR_FIT_INPUTS_PARAM};
-use dag_ml_core::{DagMlError, Result, SampleId, SampleRelationSet};
+use dag_ml_core::{
+    DagMlError, NumericMatrix, Result, SampleId, SampleRelation, SampleRelationSet, Shared,
+};
+use dag_ml_data_crate::{Codes, NONE};
+use nirs4all_io_core::dataset::{Cell, Column, SourceSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MethodsDatasetOperands {
-    /// Metadata column -> sample or observation ID -> cell.
+    /// The cells that the user gives beside the dataset: metadata column -> sample or observation
+    /// ID -> cell.
     pub metadata: BTreeMap<String, BTreeMap<String, Value>>,
     pub feature_ids: Vec<String>,
     pub axis: Option<FeatureAxis>,
@@ -17,29 +23,22 @@ pub struct MethodsDatasetOperands {
     #[serde(skip)]
     pub sources: Vec<SourceColumns>,
     pub domains: BTreeMap<String, Domain>,
-    /// Complete population, including retained evaluation identities.
+    /// The rows of each domain as one matrix, from [`MethodsDatasetOperands::prepare`].
     #[serde(skip)]
-    pub population: BTreeSet<String>,
+    pub(crate) references: BTreeMap<String, ReferenceRows>,
+    /// The rows of the run, from [`MethodsDatasetOperands::prepare`].
     #[serde(skip)]
-    pub origins: BTreeMap<String, String>,
+    pub(crate) rows: KnownRows,
     /// The copies that the dataset has, each with the training row that it copies. A fit of
     /// this row reads them too.
     #[serde(skip)]
     pub copies: BTreeMap<SampleId, SampleId>,
-    #[serde(skip)]
-    pub groups: BTreeMap<String, String>,
     /// The groups that the user gave and that the folds do not keep together, for the operators
-    /// of a host: `groups` has none of them.
+    /// of a host, in the order of the relations: these have none of them.
     #[serde(skip)]
-    pub unread_groups: BTreeMap<String, String>,
+    pub unread_groups: Option<Codes>,
     #[serde(skip)]
     pub not_given: NotGiven,
-    #[serde(skip)]
-    pub observations: BTreeMap<String, String>,
-    #[serde(skip)]
-    pub group_codes: BTreeMap<String, i64>,
-    #[serde(skip)]
-    pub influence: BTreeMap<String, f64>,
     /// Target -> sorted class labels of the training rows. Empty for a regression.
     #[serde(skip)]
     pub classes: BTreeMap<String, Vec<f64>>,
@@ -90,7 +89,7 @@ pub struct SourceColumns {
     /// With the presence.
     pub columns: usize,
     /// Unit and coordinates of the columns, at a fit.
-    pub axis: Option<std::sync::Arc<(String, Vec<f64>)>>,
+    pub axis: Option<Arc<(String, Vec<f64>)>>,
     /// The last column is 1 for the samples that the source has, and 0 for the others, whose
     /// cells are 0.
     pub presence: bool,
@@ -101,27 +100,24 @@ pub struct SourceColumns {
 }
 
 impl SourceColumns {
-    /// The columns of a source with this schema.
-    pub(crate) fn of_schema(schema: &Value, presence: bool) -> Option<Self> {
-        let name = schema["name"].as_str()?.to_owned();
-        let shape = schema["shape"].as_array()?.iter().skip(1);
-        let shape = shape.map(|length| Some(length.as_u64()? as usize));
-        let shape = shape.collect::<Option<Vec<_>>>()?;
-        let columns = shape.iter().product::<usize>();
-        let form = if nirs4all_io_core::public_dataset::is_table(schema) {
-            let names = schema["feature_names"].as_array();
-            let name = |column: usize| match names {
-                Some(names) => Some(format!("{name}:{}", names.get(column)?.as_str()?)),
-                None => Some(format!("{name}:x{column}")),
-            };
-            Some(SourceForm::Table(
-                (0..columns).map(name).collect::<Option<_>>()?,
-            ))
-        } else {
-            (shape.len() > 1).then_some(SourceForm::Tensor(shape))
+    /// The columns of a source with this schema. None for series, which have no matrix.
+    pub(crate) fn of_schema(schema: &SourceSchema, presence: bool) -> Option<Self> {
+        let columns = schema.columns()?;
+        let names = schema.features.as_ref();
+        let names = names.filter(|names| names.len() == columns);
+        let name = |column: usize| match names {
+            Some(names) => format!("{}:{}", schema.name, names[column]),
+            None => format!("{}:x{column}", schema.name),
+        };
+        let form = match schema.words {
+            true => Some(SourceForm::Table((0..columns).map(name).collect())),
+            false => {
+                let shape = schema.axes.iter().map(|axis| axis.size);
+                (schema.axes.len() > 1).then(|| SourceForm::Tensor(shape.collect()))
+            }
         };
         Some(Self {
-            name,
+            name: schema.name.to_string(),
             columns: columns + usize::from(presence),
             axis: None,
             presence,
@@ -136,7 +132,10 @@ impl SourceColumns {
         let presence = read.is_some_and(|read| read["presence"] == true);
         let sources = read.and_then(|read| read["sources"].as_array());
         let columns = sources.into_iter().flatten();
-        let columns = columns.map(|schema| Self::of_schema(schema, presence));
+        let columns = columns.map(|schema| {
+            let schema = SourceSchema::deserialize(schema).ok()?;
+            Self::of_schema(&schema, presence)
+        });
         let columns = columns.collect::<Option<Vec<_>>>().ok_or_else(|| {
             DagMlError::RuntimeValidation("a signed source has no name or no columns".into())
         })?;
@@ -161,6 +160,7 @@ pub struct Domain {
     /// Absent: the columns of the training rows.
     #[serde(default)]
     pub feature_ids: Vec<String>,
+    /// [`MethodsDatasetOperands::prepare`] takes them.
     pub rows: BTreeMap<String, Vec<f64>>,
     #[serde(default)]
     pub origins: BTreeMap<String, String>,
@@ -176,65 +176,236 @@ pub enum DomainMode {
     Partition,
 }
 
+/// The rows of a domain. Their names are in order.
+#[derive(Debug, Clone)]
+pub(crate) struct ReferenceRows {
+    pub places: Arc<BTreeMap<String, usize>>,
+    pub x: NumericMatrix,
+}
+
+impl ReferenceRows {
+    fn of(rows: BTreeMap<String, Vec<f64>>, cols: usize) -> Self {
+        Self {
+            places: Arc::new(rows.keys().cloned().zip(0..).collect()),
+            x: NumericMatrix {
+                values: rows.values().flatten().copied().collect(),
+                rows: rows.len(),
+                cols,
+            },
+        }
+    }
+}
+
+/// What the relations say of the rows of a run.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct KnownRows {
+    relations: Shared<SampleRelationSet>,
+    places: Arc<HashMap<SampleId, u32>>,
+    /// For each row, the row that has the name of its sample, or [`NONE`].
+    samples: Arc<[u32]>,
+    groups: Option<Codes>,
+    /// The rank of each word of `groups`.
+    ranks: Arc<[i64]>,
+    /// The groups say more than the names of the samples, which IO gives to each row in any case.
+    grouped: bool,
+    pub weighted: bool,
+    /// The metadata that every row has.
+    columns: OnceLock<BTreeMap<String, Column>>,
+}
+
+/// The rank of each word among those that a row has.
+pub(crate) fn word_ranks(groups: &Codes) -> Arc<[i64]> {
+    let mut used = vec![false; groups.words().len()];
+    for code in groups.rows().iter().filter(|code| **code != NONE) {
+        used[*code as usize] = true;
+    }
+    let words = groups.words().iter();
+    let names = words.clone().zip(&used).filter(|(_, used)| **used);
+    let ranks = dag_ml_core::group_ranks(names.map(|(word, _)| &**word));
+    let ranks = words.map(|word| ranks.get(&**word).copied().unwrap_or(-1));
+    ranks.collect()
+}
+
+/// The name of the sample of a row, when the row has another one.
+fn sample_of(row: &SampleRelation) -> Option<&str> {
+    let declared = || row.metadata.get("origin_id").and_then(Value::as_str);
+    let origin = row.origin_sample_id.as_ref().map(SampleId::as_str);
+    let origin = origin.or_else(declared);
+    origin.filter(|origin| *origin != row.sample_id.as_str())
+}
+
+/// The cells of one column of metadata.
+pub(crate) fn metadata_column(cells: &[&Value]) -> Column {
+    if cells.iter().all(|cell| cell.is_null() || cell.is_string()) {
+        return Column::of_texts(cells.iter().map(|cell| cell.as_str()));
+    }
+    Column::Mixed(cells.iter().map(|cell| metadata_cell(cell)).collect())
+}
+
+pub(crate) fn metadata_cell(cell: &Value) -> Cell {
+    match cell {
+        Value::Null => Cell::None,
+        Value::Bool(cell) => Cell::Bool(*cell),
+        Value::String(text) => Cell::Text(text.as_str().into()),
+        Value::Number(number) => match number.as_f64() {
+            Some(cell) => Cell::Number(cell, !number.is_f64()),
+            None => Cell::Text(number.to_string().into()),
+        },
+        list => Cell::Text(list.to_string().into()),
+    }
+}
+
+impl KnownRows {
+    fn of(relations: &Shared<SampleRelationSet>) -> Result<Self> {
+        let records = &relations.records;
+        let mut places = HashMap::with_capacity(records.len());
+        for (place, row) in (0..).zip(records) {
+            let id = &row.sample_id;
+            let Some(before) = places.insert(id.clone(), place) else {
+                continue;
+            };
+            let before = &records[before as usize].metadata;
+            refuse_conflict(id, &row.metadata, |name| before.get(name))?;
+        }
+        let named = records.iter().any(|row| sample_of(row).is_some());
+        let samples = match named {
+            true => {
+                let names = records.iter().map(|row| row.sample_id.as_str());
+                let names = names.zip(0..).collect::<HashMap<_, u32>>();
+                let sample = |row| names.get(sample_of(row)?).copied();
+                let samples = records.iter().map(|row| sample(row).unwrap_or(NONE));
+                samples.collect()
+            }
+            false => Arc::default(),
+        };
+        let groups = records.iter().map(|row| row.group_id.as_ref());
+        let groups = Codes::of(groups.map(|group| group.map(|group| group.as_str())));
+        let has = |name: &str| records.iter().any(|row| row.metadata.contains_key(name));
+        Ok(Self {
+            relations: relations.clone(),
+            places: Arc::new(places),
+            samples,
+            ranks: word_ranks(&groups),
+            groups: Some(groups),
+            grouped: named
+                || !has("origin_id")
+                || has("group_id")
+                || has(dag_ml_core::INDEPENDENT_UNIT_KEY),
+            weighted: records
+                .iter()
+                .any(|row| row.sample_influence_weight.is_some()),
+            columns: OnceLock::new(),
+        })
+    }
+
+    /// The place of a row among the relations.
+    pub fn place(&self, id: &SampleId) -> Option<usize> {
+        self.places.get(id).map(|place| *place as usize)
+    }
+
+    pub fn row(&self, id: &SampleId) -> Option<&SampleRelation> {
+        Some(&self.relations.records[self.place(id)?])
+    }
+
+    /// The name of the sample of a row, when the row has another one.
+    pub fn sample(&self, id: &SampleId) -> Option<&str> {
+        sample_of(self.row(id)?)
+    }
+
+    pub fn group(&self, id: &SampleId) -> Option<&str> {
+        self.groups.as_ref()?.text(self.place(id)?)
+    }
+
+    /// The rank of the group of a row among the groups of the run.
+    pub fn group_rank(&self, id: &SampleId) -> Option<i64> {
+        let code = self.groups.as_ref()?.rows()[self.place(id)?];
+        self.ranks.get(code as usize).copied()
+    }
+
+    /// The metadata of a row, or else of the row that has the name of its sample.
+    pub fn cell(&self, id: &SampleId, column: &str) -> Option<&Value> {
+        let place = self.place(id)?;
+        let records = &self.relations.records;
+        records[place].metadata.get(column).or_else(|| {
+            let sample = *self.samples.get(place)?;
+            records.get(sample as usize)?.metadata.get(column)
+        })
+    }
+
+    /// Every cell of a column.
+    pub fn cells<'a>(&'a self, column: &'a str) -> impl Iterator<Item = &'a Value> {
+        let records = self.relations.records.iter();
+        records.filter_map(move |row| row.metadata.get(column))
+    }
+
+    /// The metadata columns that every row has, in the order of the relations.
+    pub fn columns(&self) -> &BTreeMap<String, Column> {
+        self.columns.get_or_init(|| {
+            let records = &self.relations.records;
+            let names = records.iter().take(1).flat_map(|row| row.metadata.keys());
+            let columns = names.filter_map(|name| {
+                let cells = records.iter().map(|row| row.metadata.get(name));
+                let cells = cells.collect::<Option<Vec<_>>>()?;
+                Some((name.clone(), metadata_column(&cells)))
+            });
+            columns.collect()
+        })
+    }
+}
+
+/// Refuse two cells of one row in one metadata column.
+fn refuse_conflict<'a>(
+    id: &SampleId,
+    cells: &BTreeMap<String, Value>,
+    other: impl Fn(&str) -> Option<&'a Value>,
+) -> Result<()> {
+    let mut cells = cells.iter();
+    let differ = cells.find(|(name, cell)| other(name).is_some_and(|other| other != *cell));
+    differ.map_or(Ok(()), |(name, _)| {
+        Err(DagMlError::RuntimeValidation(format!(
+            "conflicting metadata {name} for {id}"
+        )))
+    })
+}
+
 impl MethodsDatasetOperands {
     /// The groups of a dataset that has groups, units or several rows of a sample. IO gives a
     /// group to each row in any case: the name of its sample, which is in `origin_id`.
-    pub fn known_groups(&self) -> Option<&BTreeMap<String, String>> {
-        if !self.unread_groups.is_empty() {
-            return Some(&self.unread_groups);
-        }
-        let named = |name: &str| self.metadata.contains_key(name);
-        let known = !self.origins.is_empty()
-            || !named("origin_id")
-            || named("group_id")
-            || named(dag_ml_core::INDEPENDENT_UNIT_KEY);
-        known.then_some(&self.groups)
+    pub(crate) fn known_groups(&self) -> Option<&Codes> {
+        let unread = self.unread_groups.as_ref();
+        unread.or_else(|| self.rows.groups.as_ref().filter(|_| self.rows.grouped))
+    }
+
+    /// The cell of a row in a metadata column of the user or of the dataset.
+    pub(crate) fn cell(&self, id: &SampleId, column: &str) -> Option<&Value> {
+        let given = self.metadata.get(column);
+        let given = given.and_then(|cells| self.of_row(cells, id));
+        given.or_else(|| self.rows.cell(id, column))
+    }
+
+    /// What a table of the user has for a row: under its name, under the one of its observation or
+    /// under the one of its sample.
+    pub(crate) fn of_row<'a, T>(
+        &self,
+        table: &'a BTreeMap<String, T>,
+        id: &SampleId,
+    ) -> Option<&'a T> {
+        table.get(id.as_str()).or_else(|| {
+            let row = self.rows.row(id)?;
+            let observed = table.get(row.observation_id.as_str());
+            observed.or_else(|| table.get(sample_of(row)?))
+        })
     }
 
     /// Called once per binding, before the first scheduler view.
-    pub fn prepare(&mut self, relations: &SampleRelationSet) -> Result<()> {
-        for r in &relations.records {
-            let id = r.sample_id.to_string();
-            self.population.insert(id.clone());
-            self.population.insert(r.observation_id.to_string());
-            self.observations
-                .insert(id.clone(), r.observation_id.to_string());
-            if let Some(origin) = r
-                .origin_sample_id
-                .as_ref()
-                .map(|id| id.as_str())
-                .or_else(|| r.metadata.get("origin_id").and_then(Value::as_str))
-            {
-                self.population.insert(origin.to_string());
-                if origin != id {
-                    self.origins.insert(id.clone(), origin.to_string());
-                }
-            }
-            if let Some(group) = &r.group_id {
-                self.groups.insert(id.clone(), group.to_string());
-            }
-            if let Some(weight) = r.sample_influence_weight {
-                self.influence.insert(id.clone(), weight);
-            }
-            for (name, value) in &r.metadata {
-                if let Some(prev) = self
-                    .metadata
-                    .entry(name.clone())
-                    .or_default()
-                    .insert(id.clone(), value.clone())
-                {
-                    if &prev != value {
-                        return Err(DagMlError::RuntimeValidation(format!(
-                            "conflicting metadata {name} for {id}"
-                        )));
-                    }
-                }
-            }
+    pub fn prepare(&mut self, relations: &Shared<SampleRelationSet>) -> Result<()> {
+        self.rows = KnownRows::of(relations)?;
+        let records = &relations.records;
+        for row in records.iter().filter(|_| !self.metadata.is_empty()) {
+            let id = &row.sample_id;
+            let given = |name: &str| self.metadata.get(name)?.get(id.as_str());
+            refuse_conflict(id, &row.metadata, given)?;
         }
-        self.group_codes = dag_ml_core::group_ranks(self.groups.values().map(String::as_str))
-            .into_iter()
-            .map(|(group, rank)| (group.to_string(), rank))
-            .collect();
         let unique = |ids: &[String]| {
             ids.iter().all(|id| !id.is_empty())
                 && ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
@@ -244,10 +415,20 @@ impl MethodsDatasetOperands {
                 "ambiguous feature IDs".into(),
             ));
         }
+        let (mut population, mut samples) = (HashMap::new(), BTreeSet::new());
+        if !self.domains.is_empty() {
+            for row in records {
+                population
+                    .entry(row.observation_id.as_str())
+                    .or_insert(true);
+                let sample = sample_of(row);
+                samples.extend(sample);
+                population.insert(row.sample_id.as_str(), sample.is_none());
+            }
+        }
         // Whether a name is the one of a sample, and not only of a row of another sample.
-        let is_sample = |name: &&String| {
-            !self.origins.contains_key(*name) || self.origins.values().any(|own| own == *name)
-        };
+        let is_sample = |name: &str| samples.contains(name) || population.get(name) == Some(&true);
+        let is_known = |name: &str| samples.contains(name) || population.contains_key(name);
         for (name, domain) in &mut self.domains {
             if domain.feature_ids.is_empty() {
                 domain.feature_ids.clone_from(&self.feature_ids);
@@ -270,8 +451,8 @@ impl MethodsDatasetOperands {
                 .rows
                 .keys()
                 .find_map(|row| match domain.origins.get(row) {
-                    Some(sample) => self.population.get(sample).filter(is_sample),
-                    None => self.population.get(row),
+                    Some(sample) => Some(sample).filter(|sample| is_sample(sample)),
+                    None => Some(row).filter(|row| is_known(row)),
                 });
             if let (false, Some(sample)) = (domain.mode == DomainMode::Paired, shared) {
                 return Err(DagMlError::RuntimeValidation(format!(
@@ -306,6 +487,9 @@ impl MethodsDatasetOperands {
                 }
                 domain.feature_ids.clone_from(&self.feature_ids);
             }
+            let rows = std::mem::take(&mut domain.rows);
+            let rows = ReferenceRows::of(rows, domain.feature_ids.len());
+            self.references.insert(name.clone(), rows);
         }
         Ok(())
     }
@@ -432,5 +616,37 @@ impl FitDeclarations {
     /// Name of the paired domain that holds one source of the record.
     pub(crate) fn source_domain(source: usize) -> String {
         format!("source:{source}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn columns(schema: Value, presence: bool) -> Option<SourceColumns> {
+        let schema = SourceSchema::deserialize(&schema).unwrap();
+        SourceColumns::of_schema(&schema, presence)
+    }
+
+    #[test]
+    fn a_schema_gives_the_columns_of_its_source() {
+        let spectra = json!({
+            "name": "nir", "representation_id": "signal_1d", "shape": [4, 3],
+            "axes": ["sample", "wavelength"],
+        });
+        let read = columns(spectra.clone(), true).unwrap();
+        assert_eq!((&*read.name, read.columns, read.form), ("nir", 4, None));
+        assert_eq!(columns(spectra.clone(), false).unwrap().columns, 3);
+        // One row of numbers needs no sources apart.
+        let signed = |sources: &[&Value]| {
+            let read = json!({"sources": sources, "presence": false});
+            SourceColumns::signed(&BTreeMap::from([(READ_SOURCES.into(), read)]))
+        };
+        assert!(signed(&[&spectra]).unwrap().is_empty());
+        assert_eq!(signed(&[&spectra, &spectra]).unwrap().len(), 2);
+        let error = signed(&[&json!({"shape": [4, 3]})]).unwrap_err();
+        let expected = "a signed source has no name or no columns";
+        assert!(error.to_string().contains(expected), "{error}");
     }
 }

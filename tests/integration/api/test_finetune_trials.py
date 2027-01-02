@@ -8,6 +8,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from tests._core_reads import searches
 
 pytestmark = pytest.mark.sklearn
 
@@ -28,7 +29,7 @@ def _run(path, pipeline, data=(X, Y)):
 def test_a_step_parameter_has_one_name(tmp_path, space) -> None:
     model = {**_ridge(space), "model": make_pipeline(StandardScaler(), Ridge())}
     result = _run(tmp_path, [KFold(3), model])
-    assert list(result.tuning_best_params) == ["ridge__alpha"]
+    assert list(result.best.search["params"]) == ["ridge__alpha"]
 
 
 def test_the_searches_of_every_recipe_are_listed_and_the_best_values_are_those_of_the_best(tmp_path) -> None:
@@ -37,6 +38,6 @@ def test_the_searches_of_every_recipe_are_listed_and_the_best_values_are_those_o
     steps = [[KFold(3), {"model": Ridge(), "finetune_params": {"sampler": "grid", "n_trials": 2, "model_params": {"alpha": values}}}] for values in ([100.0, 200.0], [0.1, 0.2])]
     with nirs4all.run(steps, (x, y), verbose=0, save_charts=False, random_state=0, workspace_path=tmp_path) as result:
         # One search for each fold and one for the final model, in each recipe.
-        runs = [search["run_id"] for search in result.searches]
-        assert [runs.count(run) for run in dict.fromkeys(runs)] == [4, 4] and result.run_id == runs[-1]
-        assert result.tuning_best_params == {"alpha": 0.1}
+        runs = [search["run"] for search in searches(result)]
+        assert [runs.count(run) for run in dict.fromkeys(runs)] == [4, 4] and result.best.run == runs[-1]
+        assert result.best.search["params"] == {"alpha": 0.1}

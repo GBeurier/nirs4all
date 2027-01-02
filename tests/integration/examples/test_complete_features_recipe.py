@@ -14,6 +14,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
+from tests._core_reads import lines
 
 
 @pytest.mark.slow
@@ -48,19 +49,19 @@ def test_complete_recipe_augments_training_rows_and_stacks_the_selected_models(t
     with nirs4all.run(
         protocols, (x, y, {"train": 90}), workspace_path=tmp_path, refit={"top_k": 2}, save_artifacts=False, save_charts=False, verbose=0,
     ) as batch:
-        pls, stacking = batch.runs
+        pls, stacking = (batch.models.filter(run=run) for run in batch.runs["run"])
         for run, model in ((pls, "PLS-SPXY-Augmented"), (stacking, "Meta-Ridge-Stacked"), (stacking, "Meta-GBR-Final")):
-            rows = run.predictions.filter_predictions(model_name=model)
+            rows = lines(run, name=model)
             if run is stacking:
-                assert {row["n_features"] for row in rows} == {20 + 15 + 5}
-            validation = [r for r in rows if r["partition"] == "val" and str(r["fold_id"]).removeprefix("fold").isdigit()]
+                assert {row["model"].n_features for row in rows} == {20 + 15 + 5}
+            validation = [r for r in rows if r["partition"] == "cv" and str(r["fold"]).removeprefix("fold").isdigit()]
             expected = [valid] if run is pls else [val for _, val in folds]
             for row, indices in zip(validation, expected, strict=True):
-                np.testing.assert_array_equal(np.sort(row["sample_indices"]), np.sort(indices))
-            test, = [r for r in rows if r["partition"] == "test" and r["fold_id"] == "final"]
-            np.testing.assert_array_equal(test["sample_indices"], np.arange(90, 102))
-            np.testing.assert_allclose(np.ravel(test["y_true"]), y[90:], atol=1e-6)
-            assert test["test_score"] == pytest.approx(np.sqrt(np.mean((np.ravel(test["y_pred"]) - y[90:]) ** 2)))
+                np.testing.assert_array_equal(np.sort(row["positions"]), np.sort(indices))
+            test, = [r for r in rows if r["partition"] == "test" and r["fold"] == "refit"]
+            np.testing.assert_array_equal(test["positions"], np.arange(90, 102))
+            np.testing.assert_allclose(np.ravel(test["measured"]), y[90:], atol=1e-6)
+            assert test["score"] == pytest.approx(np.sqrt(np.mean((np.ravel(test["predicted"]) - y[90:]) ** 2)))
         # The last Ridge reads 20 columns of a PCA, 15 of a truncated SVD, and a prediction of 5 models.
         scaled = roles.SNV().fit(x[:90]).transform(MinMaxScaler((0.1, 0.9)).fit_transform(x[:90]))
         features = np.hstack([made.fit_transform(scaled) for made in (PCA(20, random_state=42), TruncatedSVD(15, random_state=42))])

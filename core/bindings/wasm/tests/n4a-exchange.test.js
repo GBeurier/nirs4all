@@ -5,22 +5,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as n4a from '../src/index.js';
-import { byId, pack, pipelineCase, read, record } from './node-battery-cases.mjs';
+import { pack, pipelineCase, read, record, rowsById, runOptions } from './node-battery-cases.mjs';
 import { batteryRuntime } from './node-battery-runtime.mjs';
 
 const skip = !(pack && process.env.N4M_LIBRARY_PATH && process.env.NIRS4ALL_CORE_CLI) && 'the battery, the program of Core and the Methods library are required';
 // One saved state read by two hosts, and two fits.
 const REPLAY = 1e-12, REFIT = 1e-9;
 
-/** The first case of each family that a .n4a archive can hold: one record, one output per target. */
+/** The first case of each family. */
 function familyCases() {
   const { nodes, downstream } = read('nodes.v0.json'), families = new Map();
   for (const node of nodes) {
     const family = node.id.split('.').slice(0, -1).slice(0, 2).join('.');
     for (const item of node.cases) {
       if (families.has(family) || item.direct.outcome === 'refused') continue;
-      const { recipe, options } = pipelineCase(node, item, downstream.regression);
-      if (Object.keys(options).length === 0) families.set(family, { item, recipe });
+      families.set(family, { item, recipe: pipelineCase(node, item, downstream.regression) });
     }
   }
   return [...families];
@@ -42,13 +41,12 @@ test('a page and the program of Core read the files of each other', { skip }, as
       const files = {}, answers = { page: {}, program: {} };
       for (const [writer, settings] of Object.entries(hosts)) {
         n4a.use_wasm(settings);
-        files[writer] = await n4a.export(await n4a.run(recipe, await n4a.dataset(record(item, 'train')), { save_artifacts: false }));
+        files[writer] = await n4a.export(await n4a.run(recipe, await n4a.dataset(record(item, 'train')), { ...runOptions(item), save_artifacts: false }));
       }
       for (const [reader, settings] of Object.entries(hosts)) {
         n4a.use_wasm(settings);
         for (const writer of Object.keys(hosts)) {
-          const [{ sample_ids, values }] = (await n4a.predict(files[writer], record(item, 'test'))).outputs[0].predictions;
-          answers[writer][reader] = byId(sample_ids, values);
+          answers[writer][reader] = await rowsById(await n4a.predict(files[writer], record(item, 'test')));
         }
       }
       for (const [writer, { page, program }] of Object.entries(answers)) {

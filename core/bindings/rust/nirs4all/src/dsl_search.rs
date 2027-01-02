@@ -277,7 +277,7 @@ pub(super) fn search(
     request: &TrainingRequest,
     recipe: &DslTrainingRecipe,
     manifest: &N4mManifest,
-    provider: &DatasetPackageMethodsProvider,
+    provider: &RunProvider,
     library: &Path,
     checkpoint: Option<&Path>,
 ) -> Result<StructureSearchOutcome, String> {

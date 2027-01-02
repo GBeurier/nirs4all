@@ -8,7 +8,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all import open_workspace
-from tests._core_reads import predict_stored
+from tests._core_reads import lines, predict_stored
 
 
 @pytest.mark.parametrize("framework", [
@@ -50,11 +50,11 @@ def test_a_network_with_own_layers_trains_and_keeps_its_model(
         nirs4all.run([KFold(2), {"model": refused, "train_params": train}], workspace_path=tmp_path / "refused", **options)
     project = tmp_path / "workspace"
     with nirs4all.run([KFold(2), {"model": template, "train_params": train}], workspace_path=project, **options) as result:
-        assert np.isfinite(result.cv_best_score)
+        assert np.isfinite(result.best.score())
         archive = result.export(tmp_path / "model.n4a")
-        final, = result.predictions.filter_predictions(partition="train", fold_id="final")
+        final, = lines(result, partition="train", fold="refit")
+        run = result.best.run
     with open_workspace(project) as workspace:
-        (run,) = workspace.runs()
-        assert run["model_retained"]
-    for replay in (nirs4all.predict(archive, x), predict_stored(project, run["run_id"], x)):
-        np.testing.assert_allclose(np.ravel(replay.y_pred)[final["sample_indices"]], np.ravel(final["y_pred"]), rtol=1e-6, atol=1e-6)
+        assert workspace.results().best.refitted
+    for replay in (nirs4all.predict(archive, x), predict_stored(project, run, x)):
+        np.testing.assert_allclose(np.ravel(replay.predicted)[final["positions"]], np.ravel(final["predicted"]), rtol=1e-6, atol=1e-6)

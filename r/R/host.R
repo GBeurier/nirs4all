@@ -26,7 +26,7 @@
   both <- c("regressor", "classifier")
   roles_of <- function(tasks) both[match(tasks, c("regression", "classification"))]
   changes <- c("transformer", "augmenter")
-  kinds <- list(transformation = changes, filter = "sample_filter", splitter = "splitter")
+  kinds <- list(transformation = changes, filter = "sample_filter", splitter = "splitter", regressor = "regressor", classifier = "classifier")
   # Core asks for the capabilities of a name before it sends the object or the parameters.
   describe <- function(roles, params = list(), open = FALSE, stateless = FALSE, labels = FALSE) list(
     roles = as.list(roles), capabilities = as.list(c(if (open) "open_params", if (stateless) "stateless", if (labels) "labelled_rows")),
@@ -34,12 +34,12 @@
   if (operator == .nirs4all_trained_class) return(list(
     roles = list("transformer", "regressor", "classifier"), capabilities = list("trained", "stateless"),
     inputs = list(x = "required", y = "optional", sample_weight = "none", groups = "none", metadata = "none"),
-    params = lapply(c("file", "name", "sha256", "object"), function(name) list(name = name, type = "any")), library = R.version.string))
+    params = lapply(c("file", "name", "sha256", "object"), function(name) list(name = name, type = "any")), library = paste("R", getRversion())))
   if (operator %in% .nirs4all_saved) {
     kind <- names(.nirs4all_saved)[.nirs4all_saved == operator]
     roles <- if (kind != "model") kinds[[kind]] else if (is.null(made)) both else roles_of(made$task)
     return(describe(roles, list(list(name = "object", type = "any")), stateless = !is.null(made$transform) && is.null(made$fit),
-                    labels = kind %in% c("model", "transformation")))
+                    labels = !kind %in% c("filter", "splitter")))
   }
   found <- .nirs4all_host_function(operator)
   if (is.null(found)) return(NULL)
@@ -71,7 +71,7 @@
     plain <- !missing(default) && is.atomic(default) && length(default) == 1L && !is.na(default)
     list(name = name, type = "any", default = if (plain) default)
   })
-  roles <- if (rows) changes else if (is.null(known)) c(both, unlist(kinds, use.names = FALSE)) else
+  roles <- if (rows) changes else if (is.null(known)) c(both, changes, "sample_filter", "splitter") else
     if (is.null(known$task)) both else roles_of(known$task)
   open <- if (is.null(known)) "..." %in% names(parameters) else isTRUE(known$open) && is.null(made$learner_params)
   describe(roles, params, open = open, stateless = rows, labels = is.null(known) && !rows)
@@ -222,6 +222,34 @@
   .nirs4all_host_numbers(kept, x, call$operator)
 }
 
+.nirs4all_describe_metric <- function(operator) {
+  if (operator == .nirs4all_saved_metric) return(list(roles = list(), library = paste("R", getRversion())))
+  package <- sub("::.*", "", operator)
+  if (!is.null(.nirs4all_host_function(operator))) list(roles = list(), library = paste(package, utils::packageVersion(package)))
+}
+
+# What a metric of the user gives for predicted values x and measured values y, or NULL when it is no finite number. Classes
+# are factors when the rows have their names.
+.nirs4all_host_score <- function(call, x, y) {
+  metric <- if (call$operator == .nirs4all_saved_metric) .nirs4all_open_object(call$params$object, renderer = TRUE) else
+    .nirs4all_host_function(call$operator)
+  if (is.null(metric)) stop("this R has no function `", call$operator, "`")
+  classes <- call$rows$class_names
+  read <- function(values) {
+    if (length(classes)) values <- as.data.frame(Map(function(codes, names) factor(codes, seq_along(names) - 1L, unlist(names)),
+      split(values, col(values)), classes), col.names = paste0("y", seq_along(classes)))
+    if (ncol(values) == 1L) values[, 1L] else values
+  }
+  measured <- read(y)
+  predicted <- read(x)
+  # A metric of yardstick reads the columns of a data frame.
+  value <- if (inherits(metric, "metric"))
+    metric(data.frame(measured, predicted), truth = "measured", estimate = "predicted")$.estimate else
+    do.call(metric, c(list(measured, predicted), call$params[names(call$params) != "object"]))
+  if (length(value) != 1L || !is.numeric(value) && !is.logical(value)) stop("a metric gives one number, and yours gave ", length(value), " of class ", class(value)[[1L]])
+  if (is.finite(value)) as.numeric(value)
+}
+
 # The host of one process: its fitted models, by handle.
 .nirs4all_host <- function() {
   fitted <- new.env(parent = emptyenv())
@@ -258,7 +286,7 @@
         if (!is.raw(bytes)) stop("give a list with format and content, or a ggplot")
         list(fields = list(result = picture$format), block = bytes)
       },
-      describe = {
+      describe = if (identical(call$task$role, "metric")) list(fields = list(operator = .nirs4all_describe_metric(call$operator))) else {
         made <- if (!is.null(call$task$role) && call$operator != .nirs4all_trained_class) .nirs4all_host_controller(call)
         list(fields = list(operator = .nirs4all_host_describe(call$operator, made)))
       },
@@ -280,6 +308,7 @@
       },
       split = .nirs4all_host_folds(call, x, y),
       mask = .nirs4all_host_mask(call, made, model, x, y),
+      score = list(fields = list(result = .nirs4all_host_score(call, x, y))),
       # The controller comes from the recipe again, so the state is what the library made.
       export = list(block = serialize(model[intersect(c("classes", "state", "seed", "own"), names(model))], NULL)),
       load = {

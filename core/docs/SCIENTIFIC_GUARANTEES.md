@@ -95,16 +95,16 @@ In a stack, the second-level model needs an OOF prediction for every training ro
 If some are missing, the refit is refused, unless the recipe says to skip it.
 <!-- SRC/runtime/tests/oof_edges.rs requires_oof_prediction_edge_refit_rejects_incomplete_oof_coverage, requires_oof_prediction_edge_refit_skips_incomplete_oof_when_explicit -->
 
-The result tables contain these rows:
+The name of a score says which predictions it reads:
 
-| `fold_id` | What it is |
+| Score | What it reads |
 | --- | --- |
-| `0`, `1`, ... | One fold model. |
-| `avg` in validation | The assembled OOF predictions. Its score chooses the winner. |
-| `avg` in training | The mean of all fold models on the training rows. Most of these models were fitted on the row, so this is not a validation score. |
-| `avg` in test | The mean of the fold models on the test rows. |
-| `w_avg` in test | The same mean, weighted by the validation score of each fold model. For an error such as RMSE, the weight is one divided by the error. |
-| `final` | The refitted model, which is the one you export. |
+| `cv.rmse` | The assembled out-of-fold predictions. This score chooses the winner. |
+| `cv_mean.rmse` | The mean of the scores of the folds. |
+| `test.rmse` | The predictions of the refitted model, the one that you export, on the test rows. |
+| `test_average.rmse` | The mean prediction of the fold models on the test rows. |
+| `test_weighted_average.rmse` | The same mean, weighted by the validation score of each fold model. For an error such as RMSE, the weight is one divided by the error. |
+| `train.rmse` | The predictions of the refitted model on the rows that it learned from. This is not a validation score. |
 
 <!-- avg in training: probe of nirs4all.run, KFold(4) and Ridge on 40 rows, against the mean of four direct scikit-learn fits: 3e-7 -->
 <!-- avg and w_avg on test: SRC/metrics.rs cross_fold_test_reports, validation_score_weights -->

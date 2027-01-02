@@ -16,7 +16,7 @@ from sklearn.naive_bayes import GaussianNB
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.models import MetaModel, StackingConfig, TestAggregation
-from tests._core_reads import predict_stored
+from tests._core_reads import lines, numbers, predict_stored
 
 pytestmark = pytest.mark.sklearn
 
@@ -54,15 +54,15 @@ def test_probability_stack_equals_scikit_learn(names: list[Any], tmp_path: Path)
     x, y, dataset = _cohort(names)
     with nirs4all.run([_splitter(), *_bases(), {"model": MetaModel(_last(), use_proba=True)}], dataset, random_state=0,
                       workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        final = [row for row in result.predictions.filter_predictions(partition="test", fold_id="final")
-                 if row["model_name"].startswith("MetaModel")][-1]
-        replayed = np.ravel(nirs4all.predict(result.export(tmp_path / "stack.n4a"), x[TRAIN:]).y_pred)
+        final = [row for row in lines(result, partition="test", fold="refit")
+                 if row["name"].startswith("MetaModel")][-1]
+        replayed = numbers(nirs4all.predict(result.export(tmp_path / "stack.n4a"), x[TRAIN:]).predicted)
     reference = StackingClassifier([(str(index), model) for index, model in enumerate(_bases())], final_estimator=_last(),
                                    cv=_splitter(), stack_method="predict_proba").fit(x[:TRAIN], y[:TRAIN])
-    ids = np.asarray(final["sample_indices"])
-    np.testing.assert_allclose(np.asarray(final["y_proba"]).reshape(len(ids), -1), reference.predict_proba(x[ids]), rtol=0, atol=1e-5)
+    ids = np.asarray(final["positions"])
+    np.testing.assert_allclose(np.asarray(final["probabilities"]).reshape(len(ids), -1), reference.predict_proba(x[ids]), rtol=0, atol=1e-5)
     np.testing.assert_array_equal(replayed, reference.predict(x[TRAIN:]))
-    assert final["test_score"] == pytest.approx(balanced_accuracy_score(y[ids], reference.predict(x[ids])), abs=1e-6)
+    assert final["score"] == pytest.approx(balanced_accuracy_score(y[ids], reference.predict(x[ids])), abs=1e-6)
 
 
 def test_probability_stack_comes_back_from_the_workspace_and_trains_again(tmp_path: Path) -> None:
@@ -71,15 +71,15 @@ def test_probability_stack_comes_back_from_the_workspace_and_trains_again(tmp_pa
     project = tmp_path / "workspace"
     with nirs4all.run([_splitter(), *_bases(), {"model": MetaModel(_last(), use_proba=True)}], dataset, random_state=0,
                       workspace_path=project, save_charts=False, verbose=0) as result:
-        archive, run_id = result.export(tmp_path / "stack.n4a"), result.run_id
+        archive, run_id = result.export(tmp_path / "stack.n4a"), result.best.run
     reopened = predict_stored(project, run_id, x[TRAIN:])
-    np.testing.assert_array_equal(np.ravel(reopened.y_pred), np.ravel(nirs4all.predict(archive, x[TRAIN:]).y_pred))
+    np.testing.assert_array_equal(numbers(reopened.predicted), numbers(nirs4all.predict(archive, x[TRAIN:]).predicted))
 
     codes = np.random.default_rng(5).permutation(TOTAL) % 3
     new_x = (np.eye(3, 6)[codes] * 1.7 + np.random.default_rng(6).normal(size=(TOTAL, 6))).astype(np.float32)
     new_y = np.array(["b", "c", "a"])[codes]
     with nirs4all.retrain(archive, (new_x[:TRAIN], new_y[:TRAIN]), verbose=0) as retrained:
-        again = np.ravel(nirs4all.predict(retrained.export(tmp_path / "again.n4a"), new_x[TRAIN:]).y_pred)
+        again = numbers(nirs4all.predict(retrained.export(tmp_path / "again.n4a"), new_x[TRAIN:]).predicted)
     reference = StackingClassifier([(str(index), model) for index, model in enumerate(_bases())], final_estimator=_last(),
                                    cv=_splitter(), stack_method="predict_proba").fit(new_x[:TRAIN], new_y[:TRAIN])
     np.testing.assert_array_equal(again, reference.predict(new_x[TRAIN:]))
@@ -92,7 +92,7 @@ def test_weighted_fold_models_do_not_depend_on_the_class_names(names: list[int],
         last = MetaModel(_last(), use_proba=use_proba, stacking_config=StackingConfig(test_aggregation=TestAggregation.WEIGHTED_MEAN))
         with nirs4all.run([_splitter(), *_bases(), {"model": last}], _cohort(order)[2], random_state=0,
                           workspace_path=tmp_path / str(order[0]), save_charts=False, verbose=0) as result:
-            final = [row for row in result.predictions.filter_predictions(partition="test", fold_id="final") if row["model_name"].startswith("MetaModel")][-1]
-        kinds = np.argsort(order)[np.ravel(final["y_pred"]).astype(int)]
+            final = [row for row in lines(result, partition="test", fold="refit") if row["name"].startswith("MetaModel")][-1]
+        kinds = np.argsort(order)[np.ravel(final["predicted"]).astype(int)]
         predicted.append(dict(zip(final["sample_ids"], kinds, strict=True)))
     assert predicted[0] == predicted[1] and len(set(predicted[0].values())) == len(names)

@@ -2,7 +2,7 @@
 
 For each shape of recipe, with a separate test set, these predictions are equal:
 the final test rows of the run, the exported archive, and the model of the stored
-workspace. ``best_score`` is the metric of these predictions, and ``export()``
+workspace. the test score is the metric of these predictions, and ``export()``
 without argument gives the model of ``result.best``. Every row of the run, folds
 and their averages included, has its predictions, and its score is their metric.
 """
@@ -31,7 +31,7 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.residual import ResidualModel
 from nirs4all.operators.models.selection import TopKByMetricSelector
-from tests._core_reads import predict_stored
+from tests._core_reads import lines, predict_stored
 
 N_TRAIN, N_ROWS, WIDTH = 54, 72, 14
 CV = KFold(3, shuffle=True, random_state=42)
@@ -197,8 +197,8 @@ def _cohort(y: np.ndarray, site: bool, sources: bool, aggregate: str | None) -> 
 
 
 def _score(row: dict[str, Any]) -> float:
-    truth, predicted = np.asarray(row["y_true"]), np.asarray(row["y_pred"])
-    if row["metric"] == "balanced_accuracy":
+    truth, predicted = np.asarray(row["measured"]), np.asarray(row["predicted"])
+    if truth.dtype.kind in "OU":
         return balanced_accuracy_score(truth.ravel(), predicted.ravel())
     gaps = truth.reshape(len(truth), -1) - predicted.reshape(len(truth), -1)
     return float(np.sqrt(np.mean(gaps**2, axis=0)).mean())
@@ -209,7 +209,7 @@ def test_exported_and_stored_models_give_the_predictions_of_the_run(name: str, t
     shape = SHAPES[name]
     kind, site, sources, aggregate = (shape.options.get(key, default) for key, default in (("kind", "one"), ("site", False), ("sources", False), ("aggregate", None)))
     y = _targets(kind)
-    truth, names = y[N_TRAIN:], np.unique(y)
+    truth = y[N_TRAIN:]
     new_rows: Any = X[N_TRAIN:]
     if sources:
         new_rows = {"X": [new_rows[:, :WIDTH], new_rows[:, WIDTH:]]}
@@ -218,34 +218,40 @@ def test_exported_and_stored_models_give_the_predictions_of_the_run(name: str, t
 
     def check(row: dict[str, Any], predicted: Any) -> np.ndarray:
         """Compare a stored row with new predictions, and return the predictions in the order of the new rows."""
-        order = np.argsort(row["sample_indices"])
-        stored = np.asarray(row["y_pred"]).reshape(len(order), -1)[order]
-        given = np.asarray(predicted.y_pred).reshape(len(truth), -1)
+        order = np.argsort(row["positions"])
+        stored = np.asarray(row["predicted"]).reshape(len(order), -1)[order]
+        given = np.asarray(predicted.predicted).reshape(len(order), -1)
         if kind == "text":
-            stored = names[stored.astype(int)]
             np.testing.assert_array_equal(given, stored)
-            np.testing.assert_allclose(predicted.y_proba, np.asarray(row["y_proba"])[order], atol=1e-5)
+            np.testing.assert_allclose(predicted.probabilities, np.asarray(row["probabilities"])[order], atol=1e-5)
         else:
             assert np.all(np.abs(given - stored) <= 1e-5 * np.std(truth, axis=0))
         return stored
 
     result = nirs4all.run(shape.steps(), _cohort(y, site, sources, aggregate), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0, random_state=0)
-    best, best_score = result.best, result.best_score
-    assert best["fold_id"] == "final"
-    for row in result.predictions.filter_predictions():
-        assert row[f"{row['partition']}_score"] == pytest.approx(_score(row), rel=1e-4, abs=1e-4), (row["model_name"], row["partition"], row["fold_id"])
+    assert result.best.refitted
+    by_scan = result.models.score_on("scan") if aggregate else result.models
+    for row in lines(by_scan):
+        score = row["rows"].score("rmse") if row["model"].task == "regression" else row["score"]
+        assert score == pytest.approx(_score(row), rel=1e-4, abs=1e-4), (row["name"], row["partition"], row["fold"])
 
+    best, = lines(result, id=result.best.id, partition="test", fold="refit")
+    if aggregate:  # New scans are joined as those of the run.
+        scans, = lines(by_scan, id=result.best.id, partition="test", fold="refit")
+        own = {name: np.median(np.asarray(scans["predicted"])[scans["rows"].sample_ids == name]) for name in best["sample_ids"]}
+        np.testing.assert_allclose(best["predicted"], list(own.values()), rtol=1e-12)
+        truth = np.asarray([truth[SPECIMEN[N_TRAIN:].astype(str) == name].mean() for name in best["sample_ids"]])
     stored = check(best, nirs4all.predict(result.export(tmp_path / "best.n4a"), new_rows))
     # The models of a site predict its rows only.
-    finals = result.filter(partition="test", fold_id="final")
-    for number, row in enumerate(row for row in finals if len(row["sample_indices"]) == len(truth)):
-        check(row, nirs4all.predict(result.export(tmp_path / f"{number}.n4a", source=row), new_rows))
-    run_id = result.run_id
+    finals = lines(result, partition="test", fold="refit")
+    for number, row in enumerate(row for row in finals if len(row["positions"]) == len(best["positions"])):
+        check(row, nirs4all.predict(row["model"].export(tmp_path / f"{number}.n4a"), new_rows))
+    run_id = result.best.run
     result.close()
     check(best, predict_stored(tmp_path / "workspace", run_id, new_rows))
 
     if kind == "text":
-        assert best_score == pytest.approx(balanced_accuracy_score(truth, stored.ravel()))
+        assert best["score"] == pytest.approx(balanced_accuracy_score(truth, stored.ravel()))
     else:
         errors = np.sqrt(np.mean((truth.reshape(stored.shape) - stored) ** 2, axis=0))
-        assert best_score == pytest.approx(errors.mean(), rel=1e-5)
+        assert best["rows"].score("rmse") == pytest.approx(errors.mean(), rel=1e-5)

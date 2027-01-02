@@ -1,7 +1,8 @@
 // A recipe as JSON. Core reads it: nothing is interpreted here.
-import { ask, call, fullPath, isPath, needsNode, warned } from './core.js';
+import { ask, call, fullPath, isPath, needsNode, Request, warned } from './core.js';
 import { exactJson, optional } from './json.js';
-import { members, check_options } from './dataset.js';
+import { addDataset, check_options } from './dataset.js';
+import { metric_step } from './host.js';
 
 /** A step of a recipe: the name of a method and its parameters. Without a language, `name` is a
  * controller of JavaScript, `./model.mjs#ridge`: see `controller`. */
@@ -9,7 +10,7 @@ export function operator(name, params = {}) {
   return { class: /^[a-z0-9]+:[^:]/.test(name) ? name : `javascript:${name}`, params };
 }
 
-// A model of @nirs4all/methods stands for its method and its parameters.
+// A model of @nirs4all/methods stands for its method and its parameters, and a metric of the user for its name.
 function steps(value) {
   if (typeof value === 'function') throw new TypeError(`A recipe names its models: write operator('./file.mjs#${value.name || 'model'}')`);
   if (Array.isArray(value)) return value.map(steps);
@@ -17,8 +18,11 @@ function steps(value) {
   if (typeof value.methodId === 'string') return { class: `n4m:${value.methodId}`, params: value.params ?? {} };
   const { method_id: method, ...rest } = value;
   const step = method === undefined || value.role !== undefined || value.bases ? value : { class: `n4m:${method}`, ...rest };
-  return JSON.rawJSON && JSON.isRawJSON(step) ? step : Object.fromEntries(Object.entries(step).map(([name, part]) => [name, steps(part)]));
+  return JSON.rawJSON && JSON.isRawJSON(step) ? step : Object.fromEntries(Object.entries(step).map(([name, part]) => [name, steps(name === 'metric' ? metric_step(part) : part)]));
 }
+
+/** The JSON text of the options of a run that can name a metric. */
+export const settings = (value) => optional(value && steps(value));
 
 /** The JSON text of a recipe: a value, its JSON text, or a file in JSON or YAML. */
 export async function recipeText(recipe) {
@@ -48,9 +52,10 @@ export const generate_variants = async (recipe, options) => (await expand(recipe
  * `gives` have the `form` `exact`, `at_most` or `unknown`, with the number `columns`. `refusal` says why no pipeline of the
  * recipe can be fitted. */
 export async function pipeline_columns(recipe, data, options) {
-  const { source_id } = check_options(options, ['source_id']), text = await recipeText(recipe);
+  const { source_id } = check_options(options, ['source_id']), request = new Request({ pipeline: await recipeText(recipe) });
   const isCount = (value) => typeof value === 'number', counted = isCount(data) || isObject(data) && Object.values(data).every(isCount);
-  return call('pipeline_columns', { ...counted ? { columns: exactJson(data) } : await members(data), pipeline: text }, { flags: { source_id } });
+  if (counted) request.fields.columns = exactJson(data); else await addDataset(request, data);
+  return call('pipeline_columns', request, { flags: { source_id } });
 }
 
 /** The words of a recipe, with their place, their status and their meaning. */

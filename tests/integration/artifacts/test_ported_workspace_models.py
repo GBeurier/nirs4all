@@ -16,7 +16,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from tests._core_reads import predict_stored
+from tests._core_reads import lines, predict_stored
 
 pytestmark = pytest.mark.sklearn
 
@@ -40,10 +40,10 @@ def test_runs_sharing_a_workspace_keep_their_own_models(cohort: Any, tmp_path: P
     selected = []
     for alpha in (0.1, 100.0, 0.1):  # The third run repeats the first one.
         with _run([ShuffleSplit(2, test_size=0.2, random_state=42), StandardScaler(), Ridge(alpha=alpha)], cohort, tmp_path) as result:
-            selected.append((alpha, result.run_id, result.cv_best_score))
+            selected.append((alpha, result.best.run, result.best.score()))
     replays = []
     for alpha, run_id, _ in selected:  # Replay after every run has been published.
-        replays.append(np.ravel(predict_stored(tmp_path, run_id, unseen).y_pred))
+        replays.append(np.ravel(predict_stored(tmp_path, run_id, unseen).predicted))
         expected = make_pipeline(StandardScaler(), Ridge(alpha=alpha)).fit(x[:TRAIN], y[:TRAIN]).predict(unseen)
         np.testing.assert_allclose(replays[-1], expected, rtol=1e-5, atol=1e-5)
     np.testing.assert_array_equal(replays[0], replays[2])
@@ -55,12 +55,12 @@ def test_runs_sharing_a_workspace_keep_their_own_models(cohort: Any, tmp_path: P
 def test_every_fold_is_predicted_by_the_model_fitted_on_its_training_rows(splitter: Any, cohort: Any, tmp_path: Path) -> None:
     x, y = cohort
     with _run([splitter, StandardScaler(), Ridge()], cohort, tmp_path) as result:
-        rows = result.predictions.filter_predictions(partition="val")
-    observed = {str(row["fold_id"]): row for row in rows if str(row["fold_id"]).removeprefix("fold").isdigit()}
+        rows = lines(result, partition="cv")
+    observed = {str(row["fold"]): row for row in rows if str(row["fold"]).removeprefix("fold").isdigit()}
     folds = list(splitter.split(x[:TRAIN]))
     assert set(observed) == {f"fold{fold}" for fold in range(len(folds))}
     for fold, (fit, validation) in enumerate(folds):
         row = observed[f"fold{fold}"]
-        assert sorted(row["sample_indices"]) == sorted(validation)
-        expected = make_pipeline(StandardScaler(), Ridge()).fit(x[fit], y[fit]).predict(x[row["sample_indices"]])
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=1e-5, atol=1e-5)
+        assert sorted(row["positions"]) == sorted(validation)
+        expected = make_pipeline(StandardScaler(), Ridge()).fit(x[fit], y[fit]).predict(x[row["positions"]])
+        np.testing.assert_allclose(np.ravel(row["predicted"]), expected, rtol=1e-5, atol=1e-5)

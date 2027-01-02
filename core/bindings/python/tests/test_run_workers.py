@@ -15,14 +15,15 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
+from nirs4all_core._native_pipeline import run_pipeline, run_pipelines
+from nirs4all_core._sdk import Sdk
+from nirs4all_core._sklearn_host import SklearnHost
+from nirs4all_core._workspace import open_workspace
+from reads import everything, fits
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
-
-from nirs4all_core._native_pipeline import run_pipeline, run_pipelines
-from nirs4all_core._sklearn_host import SklearnHost
-from nirs4all_core._workspace import open_workspace
 
 pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
 
@@ -74,9 +75,10 @@ def run(steps, **options):
     return run_pipeline(RECORD, steps, host=SklearnHost(), run_id="run:workers", **options)
 
 
-def signed(result):
-    outcome = result.outcome
-    return outcome["score_set"], outcome["selected_variant_id"], outcome["oof_averages"], outcome["warnings"], result._record["results"]["manifest"]["run"]["random_state"]
+def assert_same(one, other):
+    """The same models with the same values. Only the times and the notice of a checkpoint differ."""
+    np.testing.assert_equal(everything(one), everything(other))
+    assert (one.best.id, one.random_state, fits(one), one.warnings) == (other.best.id, other.random_state, fits(other), other.warnings)
 
 
 @pytest.mark.parametrize("steps", [
@@ -88,15 +90,12 @@ def signed(result):
 def test_the_workers_change_no_score(steps):
     one = run(steps)
     for jobs in (1, 4):
-        assert signed(run(steps, n_jobs=jobs)) == signed(one)
+        assert_same(run(steps, n_jobs=jobs), one)
 
 
 def test_each_worker_has_its_own_process():
-    result = run([Process()], n_jobs=3)
-    rows = result._record["results"]["predictions"]
-    found = {row["fold_id"]: row["y_pred"][0] for row in rows if row["partition"] == "val"}
-    folds = {value for fold, value in found.items() if fold not in ("avg", "w_avg", "final")}
-    assert folds and os.getpid() not in folds
+    processes = set(run([Process()], n_jobs=3).best.predictions("cv").predicted)
+    assert processes and os.getpid() not in processes
 
 
 def test_the_operators_of_a_script_reach_the_workers(tmp_path):
@@ -115,7 +114,7 @@ class Mine(Ridge):
         return super().predict(x) + 1
 data = json.loads(Path({str(DATA / "native_composition_12x3.json")!r}).read_text())
 one, two = (run_pipeline(data, [Mine()], host=SklearnHost(), n_jobs=jobs, run_id="run:one") for jobs in (1, 2))
-assert one.outcome["score_set"] == two.outcome["score_set"]
+assert one.models.scores(each="fold").equals(two.models.scores(each="fold"))
 print("done")
 """)
     done = subprocess.run([sys.executable, script], capture_output=True, text=True, check=False)
@@ -178,7 +177,7 @@ def test_a_run_goes_on_after_an_error_of_its_progress(tmp_path):
             run(steps, n_jobs=jobs, checkpoint=path, progress=stop)
         assert str(path) in "".join(stopped.value.__notes__)
         assert len(seen) == len(tasks) // 2
-        assert signed(run(steps, n_jobs=jobs, checkpoint=path)) == signed(whole)
+        assert_same(run(steps, n_jobs=jobs, checkpoint=path), whole)
         with pytest.raises(ValueError, match="another recipe"):
             run([Ridge()], checkpoint=path)
 
@@ -196,7 +195,7 @@ def test_a_checkpoint_refuses_other_code_of_an_operator(tmp_path):
         return run([{"model": module.Own()}], checkpoint=path)
 
     first = attempt(0)
-    assert signed(attempt(0)) == signed(first)
+    assert_same(attempt(0), first)
     with pytest.raises(ValueError, match="the code of python:"):
         attempt(5)
     sys.modules.pop("own_operator")
@@ -216,7 +215,7 @@ def test_an_interruption_stops_the_run(tmp_path):
             run(steps, checkpoint=path, progress=interrupt)
     finally:
         signal.signal(signal.SIGINT, before)
-    assert signed(run(steps, checkpoint=path)) == signed(run(steps))
+    assert_same(run(steps, checkpoint=path), run(steps))
 
 
 @pytest.mark.parametrize("n_jobs", [1, 2])
@@ -234,11 +233,13 @@ def test_a_stop_of_an_operator_reaches_the_caller(tmp_path, stop, n_jobs):
         assert traceback.extract_tb(cause.__traceback__)[-1].name == "fit"
     run_pipeline(RECORD, [SNV, {"model": Ridge()}], run_id="run:after", **options)
     with open_workspace(tmp_path / "project") as workspace:
-        assert {entry["run_id"]: entry["status"] for entry in workspace.find_runs()} == {"run:failed": "failed", "run:after": "finished"}
+        runs = workspace.results().runs
+        assert dict(zip(runs["run"], runs["status"], strict=True)) == {"run:failed": "failed", "run:after": "finished"}
 
 
 def test_several_runs_tell_their_pair(tmp_path):
     tasks = []
-    runs = run_pipelines([{"dataset": RECORD}], [[SNV, PLS], [Ridge()]], source_id="", host=SklearnHost(), n_jobs=2, checkpoint=tmp_path / "runs.jsonl", progress=tasks.append)
-    assert len(runs) == 2
+    results, _ = run_pipelines([{"dataset": RECORD}], [[SNV, PLS], [Ridge()]], sdk=Sdk(SklearnHost()),
+                               n_jobs=2, checkpoint=tmp_path / "runs.jsonl", progress=tasks.append)
+    assert len(results.runs) == 2
     assert {task["pair"] for task in tasks} == {"pipelines[0] on datasets[0]", "pipelines[1] on datasets[0]"}

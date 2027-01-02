@@ -21,6 +21,7 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.operators.models.meta import MetaModel
 from nirs4all.operators.models.residual import ResidualModel
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.parity
 
@@ -63,9 +64,9 @@ def test_validation_targets_never_reach_their_own_fold(tmp_path, recipe: str) ->
             _RECIPES[recipe], (x, targets), workspace_path=tmp_path / label,
             save_artifacts=False, save_charts=False, verbose=0,
         ) as result:
-            last = result.cv_best["model_id"]
-            rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] in {"fold0", "fold1", "fold2"}]
-        points = {row["fold_id"]: dict(zip(row["sample_indices"], np.ravel(row["y_pred"]).tolist(), strict=True)) for row in rows if row["model_id"] == last}
+            last = result.best.id
+            rows = [row for row in lines(result, partition="cv") if row["fold"] in {"fold0", "fold1", "fold2"}]
+        points = {row["fold"]: dict(zip(row["positions"], np.ravel(row["predicted"]).tolist(), strict=True)) for row in rows if row["id"] == last}
         assert points.keys() == {"fold0", "fold1", "fold2"}
         return points
 

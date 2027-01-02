@@ -70,8 +70,8 @@ pub(crate) use apply_steps::apply_steps;
 pub(crate) use balance::bin_points;
 use failed_samples::rows_error;
 use group_split::GroupRows;
+pub(crate) use hosted::{contains_training_rows, fitted_method_id, is_estimator_artifact};
 use hosted::{fit_place, Fitted, HostNode};
-pub(crate) use hosted::{fitted_method_id, is_estimator_artifact};
 use missing_sources::Present;
 use missing_values::refuse_missing;
 use nearest_class::NearestClass;
@@ -80,7 +80,7 @@ use projection::Layout;
 pub(crate) use projection::{reads_positions, NativeInputs};
 use row_branch::{RowBranch, RowLabels, RowUse};
 use run_notes::{FewerFits, RunNote};
-pub(crate) use shown_rows::{ModelWidth, ShownSteps, StepCopy, StepRows};
+pub(crate) use shown_rows::{Exclusion, ModelWidth, ShownSteps, StepCopy, StepRows};
 use source_columns::NodeSources;
 pub(crate) use step_columns::ReadColumns;
 pub(crate) use target::{admit_target_steps, target_state_index, target_unit};
@@ -88,7 +88,8 @@ use target::{FittedTarget, TargetSteps};
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
@@ -468,6 +469,8 @@ pub fn register_host_feature_store(
         operands: RwLock::new((operands, None)),
         augmentations: steps.filter_map(Result::transpose).collect::<Result<_>>()?,
         catalog: NativeCatalog::live()?,
+        methods: ReadParams::default(),
+        augmenters: ReadParams::default(),
         next_handle: AtomicU64::default(),
         features: Mutex::default(),
         exported: Mutex::default(),
@@ -624,33 +627,27 @@ impl SharedState {
     }
 
     fn layout(&self, binding: &dag_ml_core::DataBinding, rows: &NumericView) -> Result<Layout> {
-        let key = dag_ml_core::data_binding_requirement_key(&binding.node_id, &binding.input_name);
-        let operands = self.operands.read();
-        let operands = operands.map_err(|_| lock_poisoned("data operands"))?;
-        let (operands, masked) = &*operands;
-        let data = operands.get(&key).cloned().unwrap_or_default();
+        let (data, masked) = self.operands(binding)?;
         let data = match self.shown.get() {
             Some(shown) => shown.with_columns(data, rows.x.cols),
             None => data,
         };
         let mut layout = Layout::raw(data, rows)?;
-        layout.masked = masked.clone();
+        layout.masked = masked;
         Ok(layout)
     }
 
-    /// The copies that the dataset has, each with the row that it copies.
-    fn dataset_copies(
+    /// The facts of the rows of a data input, and the one row that a masked prediction repeats.
+    fn operands(
         &self,
         binding: &dag_ml_core::DataBinding,
-    ) -> Result<BTreeMap<SampleId, SampleId>> {
+    ) -> Result<(Arc<MethodsDatasetOperands>, Option<SampleId>)> {
         let key = dag_ml_core::data_binding_requirement_key(&binding.node_id, &binding.input_name);
         let operands = self.operands.read();
         let operands = operands.map_err(|_| lock_poisoned("data operands"))?;
-        Ok(operands
-            .0
-            .get(&key)
-            .map(|own| own.copies.clone())
-            .unwrap_or_default())
+        let (operands, masked) = &*operands;
+        let data = operands.get(&key).cloned().unwrap_or_default();
+        Ok((data, masked.clone()))
     }
 
     /// Whether the target of the run has classes.
@@ -679,7 +676,8 @@ impl SharedState {
                 request.prediction_view = task.data_views.get(&view_name("test")).cloned();
             }
             let mut parents = Vec::new();
-            let copies = self.dataset_copies(&request.binding)?;
+            let (data, _) = self.operands(&request.binding)?;
+            let copies = &data.copies;
             if !(self.children.is_empty() && copies.is_empty())
                 && request.fit_view.include_augmented
                 && matches!(task.phase, Phase::FitCv | Phase::Refit)
@@ -692,10 +690,10 @@ impl SharedState {
                     .fit_view
                     .extra
                     .get("augmented_cv_train_prediction_ids")
-                    .map(|v| serde_json::from_value::<BTreeSet<dag_ml_core::SampleId>>(v.clone()))
+                    .map(BTreeSet::<dag_ml_core::SampleId>::deserialize)
                     .transpose()?;
                 let children = self.children.iter().map(|(id, parent)| (id, parent));
-                for (id, parent) in children.chain(&copies) {
+                for (id, parent) in children.chain(copies) {
                     if physical.contains(parent)
                         && selected.as_ref().is_none_or(|allowed| allowed.contains(id))
                     {
@@ -778,16 +776,14 @@ impl SharedState {
         let fit_view_ids = task
             .data_views
             .get(&format!("data:{port}"))
-            .and_then(|view| view.sample_ids.as_ref())
-            .map(|ids| ids.iter().collect::<BTreeSet<_>>());
+            .and_then(|view| view.sample_ids.as_ref());
+        let fitted = population.fit_scoring.as_ref().unwrap_or(&population.fit);
+        let fitted = &fitted.sample_ids;
         if fit_view_ids.is_some_and(|ids| {
-            !population
-                .fit_scoring
-                .as_ref()
-                .unwrap_or(&population.fit)
-                .sample_ids
-                .iter()
-                .all(|id| ids.contains(id))
+            ids != fitted && {
+                let ids = ids.iter().collect::<HashSet<_>>();
+                !fitted.iter().all(|id| ids.contains(id))
+            }
         }) {
             return Err(DagMlError::RuntimeValidation(format!(
                 "native Methods estimator node `{node_id}` received fit rows outside its scheduler-selected view"
@@ -809,6 +805,35 @@ impl SharedState {
         }
         let features = self.take_rows(task, features)?;
         self.take_source(task, port, features)
+    }
+}
+
+type NodeParams = BTreeMap<String, serde_json::Value>;
+
+/// What the parameters of each node say, as they were at its last task.
+struct ReadParams<T>(Mutex<BTreeMap<dag_ml_core::NodeId, (NodeParams, T)>>);
+
+impl<T> Default for ReadParams<T> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<T: Clone> ReadParams<T> {
+    /// `read` runs again only when a variant gives other parameters to the node.
+    fn of(
+        &self,
+        node: &dag_ml_core::NodeId,
+        params: &NodeParams,
+        read: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let lock = || self.0.lock().map_err(|_| lock_poisoned("parameters"));
+        if let Some((_, known)) = lock()?.get(node).filter(|(of, _)| of == params) {
+            return Ok(known.clone());
+        }
+        let known = read()?;
+        lock()?.insert(node.clone(), (params.clone(), known.clone()));
+        Ok(known)
     }
 }
 
@@ -860,9 +885,12 @@ struct SharedState {
     prediction_names: Option<Vec<String>>,
     operands: RwLock<(MethodsOperandBindings, Option<SampleId>)>,
     catalog: NativeCatalog,
+    methods: ReadParams<NodeMethod>,
+    augmenters: ReadParams<Arc<Augmenters>>,
     next_handle: AtomicU64,
     features: Mutex<BTreeMap<FeatureScope, ScopedFeatures>>,
-    exported: Mutex<BTreeMap<ArtifactId, StateBytes>>,
+    /// The fitted states that DAG-ML has not taken yet. They go with their variant.
+    exported: Mutex<BTreeMap<ArtifactId, (FeatureScope, StateBytes)>>,
     hydrated: Mutex<BTreeMap<u64, StateBytes>>,
     /// Steps of a saved model that a REFIT loads instead of fitting them.
     kept: OnceLock<KeptStates>,
@@ -961,21 +989,27 @@ impl Drop for MethodsRunLease {
             let released = store.remove(&self.scope);
             drop(store);
             drop(released);
+            let exported = self.shared.exported.lock();
+            let mut exported = exported.unwrap_or_else(|error| error.into_inner());
+            exported.retain(|_, (scope, _)| *scope != self.scope);
         }
     }
 }
 
-/// Resolved method of one node task.
+/// Resolved method of one node, and of one of its tasks when a host runs it.
+#[derive(Clone)]
 struct NodeMethod {
     method_id: String,
     /// The calls of an operator of the host, which has no native parameter.
     host: Option<Arc<HostNode>>,
     info: Arc<NativeMethod>,
-    params: Vec<(String, ParamValue)>,
+    /// As the recipe gives them, for a host.
+    given: Arc<NodeParams>,
+    params: Arc<[(String, ParamValue)]>,
     allow_training_rows: bool,
     target_index: Option<usize>,
     nearest_class: Option<NearestClass>,
-    declared: FitDeclarations,
+    declared: Arc<FitDeclarations>,
     /// The other filters of an `exclude` step, and how their marks are joined.
     combined: Vec<NodeMethod>,
     combined_mode: FilterMode,
@@ -984,26 +1018,15 @@ struct NodeMethod {
 }
 
 impl NodeMethod {
-    fn from_task(task: &NodeTask, role: N4mRole, catalog: &NativeCatalog) -> Result<Self> {
-        Self::from_params(
-            &task.node_plan.params,
-            &task.node_plan.node_id,
-            role,
-            catalog,
-        )
-        .and_then(|mut method| {
-            let params = &task.node_plan.params;
-            method.host = HostNode::new(&method.info, params, HostTask::of(task, role))?;
-            if !method.combined.is_empty() {
-                let others = CombinedFilters::of(params)?.into_iter();
-                let others = others.flat_map(|others| others.filters);
-                for (filter, other) in method.combined.iter_mut().zip(others) {
-                    filter.host =
-                        HostNode::new(&filter.info, &other.params, HostTask::of(task, role))?;
-                }
-            }
-            Ok(method)
-        })
+    /// The method for the calls of this task.
+    fn of_task(mut self, task: &NodeTask, role: N4mRole) -> Result<Self> {
+        let host =
+            |method: &Self| HostNode::new(&method.info, &method.given, HostTask::of(task, role));
+        self.host = host(&self)?;
+        for filter in &mut self.combined {
+            filter.host = host(filter)?;
+        }
+        Ok(self)
     }
 
     fn from_params(
@@ -1113,11 +1136,12 @@ impl NodeMethod {
             method_id,
             host: None,
             info,
-            params: typed,
+            given: Arc::new(params.clone()),
+            params: typed.into(),
             allow_training_rows,
             target_index,
             nearest_class: NearestClass::of(params)?,
-            declared,
+            declared: Arc::new(declared),
             combined,
             combined_mode: combined_mode.unwrap_or_default(),
             of_group: false,
@@ -1132,7 +1156,7 @@ impl NodeMethod {
     fn estimator(&self, context: &Context) -> Result<Estimator> {
         let mut params = Params::new(context, &self.method_id)
             .map_err(|error| native_error("params_create", error))?;
-        for (name, value) in &self.params {
+        for (name, value) in self.params.iter() {
             params
                 .set(name, value)
                 .map_err(|error| native_error("params_set", error))?;
@@ -1347,21 +1371,25 @@ pub(crate) fn class_labels(data: &NumericView, method_id: &str) -> Result<Vec<i6
         .collect()
 }
 
-/// Rows of `first` followed by the rows of `second` it does not already hold.
-pub(crate) fn union_rows(first: &NumericView, second: &NumericView) -> NumericView {
-    let seen = first.sample_ids.iter().collect::<BTreeSet<_>>();
+/// Rows of `first` followed by the rows of `second` it does not already hold. They are in two
+/// blocks, and a model predicts one: the rows of `first` are copied only when some follow them.
+pub(crate) fn union_rows<'a>(first: &'a NumericView, second: &NumericView) -> Cow<'a, NumericView> {
+    let seen = first.sample_ids.iter().collect::<HashSet<_>>();
     let extra = second
         .sample_ids
         .iter()
         .map(|sample_id| !seen.contains(sample_id))
         .collect::<Vec<_>>();
+    if !extra.contains(&true) {
+        return Cow::Borrowed(first);
+    }
     let second = keep_rows(second, &extra);
     let join = |left: &NumericMatrix, right: &NumericMatrix| NumericMatrix {
         values: [&left.values[..], &right.values[..]].concat().into(),
         rows: left.rows + right.rows,
         cols: left.cols,
     };
-    NumericView {
+    Cow::Owned(NumericView {
         y_validity_masks: if first.y_validity_masks.is_some() || second.y_validity_masks.is_some() {
             Some(
                 [first, &second]
@@ -1384,7 +1412,7 @@ pub(crate) fn union_rows(first: &NumericView, second: &NumericView) -> NumericVi
             .zip(second.y.as_ref())
             .map(|(left, right)| join(left, right)),
         target_names: first.target_names.clone(),
-    }
+    })
 }
 
 fn matrix(values: &NumericMatrix) -> Result<MatrixRef<'_>> {
@@ -1415,17 +1443,56 @@ pub(crate) fn keep_rows(dataset: &NumericView, keep: &[bool]) -> NumericView {
     pick_rows(dataset, &rows.map(|(row, _)| row).collect::<Vec<_>>())
 }
 
+/// The lines at these places. A place can come again. Lines that follow each other are read where
+/// they are.
+pub(crate) fn pick_lines(matrix: &NumericMatrix, rows: &[usize]) -> NumericMatrix {
+    let cols = matrix.cols;
+    let first = rows.first().copied().unwrap_or(0);
+    let values = if rows.iter().copied().eq(first..first + rows.len()) {
+        matrix
+            .values
+            .slice(first * cols..(first + rows.len()) * cols)
+    } else {
+        let mut values = Vec::with_capacity(rows.len() * cols);
+        for row in rows {
+            values.extend_from_slice(&matrix.values[row * cols..(row + 1) * cols]);
+        }
+        values.into()
+    };
+    NumericMatrix {
+        values,
+        rows: rows.len(),
+        cols,
+    }
+}
+
+/// These columns. All of them are read where they are.
+fn pick_columns(matrix: &NumericMatrix, columns: Range<usize>) -> NumericMatrix {
+    if columns == (0..matrix.cols) {
+        return matrix.clone();
+    }
+    let mut values = Vec::with_capacity(matrix.rows * columns.len());
+    for line in matrix.values.chunks(matrix.cols) {
+        values.extend_from_slice(&line[columns.clone()]);
+    }
+    NumericMatrix {
+        values: values.into(),
+        rows: matrix.rows,
+        cols: columns.len(),
+    }
+}
+
 /// The rows at these places. A place can come again.
 fn pick_rows(dataset: &NumericView, rows: &[usize]) -> NumericView {
-    let pick = |matrix: &NumericMatrix| NumericMatrix {
-        values: rows
-            .iter()
-            .flat_map(|row| &matrix.values[row * matrix.cols..(row + 1) * matrix.cols])
-            .copied()
-            .collect(),
-        rows: rows.len(),
-        cols: matrix.cols,
-    };
+    rows_with(dataset, rows, pick_lines(&dataset.x, rows))
+}
+
+fn first_rows(dataset: &NumericView, count: usize) -> NumericView {
+    pick_rows(dataset, &(0..count).collect::<Vec<_>>())
+}
+
+/// The rows at these places, with `x` as their features.
+fn rows_with(dataset: &NumericView, rows: &[usize], x: NumericMatrix) -> NumericView {
     let masks = dataset.y_validity_masks.as_ref();
     NumericView {
         y_validity_masks: masks.map(|masks| rows.iter().map(|row| masks[*row].clone()).collect()),
@@ -1433,8 +1500,8 @@ fn pick_rows(dataset: &NumericView, rows: &[usize]) -> NumericView {
             .iter()
             .map(|row| dataset.sample_ids[*row].clone())
             .collect(),
-        x: pick(&dataset.x),
-        y: dataset.y.as_ref().map(pick),
+        x,
+        y: dataset.y.as_ref().map(|y| pick_lines(y, rows)),
         target_names: dataset.target_names.clone(),
     }
 }
@@ -1461,6 +1528,12 @@ fn target_column(rows: &NumericView, index: usize) -> Result<NumericView> {
     })
 }
 
+/// The augmenters of a node: its own one, then those of its `sample_augmentation` step.
+struct Augmenters {
+    step: Option<SampleAugmentation>,
+    each: Vec<StepAugmenter>,
+}
+
 /// One augmenter of a `sample_augmentation` step, with its typed parameters.
 struct StepAugmenter {
     info: Arc<NativeMethod>,
@@ -1470,8 +1543,8 @@ struct StepAugmenter {
     mixes: bool,
     /// A copy depends on the other rows of the run.
     together: bool,
-    /// The step of an operator of a host, and its parameters.
-    host: Option<(HostTask, BTreeMap<String, serde_json::Value>)>,
+    /// The parameters of an operator of a host.
+    host: Option<NodeParams>,
     /// A transformer, whose copies are the transformed rows.
     transformer: Option<NodeMethod>,
 }
@@ -1481,7 +1554,7 @@ impl StepAugmenter {
     fn from_params(
         params: &BTreeMap<String, serde_json::Value>,
         scope: Option<VariationScope>,
-        task: &NodeTask,
+        node: &dag_ml_core::NodeId,
         catalog: &NativeCatalog,
         append: bool,
         invalid: &impl Fn(String) -> DagMlError,
@@ -1501,7 +1574,6 @@ impl StepAugmenter {
         if info.kind.as_deref() == Some("estimator") && info.roles.contains(&N4mRole::Transformer) {
             let mut params = params.clone();
             params.remove(SAMPLE_AUGMENTATION_PARAM);
-            let node = &task.node_plan.node_id;
             let role = N4mRole::Transformer;
             let method = NodeMethod::from_params(&params, node, role, catalog)?;
             return Ok(Self {
@@ -1533,7 +1605,7 @@ impl StepAugmenter {
                 mixes: false,
                 // Core does not know if it reads the other rows.
                 together: own.or(scope) != Some(VariationScope::Sample),
-                host: Some((HostTask::of(task, N4mRole::Augmenter), params)),
+                host: Some(params),
                 transformer: None,
             });
         }
@@ -1618,18 +1690,18 @@ impl StepAugmenter {
     ) -> Result<Option<NumericMatrix>> {
         if let Some(method) = &self.transformer {
             let context = Context::new().map_err(|error| native_error("context_create", error))?;
-            let every = pick_rows(&features.fit, &(0..originals).collect::<Vec<_>>());
+            let every = first_rows(&features.fit, originals);
             let fitted = method.fit(&context, &every, &features.layout, task.into())?;
             let copies = fitted.transform(&context, &rows.x, &rows.sample_ids)?;
             copies.validate("copies of an augmenter")?;
             return Ok(Some(copies));
         }
-        let Some((task, params)) = &self.host else {
+        let Some(params) = &self.host else {
             return Ok(None);
         };
         let task = HostTask {
             seed: Some(seed),
-            ..task.clone()
+            ..HostTask::of(task, N4mRole::Augmenter)
         };
         // The seed that the user wrote is already the start of this one. Every language
         // takes a seed of 31 bits.
@@ -1643,7 +1715,7 @@ impl StepAugmenter {
         let node = HostNode::new(&self.info, &params, task)?;
         let node = node.expect("the operator is of a host");
         node.reads(&features.layout)?;
-        let every = pick_rows(&features.fit, &(0..originals).collect::<Vec<_>>());
+        let every = first_rows(&features.fit, originals);
         let layout = &features.layout;
         let every = layout.host_rows(&self.info, &self.declared, &every, None)?;
         let fitted = node.fit(every, None)?;
@@ -1725,6 +1797,11 @@ pub struct MethodsEstimatorController {
 }
 
 impl MethodsEstimatorController {
+    fn node_method(&self, params: &NodeParams, node: &dag_ml_core::NodeId) -> Result<NodeMethod> {
+        let read = || NodeMethod::from_params(params, node, self.role, &self.shared.catalog);
+        self.shared.methods.of(node, params, read)
+    }
+
     fn split_method(
         &self,
         params: &BTreeMap<String, serde_json::Value>,
@@ -1755,7 +1832,7 @@ impl MethodsEstimatorController {
     ) -> Result<(Cow<'a, NumericView>, Layout)> {
         let mut rows = Cow::Borrowed(rows);
         let steps = task.params.get(SPLIT_STEPS_PARAM);
-        let steps = steps.map(|steps| serde_json::from_value::<Vec<OtherOperator>>(steps.clone()));
+        let steps = steps.map(Vec::<OtherOperator>::deserialize);
         for step in steps.transpose()?.into_iter().flatten() {
             let id = step.params[ESTIMATOR_METHOD_PARAM]
                 .as_str()
@@ -1953,7 +2030,7 @@ impl MethodsEstimatorController {
             .exported
             .lock()
             .map_err(|_| lock_poisoned("N4ME export"))?
-            .insert(artifact.id.clone(), bytes);
+            .insert(artifact.id.clone(), (FeatureScope::from_task(task), bytes));
         Ok((artifact, self.handle(HandleKind::Model)))
     }
 
@@ -2185,16 +2262,24 @@ impl MethodsEstimatorController {
             } else {
                 estimator.transform(&context, &dataset.x, &dataset.sample_ids)?
             };
-            if method.host.is_none() {
-                transformed.validate("transform output")?;
+            // The names and the targets of the rows are those of the input.
+            let label = || {
+                format!(
+                    "output of `{}` at step `{}`",
+                    method.method_id, task.node_plan.node_id
+                )
+            };
+            match method.host {
+                None => transformed.validate("transform output")?,
+                Some(_) => transformed.validate_features(&format!("{}.x", label()))?,
             }
-            let output = with_features(dataset, transformed);
-            let label = format!(
-                "output of `{}` at step `{}`",
-                method.method_id, task.node_plan.node_id
-            );
-            output.validate(&label, false)?;
-            Ok(output)
+            if transformed.rows != dataset.sample_ids.len() {
+                return Err(DagMlError::RuntimeValidation(format!(
+                    "numeric view {} rows do not match sample identities",
+                    label()
+                )));
+            }
+            Ok(with_features(dataset, transformed))
         };
         // Fitted on (possibly augmented) fit rows; the same learned state
         // transforms the raw scoring view and the prediction rows.
@@ -2335,10 +2420,12 @@ impl MethodsEstimatorController {
                 if measured.is_some() {
                     let ids = judged.fit.sample_ids.iter().zip(&keep);
                     let removed = ids.filter(|(_, keep)| !**keep).map(|(id, _)| id);
-                    let removed = removed.map(SampleId::as_str).collect::<BTreeSet<_>>();
+                    let removed = removed.collect::<HashSet<_>>();
                     let copies = &features.fit.sample_ids[keep.len()..];
-                    let row = |id| features.layout.copied_row(id);
-                    let stays = |id| row(id).is_none_or(|row| !removed.contains(row));
+                    let stays = |id| {
+                        let row = features.layout.copied_row(id);
+                        row.is_none_or(|row| !removed.contains(row))
+                    };
                     keep.extend(copies.iter().map(stays));
                 }
                 // The raw scoring view shares ids and order with the fit rows,
@@ -2368,6 +2455,14 @@ impl MethodsEstimatorController {
                     removed_ids.filter(|id| removed.contains(id) && !given.contains_key(*id));
                 let removed_sample_ids = removed_ids.cloned().collect::<Vec<_>>();
                 let node_id = task.node_plan.node_id.clone();
+                let of_dataset = removed_sample_ids.iter();
+                let exclusion = Exclusion {
+                    variant: task.variant_id.clone(),
+                    node: node_id.clone(),
+                    fold: task.fold_id.clone(),
+                    rows: of_dataset.filter(|id| !is_generated_sample_id(id)).count(),
+                };
+                RunNote::Exclusion(exclusion).add();
                 self.shared
                     .features
                     .lock()
@@ -2443,17 +2538,24 @@ impl MethodsEstimatorController {
                 "appends rows that always keep their origin, group and target; unsafe augmentation flags are refused".into(),
             ));
         }
-        let step = SampleAugmentation::of(params)?;
-        let others = step.iter().flat_map(|step| &step.augmenters);
-        let every = std::iter::once(params).chain(others.map(|other| &other.params));
-        let catalog = &self.shared.catalog;
-        let augmenters = every
-            .enumerate()
-            .map(|(at, params)| {
+        let read = || {
+            let step = SampleAugmentation::of(params)?;
+            let others = step.iter().flat_map(|step| &step.augmenters);
+            let every = std::iter::once(params).chain(others.map(|other| &other.params));
+            let catalog = &self.shared.catalog;
+            let each = every.enumerate().map(|(at, params)| {
                 let scope = step.as_ref().and_then(|step| step.scope(at));
-                StepAugmenter::from_params(params, scope, task, catalog, append, &invalid)
-            })
-            .collect::<Result<Vec<_>>>()?;
+                StepAugmenter::from_params(params, scope, node_id, catalog, append, &invalid)
+            });
+            let each = each.collect::<Result<_>>()?;
+            Ok(Arc::new(Augmenters { step, each }))
+        };
+        // The policy of a node is the same in every variant.
+        let read = self.shared.augmenters.of(node_id, params, read)?;
+        let Augmenters {
+            step,
+            each: augmenters,
+        } = &*read;
         // It is alone in its step.
         let mixes = augmenters.iter().any(|augmenter| augmenter.mixes);
         let mut observation = None;
@@ -2487,7 +2589,7 @@ impl MethodsEstimatorController {
                 let copy = |id: &SampleId| copied.contains_key(id) || is_generated_sample_id(id);
                 let own = |id: &&SampleId| !append || !copy(id);
                 let originals = fit.sample_ids.iter().take_while(own).count();
-                let runs = match &step {
+                let runs = match step {
                     Some(step) => {
                         let labels = self.shared.balance_rows(&context, step, fit, originals)?;
                         let together = augmenters.iter().map(|one| one.together);
@@ -2500,7 +2602,11 @@ impl MethodsEstimatorController {
                         origins: (0..originals).collect(),
                     }],
                 };
-                let (mut values, mut targets) = (Vec::new(), Vec::<f64>::new());
+                let copies = runs.iter().map(|run| run.origins.len()).sum::<usize>();
+                let kept = if append { &fit.x.values[..] } else { &[] };
+                let mut values = Vec::with_capacity(kept.len() + copies * fit.x.cols);
+                values.extend_from_slice(kept);
+                let mut targets = Vec::<f64>::new();
                 let mut mixing = mixes.then(Vec::new);
                 // Each source is changed alone, with the same draws. A mix takes whole rows.
                 let sources = self.shared.sources_apart(node_id, features, mixes)?;
@@ -2594,11 +2700,12 @@ impl MethodsEstimatorController {
                     // A copy has the target of its original, or the mixed one.
                     let origins = runs.iter().flat_map(|run| run.origins.iter().copied());
                     let rows = (0..fit.x.rows).chain(origins).collect::<Vec<_>>();
-                    let mut appended = pick_rows(fit, &rows);
-                    let mut cells = appended.x.values.into_vec();
-                    cells.truncate(fit.x.values.len());
-                    cells.extend(values);
-                    appended.x.values = cells.into();
+                    let x = NumericMatrix {
+                        values: values.into(),
+                        rows: rows.len(),
+                        cols: fit.x.cols,
+                    };
+                    let mut appended = rows_with(fit, &rows, x);
                     if let (true, Some(y)) = (mixes, &mut appended.y) {
                         let mut cells = std::mem::take(&mut y.values).into_vec();
                         cells.truncate(cells.len() - targets.len());
@@ -2810,7 +2917,7 @@ impl MethodsEstimatorController {
                         .validation
                         .as_ref()
                         .map_or(Cow::Borrowed(scoring), |validation| {
-                            Cow::Owned(union_rows(scoring, validation))
+                            union_rows(scoring, validation)
                         }),
                     PredictionPartition::TrainPool,
                 ));
@@ -3302,6 +3409,7 @@ impl RuntimeController for MethodsEstimatorController {
             Ok(dag_ml_core::SplitFoldIndices {
                 train: indices(fold.train)?,
                 validation: indices(fold.test)?,
+                repetition: 0,
             })
         });
         answer(folds.collect::<Result<_>>()?)
@@ -3382,7 +3490,9 @@ impl RuntimeController for MethodsEstimatorController {
             result.operator_elapsed_ns = Some(OPERATOR_NS.with(Cell::get));
             return Ok(result);
         }
-        let mut method = NodeMethod::from_task(task, self.role, &self.shared.catalog)?;
+        let plan = &task.node_plan;
+        let method = self.node_method(&plan.params, &plan.node_id)?;
+        let mut method = method.of_task(task, self.role)?;
         if self.kind == Some(dag_ml_core::NodeKind::YTransform) {
             method.of_group = self.shared.takes_rows(task);
             return self.target_step(task, method);
@@ -3462,7 +3572,8 @@ impl RuntimeController for MethodsEstimatorController {
             .exported
             .lock()
             .map_err(|_| lock_poisoned("N4ME export"))?
-            .remove(artifact_id))
+            .remove(artifact_id)
+            .map(|(_, state)| state))
     }
 
     fn refit_selected_feature_indices(&self, payload: &[u8]) -> Result<Option<Vec<i64>>> {
@@ -3489,8 +3600,7 @@ impl RuntimeController for MethodsEstimatorController {
             return Ok(false);
         }
         // Archives of saved models are checked here too.
-        let method =
-            NodeMethod::from_params(&node.params, &node.node_id, self.role, &self.shared.catalog)?;
+        let method = self.node_method(&node.params, &node.node_id)?;
         // A host transform receives the target when there is one, as in the folds.
         let hosted = method.info.kind.as_deref() == Some(HOST_METHOD_KIND);
         let supervised = method.filters().any(NodeMethod::supervised);
@@ -3629,6 +3739,8 @@ mod tests {
             prediction_names: None,
             operands: RwLock::default(),
             catalog: NativeCatalog(BTreeMap::new()),
+            methods: ReadParams::default(),
+            augmenters: ReadParams::default(),
             next_handle: AtomicU64::default(),
             features: Mutex::default(),
             starts: Mutex::default(),
@@ -5407,6 +5519,7 @@ mod tests {
                     .map(|fold| dag_ml_core::SplitFoldIndices {
                         train: indices(fold.train),
                         validation: indices(fold.test),
+                        repetition: 0,
                     })
                     .collect(),
             })
@@ -7183,10 +7296,6 @@ fn join_feature_datasets(branches: &[&NumericView]) -> Result<NumericView> {
             _ => false,
         };
     for data in branches {
-        // A fold can hold no validation row of a group.
-        if data.x.rows > 0 || data.x.cols == 0 {
-            data.validate("feature join input", false)?;
-        }
         if data.sample_ids != first.sample_ids
             || !same_targets(&data.y, &first.y)
             || data.target_names != first.target_names
@@ -7197,6 +7306,9 @@ fn join_feature_datasets(branches: &[&NumericView]) -> Result<NumericView> {
                     .into(),
             ));
         }
+    }
+    if let [_] = branches {
+        return Ok(NumericView::clone(first));
     }
     let cols = branches.iter().try_fold(0usize, |n, data| {
         n.checked_add(data.x.cols).ok_or_else(|| {
@@ -7361,7 +7473,7 @@ impl RuntimeController for MethodsFeatureJoinController {
         }
         let inputs: Vec<Input> = if let Some(value) = task.node_plan.params.get("branch_inputs_v1")
         {
-            serde_json::from_value(value.clone())?
+            Vec::deserialize(value)?
         } else if let Some(ports) = host_ports.filter(|_| task.node_plan.params.is_empty()) {
             ports
                 .iter()
@@ -7539,5 +7651,94 @@ mod feature_join_alignment_tests {
         assert_eq!(joined.y, data.y);
         assert_eq!(joined.y_validity_masks, data.y_validity_masks);
         assert_eq!(joined.x.values, vec![1., 1., 2., 2.]);
+    }
+}
+
+#[cfg(test)]
+mod shared_rows_tests {
+    use super::*;
+
+    /// One column, with the number of each row.
+    fn view(rows: std::ops::Range<usize>) -> NumericView {
+        let ids = rows.clone().map(|row| SampleId::new(format!("s{row}")));
+        let cells = rows.clone().map(|row| row as f64);
+        let x = NumericMatrix {
+            rows: rows.len(),
+            cols: 1,
+            values: cells.collect(),
+        };
+        NumericView {
+            sample_ids: ids.map(std::result::Result::unwrap).collect(),
+            y: Some(x.clone()),
+            x,
+            target_names: vec!["y".into()],
+            y_validity_masks: None,
+        }
+    }
+
+    #[test]
+    fn rows_that_follow_each_other_are_not_copied() {
+        let rows = view(0..5);
+        let last = pick_rows(&rows, &[2, 3, 4]);
+        assert_eq!(last.x.values[..], [2., 3., 4.]);
+        assert_eq!(last.x.values.as_ptr(), rows.x.values[2..].as_ptr());
+        let (y, every) = (last.y.unwrap(), rows.y.as_ref().unwrap());
+        assert_eq!(y.values.as_ptr(), every.values[2..].as_ptr());
+        let every = keep_rows(&rows, &[true; 5]);
+        assert_eq!(every.x.values.as_ptr(), rows.x.values.as_ptr());
+        for places in [&[3, 1, 1][..], &[0, 1, 3], &[4, 3]] {
+            let picked = pick_rows(&rows, places);
+            let expected = places.iter().map(|row| *row as f64);
+            assert_eq!(picked.x.values, expected.collect::<Vec<_>>());
+            let ids = places.iter().map(|row| rows.sample_ids[*row].clone());
+            assert_eq!(picked.sample_ids, ids.collect::<Vec<_>>());
+        }
+        assert!(pick_rows(&rows, &[]).x.values.is_empty());
+    }
+
+    #[test]
+    fn a_source_is_copied_only_when_others_stand_beside_it() {
+        let both = NumericMatrix {
+            rows: 2,
+            cols: 3,
+            values: vec![1., 2., 3., 4., 5., 6.].into(),
+        };
+        let whole = pick_columns(&both, 0..3);
+        assert_eq!(whole.values.as_ptr(), both.values.as_ptr());
+        let last = pick_columns(&both, 1..3);
+        assert_eq!((last.rows, last.cols), (2, 2));
+        assert_eq!(last.values[..], [2., 3., 5., 6.]);
+    }
+
+    #[test]
+    fn a_union_copies_rows_only_to_add_some() {
+        let (every, some) = (view(0..4), view(1..3));
+        assert!(matches!(union_rows(&every, &some), Cow::Borrowed(_)));
+        let union = union_rows(&some, &every);
+        assert_eq!(union.x.values[..], [1., 2., 0., 3.]);
+        assert_eq!(union.y.as_ref().unwrap().values[..], [1., 2., 0., 3.]);
+        let names = union.sample_ids.iter().map(SampleId::as_str);
+        assert_eq!(names.collect::<Vec<_>>(), ["s1", "s2", "s0", "s3"]);
+    }
+
+    #[test]
+    fn the_parameters_of_a_node_are_read_again_when_they_change() {
+        let read = ReadParams::default();
+        let node = dag_ml_core::NodeId::new("model:a").unwrap();
+        let count = Cell::new(0);
+        let ask = |value: i64| {
+            let params = NodeParams::from([("n_components".into(), value.into())]);
+            read.of(&node, &params, || {
+                count.set(count.get() + 1);
+                Ok(value)
+            })
+        };
+        let given = [2, 2, 3, 3, 2].map(|value| ask(value).unwrap());
+        assert_eq!((given, count.get()), ([2, 2, 3, 3, 2], 3));
+        // An error is not kept.
+        let params = NodeParams::new();
+        let refused = read.of(&node, &params, || Err(lock_poisoned("test")));
+        assert!(refused.is_err());
+        assert_eq!(read.of(&node, &params, || Ok(7)).unwrap(), 7);
     }
 }

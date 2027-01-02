@@ -150,6 +150,7 @@ export function bindOperations(methods, native, options, inspectState) {
       payloads.set(model, bytes);
       return model;
     },
+    containsTrainingRows: (model) => model.containsTrainingRows(),
     export: (model, allow_training_rows) => model.toN4me({ allowTrainingRows: allow_training_rows }),
     capabilities: (model) =>
       String(inspectState(methods, payloads.get(model), catalog.get(model.methodId), {}).bits),

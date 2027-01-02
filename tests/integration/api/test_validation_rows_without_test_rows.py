@@ -14,6 +14,7 @@ from sklearn.model_selection import KFold, cross_val_predict
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -48,21 +49,21 @@ def test_the_published_numbers_equal_scikit_learn() -> None:
 def test_validation_rows_measure_a_single_model(tmp_path: Path, data) -> None:
     """With a splitter the rows test the model. Without one they are its validation, and nothing tests it."""
     with _run(tmp_path / "folds", [KFold(3), Ridge()], data) as result:
-        assert [result.cv_best_score, result.final_score] == pytest.approx([PUBLISHED_CV, PUBLISHED_VAL], abs=1e-5)
-        row, = result.predictions.filter_predictions(partition="test", fold_id="final")
-    np.testing.assert_allclose(np.ravel(row["y_true"]), Y[VAL], rtol=1e-6)
+        assert [result.best.score(), result.best.score(partition="test")] == pytest.approx([PUBLISHED_CV, PUBLISHED_VAL], abs=1e-5)
+        row, = lines(result, partition="test", fold="refit")
+    np.testing.assert_allclose(np.ravel(row["measured"]), Y[VAL], rtol=1e-6)
     with _run(tmp_path / "rows", [Ridge()], data) as result:
-        assert result.cv_best_score == pytest.approx(PUBLISHED_VAL, abs=1e-5)
-        assert np.isnan(result.final_score)
-        assert not result.predictions.filter_predictions(partition="test")
-        row, = result.predictions.filter_predictions(partition="val", fold_id="avg")
-    np.testing.assert_allclose(np.ravel(row["y_true"]), Y[VAL], rtol=1e-6)
+        assert result.best.score() == pytest.approx(PUBLISHED_VAL, abs=1e-5)
+        assert np.isnan(result.best.score(partition="test"))
+        assert not lines(result, partition="test")
+        row, = lines(result, partition="validation", fold="folds")
+    np.testing.assert_allclose(np.ravel(row["measured"]), Y[VAL], rtol=1e-6)
 
 
 def test_a_splitter_chooses_between_candidates_and_the_validation_rows_measure(tmp_path: Path) -> None:
     with _run(tmp_path, [KFold(3), {"model": Ridge(), "_grid_": {"alpha": [1.0, 100.0]}}], MEASURED) as result:
-        assert result.best["params"]["alpha"] == 1.0
-        assert [result.cv_best_score, result.final_score] == pytest.approx([PUBLISHED_CV, PUBLISHED_VAL], abs=1e-5)
+        assert result.best.params["alpha"] == 1.0
+        assert [result.best.score(), result.best.score(partition="test")] == pytest.approx([PUBLISHED_CV, PUBLISHED_VAL], abs=1e-5)
 
 
 @pytest.mark.parametrize("pipeline", [
@@ -75,22 +76,22 @@ def test_validation_rows_that_choose_give_no_test_score(tmp_path: Path, pipeline
     errors = {alpha: _error(alpha, VAL) for alpha in (1.0, 100.0)}
     assert min(errors, key=errors.get) == 1.0
     with _run(tmp_path, pipeline, MEASURED) as result:
-        assert result.cv_best_score == pytest.approx(PUBLISHED_VAL, abs=1e-5)
-        assert np.isnan(result.final_score)
-        assert not result.predictions.filter_predictions(partition="test")
+        assert result.best.score() == pytest.approx(PUBLISHED_VAL, abs=1e-5)
+        assert np.isnan(result.best.score(partition="test"))
+        assert not lines(result, partition="test")
         archive = result.export(tmp_path / "winner.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X[TEST]).y_pred), Ridge().fit(X[TRAIN], Y[TRAIN]).predict(X[TEST]), atol=1e-5)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X[TEST]).predicted), Ridge().fit(X[TRAIN], Y[TRAIN]).predict(X[TEST]), atol=1e-5)
 
 
 def test_a_splitter_leaves_the_validation_rows_out_with_a_warning(tmp_path: Path) -> None:
     with pytest.warns(UserWarning, match=r"The 12 rows .*partition `val`\) are not used"):
         result = _run(tmp_path, [KFold(3), Ridge()], TESTED)
     with result:
-        assert [result.cv_best_score, result.final_score] == pytest.approx([PUBLISHED_CV, PUBLISHED_TEST], abs=1e-5)
-        rows = result.predictions.filter_predictions()
-    assert {len(np.ravel(row["y_true"])) for row in rows if row["partition"] == "test"} == {12}
+        assert [result.best.score(), result.best.score(partition="test")] == pytest.approx([PUBLISHED_CV, PUBLISHED_TEST], abs=1e-5)
+        rows = lines(result)
+    assert {len(np.ravel(row["measured"])) for row in rows if row["partition"] == "test"} == {12}
     for row in rows:
-        assert not np.isin(np.round(np.ravel(row["y_true"]), 5), np.round(Y[VAL], 5)).any()
+        assert not np.isin(np.round(np.ravel(row["measured"]), 5), np.round(Y[VAL], 5)).any()
 
 
 @pytest.mark.parametrize("data", [MEASURED, TESTED], ids=["val_x", "val_x and test_x"])
@@ -98,10 +99,11 @@ def test_folds_choose_when_only_one_pipeline_has_a_splitter(tmp_path: Path, data
     """An error on 12 validation rows is not compared with an RMSECV on 36 other rows."""
     folds = cross_val_predict(Ridge(alpha=100.0), X[TRAIN], Y[TRAIN], cv=KFold(3))
     with _run(tmp_path, [[Ridge(alpha=1.0)], [KFold(3), Ridge(alpha=100.0)]], data) as result:
-        assert any("come from different rows and do not compare" in notice for notice in result.notices)
-        best, other = result.top(2)
-        assert result.cv_best_score == best["val_score"]
-    assert [best["val_score"], other["val_score"]] == pytest.approx([_rmse(folds, Y[TRAIN]), PUBLISHED_VAL], abs=1e-5)
+        with pytest.raises(ValueError, match="did not choose a model together"):
+            _ = result.best
+        with pytest.warns(UserWarning, match="come from different rows and do not compare"):
+            best, other = result.models.top(2)
+        assert [best.score(), other.score()] == pytest.approx([_rmse(folds, Y[TRAIN]), PUBLISHED_VAL], abs=1e-5)
 
 
 def test_a_branch_recipe_without_splitter_runs_with_and_without_test_rows(tmp_path: Path) -> None:
@@ -111,11 +113,11 @@ def test_a_branch_recipe_without_splitter_runs_with_and_without_test_rows(tmp_pa
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message=".*partition `val`.* are not used")
         with _run(tmp_path / "val", pipeline, MEASURED) as result:
-            assert result.cv_best_score == pytest.approx(_rmse(predicted[VAL], Y[VAL]), abs=1e-5)
-            assert np.isnan(result.final_score)
+            assert result.best.score() == pytest.approx(_rmse(predicted[VAL], Y[VAL]), abs=1e-5)
+            assert np.isnan(result.best.score(partition="test"))
         with _run(tmp_path / "test", pipeline, TESTED) as result:
-            assert result.cv_best_score == pytest.approx(_rmse(predicted[VAL], Y[VAL]), abs=1e-5)
-            assert result.final_score == pytest.approx(_rmse(predicted[TEST], Y[TEST]), abs=1e-5)
+            assert result.best.score() == pytest.approx(_rmse(predicted[VAL], Y[VAL]), abs=1e-5)
+            assert result.best.score(partition="test") == pytest.approx(_rmse(predicted[TEST], Y[TEST]), abs=1e-5)
 
 
 def test_a_missing_validation_target_is_left_out_of_the_score(tmp_path: Path) -> None:
@@ -124,11 +126,11 @@ def test_a_missing_validation_target_is_left_out_of_the_score(tmp_path: Path) ->
     known = np.r_[0:3, 4:12]
     predicted = Ridge().fit(X[TRAIN], Y[TRAIN]).predict(X[VAL])
     with _run(tmp_path, [KFold(3), Ridge()], {**MEASURED, "val_y": targets}) as result:
-        assert result.final_score == pytest.approx(_rmse(predicted[known], Y[VAL][known]), abs=1e-5)
+        assert result.best.score(partition="test") == pytest.approx(_rmse(predicted[known], Y[VAL][known]), abs=1e-5)
 
 
 @pytest.mark.parametrize("data", [{"val_x": X[VAL]}, {"val_x": X[VAL], "val_y": Y[VAL]}], ids=["features", "features and targets"])
 def test_predict_accepts_validation_rows_alone(tmp_path: Path, data) -> None:
     with _run(tmp_path, [Ridge()], (X[TRAIN], Y[TRAIN])) as result:
         archive = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, data).y_pred), Ridge().fit(X[TRAIN], Y[TRAIN]).predict(X[VAL]), atol=1e-5)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, data).predicted), Ridge().fit(X[TRAIN], Y[TRAIN]).predict(X[VAL]), atol=1e-5)

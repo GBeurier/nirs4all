@@ -200,6 +200,7 @@ pub(crate) fn supported<T>(
         place: &pair,
         versions: versions.as_ref(),
         worker: Some(&worker),
+        projection: None,
     })
 }
 

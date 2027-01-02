@@ -11,6 +11,7 @@ from sklearn.tree import DecisionTreeClassifier
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel
+from tests._core_reads import lines
 
 BASES = [{"model": LogisticRegression(max_iter=500)}, {"model": KNeighborsClassifier(1)}]
 SHAPES = {
@@ -25,8 +26,8 @@ def _validation(steps, X, y, folder):
     data.add_samples(X[54:], {"partition": "test"})
     data.add_targets(y)
     with nirs4all.run([StratifiedKFold(3, shuffle=True, random_state=1), *steps], data, workspace_path=folder, save_charts=False, verbose=0, random_state=0) as result:
-        rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] in {"fold0", "fold1", "fold2"}]
-        return {(row["model_name"], row["fold_id"]): (row["val_score"], np.ravel(row["y_pred"])[np.argsort(row["sample_indices"])]) for row in rows}
+        rows = [row for row in lines(result, partition="cv") if row["fold"] in {"fold0", "fold1", "fold2"}]
+        return {(row["name"], row["fold"]): (row["score"], np.ravel(row["predicted"])[np.argsort(row["positions"])]) for row in rows}
 
 
 @pytest.mark.parametrize("shape", SHAPES)

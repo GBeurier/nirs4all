@@ -38,8 +38,8 @@ Pipeline with generators       Expansion           Execution
 ```
 
 All variants are executed one after the other, and the
-results are ranked by cross-validation score. `result.top(n, fold_id="avg")`
-shows the best performers.
+results are ranked by cross-validation score. `result.models.top(n)`
+gives the best ones.
 
 ---
 
@@ -205,21 +205,19 @@ pipeline = [
 
 ## Viewing Results
 
-After execution, the `RunResult` gives you access to ranked results:
+Each variant is one model of the result:
 
 ```python
-# Cross-validation score of the selected variant
-print(result.cv_best_score)
+# The cross-validation score of the best variant
+print(result.best.score("cv.rmse"))
 
-# Top 5 variants: one row per variant, scored over its folds
-for entry in result.top(5, fold_id="avg"):
-    print(entry["model_name"], entry["preprocessings"], entry["val_score"])
+# The five best variants
+for model in result.models.top(5):
+    print(model.name, model.preprocessings, model.params, model.score("cv.rmse"))
 ```
 
-Rows are ranked by the primary metric: RMSE for regression, balanced accuracy
-for classification. Without `fold_id="avg"`, `result.top(n)` ranks every row,
-so one variant can appear several times: once per fold, for its averages and
-for its refit.
+`top` ranks by the score that chose: the RMSE of the cross-validation for a regression, the balanced accuracy
+for classes. `result.models.table()` has one line for each variant.
 
 The rows show the preprocessing and the model name, but not the value taken by
 a swept parameter. Give each candidate a name when you need to read it back:

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use dag_ml_core::Matrix;
+use dag_ml_data_crate::NONE;
 use dag_ml_results::names::ScoreName;
 use dag_ml_results::store::{
     Column, Evaluation, Fit, Interval, KeepPredictions, Kept, Labels, Model, Output, Partition,
@@ -12,22 +13,30 @@ use dag_ml_results::store::{
     ScoreKey, Target, Task,
 };
 use dag_ml_results::table::{Answer, Table};
+use indexmap::IndexMap;
+use nirs4all_io_core::dataset::{self, CheckedDataset, NamesFrom, TargetNames};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::conformal_rows::{ConformalRows, PredictionCalibration, View, ROW_IDENTITY};
-use crate::pipeline_workflow::dsl_cut_target::{scoring_targets, CUT_POINTS, CUT_TARGETS};
+use crate::conformal_rows::{
+    label, limits, Bounds, ConformalRows, PredictionCalibration, ROW_IDENTITY,
+};
+use crate::pipeline_workflow::dsl_cut_target::{CUT_POINTS, CUT_TARGETS};
 use crate::pipeline_workflow::dsl_sources::numbers_of_new_rows;
+use crate::request::Request;
 use crate::run_models::short_hash;
-use crate::run_store::{column, labels, most_probable};
+use crate::run_store::{column, labels, metadata_column, most_probable};
 
 /// Nobody named the target: it is the only one of any dataset.
 const UNNAMED: &str = "unnamed_targets";
 /// What a calibration of classes accepts for each sample.
-const CLASS_SETS: &str = "class_sets";
+pub(crate) const CLASS_SETS: &str = "class_sets";
+/// What a calibration promises of its intervals.
+pub(crate) const GUARANTEE: &str = "guarantee";
 /// What a table of predictions has for a reader, and that is computed again.
-const DERIVED: [&str; 7] = [
+const DERIVED: [&str; 8] = [
     "model",
+    "predictor",
     "positions",
     "repetition",
     "n_scans",
@@ -121,6 +130,64 @@ impl Columns {
         Ok(read)
     }
 
+    /// Refuse classes and probabilities that say two things of one row. `named` are the classes that
+    /// the user gives, in their order.
+    fn check_classes(&self, named: Option<&[String]>) -> Result<(), String> {
+        let columns = self.probabilities.iter().map(|(class, _)| class.as_str());
+        let columns = columns.collect::<Vec<_>>();
+        let named = named.unwrap_or_default();
+        let named = named.iter().map(String::as_str).collect::<Vec<_>>();
+        for names in [&named, &columns] {
+            let mut seen = BTreeSet::new();
+            if let Some(twice) = names.iter().find(|name| !seen.insert(**name)) {
+                return Err(format!("the class `{twice}` is there twice"));
+            }
+        }
+        if columns.is_empty() {
+            return Ok(());
+        }
+        let has_column = |name: &str| columns.contains(&name);
+        let other = |cells: Option<&Column>| {
+            let own = texts(cells?);
+            let mut used = own
+                .codes
+                .iter()
+                .filter_map(|code| own.values.get(*code as usize));
+            used.find(|name| !has_column(name)).cloned()
+        };
+        // A class without a column leaves a part of the sum out.
+        let mut targets = self.targets.iter();
+        let is_whole = named.iter().all(|name| has_column(name))
+            && targets.all(|one| other(one.measured.as_ref()).is_none());
+        // Numbers that were written with two decimals.
+        let tolerance = 0.005 * columns.len() as f64 + 1e-6;
+        for row in 0..self.rows {
+            let cells = self.probabilities.iter().map(|(_, cells)| cells[row]);
+            let cells = cells.collect::<Vec<_>>();
+            if cells.iter().all(|cell| cell.is_nan()) {
+                continue;
+            }
+            let sum = cells.iter().sum::<f64>();
+            let fits = cells.iter().all(|cell| (-1e-6..=1.0 + 1e-6).contains(cell))
+                && sum <= 1.0 + tolerance
+                && (!is_whole || sum >= 1.0 - tolerance);
+            if !fits {
+                return Err(format!(
+                    "the row {} has no class probabilities: they are between 0 and 1, and their sum \
+                     is 1. Found {cells:?}",
+                    row + 1
+                ));
+            }
+        }
+        let mut targets = self.targets.iter();
+        match targets.find_map(|one| other(one.predicted.as_ref())) {
+            Some(other) => Err(format!(
+                "the class `{other}` is predicted and has no column of probabilities"
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// The name of each row. A name that comes back is a sample with several rows.
     fn name_rows(&mut self, cells: &Column) -> Result<(), String> {
         let own = texts(cells);
@@ -202,7 +269,12 @@ impl Columns {
             true => Task::Classification,
             false => Task::Regression,
         });
-        let unnamed = matches!(&self.targets[..], [only] if only.name.is_none());
+        let mut names = self.targets.iter().zip(0..);
+        // A matrix of several targets has the names that a dataset gives to targets without names.
+        let unnamed = match &self.targets[..] {
+            [only] => only.name.is_none(),
+            _ => names.all(|(one, at)| one.name == Some(format!("y{at}"))),
+        };
         let width = self.targets.len();
         let mut samples = Samples {
             names: match self.names.take() {
@@ -260,7 +332,7 @@ impl Columns {
         }
         (samples.measured, samples.mask) = measured.finish();
         let (rows, lost): (Vec<u32>, Vec<u32>) =
-            (0..count as u32).partition(|row| predicted.complete(*row as usize));
+            (0..count as u32).partition(|row| predicted.any_of(*row as usize));
         let keep = |matrix: Matrix| match lost.is_empty() {
             true => matrix,
             false => Matrix::at(
@@ -278,7 +350,8 @@ impl Columns {
             predictor,
             partition,
             predicted: Kept::Here(Arc::new(Predicted {
-                values: keep(predicted.finish().0),
+                // A missing prediction is a NaN beside the other targets of its row.
+                values: keep(predicted.values_or_nan()),
                 probabilities: probabilities.map(|one| Probabilities {
                     values: keep(one.values),
                     ..one
@@ -325,6 +398,7 @@ impl Columns {
         if count > 0 {
             store.evaluations.push(evaluation);
         }
+        store.run.warnings = without_prediction(&store);
         store.seal();
         store.given_scores(&said.scores)?;
         Ok(store)
@@ -457,10 +531,8 @@ impl Table2 {
             .any(|seen| *seen)
     }
 
-    fn complete(&self, row: usize) -> bool {
-        self.seen[row * self.width..][..self.width]
-            .iter()
-            .all(|seen| *seen)
+    fn any_of(&self, row: usize) -> bool {
+        self.seen[row * self.width..][..self.width].contains(&true)
     }
 
     fn finish(self) -> (Matrix, Option<Arc<[bool]>>) {
@@ -570,9 +642,20 @@ fn length(cells: &Column) -> usize {
     }
 }
 
+/// What a reader has to know of the scores that the user gave for the model `name`.
+fn told_of_scores(name: &str) -> String {
+    format!(
+        "the scores of `{name}` were given by the user: without its predictions, nobody can check \
+         that they are on the same samples as the others"
+    )
+}
+
 /// Scores that a user gives without the predictions.
 trait GivenScores {
     fn given_scores(&mut self, scores: &BTreeMap<String, f64>) -> Result<(), String>;
+
+    /// Those that [`Self::given_scores`] added, by their names.
+    fn scores_of_user(&self) -> BTreeMap<String, f64>;
 }
 
 impl GivenScores for RunStore {
@@ -588,15 +671,16 @@ impl GivenScores for RunStore {
                 unit: self.unit(),
                 ..ScoreKey::default()
             };
-            let predicted = self
-                .evaluations
-                .iter()
-                .any(|one| one.partition == name.partition);
-            if predicted {
+            let of_partition = |score: &Score| score.key.partition == name.partition;
+            let mut computed = self.scores.iter().filter(|score| score.count > 0);
+            if computed.any(of_partition) {
                 return Err(format!(
                     "`{text}`: the predictions of this partition are given, and they have their score"
                 ));
             }
+            // Predictions without measured values say why they have no score.
+            self.scores
+                .retain(|score| score.key != key || score.metric != name.metric);
             self.scores.push(Score {
                 key,
                 metric: name.metric,
@@ -606,12 +690,21 @@ impl GivenScores for RunStore {
         }
         self.scores
             .sort_by(|left, right| (left.key, &left.metric).cmp(&(right.key, &right.metric)));
-        self.run.warnings.push(format!(
-            "the scores of `{}` were given by the user: without its predictions, nobody can check \
-             that they are on the same samples as the others",
-            self.run.name
-        ));
+        self.run.warnings.push(told_of_scores(&self.run.name));
         Ok(())
+    }
+
+    fn scores_of_user(&self) -> BTreeMap<String, f64> {
+        let given = self.scores.iter().filter(|score| score.count == 0);
+        let named = given.filter_map(|score| {
+            let name = ScoreName {
+                partition: score.key.partition,
+                basis: score.key.basis,
+                metric: score.metric.clone(),
+            };
+            Some((name.to_string(), *score.value.as_ref().ok()?))
+        });
+        named.collect()
     }
 }
 
@@ -628,7 +721,12 @@ pub fn of_frame(given: &Answer) -> Result<RunStore, String> {
             columns.target(None);
             columns
         }
-        [table] => Columns::read(table)?,
+        [table] if table.rows == 0 => return Err("the table of predictions has no rows".into()),
+        [table] => {
+            let columns = Columns::read(table)?;
+            columns.check_classes(said.classes.as_deref())?;
+            columns
+        }
         _ => return Err("give one table of predictions, or scores".into()),
     };
     columns.store(&said, Predictor::External)
@@ -644,77 +742,31 @@ pub(crate) struct Predicting<'a> {
     pub joins_scans: Option<ScanRule>,
 }
 
-/// The lines of a question on predictions as results of their own: one store for each model and
-/// partition. Their names are those of `label`.
-pub(crate) fn of_lines(
-    answer: Answer,
-    label: impl Fn(&str) -> Option<String>,
-) -> Result<Vec<RunStore>, String> {
-    let (record, mut tables) = (answer.record, answer.tables);
-    let table = tables.pop().ok_or("there are no predictions")?;
-    let cells = |name: &str| {
-        let found = table.columns.iter().find(|(own, _)| own == name);
-        found.map(|(_, cells)| texts(cells))
-    };
-    let (models, partitions) = (cells("model"), cells("partition"));
-    let code = |cells: &Option<Labels>, row: usize| cells.as_ref().map(|own| own.codes[row]);
-    let mut groups = Vec::<((Option<u32>, Option<u32>), Vec<usize>)>::new();
-    for row in 0..table.rows {
-        let key = (code(&models, row), code(&partitions, row));
-        match groups.iter_mut().find(|(own, _)| *own == key) {
-            Some((_, rows)) => rows.push(row),
-            None => groups.push((key, vec![row])),
-        }
+/// Some lines of predictions.
+pub(crate) fn lines_of(all: &Predicted, lines: &[usize]) -> Predicted {
+    let of = |matrix: &Matrix| matrix.at(lines.iter().copied());
+    let intervals = all.intervals.iter().map(|one| Interval {
+        coverage: one.coverage,
+        lower: of(&one.lower),
+        upper: of(&one.upper),
+    });
+    Predicted {
+        values: of(&all.values),
+        probabilities: all.probabilities.as_ref().map(|one| Probabilities {
+            classes: one.classes.clone(),
+            values: of(&one.values),
+        }),
+        intervals: intervals.collect(),
     }
-    let named = |cells: &Option<Labels>, code: Option<u32>| {
-        cells
-            .as_ref()
-            .zip(code)
-            .map(|(own, code)| own.values[code as usize].clone())
-    };
-    let targets = record["targets"].as_array().into_iter().flatten();
-    let targets = targets.collect::<Vec<_>>();
-    let mut stores = Vec::new();
-    for ((model, partition), rows) in groups {
-        let part = Table {
-            columns: table
-                .columns
-                .iter()
-                .filter(|(name, _)| !["fold", "partition"].contains(&name.as_str()))
-                .map(|(name, cells)| (name.clone(), taken(cells, &rows)))
-                .collect(),
-            name: table.name.clone(),
-            rows: rows.len(),
-            notes: Vec::new(),
-        };
-        let mut columns = Columns::read(&part)?;
-        for target in &mut columns.targets {
-            let own = targets.iter().find(|own| match &target.name {
-                Some(name) => own["name"] == **name,
-                None => true,
-            });
-            let Some(own) = own else { continue };
-            target.name = own["name"].as_str().map(str::to_owned);
-            target.classes = own["classes"].is_array().then(|| texts_of(&own["classes"]));
-        }
-        let model = named(&models, model).or_else(|| Some(record["model"].as_str()?.to_owned()));
-        let partition =
-            named(&partitions, partition).map_or_else(|| record["partition"].clone(), Value::from);
-        let said = Said {
-            name: model.as_deref().and_then(&label),
-            dataset: record["dataset"].as_str().map(str::to_owned),
-            partition: Deserialize::deserialize(&partition).ok(),
-            task: Deserialize::deserialize(&record["task"]).ok(),
-            ..Said::default()
-        };
-        let mut store = columns.store(&said, Predictor::External)?;
-        store.run.dataset_id.clone_from(&store.run.dataset);
-        if let Some(model) = model {
-            store.models[0].id = model;
-        }
-        stores.push(store);
-    }
-    Ok(stores)
+}
+
+/// The sets of classes of some lines of predictions, for each coverage.
+pub(crate) fn sets_of(all: &Value, lines: &[usize]) -> Value {
+    let of_coverage = all.as_array().into_iter().flatten().map(|one| {
+        let sets = lines.iter().map(|line| one["sets"][*line].clone());
+        json!({"coverage": one["coverage"], "sets": sets.collect::<Value>()})
+    });
+    of_coverage.collect()
 }
 
 /// Some lines of a column.
@@ -730,20 +782,11 @@ pub(crate) fn taken(cells: &Column, rows: &[usize]) -> Column {
     }
 }
 
-/// How a dataset that declares it joins its scans.
-pub(crate) fn scan_rule(aggregate: &Value) -> Option<ScanRule> {
-    Some(ScanRule {
-        by: aggregate["column"].as_str()?.to_owned(),
-        method: Deserialize::deserialize(&aggregate["method"]).unwrap_or_default(),
-        outlier_level: None,
-    })
-}
-
 /// The results of `answer`, the one of a model on the rows of `request`: a `dataset`, or `x` with
 /// its `metadata`.
 pub(crate) fn of_answer(
     answer: &Value,
-    request: &Value,
+    request: &Request,
     predicting: Predicting<'_>,
 ) -> Result<RunStore, String> {
     let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
@@ -788,15 +831,21 @@ pub(crate) fn of_answer(
             })
             .collect();
     }
-    let data = &request["dataset"]["dataset"];
-    columns.describe(data, request, predicting.joins_scans.as_ref());
-    columns.measure(data, answer, &targets)?;
+    let data = request.datasets.given(&request.fields["dataset"])?;
+    let metadata = match (data, &request.rows) {
+        (Some(data), _) => Some(&data.metadata),
+        (None, rows) => rows.as_ref().map(|rows| &rows.metadata),
+    };
+    columns.describe(data, metadata, predicting.joins_scans.as_ref());
+    if let Some(data) = data {
+        columns.measure(data, answer, &targets)?;
+    }
     let said = Said {
         name: answer["model_name"]
             .as_str()
             .filter(|name| !name.is_empty())
             .map(str::to_owned),
-        dataset: data["name"].as_str().map(str::to_owned),
+        dataset: data.map(|data| data.name.to_string()),
         ..Said::default()
     };
     let joined = columns.sample.is_some();
@@ -815,8 +864,9 @@ pub(crate) fn of_answer(
     }
     store.run.joins_scans = predicting.joins_scans.filter(|_| joined);
     store.fits.push(Fit::default());
-    store.run.warnings = texts_of(&answer["warnings"]);
-    for key in [CUT_POINTS, CUT_TARGETS, ROW_IDENTITY] {
+    store.run.warnings.extend(texts_of(&answer["warnings"]));
+    // `predictor` is there when the models of the folds answer.
+    for key in [CUT_POINTS, CUT_TARGETS, ROW_IDENTITY, "predictor"] {
         if let Some(value) = answer.get(key).filter(|value| !value.is_null()) {
             store.run.extra.insert(key.into(), value.clone());
         }
@@ -855,36 +905,34 @@ fn classes_of(names: &Value, width: usize) -> Vec<Vec<String>> {
 }
 
 impl Columns {
-    /// The groups, the metadata and the samples of the rows, by their names in the dataset.
-    fn describe(&mut self, data: &Value, request: &Value, joins: Option<&ScanRule>) {
-        let of_matrix = data.is_null();
-        let places = self.places(data);
-        let cells_of = |cells: &Value| {
-            let cells = cells.as_array()?;
-            Some(column(places.iter().map(|at| cells.get((*at)?)).collect()))
+    /// The groups, the metadata and the samples of the rows, by their names in the dataset. The
+    /// rows of a matrix are in their order.
+    fn describe(
+        &mut self,
+        data: Option<&CheckedDataset>,
+        metadata: Option<&IndexMap<String, dataset::Column>>,
+        joins: Option<&ScanRule>,
+    ) {
+        let places = match data {
+            Some(data) => self.places(data),
+            None => (0..self.rows).map(Some).collect(),
         };
-        let metadata = match of_matrix {
-            true => &request["metadata"],
-            false => &data["metadata"],
-        };
-        for (name, cells) in metadata.as_object().into_iter().flatten() {
-            if let Some(cells) = cells_of(cells) {
-                self.metadata.push((name.clone(), cells));
-            }
-        }
-        self.group = cells_of(&data["groups"]["values"]).map(|cells| texts(&cells));
+        let cells_of = |cells: &dataset::Column| metadata_column(cells, &places);
+        let metadata = metadata.into_iter().flatten();
+        let metadata = metadata.map(|(name, cells)| (name.clone(), cells_of(cells)));
+        self.metadata = metadata.collect();
+        let groups = data.and_then(|data| data.rows.groups.as_ref());
+        self.group = groups.map(|cells| texts(&cells_of(cells)));
         let Some(rule) = joins else {
             return;
         };
         let own = self.metadata.iter().find(|(name, _)| *name == rule.by);
-        let own = match own {
-            Some((_, cells)) => Some(texts(cells)),
-            None => cells_of(&data["independent_unit_ids"])
-                .filter(|_| rule.by == "independent_unit_ids")
-                .map(|cells| texts(&cells)),
-        };
-        let Some(own) = own else {
-            return;
+        let units = data.and_then(|data| data.rows.units.as_ref());
+        let units = units.filter(|_| rule.by == "independent_unit_ids");
+        let own = match (own, units) {
+            (Some((_, cells)), _) => texts(cells),
+            (None, Some(units)) => texts(&cells_of(&dataset::Column::Text(units.clone()))),
+            (None, None) => return,
         };
         // A row that names no sample is one sample.
         let names = self.names.iter().flatten();
@@ -894,97 +942,132 @@ impl Columns {
         self.sample = labels(cells);
     }
 
-    /// The place of each predicted row in the dataset. The rows of a matrix are in their order.
-    fn places(&self, data: &Value) -> Vec<Option<usize>> {
-        let Some(own) = data["sample_ids"].as_array() else {
-            return (0..self.rows).map(Some).collect();
-        };
-        let places = own.iter().zip(0..);
-        let places = places.filter_map(|(name, at)| Some((name.as_str()?, at)));
-        let places = places.collect::<HashMap<_, usize>>();
-        let names = self.names.iter().flatten();
-        names
-            .map(|name| places.get(name.as_str()).copied())
-            .collect()
+    /// The place of each predicted row in the dataset.
+    fn places(&self, data: &CheckedDataset) -> Vec<Option<usize>> {
+        let names = self.names.iter().flatten().map(String::as_str);
+        let places = data.rows.places(names).into_iter();
+        let places = places.map(|place| (place != NONE).then_some(place as usize));
+        places.collect()
     }
 
     /// The measured values that the dataset has for the targets of the model.
-    fn measure(&mut self, data: &Value, answer: &Value, targets: &[String]) -> Result<(), String> {
-        let Some(rows) = data["y"]["values"].as_array() else {
+    fn measure(
+        &mut self,
+        data: &CheckedDataset,
+        answer: &Value,
+        targets: &[String],
+    ) -> Result<(), String> {
+        let Some(own) = &data.target else {
             return Ok(());
         };
-        let own = texts_of(&data["target_names"]);
         let places = self.places(data);
-        let mask = &data["target_mask"];
-        let mask = mask.get("values").unwrap_or(mask);
-        let visible = |at: usize, place: usize| {
-            let own = &mask[at];
-            own[place].as_bool().or(own.as_bool()).unwrap_or(true)
+        // One target without a name is the one of the model.
+        let only = (own.columns.len() == 1 && targets.len() == 1).then_some(0);
+        let of_target = |name: &String| {
+            let place = own.names.iter().position(|own| **own == **name);
+            // New rows can name their targets without any value.
+            let cells = own.columns.get(place.or(only)?)?;
+            Some(metadata_column(cells, &places))
         };
-        let mut found = Vec::new();
-        for (number, target) in targets.iter().enumerate() {
-            let place = own.iter().position(|name| name == target);
-            // One target without a name is the one of the model.
-            let only = (own.len() <= 1 && targets.len() == 1).then_some(0);
-            let Some(place) = place.or(only) else {
-                continue;
-            };
-            let cells = places.iter().map(|at| {
-                let at = (*at)?;
-                let cell = match &rows[at] {
-                    Value::Array(row) => row.get(place)?,
-                    cell => cell,
-                };
-                visible(at, place).then_some(cell)
-            });
-            found.push((number, cells.collect::<Vec<_>>()));
-        }
-        if answer
-            .get(CUT_POINTS)
-            .is_some_and(|points| !points.is_null())
-        {
-            let width = found.len();
-            if width != targets.len() {
+        let mut found = targets.iter().map(of_target).collect::<Vec<_>>();
+        if !answer[CUT_POINTS].is_null() {
+            let Some(measured) = found.into_iter().collect::<Option<Vec<_>>>() else {
                 return Ok(());
-            }
-            let values = (0..self.rows).map(|row| {
-                let cells = found
-                    .iter()
-                    .map(|(_, cells)| cells[row].cloned().unwrap_or_default());
-                cells.collect::<Value>()
-            });
-            let classes = cut(values.collect(), answer, targets)?;
-            for (number, cells) in classes.into_iter().enumerate() {
-                self.targets[number].measured = Some(cells);
-            }
-            return Ok(());
+            };
+            let classes = cut(&measured, answer, targets)?;
+            found = classes.into_iter().map(Some).collect();
         }
-        for (number, cells) in found {
-            if cells.iter().flatten().any(|cell| !cell.is_null()) {
-                self.targets[number].measured = Some(column(cells));
-            }
+        for (target, cells) in self.targets.iter_mut().zip(found) {
+            target.measured = cells.filter(has_value);
         }
         Ok(())
     }
 }
 
+fn has_value(cells: &Column) -> bool {
+    match cells {
+        Column::Number(cells) => cells.iter().any(|cell| !cell.is_nan()),
+        Column::Integer(cells) => cells.iter().any(Option::is_some),
+        Column::Bool(cells) => cells.iter().any(Option::is_some),
+        Column::Text(cells) => cells.codes.iter().any(|code| *code != Labels::NONE),
+    }
+}
+
 /// The classes of measured values, for a model that cuts its targets: a column for each target.
-fn cut(values: Value, learned: &Value, targets: &[String]) -> Result<Vec<Column>, String> {
-    let prediction = json!({CUT_POINTS: learned[CUT_POINTS], CUT_TARGETS: learned[CUT_TARGETS]});
-    let request = json!({"prediction": prediction, "values": values, "target_names": targets});
-    let answer = scoring_targets(&request)?;
-    let rows = answer["scoring"]["values"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let of_target = |at: usize| {
-        let cells = rows.iter().map(|row| match row {
-            Value::Array(row) => row.get(at),
-            cell => Some(cell),
-        });
-        column(cells.collect())
+fn cut(measured: &[Column], learned: &Value, targets: &[String]) -> Result<Vec<Column>, String> {
+    let text = |error: serde_json::Error| error.to_string();
+    let points = Vec::<Vec<f64>>::deserialize(&learned[CUT_POINTS]).map_err(text)?;
+    let own = Option::<Vec<String>>::deserialize(&learned[CUT_TARGETS]).map_err(text)?;
+    let columns = measured.iter().map(|cells| {
+        let cells = numbers(cells).ok_or_else(|| not_numbers("measured"))?;
+        Ok(dataset::Column::of_numbers(cells))
+    });
+    let target = dataset::Target {
+        columns: columns.collect::<Result<_, String>>()?,
+        names: targets.iter().map(|name| name.as_str().into()).collect(),
+        names_from: NamesFrom::User,
     };
-    Ok((0..targets.len()).map(of_target).collect())
+    let classes = target.cut(&points, &own.unwrap_or_default(), &mut Vec::new())?;
+    let every = (0..measured.first().map_or(0, length)).map(Some);
+    let every = every.collect::<Vec<_>>();
+    let columns = classes.columns.iter();
+    Ok(columns
+        .map(|cells| metadata_column(cells, &every))
+        .collect())
+}
+
+/// The measured value of a row for one target.
+fn measured_of(samples: &Samples, row: usize, target: usize) -> Option<f64> {
+    let at = row * samples.targets.len() + target;
+    let value = samples.measured.values().get(at)?;
+    let known = samples.mask.as_ref().is_none_or(|mask| mask[at]);
+    known.then_some(*value)
+}
+
+/// For each target of given predictions, the measured values that have no prediction.
+fn without_prediction(store: &RunStore) -> Vec<String> {
+    let Some(evaluation) = store.evaluations.first() else {
+        return Vec::new();
+    };
+    let Ok(predicted) = store.block(0) else {
+        return Vec::new();
+    };
+    let samples = &store.samples;
+    let mut lines = vec![None; samples.names.len()];
+    for (line, row) in evaluation.rows.iter().enumerate() {
+        lines[*row as usize] = Some(line);
+    }
+    let asked = evaluation.rows.iter();
+    let asked = asked.chain(evaluation.unpredicted.iter().map(|(row, _)| row));
+    let asked = asked.copied().collect::<BTreeSet<_>>();
+    let places = store.models[0].outputs[0].targets.iter().enumerate();
+    let told = places.filter_map(|(column, place)| {
+        let target = &samples.targets[*place as usize];
+        let (mut all, mut missing) = (0, Vec::new());
+        for row in asked.iter().map(|row| *row as usize) {
+            if measured_of(samples, row, *place as usize).is_none() {
+                continue;
+            }
+            all += 1;
+            if lines[row].is_none_or(|line| predicted.values[line][column].is_nan()) {
+                missing.push(samples.names[row].as_str());
+            }
+        }
+        let others = match missing.len() {
+            0 => return None,
+            count @ 1..=5 => (count, String::new()),
+            count => (5, format!(" and {} more", count - 5)),
+        };
+        Some(format!(
+            "{} of {all} measured values of `{}` have no prediction and are left out of its \
+             scores: {}{}",
+            missing.len(),
+            target.name,
+            missing[..others.0].join(", "),
+            others.1
+        ))
+    });
+    told.collect()
 }
 
 /// Results with the values that were measured after the predictions: columns `measured`, and
@@ -1029,6 +1112,19 @@ pub fn with_measured(store: &RunStore, given: &Answer) -> Result<RunStore, Strin
     let width = samples.targets.len();
     let mut measured = Table2::new(samples.names.len(), width);
     let mut given = Vec::new();
+    let known = |one: &OfTarget| {
+        let mut names = samples.targets.iter().map(|target| Some(&target.name));
+        names.any(|name| name == one.name.as_ref())
+    };
+    let names = columns.targets.iter().filter_map(|one| one.name.clone());
+    let names = names.collect::<Vec<_>>();
+    let unnamed = store.run.extra.contains_key(UNNAMED) && width > 1 && names.len() == width;
+    if unnamed && !columns.targets.iter().any(known) {
+        let places = unnamed_places(&names, width, &mut made.run.warnings)?;
+        for (target, at) in samples.targets.iter().zip(places) {
+            columns.targets[at].name = Some(target.name.clone());
+        }
+    }
     for target in &samples.targets {
         let mut own = columns.targets.iter();
         let own = own.find(|one| match &one.name {
@@ -1052,21 +1148,14 @@ pub fn with_measured(store: &RunStore, given: &Answer) -> Result<RunStore, Strin
     }
     let learned = json!(store.run.extra);
     if learned.get(CUT_POINTS).is_some() {
-        let values = given.iter().map(|cells| {
-            let cells = cells
-                .as_ref()
-                .ok_or("a model that cuts several targets needs all of them")?;
-            numbers(cells).ok_or_else(|| not_numbers("measured"))
-        });
-        let values = values.collect::<Result<Vec<_>, String>>()?;
-        let rows =
-            (0..columns.rows).map(|row| values.iter().map(|one| one[row]).collect::<Value>());
+        let values = given.into_iter().collect::<Option<Vec<_>>>();
+        let values = values.ok_or("a model that cuts several targets needs all of them")?;
         let names = samples
             .targets
             .iter()
             .map(|one| one.name.clone())
             .collect::<Vec<_>>();
-        given = cut(rows.collect(), &learned, &names)?
+        given = cut(&values, &learned, &names)?
             .into_iter()
             .map(Some)
             .collect();
@@ -1098,7 +1187,13 @@ pub fn with_measured(store: &RunStore, given: &Answer) -> Result<RunStore, Strin
     if evaluation.partition == Partition::New {
         made.evaluations[0].partition = Partition::Test;
     }
+    let old = without_prediction(store);
+    made.run.warnings.retain(|text| !old.contains(text));
+    made.run.warnings.extend(without_prediction(&made));
     made.seal();
+    let told = told_of_scores(&store.run.name);
+    made.run.warnings.retain(|text| *text != told);
+    made.given_scores(&store.scores_of_user())?;
     Ok(made)
 }
 
@@ -1111,7 +1206,7 @@ pub fn beside(runs: &[Arc<RunStore>], given: &RunStore, said: &Said) -> Result<R
         .name
         .clone()
         .unwrap_or_else(|| given.models[0].name.clone());
-    let id = short_hash(&["given", &run.run.dataset_id, &name]);
+    let id = short_hash(&["given", &run.run.id, &name]);
     let taken = runs
         .iter()
         .flat_map(|run| &run.models)
@@ -1141,13 +1236,22 @@ pub fn beside(runs: &[Arc<RunStore>], given: &RunStore, said: &Said) -> Result<R
             recipe_id: id.clone(),
             id,
             name: name.clone(),
+            // No node of the run made them.
+            node: String::new(),
             ..given.models[0].clone()
         }],
         ..RunStore::default()
     };
     if let [evaluation] = &given.evaluations[..] {
-        let targets = targets_in(given, samples)?;
-        let rows = Rows::of(own, evaluation, samples)?;
+        let targets = targets_in(given, samples, &mut made.run.warnings)?;
+        let rows = Rows::of(own, &evaluation.rows, samples)?;
+        let (lines, reasons): (Vec<u32>, Vec<&String>) = evaluation
+            .unpredicted
+            .iter()
+            .map(|(row, reason)| (*row, reason))
+            .unzip();
+        let lost = Rows::of(own, &lines, samples)?;
+        let lost = lost.run.iter().zip(&lost.given);
         let roles = rows.run.iter().map(|row| samples.role[*row as usize]);
         let partition = match said.partition {
             Some(partition) => partition,
@@ -1175,7 +1279,7 @@ pub fn beside(runs: &[Arc<RunStore>], given: &RunStore, said: &Said) -> Result<R
         let mut predicted = of_lines(&values.values);
         for row in predicted.iter_mut() {
             for (value, classes) in row.iter_mut().zip(&classes) {
-                if let Some(classes) = classes {
+                if let Some(classes) = classes.as_ref().filter(|_| !value.is_nan()) {
                     *value = f64::from(classes[*value as usize]);
                 }
             }
@@ -1205,8 +1309,22 @@ pub fn beside(runs: &[Arc<RunStore>], given: &RunStore, said: &Said) -> Result<R
                 probabilities,
                 intervals: intervals.collect(),
             })),
+            unpredicted: lost
+                .map(|(row, line)| (*row, reasons[*line].clone()))
+                .collect(),
             ..Evaluation::default()
         });
+        for (name, value) in &given.run.extra {
+            let value = match name.as_str() {
+                CLASS_SETS => sets_of(value, &rows.given),
+                GUARANTEE => value.clone(),
+                _ => continue,
+            };
+            made.run.extra.insert(name.clone(), value);
+        }
+        let old = without_prediction(given);
+        made.run.warnings.retain(|text| !old.contains(text));
+        made.run.warnings.extend(without_prediction(&made));
         let other = other_measures(given, evaluation, &rows, samples, &targets);
         if other > 0 {
             made.run.warnings.push(format!(
@@ -1216,15 +1334,11 @@ pub fn beside(runs: &[Arc<RunStore>], given: &RunStore, said: &Said) -> Result<R
         }
     }
     made.seal();
-    made.scores.extend(
-        given
-            .scores
-            .iter()
-            .filter(|score| score.count == 0)
-            .cloned(),
-    );
-    made.scores
-        .sort_by(|left, right| (left.key, &left.metric).cmp(&(right.key, &right.metric)));
+    let told = told_of_scores(&given.run.name);
+    made.run.warnings.retain(|text| *text != told);
+    let mut scores = given.scores_of_user();
+    scores.extend(said.scores.clone());
+    made.given_scores(&scores)?;
     Ok(made)
 }
 
@@ -1234,7 +1348,7 @@ fn dataset_of<'a>(runs: &'a [Arc<RunStore>], name: Option<&str>) -> Result<&'a R
     for run in runs {
         let other = found
             .iter()
-            .all(|own| own.run.dataset_id != run.run.dataset_id);
+            .all(|own| dag_ml_results::common::same_dataset(own, run) != Some(true));
         if other && name.is_none_or(|name| name == run.run.dataset) {
             found.push(run);
         }
@@ -1256,23 +1370,42 @@ fn dataset_of<'a>(runs: &'a [Arc<RunStore>], name: Option<&str>) -> Result<&'a R
     }
 }
 
+/// The place of each target without a name among the targets `named`, which are as many.
+fn unnamed_places(
+    named: &[String],
+    width: usize,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<usize>, String> {
+    let unnamed = TargetNames::new(Vec::new(), width)?;
+    let named = TargetNames::new(named.to_vec(), named.len())?;
+    unnamed.places_in(&named, warnings)
+}
+
 /// The place of each given target among those of the run.
-fn targets_in(given: &RunStore, samples: &Samples) -> Result<Vec<usize>, String> {
-    let all = || samples.targets.iter().map(|one| one.name.as_str());
-    let places = given.samples.targets.iter().map(|target| {
-        if let Some(at) = all().position(|name| name == target.name) {
-            return Ok(at);
-        }
-        if given.run.extra.contains_key(UNNAMED) && samples.targets.len() == 1 {
-            return Ok(0);
-        }
-        Err(format!(
-            "the run has no target `{}`. Its targets: {}",
-            target.name,
-            all().collect::<Vec<_>>().join(", ")
-        ))
+fn targets_in(
+    given: &RunStore,
+    samples: &Samples,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<usize>, String> {
+    let all = samples.targets.iter().map(|one| one.name.clone());
+    let all = all.collect::<Vec<_>>();
+    let own = given.samples.targets.iter();
+    let places = own.clone().map(|target| {
+        let place = all.iter().position(|name| *name == target.name);
+        place.ok_or_else(|| {
+            format!(
+                "the run has no target `{}`. Its targets: {}",
+                target.name,
+                all.join(", ")
+            )
+        })
     });
-    places.collect()
+    let places = places.collect::<Vec<_>>();
+    let unnamed = given.run.extra.contains_key(UNNAMED) && own.len() == all.len();
+    if unnamed && places.iter().all(Result::is_err) {
+        return unnamed_places(&all, all.len(), warnings);
+    }
+    places.into_iter().collect()
 }
 
 /// The lines of given predictions, and the rows of the run that they predict.
@@ -1283,7 +1416,7 @@ struct Rows {
 
 impl Rows {
     /// A name is one of a row, or the one of a sample: its prediction is then that of its scans.
-    fn of(own: &Samples, evaluation: &Evaluation, samples: &Samples) -> Result<Self, String> {
+    fn of(own: &Samples, lines: &[u32], samples: &Samples) -> Result<Self, String> {
         let mut places = HashMap::<&str, Vec<u32>>::new();
         for (name, row) in samples.names.iter().zip(0..) {
             places.insert(name, vec![row]);
@@ -1302,7 +1435,7 @@ impl Rows {
             }
         }
         let (mut found, mut unknown) = (Vec::new(), Vec::new());
-        for (line, row) in evaluation.rows.iter().enumerate() {
+        for (line, row) in lines.iter().enumerate() {
             let name = own.names[*row as usize].as_str();
             match places.get(name) {
                 Some(rows) => found.extend(rows.iter().map(|row| (*row, line))),
@@ -1315,7 +1448,7 @@ impl Rows {
                 "{} of {} predictions are of samples that the run does not know ({shown}): give \
                  the `sample_ids` of its dataset",
                 unknown.len(),
-                evaluation.rows.len()
+                lines.len()
             ));
         }
         found.sort_by_key(|(row, _)| *row);
@@ -1353,9 +1486,7 @@ fn other_measures(
     targets: &[usize],
 ) -> usize {
     let cell = |samples: &Samples, row: usize, column: usize| {
-        let at = row * samples.targets.len() + column;
-        let known = samples.mask.as_ref().is_none_or(|mask| mask[at]);
-        let value = known.then(|| samples.measured.values()[at])?;
+        let value = measured_of(samples, row, column)?;
         Some(match &samples.targets[column].classes {
             Some(names) => Err(names[value as usize].clone()),
             None => Ok(value),
@@ -1387,9 +1518,10 @@ pub(crate) fn conformal_rows(
     unit: Option<&str>,
     group_by: &[String],
 ) -> Result<ConformalRows, String> {
-    let ([_], [evaluation]) = (&store.models[..], &store.evaluations[..]) else {
+    let ([model], [evaluation]) = (&store.models[..], &store.evaluations[..]) else {
         return Err("a calibration applies to the predictions of one model".into());
     };
+    let own = &model.outputs[0].targets;
     let predicted = &*store.block(0).map_err(|missing| missing.to_string())?;
     let samples = &store.samples;
     let cells = |name: &str| {
@@ -1429,15 +1561,20 @@ pub(crate) fn conformal_rows(
         }
         None if store.run.extra.contains_key(UNNAMED) => (&predicted.values, Vec::new()),
         None => {
-            let titles = samples.targets.iter().map(|target| target.name.clone());
+            let titles = own
+                .iter()
+                .map(|at| samples.targets[*at as usize].name.clone());
             (&predicted.values, titles.collect::<Vec<_>>())
         }
     };
     let identity = store.run.extra.get(ROW_IDENTITY);
     let identity = identity.map(Deserialize::deserialize).transpose();
     let groups = group_by.iter().map(|name| {
-        let cells = cells(name)?.into_iter().map(Value::String).collect();
-        Ok((name.clone(), cells))
+        let cells = cells(name)?;
+        Ok((
+            name.clone(),
+            dataset::Column::of_texts(cells.iter().map(Some)),
+        ))
     });
     Ok(ConformalRows {
         row_identity: identity
@@ -1452,59 +1589,109 @@ pub(crate) fn conformal_rows(
     })
 }
 
+/// The measured values of the predicted rows, a column for each target. None when no row has one.
+fn truth_of(store: &RunStore) -> Option<Vec<dataset::Column>> {
+    let samples = &store.samples;
+    let rows = &store.evaluations[0].rows;
+    let columns = store.models[0].outputs[0].targets.iter().map(|target| {
+        let target = *target as usize;
+        let cells = rows.iter();
+        let cells = cells.map(|row| measured_of(samples, *row as usize, target));
+        match &samples.targets[target].classes {
+            Some(names) => dataset::Column::of_texts(
+                cells.map(|cell| names.get(cell? as usize).map(String::as_str)),
+            ),
+            None => {
+                let cells = cells.map(|cell| cell.unwrap_or(f64::NAN));
+                dataset::Column::of_numbers(cells.collect::<Vec<_>>())
+            }
+        }
+    });
+    let columns = columns.collect::<Vec<_>>();
+    let known = |cells: &dataset::Column| (0..cells.len()).any(|row| cells.has(row));
+    columns.iter().any(known).then_some(columns)
+}
+
+/// The rows of predictions that `calibration` reads, with their units and their groups.
+fn rows_for(
+    store: &RunStore,
+    calibration: &PredictionCalibration,
+) -> Result<ConformalRows, String> {
+    let options = &calibration.options;
+    if options.classes.is_empty() && store.run.task == Task::Classification {
+        return Err("this calibration gives intervals, which need predictions that are numbers. These are classes".into());
+    }
+    let unit = options.unit.as_deref().filter(|_| !options.unit_is_sample);
+    conformal_rows(store, unit, &options.group_by)
+}
+
+/// The observed coverage and the widths of the intervals of a calibration, for each coverage, on
+/// the measured values of the predictions.
+pub(crate) fn conformal_metrics(
+    store: &RunStore,
+    calibration: &PredictionCalibration,
+) -> Result<Value, String> {
+    let mut rows = rows_for(store, calibration)?;
+    rows.truth = truth_of(store);
+    if calibration.options.classes.is_empty() {
+        rows.truth_names.clone_from(&rows.prediction_names);
+    }
+    Ok(calibration.metrics(&rows)?["results"].take())
+}
+
 /// The predictions with the intervals, or the sets of classes, of a calibration.
 pub fn calibrated(
     store: &RunStore,
     calibration: &PredictionCalibration,
 ) -> Result<RunStore, String> {
     let options = &calibration.options;
-    let unit = options.unit.as_deref().filter(|_| !options.unit_is_sample);
-    let rows = conformal_rows(store, unit, &options.group_by)?;
+    let mut rows = rows_for(store, calibration)?;
     let mut made = store.clone();
-    let told = |answer: &Value| texts_of(&answer["warnings"]);
+    // An interval, or a set of classes, is that of one scan.
+    made.run.joins_scans = None;
     if !options.classes.is_empty() {
-        let answer = calibration.evaluate(&rows, View::Cells)?;
-        let classes = options.classes.iter().map(crate::conformal_rows::label);
+        let found = calibration.evaluate(&rows)?;
+        let classes = options.classes.iter().map(label);
         let classes = classes.collect::<Result<Vec<_>, _>>()?;
-        let sets = answer["results"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|one| {
-                let sets = one["sets"].as_array().into_iter().flatten().map(|set| {
-                    let set = set.as_array().into_iter().flatten().zip(&classes);
-                    set.filter(|(kept, _)| **kept == true)
-                        .map(|(_, class)| class)
-                        .collect::<Vec<_>>()
-                });
-                json!({"coverage": one["coverage"], "sets": sets.collect::<Vec<_>>()})
+        let sets = found.levels.iter().filter_map(|level| {
+            let Bounds::Sets(sets) = &level.bounds else {
+                return None;
+            };
+            let sets = sets.iter().map(|set| {
+                let kept = set.iter().zip(&classes).filter(|(kept, _)| **kept);
+                kept.map(|(_, class)| class).collect::<Vec<_>>()
             });
+            Some(json!({"coverage": level.coverage, "sets": sets.collect::<Vec<_>>()}))
+        });
         made.run.extra.insert(CLASS_SETS.into(), sets.collect());
-        made.run.warnings.extend(told(&answer));
+        made.run.warnings.extend(found.warnings);
         return Ok(made);
     }
-    let answer = calibration.evaluate(&rows, View::Intervals)?;
-    made.run.warnings.extend(told(&answer));
     let predicted = store.block(0).map_err(|missing| missing.to_string())?;
     let (count, width) = (rows.predictions.len(), calibration.width);
-    let limits = |one: &Value, side: &str| {
-        let cells = one[side].as_array().into_iter().flatten();
-        let number = |cell: &Value| match cell.as_str() {
-            Some("Infinity") => f64::INFINITY,
-            Some(_) => f64::NEG_INFINITY,
-            None => cell.as_f64().unwrap_or(f64::NAN),
-        };
-        cells.map(number).collect::<Vec<_>>()
-    };
+    // A missing prediction has no interval. The others of its row have theirs.
+    let missing = rows.predictions.iter().flatten().map(|cell| cell.is_nan());
+    let missing = missing.collect::<Vec<_>>();
+    for cell in rows.predictions.iter_mut().flatten() {
+        *cell = if cell.is_nan() { 0.0 } else { *cell };
+    }
+    let found = calibration.evaluate(&rows)?;
     let mut intervals = Vec::new();
     for coverage in &options.coverages {
         let mut sides = [vec![f64::NAN; count * width], vec![f64::NAN; count * width]];
-        let own = answer["intervals"].as_array().into_iter().flatten();
-        for one in own.filter(|one| one["coverage"].as_f64() == Some(*coverage)) {
-            let target = one["target"].as_u64().unwrap_or_default() as usize;
-            for (values, side) in sides.iter_mut().zip(["lower", "upper"]) {
-                for (row, value) in limits(one, side).into_iter().enumerate() {
-                    values[row * width + target] = value;
+        for level in found.levels.iter().filter(|one| one.coverage == *coverage) {
+            let Bounds::Intervals(interval) = &level.bounds else {
+                continue;
+            };
+            for (row, cells) in interval.cells.iter().enumerate() {
+                for (target, cell) in level.columns.iter().zip(cells) {
+                    let at = row * width + target;
+                    if missing[at] {
+                        continue;
+                    }
+                    for (values, limit) in sides.iter_mut().zip(limits(cell)) {
+                        values[at] = limit;
+                    }
                 }
             }
         }
@@ -1515,11 +1702,12 @@ pub fn calibrated(
             upper,
         });
     }
+    made.run.warnings.extend(found.warnings);
     let mut predicted = Predicted::clone(&predicted);
     predicted.intervals = intervals;
     made.evaluations[0].predicted = Kept::Here(Arc::new(predicted));
     made.run.extra.insert(
-        "guarantee".into(),
+        GUARANTEE.into(),
         json!({"status": calibration.guarantee, "training_overlap": calibration.training_overlap}),
     );
     Ok(made)

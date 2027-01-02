@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 from sklearn.model_selection import KFold
 
+from tests._core_reads import lines, searches
+
 pytest.importorskip("dag_ml")
 torch = pytest.importorskip("torch")
 
@@ -40,8 +42,8 @@ def test_torch_optimizer_mapping_is_stable_across_cv_and_refit(tmp_path, monkeyp
         pipeline, (x, y), workspace_path=tmp_path / "sgd",
         save_charts=False, save_artifacts=False, verbose=0,
     )
-    assert np.isfinite(result.cv_best_score)
-    validation_folds = {row["fold_id"] for row in result.predictions.filter_predictions(partition="val")}
+    assert np.isfinite(result.best.score())
+    validation_folds = {row["fold"] for row in lines(result, partition="cv")}
     assert {"fold0", "fold1"} <= validation_folds
     assert len(optimizer_calls) == 3
     assert all(call == {"lr": 0.001, "momentum": 0.2} for call in optimizer_calls)
@@ -72,12 +74,12 @@ def test_builtin_factory_deterministic_finetune_replay(tmp_path) -> None:
     ]
 
     result = nirs4all.run(pipeline, (x, y), save_charts=False)
-    assert np.isfinite(result.cv_best_score)
-    assert result.num_predictions >= 4  # both candidate architectures emit fold scores
+    assert np.isfinite(result.best.score())
+    assert len(result.models) >= 4  # both candidate architectures emit fold scores
 
-    assert result.searches[-1]["params"]["filters1"] in {4, 8}
+    assert searches(result)[-1]["params"]["filters1"] in {4, 8}
     archive = result.export(tmp_path / "decon_finetuned.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).y_pred), np.ravel(result.final["y_pred"]), rtol=1e-6, atol=1e-7)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).predicted), np.ravel(result.best.predictions("test").predicted), rtol=1e-6, atol=1e-7)
     result.close()
 
 

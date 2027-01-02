@@ -15,10 +15,12 @@ use dag_ml_results::read::Wanted;
 use dag_ml_results::store::{Partition, Places, Predictor};
 use n4m::roles::{method_info, run_procedure, Estimator, FitInputs, ParamType, ParamValue, Params};
 use n4m::{Context, Matrix};
+use nirs4all::io::core::dataset::{CheckedDataset, Dataset};
 use nirs4all::model_contents::Contents;
 use nirs4all::open_model::OpenModel;
 use nirs4all::open_results::OpenResults;
 use nirs4all::pipeline_workflow::run;
+use nirs4all::request::Request;
 use nirs4all::run_output::RunOutput;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Map, Value};
@@ -115,7 +117,8 @@ impl Cohort {
         rows.map(typed).collect()
     }
 
-    /// The rows as an IO dataset record. A target domain is a second source.
+    /// The rows as a dataset in its written form, where a source has the names of its rows. A target
+    /// domain is a second source, in another order.
     fn record(&self, item: &Value, training: bool) -> Result<Value> {
         let rows = if training { &self.train } else { &self.test };
         let (ids, y, n) = (select(&self.ids, rows), select(&self.y, rows), rows.len());
@@ -148,16 +151,19 @@ impl Cohort {
         let folds = self.field::<Value>("fold", rows)?.into_iter();
         let folds = folds.map(|fold| folded.then(|| format!("fold.{fold}")));
         let partitions = vec![if training { "train" } else { "predict" }; n];
-        let dataset = json!({"schema": "nirs4all.multimodal-dataset", "schema_version": 1,
-            "name": "battery", "sample_ids": ids, "sources": sources,
+        let dataset = json!({"name": "battery", "sample_ids": ids, "sources": sources,
             "task_type": if labels { "classification" } else { "regression" },
             "target_names": (0..width).map(|j| format!("y{j}")).collect::<Vec<_>>(),
             "y": training.then_some(y), "groups": grouped.then_some(groups),
             "partitions": {"dtype": "<U7", "shape": [n], "values": partitions}});
         let folds: Vec<_> = folds.collect();
-        Ok(json!({"schema": "nirs4all.dataset.v1", "schema_version": 1,
+        Ok(json!({"schema": "nirs4all.dataset.v4", "schema_version": 4,
             "origin_ids": ids, "fold_ids": folds, "dataset": dataset}))
     }
+}
+
+fn dataset(record: &Value) -> Result<CheckedDataset> {
+    Ok(Dataset::from_record(record)?.dataset.check()?)
 }
 
 /// Parameters for the Methods binding, each with the type that Methods declares.
@@ -392,13 +398,14 @@ impl Case<'_> {
             result => Some(result?),
         };
         *stage = "pipeline";
-        let (record, recipe) = (self.data.record(self.item, true)?, self.recipe()?);
+        let training = dataset(&self.data.record(self.item, true)?)?;
         // A survival model predicts a risk, which is not its response (time and event).
         let survival = self.data.raw.get("y_columns").is_some();
-        let mut request = json!({"dataset": record, "pipeline": recipe});
+        let mut request = json!({"dataset": {"frame": 0}, "pipeline": self.recipe()?});
         if survival {
             request["prediction_names"] = json!(["risk"]);
         }
+        let request = Request::new(request, vec![training])?;
         let model = match run(&request, "spectra", library, RUN) {
             Ok(_) if refused => return Err("the pipeline accepted what Methods refuses".into()),
             Err(error) if refused && mentions(&error, declared) => return Ok(false),
@@ -412,7 +419,7 @@ impl Case<'_> {
         }
         *stage = "export";
         let folder = tempfile::tempdir()?;
-        let results = OpenResults::of_run(model, Default::default());
+        let results = OpenResults::of_run(model);
         let file = folder.path().join("model.n4a");
         results.model(None)?.export(&file, &Contents::default())?;
         let query = self.data.record(self.item, false)?;
@@ -444,37 +451,32 @@ fn by_id(block: &Value) -> Result<ById> {
 
 /// What the pipeline reports: folds and out-of-fold predictions, by sample ID.
 fn reported(model: &RunOutput) -> Result<(Folds, ById)> {
-    let outcome = &model.record["training_outcome"];
-    if outcome.is_null() {
-        // A model without a score has its predictions in the results alone.
-        let store = &model.stores[0];
-        let named = |rows: &Places| {
-            let names = rows.iter().map(|&row| &store.samples.names[row as usize]);
-            names.cloned().collect::<BTreeSet<_>>()
-        };
-        let folds = store.folds.iter();
-        let folds = folds.map(|fold| [named(&fold.learned), named(&fold.predicted)]);
-        let wanted = Wanted {
-            partition: Partition::Cv,
-            predictor: Some(Predictor::Average),
-            ..Wanted::default()
-        };
-        let rows = store.rows(&wanted).map_err(|missing| missing.to_string())?;
-        let values = (&rows.predicted).into_iter().map(<[f64]>::to_vec);
-        return Ok((
-            folds.collect(),
-            rows.names.iter().cloned().zip(values).collect(),
-        ));
-    }
-    let mut averages = items(&outcome["oof_averages"]).map(|entry| &entry["predictions"]);
-    let average = averages.find(|b| b["partition"] == "validation" && b["fold_id"] == "avg");
-    let folds = items(&outcome["effective_plan"]["fold_set"]["folds"]);
-    let folds = folds.map(|fold| {
-        let (train, validation) = (&fold["train_sample_ids"], &fold["validation_sample_ids"]);
-        Ok([typed(train)?, typed(validation)?])
-    });
-    let folds = folds.collect::<Result<_>>()?;
-    Ok((folds, by_id(average.ok_or("no average")?)?))
+    let store = model.stores.first().ok_or("the run has no results")?;
+    let named = |rows: &Places| {
+        let names = rows.iter().map(|&row| &store.samples.names[row as usize]);
+        names.cloned().collect::<BTreeSet<_>>()
+    };
+    let folds = store.folds.iter();
+    let folds = folds.map(|fold| [named(&fold.learned), named(&fold.predicted)]);
+    let wanted = Wanted {
+        partition: Partition::Cv,
+        predictor: Some(Predictor::Average),
+        ..Wanted::default()
+    };
+    let rows = store.rows(&wanted).map_err(|missing| missing.to_string())?;
+    // The results number the classes, and the names of the classes are the numbers of the fixture.
+    let classes = store.samples.targets[0].classes.as_ref();
+    let value = |value: &f64| match classes {
+        Some(names) => Ok(names[*value as usize].parse()?),
+        None => Ok(*value),
+    };
+    let values = (&rows.predicted).into_iter();
+    let values = values.map(|row| row.iter().map(value).collect::<Result<Vec<f64>>>());
+    let values = values.collect::<Result<Rows>>()?;
+    Ok((
+        folds.collect(),
+        rows.names.iter().cloned().zip(values).collect(),
+    ))
 }
 
 /// The same sample IDs with equal values, in every bit or within the declared tolerance.
@@ -501,18 +503,20 @@ fn replay(folder: &Path, library: &Path) -> Result<()> {
     let saved = read(&folder.join("saved.json"))?;
     let (query, test) = (&saved["query"], typed(&saved["test"])?);
     let model = OpenModel::open(&folder.join("model.n4a"), None)?;
-    let check = |rows: Value| -> Result<()> {
-        let answer = model.predict(rows, None, library, RUN)?;
+    let check = |rows: Request| -> Result<()> {
+        let answer = model.predict(rows, library, RUN)?;
         compare(
             &by_id(&answer["outputs"][0]["predictions"][0])?,
             &test,
             &saved["limit"],
         )
     };
-    check(json!({ "dataset": query }))?;
+    let rows = json!({"dataset": {"frame": 0}});
+    check(Request::new(rows, vec![dataset(query)?])?)?;
     if saved["matrix"] == true {
         let x = &query["dataset"]["sources"][0]["array"]["values"];
-        check(json!({"sample_ids": query["origin_ids"], "x": x}))?;
+        let rows = json!({"sample_ids": query["origin_ids"], "x": x});
+        check(Request::of_json(rows)?)?;
     }
     Ok(())
 }

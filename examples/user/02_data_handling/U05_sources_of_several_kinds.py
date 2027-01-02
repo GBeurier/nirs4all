@@ -74,9 +74,9 @@ everything = dataset(list(range(90)))
 folds = KFold(n_splits=5, shuffle=True, random_state=1)
 
 
-def show(name: str, result: nirs4all.RunResult) -> None:
+def show(name: str, result: nirs4all.Results) -> None:
     """Print the two errors of a result."""
-    print(f"  {name:<36} cross-validation RMSE {result.cv_best_score:.2f}   test RMSE {result.best_rmse:.2f}")
+    print(f"  {name:<36} cross-validation RMSE {result.best.score('cv.rmse'):.2f}   test RMSE {result.best.score('test.rmse'):.2f}")
 
 
 # =============================================================================

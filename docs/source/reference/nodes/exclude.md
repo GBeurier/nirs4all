@@ -162,7 +162,7 @@ import nirs4all
 from sklearn.model_selection import KFold
 
 result = nirs4all.run([*pipeline[:-1], KFold(n_splits=3), pipeline[-1]], "dataset.json", random_state=17)
-print(result.cv_best_score)
+print(result.best.score("cv.rmse"))
 ```
 
 **Expected result:** the RMSE of the cross-validation.

@@ -8,6 +8,7 @@ from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import StratifiedKFold
 
 from nirs4all.operators.models import MetaModel
+from tests._core_reads import lines
 
 
 def test_named_probability_source_metamodel_uses_native_oof():
@@ -28,8 +29,8 @@ def test_named_probability_source_metamodel_uses_native_oof():
         pipeline, (features, targets), refit=False,
         save_artifacts=False, save_charts=False, verbose=0,
     )
-    assert np.isfinite(native.cv_best_score)
-    assert native.cv_best["model_name"] == "MetaModel_LogisticRegression"
+    assert np.isfinite(native.best.score())
+    assert native.best.name == "MetaModel_LogisticRegression"
 
 
 @pytest.mark.parametrize("source_models", ["all", ["RandomForestClassifier"]])
@@ -52,12 +53,12 @@ def test_multiple_probability_sources_feed_native_metamodel(source_models):
         pipeline, (features, targets), refit=False,
         save_artifacts=False, save_charts=False, verbose=0,
     )
-    assert np.isfinite(native.cv_best_score)
-    scores = {row["model_name"] for row in native.filter(partition="val", fold_id="avg")}
+    assert np.isfinite(native.best.score())
+    scores = {row["name"] for row in lines(native, partition="cv", fold="folds")}
     # A model that no stack reads is not trained, and a stack stands for the models that it reads.
     others = {"LogisticRegression"} if source_models == "all" else set()
     assert scores == {"RandomForestClassifier", "MetaModel_LogisticRegression"} | others
-    assert native.cv_best["model_name"] == "MetaModel_LogisticRegression"
+    assert native.best.name == "MetaModel_LogisticRegression"
 
 
 def test_sequential_classification_metamodel_learns_from_the_probabilities():
@@ -84,6 +85,6 @@ def test_sequential_classification_metamodel_learns_from_the_probabilities():
             levels.update(zip(rows, base.predict_proba(features[rows])[:, 1], strict=True))
         meta = LogisticRegression(max_iter=300).fit([[levels[row]] for row in train], targets[train])
         expected[valid] = meta.predict([[levels[row]] for row in valid])
-    row, = [row for row in native.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"].startswith("MetaModel")]
-    np.testing.assert_array_equal(np.ravel(row["y_pred"]), expected[row["sample_indices"]])
-    assert row["val_score"] == pytest.approx(balanced_accuracy_score(targets, expected), abs=1e-12)
+    row, = [row for row in lines(native, partition="cv", fold="folds") if row["name"].startswith("MetaModel")]
+    np.testing.assert_array_equal(np.ravel(row["predicted"]), expected[row["positions"]])
+    assert row["score"] == pytest.approx(balanced_accuracy_score(targets, expected), abs=1e-12)

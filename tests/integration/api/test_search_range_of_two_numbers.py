@@ -11,6 +11,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 import nirs4all
+from tests._core_reads import searches
 
 pytestmark = pytest.mark.sklearn
 
@@ -44,7 +45,7 @@ def _search(space: Any, path: Path, **options: Any) -> tuple[set[int], int]:
     TRIED.clear()
     search = {"n_trials": 12, "sampler": "grid", "seed": 1, "model_params": {"n_components": space}, **options}
     with nirs4all.run([KFold(3), {"model": CountedPLS(), "finetune_params": search}], _data(), workspace_path=path, save_charts=False, verbose=0) as result:
-        return set(TRIED), result.searches[-1]["params"]["n_components"]
+        return set(TRIED), searches(result)[-1]["params"]["n_components"]
 
 
 def _best_by_hand(candidates: list[int]) -> int:

@@ -17,6 +17,7 @@ from sklearn.model_selection import KFold, cross_val_predict
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from tests._core_reads import lines, numbers
 
 pytestmark = pytest.mark.sklearn
 
@@ -44,9 +45,9 @@ def _rmse(predicted: np.ndarray) -> float:
 def test_a_branch_per_site_runs_with_one_site(tmp_path: Path) -> None:
     steps = [KFold(3), {"branch": {"by_metadata": "site", "steps": [Ridge()]}}, {"merge": "concat"}]
     with _run(steps, _table({"site": ["A"] * N}), tmp_path) as result:
-        assert result.cv_best_score == pytest.approx(_rmse(cross_val_predict(Ridge(), X, Y, cv=KFold(3))), rel=1e-4)
+        assert result.best.score() == pytest.approx(_rmse(cross_val_predict(Ridge(), X, Y, cv=KFold(3))), rel=1e-4)
         file = result.export(tmp_path / "model.n4a")
-    predicted = nirs4all.predict(file, {"X": NEW, "metadata": {"site": np.array(["A"] * len(NEW))}}).y_pred
+    predicted = nirs4all.predict(file, {"X": NEW, "metadata": {"site": np.array(["A"] * len(NEW))}}).predicted
     np.testing.assert_allclose(np.ravel(predicted), Ridge().fit(X, Y).predict(NEW), rtol=1e-3)
 
 
@@ -59,20 +60,20 @@ def test_classes_in_an_object_array(tmp_path: Path, names: list[Any]) -> None:
         file = result.export(tmp_path / "model.n4a")
     names = [str(name) if isinstance(name, datetime.date) else name for name in np.unique(classes)]  # A model file holds the text of a date.
     expected = np.array(names, dtype=object)[RandomForestClassifier(20, random_state=0).fit(X, codes).predict(NEW)]
-    assert np.ravel(nirs4all.predict(file, NEW).y_pred).tolist() == expected.tolist()
+    assert numbers(nirs4all.predict(file, NEW).predicted).tolist() == expected.tolist()
 
 
 def test_a_classifier_that_saw_one_class_predicts_it(tmp_path: Path) -> None:
     with _run([KFold(3), RandomForestClassifier(5, random_state=0)], (X, np.full(N, 3)), tmp_path) as result:
         file = result.export(tmp_path / "model.n4a")
-    assert np.ravel(nirs4all.predict(file, NEW).y_pred).tolist() == [3.0] * len(NEW)
+    assert numbers(nirs4all.predict(file, NEW).predicted).tolist() == [3.0] * len(NEW)
 
 
 def test_sites_that_are_dates_are_found_again_in_predict(tmp_path: Path) -> None:
     days = np.array(["2024-01-01", "2024-01-02"], dtype="datetime64[ns]")
     with _run([KFold(3), {"branch": {"by_metadata": "site", "steps": [Ridge()]}}], _table({"site": days[np.arange(N) % 2]}), tmp_path) as result:
         file = result.export(tmp_path / "model.n4a")
-    predicted = np.ravel(nirs4all.predict(file, {"X": NEW, "metadata": {"site": days[np.arange(len(NEW)) % 2]}}).y_pred)
+    predicted = numbers(nirs4all.predict(file, {"X": NEW, "metadata": {"site": days[np.arange(len(NEW)) % 2]}}).predicted)
     for site in (0, 1):
         expected = Ridge().fit(X[site::2], Y[site::2]).predict(NEW[site::2])
         np.testing.assert_allclose(predicted[site::2], expected, rtol=1e-3)
@@ -87,7 +88,7 @@ def test_the_text_nan_is_a_missing_sample_name_for_a_fold_file(tmp_path: Path) -
     with pytest.warns(UserWarning, match="2 of 45 training rows have no label in 'sample'"):
         result = _run([{"split": str(tmp_path / "folds.json")}, Ridge()], _table({"sample": samples}, repetition="sample"), tmp_path)
     with result:
-        assert result.cv_best_score > 0
+        assert result.best.score() > 0
 
 
 @pytest.mark.parametrize("missing", [np.nan, None], ids=["NaN", "None"])
@@ -99,8 +100,8 @@ def test_two_group_columns_with_missing_cells_keep_the_unnamed_rows_together(tmp
         warnings.simplefilter("ignore")
         result = _run(steps, _table({"block": first, "tray": second}), tmp_path)
     with result:
-        rows = [row for row in result.predictions.filter_predictions(partition="val") if str(row["fold_id"]).removeprefix("fold").isdigit()]
-        folds = [set(np.asarray(row["sample_indices"], dtype=int).tolist()) for row in rows]
+        rows = [row for row in lines(result, partition="cv") if str(row["fold"]).removeprefix("fold").isdigit()]
+        folds = [set(np.asarray(row["positions"], dtype=int).tolist()) for row in rows]
     assert sorted(row for fold in folds for row in fold) == list(range(N))
     for tray in "abc":
         unnamed = {row for row in range(N) if row % 5 == 0 and second[row] == tray}
@@ -115,12 +116,12 @@ def test_scores_per_sample_with_a_missing_name(tmp_path: Path) -> None:
         warnings.simplefilter("ignore")
         result = _run([KFold(3), Ridge()], _table({"sample": samples}, repetition="sample"), tmp_path)
     with result:
-        plain = {row["fold_id"]: row for row in result.predictions.filter_predictions(partition="val")}
-        rows = list(result.top(10, by_repetition="sample", score_scope="folds"))
+        plain = {row["fold"]: row for row in lines(result.models.score_on("scan"), partition="cv")}
+        rows = [row for row in lines(result.models.average_scans("sample"), partition="cv") if row["fold"] != "folds"]
         assert len(rows) == 3
         for row in rows:
-            held_out = np.asarray(plain[row["fold_id"].removesuffix("_agg")]["sample_indices"], dtype=int)
+            held_out = np.asarray(plain[row["fold"]]["positions"], dtype=int)
             fit = np.setdiff1d(np.arange(N), held_out)
             names = np.where(SAMPLE == 3, -1 - np.arange(N), SAMPLE)
             table = pd.DataFrame({"sample": names[held_out], "y": Y[held_out], "p": Ridge().fit(X[fit], Y[fit]).predict(X[held_out])}).groupby("sample").mean()
-            assert row["val_score"] == pytest.approx(float(np.sqrt(((table["y"] - table["p"]) ** 2).mean())), rel=1e-4)
+            assert row["score"] == pytest.approx(float(np.sqrt(((table["y"] - table["p"]) ** 2).mean())), rel=1e-4)

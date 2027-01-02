@@ -1,4 +1,4 @@
-"""`result.report()`: Core reads the rows of the Python engine. Each number is computed again here from the rows."""
+"""`models.report()`. Each number is computed again here from the rows."""
 
 import numpy as np
 import pytest
@@ -7,6 +7,7 @@ from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import KFold, StratifiedKFold
 
 import nirs4all
+from tests._core_reads import lines
 
 RNG = np.random.default_rng(0)
 X = RNG.normal(size=(60, 12))
@@ -16,7 +17,7 @@ QUIET = {"verbose": 0, "save_charts": False}
 
 
 def _rmse(rows):
-    residuals = np.concatenate([np.ravel(row["y_true"]) - np.ravel(row["y_pred"]) for row in rows])
+    residuals = np.concatenate([np.ravel(row["measured"]) - np.ravel(row["predicted"]) for row in rows])
     return np.sqrt(np.mean(residuals**2))
 
 
@@ -25,10 +26,10 @@ def test_a_classifier():
     spectra = X + np.eye(12)[codes]
     data = {"train_x": spectra[:45], "train_y": codes[:45], "test_x": spectra[45:], "test_y": codes[45:]}
     with nirs4all.run([StratifiedKFold(3), LogisticRegression()], data, **QUIET) as result:
-        (row,) = result.report()
-        (pooled,) = result.predictions.filter_predictions(partition="val", fold_id="avg")
-    assert (row["names"]["cv_score"], row["names"]["test_score"]) == ("CV_BalAcc", "Test_BalAcc")
-    assert row["cv_score"] == pytest.approx(balanced_accuracy_score(np.ravel(pooled["y_true"]), np.ravel(pooled["y_pred"])))
+        report = result.models.report()
+        (pooled,) = lines(result, partition="cv", fold="folds")
+    assert len(report) == 1 and {"CV balanced accuracy", "Test balanced accuracy"} <= set(report)
+    assert report["CV balanced accuracy"][0] == pytest.approx(balanced_accuracy_score(np.ravel(pooled["measured"]), np.ravel(pooled["predicted"])))
 
 
 def test_a_row_with_two_targets_counts_once() -> None:
@@ -36,6 +37,7 @@ def test_a_row_with_two_targets_counts_once() -> None:
     x = rng.normal(size=(40, 5))
     y = x[:, :2] + rng.normal(size=(40, 2)) * 0.1
     data = {"train_x": x[:30], "train_y": y[:30], "test_x": x[30:], "test_y": y[30:]}
-    (line, *_) = nirs4all.run([KFold(3), Ridge()], data, verbose=0, save_charts=False).report()
-    counts = {one["partition"]: one["statistics"]["sample_count"] for one in line["partitions"]}
-    assert counts["val"] == 30 and counts["test"] == 10
+    scores = nirs4all.run([KFold(3), Ridge()], data, verbose=0, save_charts=False).best.scores()
+    pooled = scores[(scores["basis"] == "pooled") & (scores["metric"] == "rmse")]
+    counts = dict(zip(pooled["partition"], pooled["count"], strict=True))
+    assert counts["cv"] == 30 and counts["test"] == 10

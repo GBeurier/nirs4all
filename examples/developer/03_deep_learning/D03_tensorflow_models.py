@@ -132,8 +132,8 @@ result = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nnicon predictions: {result.num_predictions}")
-print(f"Best score: {result.best_score:.4f}")
+print(f"\nnicon models: {len(result.models)}")
+print(f"Best RMSE in cross-validation: {result.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 2: decon - Depthwise Convolution Architecture
@@ -183,8 +183,8 @@ result = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\ndecon predictions: {result.num_predictions}")
-print(f"Best score: {result.best_score:.4f}")
+print(f"\ndecon models: {len(result.models)}")
+print(f"Best RMSE in cross-validation: {result.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 3: Model Comparison - nicon vs PLS
@@ -219,8 +219,8 @@ result = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nPLS vs nicon comparison: {result.num_predictions} predictions")
-print(f"Branches: {result.predictions.get_unique_values('branch_name')}")
+print(f"\nPLS vs nicon comparison: {len(result.models)} models")
+print(f"Branches: {[model.branch for model in result.models]}")
 
 # =============================================================================
 # Section 4: Model Configuration

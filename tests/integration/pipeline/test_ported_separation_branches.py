@@ -23,6 +23,7 @@ from sklearn.preprocessing import MinMaxScaler, Normalizer, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -87,11 +88,11 @@ def _dataset(blocks: list[np.ndarray], y: np.ndarray, sites: np.ndarray | None =
 
 def _run(pipeline: list[Any], dataset: SpectroDataset, tmp_path: Path, best: float | None = None, **options: Any) -> list[dict[str, Any]]:
     with nirs4all.run(pipeline, dataset, workspace_path=tmp_path, save_charts=False, verbose=0, **options) as result:
-        rows = result.predictions.filter_predictions()
-        lowest = min(row["val_score"] for row in rows if row["fold_id"] == "avg" and row["partition"] == "val")
+        rows = lines(result)
+        lowest = min(row["score"] for row in rows if row["fold"] == "folds" and row["partition"] == "cv")
         best = lowest if best is None else best
-        assert result.cv_best_score == pytest.approx(best, abs=TOLERANCE)
-        assert result.final["fold_id"] == "final" and result.final["val_score"] == pytest.approx(best, abs=TOLERANCE)
+        assert result.best.score() == pytest.approx(best, abs=TOLERANCE)
+        assert result.best.refitted
     return rows
 
 
@@ -110,25 +111,25 @@ def _check_sources(case: tuple[Any, list[Any], tuple[Options, Options]], sources
     matched: tuple[list[int], list[int]] = ([], [])
     errors: tuple[dict[str, float], dict[str, float]] = ({}, {})
     final: tuple[list[str], list[str]] = ([], [])
-    for variant, source in sorted({(row["variant_id"], int(row["branch_name"].removeprefix("source_"))) for row in rows}):
-        mine = {(row["partition"], str(row["fold_id"])): row for row in rows
-                if row["branch_name"] == f"source_{source}" and row["variant_id"] == variant}
-        scopes = [(("val", f"fold{fold}"), fit, validation) for fold, (fit, validation) in enumerate(folds)]
-        errors[source][variant] = mine["val", "avg"]["val_score"]
-        if ("test", "final") in mine:
-            scopes.append((("test", "final"), everything, np.arange(TRAIN, TOTAL)))
+    for variant, source in sorted({(row["variant"], int(row["branch"].removeprefix("source_"))) for row in rows}):
+        mine = {(row["partition"], str(row["fold"])): row for row in rows
+                if row["branch"] == f"source_{source}" and row["variant"] == variant}
+        scopes = [(("cv", f"fold{fold}"), fit, validation) for fold, (fit, validation) in enumerate(folds)]
+        errors[source][variant] = mine["cv", "folds"]["score"]
+        if ("test", "refit") in mine:
+            scopes.append((("test", "refit"), everything, np.arange(TRAIN, TOTAL)))
             final[source].append(variant)
 
         def same(option: tuple[Any, ...], mine: dict[Any, Any] = mine, scopes: list[Any] = scopes, block: np.ndarray = blocks[source]) -> bool:
             for key, fit, ids in scopes:
                 row = mine[key]
-                indices = np.asarray(row["sample_indices"])
+                indices = np.asarray(row["positions"])
                 assert sorted(indices) == sorted(ids)
-                np.testing.assert_allclose(np.ravel(row["y_true"]), y[indices], rtol=1e-12)
+                np.testing.assert_allclose(np.ravel(row["measured"]), y[indices], rtol=1e-12)
                 points = _points(option, block, y, fit, indices)
-                if not np.allclose(np.ravel(row["y_pred"]), points, rtol=TOLERANCE, atol=TOLERANCE):
+                if not np.allclose(np.ravel(row["predicted"]), points, rtol=TOLERANCE, atol=TOLERANCE):
                     return False
-                assert row[f"{key[0]}_score"] == pytest.approx(root_mean_squared_error(y[indices], points), abs=TOLERANCE)
+                assert row["score"] == pytest.approx(root_mean_squared_error(y[indices], points), abs=TOLERANCE)
             return True
 
         index, = [index for index, option in enumerate(options[source]) if same(option)]
@@ -156,15 +157,15 @@ def _group_points(scalers: list[Any], sources: Any, sites: np.ndarray) -> tuple[
     """Predictions of each (site, scaler, scope), and the scaler with the lowest validation error of each site."""
     blocks, y = sources
     x, names = blocks[0], np.unique(sites)
-    scopes = {("val", f"fold{fold}"): scope for fold, scope in enumerate(SPLITTER.split(np.arange(TRAIN)))}
-    scopes["test", "final"] = np.arange(TRAIN), np.arange(TRAIN, TOTAL)
+    scopes = {("cv", f"fold{fold}"): scope for fold, scope in enumerate(SPLITTER.split(np.arange(TRAIN)))}
+    scopes["test", "refit"] = np.arange(TRAIN), np.arange(TRAIN, TOTAL)
     points: dict[Any, dict[int, float]] = {}
     for site, (index, scaler), (scope, (fit, ids)) in product(names, enumerate(scalers), scopes.items()):
         train, evaluate = fit[sites[fit] == site], ids[sites[ids] == site]
         points[site, index, scope] = dict(zip(evaluate, make_pipeline(scaler, Ridge()).fit(x[train], y[train]).predict(x[evaluate]), strict=True))
 
     def error(site: Any, index: int) -> float:
-        return float(np.mean([(value - y[row]) ** 2 for scope in scopes if scope[0] == "val" for row, value in points[site, index, scope].items()]))
+        return float(np.mean([(value - y[row]) ** 2 for scope in scopes if scope[0] == "cv" for row, value in points[site, index, scope].items()]))
 
     return scopes, points, tuple(min(range(len(scalers)), key=lambda index: error(site, index)) for site in names)
 
@@ -174,20 +175,19 @@ def _check_groups(scalers: list[Any], pipeline: list[Any], sources: Any, sites: 
     blocks, y = sources
     names = np.unique(sites)
     scopes, points, best = _group_points(scalers, sources, sites)
-    # The score of the run covers the rows of all sites. A row that two folds validate has the mean of its predictions.
-    repeated: dict[int, list[float]] = {}
+    # The score of the run covers the rows of all sites. A row that two folds validate counts twice.
+    errors: list[float] = []
     for (site, index, scope), values in points.items():
-        if scope[0] == "val" and index == best[list(names).index(site)]:
-            for row, value in values.items():
-                repeated.setdefault(row, []).append(value)
-    score = root_mean_squared_error(y[list(repeated)], [np.mean(values) for values in repeated.values()])
+        if scope[0] == "cv" and index == best[list(names).index(site)]:
+            errors += [value - y[row] for row, value in values.items()]
+    score = float(np.sqrt(np.mean(np.square(errors))))
     rows = _run(pipeline, _dataset([blocks[0]], y, sites), tmp_path, score)
     for scope, (_, ids) in scopes.items():
         observed: dict[Any, dict[int, float]] = {}
         for row in rows:
-            if (row["partition"], str(row["fold_id"])) == scope:
-                key = row["variant_id"]
-                observed.setdefault(key, {}).update(zip(row["sample_indices"], np.ravel(row["y_pred"]), strict=True))
+            if (row["partition"], str(row["fold"])) == scope:
+                key = row["variant"]
+                observed.setdefault(key, {}).update(zip(row["positions"], np.ravel(row["predicted"]), strict=True))
         found = []
         for values in observed.values():
             assert sorted(values) == sorted(ids)
@@ -218,9 +218,9 @@ def test_generated_metadata_groups_with_a_join_keep_the_selected_models(sources,
     pipeline = [SPLITTER, _by_site(SCALERS, Ridge()), {"merge": "concat"}]
     with nirs4all.run(pipeline, _dataset([blocks[0]], y, sites), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         archive = result.export(tmp_path / "groups.n4a")
-    replay = np.ravel(nirs4all.predict(archive, _dataset([blocks[0]], y, sites)).y_pred)
+    replay = np.ravel(nirs4all.predict(archive, _dataset([blocks[0]], y, sites)).predicted)
     _, points, best = _group_points([StandardScaler(), Normalizer()], sources, sites)
-    expected = {row: value for site, index in zip(np.unique(sites), best, strict=True) for row, value in points[site, index, ("test", "final")].items()}
+    expected = {row: value for site, index in zip(np.unique(sites), best, strict=True) for row, value in points[site, index, ("test", "refit")].items()}
     np.testing.assert_allclose(replay[-len(expected):], [expected[row] for row in sorted(expected)], rtol=TOLERANCE, atol=TOLERANCE)
 
 

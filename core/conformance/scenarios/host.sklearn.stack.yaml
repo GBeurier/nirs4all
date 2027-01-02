@@ -23,8 +23,11 @@ recipe:
 expect:
   outcome: run
   anchor: anchors/host.sklearn.stack.json
-  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-9}
+  selection: {score: cv.rmse, atol: 1.0e-9}
   oof: {atol: 1.0e-9}
   scores: {kind: regression, atol: 1.0e-12}
   fit_scope: {folds: declared}
   replay: {atol: 1.0e-9}
+hosts:
+  browser:
+    pending: {refused: "needs a `python` host", gap: "A page has no Python"}

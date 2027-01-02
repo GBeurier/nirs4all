@@ -17,6 +17,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
+from tests._core_reads import lines
 
 pytestmark = [pytest.mark.parity]
 
@@ -52,16 +53,16 @@ def test_nested_list_fits_inside_each_fold_and_replays_the_best_model(tmp_path, 
     errors = [np.sqrt(np.mean((y - values) ** 2)) for values in oof]
 
     with nirs4all.run(pipeline, (x, y), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(partition="val")
+        rows = lines(result, partition="cv")
         for fold, (_, validation) in enumerate(folds):
-            shown = [row for row in rows if str(row["fold_id"]) == f"fold{fold}"]
+            shown = [row for row in rows if str(row["fold"]) == f"fold{fold}"]
             assert len(shown) == len(estimators)
-            assert all(sorted(row["sample_indices"]) == sorted(validation) for row in shown)
-            gaps = np.asarray([[np.abs(np.ravel(row["y_pred"]) - values[row["sample_indices"]]).max() for values in oof] for row in shown])
+            assert all(sorted(row["positions"]) == sorted(validation) for row in shown)
+            gaps = np.asarray([[np.abs(np.ravel(row["predicted"]) - values[row["positions"]]).max() for values in oof] for row in shown])
             # Each displayed model matches one recomputed model, and no two share it.
             assert sorted(gaps.argmin(axis=1)) == list(range(len(estimators)))
             assert gaps.min(axis=1).max() <= _TOLERANCE
-        assert result.cv_best_score == pytest.approx(min(errors), abs=_TOLERANCE)
-        replayed = np.asarray(nirs4all.predict(result.export(tmp_path / "nested.n4a"), x[:4]).y_pred).ravel()
+        assert result.best.score() == pytest.approx(min(errors), abs=_TOLERANCE)
+        replayed = np.asarray(nirs4all.predict(result.export(tmp_path / "nested.n4a"), x[:4]).predicted).ravel()
     best = clone(estimators[int(np.argmin(errors))]).fit(x, y)
     np.testing.assert_allclose(replayed, best.predict(x[:4]), rtol=0, atol=_TOLERANCE)

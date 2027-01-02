@@ -1,103 +1,51 @@
 # Predictions and Deployment
 
-After training, nirs4all gives you a `RunResult` containing scores, ranked
-configurations, and the ability to export trained pipelines. This page
-explains how to interpret results, save models, make predictions on new data,
-and adapt models to new conditions.
+A run gives you models with their errors. This page shows how they become predictions on new samples: read the errors, export a
+model, predict, explain, and train again.
 
 ---
 
-## RunResult
+## Read the Results
 
-Every call to `nirs4all.run()` returns a `RunResult` object. It is your entry
-point for everything that happened during training.
-
-### Key properties
-
-| Property               | What it returns                                    |
-|------------------------|----------------------------------------------------|
-| `result.best_score`    | Primary `test_score` of the selected entry         |
-| `result.cv_best_score` | Validation score of the best CV entry              |
-| `result.best_rmse`     | RMSE of the same selected entry as `best_score`     |
-| `result.best_r2`       | R-squared of that same selected entry              |
-| `result.final`         | Refit entry (`fold_id="final"`)                    |
-| `result.final_score`   | Refit model's test score (RMSEP)                   |
-| `result.num_predictions` | Total number of prediction entries                |
-
-`result.best` prefers the selected refit entry when one exists and otherwise
-uses the best CV entry. `best_score` is its primary test-score field, not an
-alias for pooled RMSECV. Use `cv_best_score` to read CV validation evidence;
-inspect the entry's partition and evaluation metadata before interpreting a
-score as held-out performance.
-
-### Ranking variants
-
-When you use generators to produce multiple variants, `result.top(n)` gives
-you the best N configurations:
+`nirs4all.run()` returns the results: `result.models` has all the models, and `result.best` the one that the cross-validation chose.
 
 ```python
-for entry in result.top(5, fold_id="avg"):
-    print(entry["model_name"], entry["preprocessings"], entry["val_score"], entry["scores"]["val"]["rmse"], entry["scores"]["val"]["r2"])
+best = result.best
+best.score("cv.rmse")        # RMSECV, the error that chose this model
+best.score("test.rmse")      # RMSEP, the error of the final model on the test samples
+result.models.table()        # one line for each model
 ```
 
-`fold_id="avg"` keeps one row per configuration. Without it, the folds, the
-averages and the refit of one configuration are separate rows. `val_score` is
-the cross-validation score used for the ranking. `scores` holds every metric of
-the partitions `train`, `val` and `test` that the row has.
-
-To list only the refitted models:
-
-```python
-result.top(5, score_scope="refit")
-```
+Choose with the cross-validation. Read the test error once, for the model that you chose: it then says what to expect on new
+samples. See {doc}`/user_guide/predictions/analyzing_results`.
 
 ---
 
 ## Exporting a Model
 
-The `.export()` method packages the best trained pipeline into a standalone
-`.n4a` bundle file. This file contains the preprocessing chain, model
-weights, and metadata -- everything needed to make predictions without the
-original workspace.
+`export` writes the best trained recipe in one `.n4a` file: the preprocessing, the model and its scores.
 
 ```python
 result.export("model.n4a")
 ```
 
-The bundle is a self-contained ZIP archive. You can share it with colleagues,
-deploy it to a server, or archive it for later use.
-
-:::{tip}
-The exported model includes the full preprocessing chain. When you load it for
-prediction, data passes through the same transforms (scaling, SNV, etc.) that
-were applied during training.
-:::
-
-See {doc}`/user_guide/predictions/exporting_models` for bundle formats and
-compatibility details.
+You can send this file to a colleague or to a server, or keep it. By default it holds no data of your laboratory: no spectra, no
+measured values, no names of samples. See {doc}`/user_guide/predictions/exporting_models` to put more in it.
 
 ---
 
 ## Making Predictions
 
-To apply a trained model to new data, use `nirs4all.predict()`:
-
 ```python
 import nirs4all
 
-predictions = nirs4all.predict("model.n4a", new_data)
+prediction = nirs4all.predict("model.n4a", new_data)
+prediction.predicted         # the values
+prediction.table()           # with the names of the samples
 ```
 
-`new_data` accepts the same formats as the `dataset` parameter in
-`nirs4all.run()` -- a path to a folder, NumPy arrays, a dictionary, or a
-SpectroDataset.
-
-The predict function:
-
-1. Loads the saved preprocessing chain from the bundle.
-2. Applies each transform in order (using saved fitted parameters).
-3. Passes the transformed data through the saved model.
-4. Returns a `PredictResult` with predicted values.
+`new_data` takes the same forms as the `dataset` of `nirs4all.run()`: a folder, arrays, a dictionary, or a
+`SpectroDataset`. Give the raw spectra: the file applies the fitted steps.
 
 ---
 
@@ -194,7 +142,7 @@ The typical deployment workflow looks like this:
 1. Develop       nirs4all.run(pipeline, dataset)
                     |
                     v
-2. Evaluate      result.best_score, result.top(5)
+2. Evaluate      result.best.score("cv.rmse"), result.models.top(5)
                     |
                     v
 3. Export        result.export("model.n4a")
@@ -218,8 +166,8 @@ prediction without the original training environment.
 ## Next Steps
 
 - {doc}`pipelines` -- understand pipeline definition and step types.
-- {doc}`cross_validation` -- learn how `result.best` and `result.final`
-  differ.
+- {doc}`cross_validation` -- learn how the errors of the folds and of the final
+  model differ.
 - {doc}`/user_guide/predictions/exporting_models` -- bundle format and
   compatibility.
 - {doc}`/reference/api/session` -- stateful workflow reference.

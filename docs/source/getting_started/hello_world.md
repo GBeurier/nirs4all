@@ -64,12 +64,12 @@ import nirs4all
 
 result = nirs4all.run("pipeline.yaml", "dataset.yaml", name="wheat_pls", random_state=1)
 
-print(f"Cross-validation: RMSE {result.cv_best_score:.3f}")
-print(f"Test rows: RMSE {result.best_rmse:.3f}")
+print(f"Cross-validation: RMSE {result.best.score('cv.rmse'):.3f}")
+print(f"Test rows: RMSE {result.best.score('test.rmse'):.3f}")
 result.export("wheat_protein.n4a")
 ```
 
-The file `wheat_protein.n4a` holds the prepared steps and the final model. {doc}`/user_guide/predictions/making_predictions`
+The file `wheat_protein.n4a` holds the prepared steps and the final model, and no spectra of yours. {doc}`/user_guide/predictions/making_predictions`
 shows how to predict with it.
 
 ## In another language

@@ -6,7 +6,7 @@ labels <- c("barley", "rice", "wheat")[findInterval(y, c(-1.5, 1.5)) + 1L]
 folds <- nirs4all_controller(split = function(X) split(seq_len(nrow(X)), rep(1:3, length.out = nrow(X))))
 frame <- function(M) { M <- as.data.frame(M); names(M) <- paste0("band", seq_len(ncol(M))); M }
 run <- function(recipe, target = y) {
-  expect_warning(result <- nirs4all_run(recipe, list(X = X, y = target), random_state = 1), "was trained before this run")
+  expect_warning(result <- nirs4all_run(recipe, list(X = X, y = target), random_state = 1, verbose = 0), "was trained before this run")
   result
 }
 
@@ -17,17 +17,17 @@ test_that("a recipe uses a trained R model as it is, and the exported model hold
   file <- tempfile(fileext = ".rds")
   saveRDS(model, file)
   expected <- unname(predict(model, frame(new)))
-  expect_equal(nirs4all_predict(file, new)$y_pred, expected)
+  expect_equal(nirs4all_predict(file, new)$predicted, expected)
   for (step in list(file, list(model = file), list(model = nirs4all_trained(model)), nirs4all_trained(file))) {
     result <- run(list(folds, step))
-    expect_equal(nirs4all_predict(result, new)$y_pred, expected)
+    expect_equal(nirs4all_predict(result, new)$predicted, expected)
   }
   exported <- tempfile(fileext = ".n4a")
   nirs4all_export(run(list(folds, list(model = file))), exported)
   unlink(file)
-  expect_equal(nirs4all_predict(exported, new)$y_pred, expected)
+  expect_equal(nirs4all_predict(exported, new)$predicted, expected)
   expect_warning(again <- nirs4all_retrain(exported, list(X = X[1:40, ], y = y[1:40])), "was trained before this run")
-  expect_equal(nirs4all_predict(again, new)$y_pred, expected)
+  expect_equal(nirs4all_predict(again, new)$predicted, expected)
 })
 
 test_that("a trained transformation prepares the data", {
@@ -38,7 +38,7 @@ test_that("a trained transformation prepares the data", {
   columns <- function(M) frame(unname(predict(pca, M)))
   expected <- unname(predict(lm(y ~ ., data = cbind(columns(X), y = y)), columns(new)))
   for (step in list(nirs4all_trained(pca), list(preprocessing = file)))
-    expect_equal(nirs4all_predict(run(list(step, folds, nirs4all_operator("stats::lm"))), new)$y_pred, expected)
+    expect_equal(nirs4all_predict(run(list(step, folds, nirs4all_operator("stats::lm"))), new)$predicted, expected)
 })
 
 test_that("a trained classifier keeps its classes", {
@@ -48,14 +48,15 @@ test_that("a trained classifier keeps its classes", {
   scores <- predict(model, frame(new), type = "prob")
   result <- run(list(folds, list(model = nirs4all_trained(model))), labels)
   answer <- nirs4all_predict(result, new)
-  expect_equal(unname(answer$y_proba), unname(unclass(scores)), ignore_attr = TRUE)
-  expect_equal(answer$class_names, colnames(scores))
+  expect_equal(unname(answer$probabilities), unname(unclass(scores)), ignore_attr = TRUE)
+  expect_equal(answer$classes, colnames(scores))
   other <- randomForest::randomForest(frame(X), factor(ifelse(y > 0, "maize", "rice")), ntree = 5)
   expect_error(suppressWarnings(nirs4all_run(list(folds, list(model = nirs4all_trained(other))), list(X = X, y = labels))), "knows the class `maize`")
 })
 
 test_that("trained objects of several libraries predict as their library does", {
-  trained <- function(object) nirs4all_predict(nirs4all_trained(object), new)$y_pred
+  skip_without_core()
+  trained <- function(object) nirs4all_predict(nirs4all_trained(object), new)$predicted
   data <- cbind(frame(X), y = y)
   if (requireNamespace("pls", quietly = TRUE)) {
     expect_equal(trained(pls::plsr(y ~ X, ncomp = 3)), drop(predict(pls::plsr(y ~ X, ncomp = 3), new, ncomp = 3)), ignore_attr = TRUE)
@@ -69,7 +70,7 @@ test_that("trained objects of several libraries predict as their library does", 
     path <- glmnet::glmnet(X, y)
     expect_error(nirs4all_trained(path), "one for each lambda")
     step <- nirs4all_trained(path, predict = function(object, X) predict(object, X, s = 0.1))
-    expect_equal(nirs4all_predict(step, new)$y_pred, drop(predict(path, new, s = 0.1)), ignore_attr = TRUE)
+    expect_equal(nirs4all_predict(step, new)$predicted, drop(predict(path, new, s = 0.1)), ignore_attr = TRUE)
   }
   if (requireNamespace("parsnip", quietly = TRUE)) {
     fitted <- parsnip::fit(parsnip::set_engine(parsnip::linear_reg(), "lm"), y ~ ., data)
@@ -84,7 +85,7 @@ test_that("trained objects of several libraries predict as their library does", 
     expect_equal(trained(fitted), as.character(predict(fitted, frame(new))$class))
   }
   positive <- glm(y ~ ., binomial, transform(data, y = factor(ifelse(labels == "rice", "rice", "other"))))
-  expect_equal(nirs4all_predict(nirs4all_trained(positive), new)$y_proba[, "rice"], unname(predict(positive, frame(new), type = "response")))
+  expect_equal(nirs4all_predict(nirs4all_trained(positive), new)$probabilities[, "rice"], unname(predict(positive, frame(new), type = "response")))
   expect_error(nirs4all_trained(as.Date("2027-01-01")), "has no `predict`")
   expect_error(nirs4all_predict(nirs4all_trained(lm(y ~ ., data)), new[, 1:4]), "trained on 6 columns, and receives 4")
   expect_error(nirs4all_trained("absent.rds"), "no model file")

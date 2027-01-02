@@ -15,11 +15,11 @@ recipe:
     typed: {typed: true, targets: {amount: [2.5, 1.25, 4, 7]}}
     factors: {factors: true, options: {metadata: {lot: [z, a, z, b]}, groups: lot}}
     measured: {targets: {amount: ['2.5', '1.25', '4', '7'], kind: [z, a, z, b]}}
-    missing_number: {targets: {amount: [2.5, null, 4, 7]}, version: 2}
+    missing_number: {targets: {amount: [2.5, null, 4, 7]}}
     unit_ids: {options: {metadata: {unit: ['9007199254740993', '2', '3', '4']}, independent_unit_ids: unit}}
     mixed: {targets: {amount: [2.5, 1.25, 4, 7], kind: [z, a, z, b]}}
     logical: {targets: {ripe: [true, false, true, false]}}
-    missing: {targets: {kind: [z, a, '', b]}, version: 2}
+    missing: {targets: {kind: [z, a, '', b]}}
     large_text: {options: {sample_ids: ['9007199254740993', '2', '3', '4']}}
     large_number: {integer64: true, options: {sample_ids: ['9007199254740993', '2', '3', '4']}}
     mixed_ids: {options: {sample_ids: [a, 2, 3, 4]}}

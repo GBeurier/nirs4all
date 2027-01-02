@@ -72,35 +72,39 @@ fn every_fit_predicts_the_samples_of_its_fold_and_partition() {
     }
     let data = data();
     let y = numbers(&data["dataset"]["y"]["values"]);
-    let run = run_with(ridges(), &data, json!({"keep_predictions": "all"}));
-    let fits = run.lines(json!({})).into_iter();
-    let fits = fits.filter(|line| {
-        let fold = line["fold"].as_str().unwrap();
-        fold == "refit" || fold.starts_with('f') && fold != "folds"
-    });
-    let fits = fits.collect::<Vec<_>>();
-    for line in &fits {
-        let partition = line["partition"].as_str().unwrap();
-        let fold = line["fold"].as_str().unwrap();
-        let expected = (0..12).filter(|row| match partition {
-            "test" => TEST.contains(row),
-            _ if TEST.contains(row) => false,
-            "cv" => fold == format!("f{}", row % 3),
-            "train" => fold != format!("f{}", row % 3),
-            other => panic!("{other}"),
+    let ridge = |alpha: f64| json!({"model": {"class": RIDGE, "params": {"alpha": alpha}}});
+    // Two values of a parameter, then two recipes.
+    for dsl in [ridges(), json!([{"_or_": [ridge(0.1), ridge(100.0)]}])] {
+        let run = run_with(dsl, &data, json!({"keep_predictions": "all"}));
+        let fits = run.lines(json!({})).into_iter();
+        let fits = fits.filter(|line| {
+            let fold = line["fold"].as_str().unwrap();
+            fold == "refit" || fold.starts_with('f') && fold != "folds"
         });
-        // The samples are in the order of the dataset.
-        let found = places(line);
-        assert_eq!(found, expected.collect::<Vec<_>>(), "{partition} {fold}");
-        let ids = found.iter().map(|row| json!(format!("s{row}")));
-        assert_eq!(line["sample_ids"], ids.collect::<Value>());
-        for (row, measured) in found.iter().zip(numbers(&line["measured"])) {
-            assert_eq!(measured, y[*row]);
+        let fits = fits.collect::<Vec<_>>();
+        for line in &fits {
+            let partition = line["partition"].as_str().unwrap();
+            let fold = line["fold"].as_str().unwrap();
+            let expected = (0..12).filter(|row| match partition {
+                "test" => TEST.contains(row),
+                _ if TEST.contains(row) => false,
+                "cv" => fold == format!("f{}", row % 3),
+                "train" => fold != format!("f{}", row % 3),
+                other => panic!("{other}"),
+            });
+            // The samples are in the order of the dataset.
+            let found = places(line);
+            assert_eq!(found, expected.collect::<Vec<_>>(), "{partition} {fold}");
+            let ids = found.iter().map(|row| json!(format!("s{row}")));
+            assert_eq!(line["sample_ids"], ids.collect::<Value>());
+            for (row, measured) in found.iter().zip(numbers(&line["measured"])) {
+                assert_eq!(measured, y[*row]);
+            }
         }
+        // Each variant: three folds on three partitions. The selected one also has a refit, which
+        // predicts the training and the test rows.
+        assert_eq!(fits.len(), 9 + 9 + 2);
     }
-    // Each variant: three folds on three partitions. The selected one also has a refit, which
-    // predicts the training and the test rows.
-    assert_eq!(fits.len(), 9 + 9 + 2);
 }
 
 /// The scores of each name, from the predictions of the folds.
@@ -254,11 +258,11 @@ fn a_run_says_its_random_state_who_set_it_and_the_seed_of_each_step() {
         assert_eq!(store.run.notices.len(), notices, "{:?}", store.run.notices);
         assert_eq!(store.models[0].steps[0].seed, seed);
         // The stored model has the same entry.
-        let campaign = &run["package"]["effective_plan"]["campaign"];
-        for (name, value) in campaign["metadata"]["random_state"].as_object().unwrap() {
+        let campaign = &run.package().unwrap().effective_plan.campaign;
+        for (name, value) in campaign.metadata["random_state"].as_object().unwrap() {
             assert_eq!(state[name], *value);
         }
-        assert_eq!(campaign["root_seed"], seed);
+        assert_eq!(campaign.root_seed, Some(seed));
     }
 }
 
@@ -397,4 +401,90 @@ fn the_probabilities_follow_their_sample_and_their_class() {
         .probabilities(0, &block, &order, &other)
         .unwrap_err();
     assert!(error.contains("`e`"), "{error}");
+}
+
+/// Six listed folds hold out each row twice. They are draws, unless the list numbers its two
+/// cross-validations.
+#[test]
+fn listed_folds_are_repetitions_when_the_list_says_so() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    for repetition in [None, Some(1)] {
+        let (mut listed, second) = (folds(), folds());
+        for (at, fold) in second.as_array().unwrap().iter().enumerate() {
+            let mut fold = fold.clone();
+            fold["fold_id"] = json!(format!("g{at}"));
+            if let Some(repetition) = repetition {
+                fold["metadata"] = json!({"repetition": repetition});
+            }
+            listed.as_array_mut().unwrap().push(fold);
+        }
+        let run = run_with(ridges(), &data(), json!({"folds": listed}));
+        let found = run.store().folds.iter().map(|fold| fold.cv_repetition);
+        let second = repetition.unwrap_or_default();
+        assert_eq!(Vec::from_iter(found), [0, 0, 0, second, second, second]);
+    }
+}
+
+/// A dataset of the shared scenarios, with a recipe.
+fn run_scenario(data: &str, dsl: Value) -> Run {
+    let path = format!("../../../conformance/scenarios/data/{data}.json");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+    let data: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl});
+    let record = json!({"dataset": data, "pipeline": recipe});
+    crate::test_results::run(&record, "spectra", library.as_ref(), "run:scenario").unwrap()
+}
+
+/// These fields of the only model.
+fn fields(run: &Run, names: &[&str]) -> Vec<Value> {
+    let model = run.ask(
+        json!([{"op": "get", "models": [0]}]),
+        json!({"what": "models"}),
+    );
+    let model = &model.unwrap().record["models"][0];
+    names.iter().map(|name| model[name].clone()).collect()
+}
+
+fn pls() -> Value {
+    json!({"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 2, "solver": "nipals", "scale_x": true, "scale_y": true}}})
+}
+
+/// The dataset has 36 training rows, and its folds learn 27, 26 and 19 of them. The rows that the two filters flag are in
+/// `anchors/native.exclude.any.json` and `anchors/native.exclude.all.json`.
+#[test]
+fn a_fit_counts_the_rows_that_it_read_and_those_that_exclude_took_out() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let filters = json!([
+        {"class": "n4m:filters.y_outlier", "params": {"method": "zscore", "threshold": 1.5}},
+        {"class": "n4m:filters.high_leverage", "params": {"method": "pca", "n_components": 3, "threshold_multiplier": 1.1}}]);
+    for (mode, folds, refit) in [("any", [9, 10, 6], 12), ("all", [3, 2, 1], 3)] {
+        let step = json!({"exclude": filters, "mode": mode});
+        let run = run_scenario("native_spectra_40x28", json!([step, pls()]));
+        let found = fields(&run, &["n_train", "n_excluded"]);
+        assert_eq!(found, [json!(36 - refit), json!(refit)], "{mode}");
+        let fits = run.store().fits.iter().filter(|fit| fit.fold.is_some());
+        let found = Vec::from_iter(fits.map(|fit| (fit.n_learned, fit.n_excluded)));
+        let learned = [27, 26, 19].into_iter().zip(folds);
+        let expected = learned.map(|(rows, taken)| (rows - taken, taken));
+        assert_eq!(found, Vec::from_iter(expected), "{mode}");
+    }
+}
+
+/// Three of the twelve training rows are in the partition `val`, and decide alone.
+#[test]
+fn the_rows_of_the_validation_partition_name_the_score_that_chooses() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let run = run_scenario("native_dense_14x3.validation", json!([pls()]));
+    let found = fields(&run, &["n_train", "n_excluded", "selected_by"]);
+    assert_eq!(found, [json!(9), json!(0), json!("validation.rmse")]);
+    let selection = run.store().selection.as_ref().unwrap();
+    assert_eq!(selection.score, "validation.rmse");
+    assert_eq!(selection.ranked[0].value, run.score("validation.rmse"));
 }

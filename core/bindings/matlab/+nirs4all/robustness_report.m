@@ -4,9 +4,10 @@ function report = robustness_report(data, reference, scenarios, varargin)
 %   classes; each item of the cell array SCENARIOS also has its scenario. nirs4all.change_spectra makes the changed
 %   spectra. Options: mode, selector, slice_by, calibration and training_ids, as in nirs4all.robustness.
 o = nirs4all.internal.options(struct('mode', 'clean_frozen', 'selector', '', 'slice_by', {{}}, 'calibration', [], 'training_ids', []), varargin);
-audit = nirs4all.internal.auditMembers(o.calibration, o.slice_by, o.training_ids); if isstruct(scenarios), scenarios = num2cell(scenarios(:).'); end
+[text, flags] = nirs4all.internal.sent(data, struct('methods_library', nirs4all.internal.library()));
+[audit, flags] = nirs4all.internal.auditMembers(o.calibration, o.slice_by, o.training_ids, flags); if isstruct(scenarios), scenarios = num2cell(scenarios(:).'); end
 cases = cellfun(@caseText, scenarios(:).', 'UniformOutput', false);
-report = nirs4all.internal.warn(nirs4all.internal.call('robustness_report', struct('methods_library', nirs4all.internal.library()), nirs4all.internal.object('dataset', nirs4all.internal.datasetText(data), ...
+report = nirs4all.internal.warn(nirs4all.internal.call('robustness_report', flags, nirs4all.internal.object('dataset', text, ...
     'selector', nirs4all.internal.optional(o.selector, @nirs4all.internal.toJSON), 'mode', jsonencode(o.mode), 'reference', caseText(reference), ...
     'scenarios', ['[' strjoin(cases, ',') ']'], audit{:})));
 end

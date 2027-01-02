@@ -7,8 +7,11 @@ import pytest
 
 pytest.importorskip("sklearn")
 from nirs4all_core._dataset import dataset
-from nirs4all_core._native_pipeline import NativePipeline, run_pipeline
+from nirs4all_core._models import load_model
+from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._sdk import Sdk
 from nirs4all_core._sklearn_host import SklearnHost
+from reads import held_out
 from sklearn.base import clone
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.impute import MissingIndicator, SimpleImputer
@@ -29,16 +32,6 @@ NEW = np.where(RNG.random((6, 5)) < 0.2, np.nan, X[[0, 2, 3, 5, 6, 7]] + 0.1)
 NEW[0, 1] = np.nan
 
 
-def held_out(result):
-    blocks = [entry["predictions"] for entry in result.outcome["oof_averages"]]
-    block = next(block for block in blocks if block["fold_id"] == "avg")
-    return {unit["id"]: value[0] for unit, value in zip(block["unit_ids"], block["values"], strict=True)}
-
-
-def predicted(result, x):
-    return np.array(result.predict(x)["outputs"][0]["predictions"][0]["values"])[:, 0]
-
-
 def record(x=X):
     return dataset({"spectra": x}, y=Y, sample_ids=NAMES).to_dict()
 
@@ -48,17 +41,15 @@ def run(steps, x=X):
 
 
 def check(result, model, tmp_path):
-    rows = held_out(result)
+    rows = held_out(result.best)
     for fit, held in KFold(4).split(X):
         expected = np.ravel(clone(model).fit(X[fit], Y[fit]).predict(X[held]))
         np.testing.assert_allclose([rows[NAMES[row]] for row in held], expected, rtol=0, atol=1e-9)
     expected = np.ravel(clone(model).fit(X, Y).predict(NEW))
-    saved = NativePipeline.load(result.export(tmp_path / "model.n4a"), host=SklearnHost())
+    saved = load_model(result.export(tmp_path / "model.n4a"), Sdk(SklearnHost()))
     for trained in (result, saved):
-        np.testing.assert_allclose(predicted(trained, NEW), expected, rtol=0, atol=1e-9)
-        listed = trained.predict(dataset=dataset({"spectra": NEW}, sample_ids=NAMES[:6]).to_dict())
-        values = np.ravel(listed["outputs"][0]["predictions"][0]["values"])
-        np.testing.assert_allclose(values, expected, rtol=0, atol=1e-9)
+        for new in (NEW, dataset({"spectra": NEW}, sample_ids=NAMES[:6]).to_dict()):
+            np.testing.assert_allclose(trained.predict(new).predicted, expected, rtol=0, atol=1e-9)
 
 
 PASS = FunctionTransformer(np.negative)
@@ -82,7 +73,7 @@ def test_host_operators_receive_nan(steps, model, tmp_path):
 
 def test_copies_of_training_rows_keep_their_missing_values():
     steps = [{"sample_augmentation": {"transformers": [PASS], "count": 1}}, SimpleImputer(), Ridge()]
-    rows = held_out(run(steps))
+    rows = held_out(run(steps).best)
     for fit, held in KFold(4).split(X):
         x, y = np.concatenate([X[fit], -X[fit]]), np.concatenate([Y[fit], Y[fit]])
         expected = make_pipeline(SimpleImputer(), Ridge()).fit(x, y).predict(X[held])
@@ -92,7 +83,7 @@ def test_copies_of_training_rows_keep_their_missing_values():
 def test_a_search_reads_the_rows_with_their_missing_values():
     result = run([SimpleImputer(), {"_grid_": {"alpha": [0.01, 100.0]}, "model": Ridge()}])
     expected = make_pipeline(SimpleImputer(), Ridge(0.01)).fit(X, Y).predict(NEW)
-    np.testing.assert_allclose(predicted(result, NEW), expected, rtol=0, atol=1e-9)
+    np.testing.assert_allclose(result.predict(NEW).predicted, expected, rtol=0, atol=1e-9)
 
 
 def test_an_explanation_reads_rows_with_missing_values():
@@ -113,6 +104,6 @@ def test_a_method_refuses_a_missing_value_with_its_name_and_the_count():
         run(["n4m:preprocessing.scaling.standard_scale", Ridge()])
     result = run([SimpleImputer(), "n4m:preprocessing.scaling.standard_scale", Ridge()])
     expected = make_pipeline(SimpleImputer(), StandardScaler(), Ridge()).fit(X, Y).predict(NEW)
-    np.testing.assert_allclose(predicted(result, NEW), expected, rtol=0, atol=1e-9)
+    np.testing.assert_allclose(result.predict(NEW).predicted, expected, rtol=0, atol=1e-9)
     with pytest.raises(ValueError, match="infinite"):
         record(np.where(np.isnan(X), np.inf, X))

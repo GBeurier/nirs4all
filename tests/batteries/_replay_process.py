@@ -23,9 +23,9 @@ def main() -> None:
             # scikit-learn alone too. These IDs keep the row order of the run, so equality is exact.
             sources = x if request["blocks"] is None else np.split(x, np.cumsum(request["blocks"])[:-1], axis=1)
             result = nirs4all.predict(request["archive"], {"X": sources, "sample_ids": [f"row{k:06d}" for k in range(len(x))]})
-            arrays = {"predict": np.asarray(result.y_pred)}
-            if result.y_proba is not None:
-                arrays |= {"predict_proba": result.y_proba, "classes": np.asarray(result.class_names)}
+            arrays = {"predict": np.asarray(result.predicted)}
+            if result.probabilities is not None:
+                arrays |= {"predict_proba": result.probabilities, "classes": np.asarray(result.classes)}
             with open(request["output"], "wb") as output:
                 np.savez(output, **{name: value.astype(str) if value.dtype == object else value for name, value in arrays.items()})
             answer = {"status": "ok"}

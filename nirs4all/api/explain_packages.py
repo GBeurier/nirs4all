@@ -7,27 +7,26 @@ default engine, one by one. Their answer is the same ``nirs4all.explanation.v1``
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping
 from copy import copy
 from importlib import import_module
 from typing import Any
 
 import numpy as np
-from nirs4all_core._native_pipeline import NativePipeline
+from nirs4all_core._frame import NewRows
+from nirs4all_core._models import Model
 
 Predict = Callable[[np.ndarray], np.ndarray]
 
 
-def explain_with(engine: str, model: NativePipeline, x: np.ndarray, *, method: str, names: Sequence[str] | None, **options: Any) -> dict[str, Any]:
-    """Explain rows of ``x`` with a Python package and give the explanation record.
+def explain_with(engine: str, model: Model, rows: Mapping[str, Any], options: Mapping[str, Any]) -> dict[str, Any]:
+    """Explain rows with a Python package and give the explanation record.
 
     Args:
         engine: ``shap`` or ``lime``.
         model: A model that Core fitted.
-        x: Rows to explain and rows of the background.
-        method: ``auto``, ``permutation``, ``kernel`` or ``exact`` for ``shap``; ``auto`` for ``lime``.
-        names: Names of the columns, when the data has them.
-        **options: The options of Core.
+        rows: The rows to explain and those of the background, as the fields of a request.
+        options: The options of Core. ``method`` is ``auto``, ``permutation``, ``kernel`` or ``exact`` for ``shap``, and ``auto`` for ``lime``.
 
     Returns:
         The ``nirs4all.explanation.v1`` record.
@@ -51,8 +50,7 @@ def explain_with(engine: str, model: NativePipeline, x: np.ndarray, *, method: s
 
             def predict(values: np.ndarray) -> np.ndarray:
                 values = np.asarray(values, dtype=float)
-                request = {"model": fitted._record, "x": values, "mask": params["mask"]}
-                answer = fitted._ask_rows("predict", request, None, None)
+                answer = json.loads(model._sdk.call(model._fitted.predict, {"x": NewRows(values), "mask": params["mask"]}))
                 return np.asarray(answer["values"]).reshape(len(values), params["outputs"])
 
             seed, outputs = params["seed"] % 2**32, params["outputs"]  # NumPy takes 32 bits.
@@ -73,11 +71,9 @@ def explain_with(engine: str, model: NativePipeline, x: np.ndarray, *, method: s
             block = np.concatenate((expected[:, None, :], values), axis=1).astype("<f8", copy=False)
             return json.dumps({"shape": [len(rows), block.shape[1] * block.shape[2]], "result": str(version)}), block.tobytes()
 
-    fitted = copy(model)
-    fitted._hosts = [*model._hosts, Explainer()]
-    if names is not None:
-        options.setdefault("feature_names", list(names))
-    return fitted.explain(x, engine=engine, method=method, **options)
+    hosts = copy(model._sdk)
+    hosts.hosts = [*hosts.hosts, Explainer()]
+    return Model(hosts, fitted=model._fitted)._explanation(rows, options)
 
 
 def _kernel(shap: Any, predict: Predict, x: np.ndarray, background: np.ndarray, seed: int) -> tuple[np.ndarray, np.ndarray]:

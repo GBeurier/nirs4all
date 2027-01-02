@@ -38,7 +38,8 @@ result = nirs4all.run(
     verbose=1
 )
 
-print(f"Best RMSE: {result.best_score:.4f}")
+print(f"Cross-validation: RMSE {result.best.score('cv.rmse'):.4f}")
+print(f"Test samples: RMSE {result.best.score('test.rmse'):.4f}")
 ```
 
 ### Multiple Models
@@ -60,9 +61,8 @@ result = nirs4all.run([
     {"model": RandomForestRegressor(n_estimators=100)},
 ], "sample_data/regression.yaml", verbose=1)
 
-# Compare results
-for pred in result.top(n=5):
-    print(f"{pred['model_name']}: RMSE={pred['scores']['val']['rmse']:.4f}")
+# Compare results, the best first
+result.models.sort().table()
 ```
 
 ### Named Models
@@ -295,53 +295,23 @@ pipeline = [
 
 ## Accessing Results
 
-### The Result Object
-
-`nirs4all.run()` returns a `RunResult` with convenient accessors:
-
 ```python
 result = nirs4all.run(pipeline, dataset)
 
-# Quick access
-result.best_score        # Test score, NaN without test rows
-result.best              # Best prediction entry (dict)
-result.num_predictions   # Total number of prediction entries
+result.models.table()                                # one line for each model
+best = result.best                                   # the model that the cross-validation chose
+best.name, best.preprocessings, best.params
+best.score("cv.rmse")                                # also cv.r2, test.rmse, test.r2, ...
 
-# Top performers
-result.top(n=5)                                    # Top 5 by default metric
-result.top(n=5, rank_metric='r2')                  # Top 5 by R²
+rows = best.predictions("test")                      # the predictions of the test samples
+rows.measured, rows.predicted
 
-# All prediction rows
-result.predictions       # Predictions object, see "Filtering Results"
+result.models.filter(operator="PLSRegression").sort("cv.r2").table()
+best.folds()                                         # one line for each fold
 ```
 
-### Prediction Entry Structure
-
-Each prediction entry contains:
-
-```python
-pred = result.top(n=1)[0]
-print(pred['model_name'])      # "PLSRegression"
-print(pred['scores']['val']['rmse'])  # 0.1234
-print(pred['scores']['val']['r2'])    # 0.9876
-print(pred['fold_id'])         # "fold0", "fold1", …, "avg", "w_avg" or "final"
-print(pred['preprocessings'])  # "SNV>MinMaxScaler"
-print(pred['y_true'])          # numpy array
-print(pred['y_pred'])          # numpy array
-```
-
-### Filtering Results
-
-```python
-# Rows of one model
-pls_preds = result.predictions.filter_predictions(model_name='PLSRegression')
-
-# Rows of one fold
-fold_0 = result.predictions.filter_predictions(fold_id='fold0')
-
-# Rows of the test partition
-test_preds = result.predictions.filter_predictions(partition='test')
-```
+{doc}`/user_guide/predictions/analyzing_results` explains how to filter, compare and draw the models, and
+{doc}`/user_guide/scoring_and_refit` what each score means.
 
 ## Regression Models
 
@@ -476,8 +446,9 @@ result.export("my_model.n4a")
 ### Load and Use
 
 ```python
-predictions = nirs4all.predict("my_model.n4a", X_new)  # Same columns as the classification data
-y_pred = predictions.y_pred
+prediction = nirs4all.predict("my_model.n4a", X_new)  # Same columns as the classification data
+prediction.predicted       # the classes
+prediction.probabilities   # one column for each class of prediction.classes
 ```
 
 ## Tips and Best Practices
@@ -495,9 +466,9 @@ result = nirs4all.run([
     {"name": "PLS-20", "model": PLSRegression(n_components=20)},
 ], dataset)
 
-# Find optimal
-for pred in result.top(n=5, fold_id="avg"):
-    print(f"{pred['model_name']}: RMSE={pred['val_score']:.4f}")
+# Find the best
+for model in result.models.sort():
+    print(f"{model.name}: RMSECV={model.score('cv.rmse'):.4f}")
 ```
 
 ### Random State for Reproducibility
@@ -596,17 +567,11 @@ result = nirs4all.run(
 )
 
 # View results
-print(f"\n📊 Results Summary:")
-print(f"   Total predictions: {result.num_predictions}")
-print(f"   Best RMSE: {result.best_score:.4f}")
+print(result.text())
+print(result.models.top(5).table(columns=["name", "cv.rmse", "cv.r2", "test.rmse"]))
 
-print("\n🏆 Top 5 Models:")
-for i, pred in enumerate(result.top(n=5), 1):
-    print(f"   {i}. {pred['model_name']}: RMSE={pred['scores']['val']['rmse']:.4f}, R²={pred['scores']['val']['r2']:.4f}")
-
-# Export the classifier fitted above
+# Write the best model, chosen by the cross-validation
 result.export("best_model.n4a")
-print("\n✅ Best model exported to best_model.n4a")
 ```
 
 ## See Also

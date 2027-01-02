@@ -1,9 +1,9 @@
-//! Charts of a public dataset record: spectra, folds and targets.
-use std::collections::{BTreeMap, BTreeSet};
+//! Charts of a dataset: spectra, folds and targets.
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use dag_ml_core::{DslChartColor, DslChartOptions, DslChartRows};
-use nirs4all_io_core::public_dataset::normalize_dataset;
-use serde_json::{json, Value};
+use dag_ml_core::{DslChartColor, DslChartOptions, DslChartRows, FoldSet};
+use dag_ml_data_crate::{Codes, NONE};
+use nirs4all_io_core::dataset::{Cell, CheckedDataset, Column, Source, Task};
 
 use super::numbers::{bins, principal_places, summary, Summary};
 use super::*;
@@ -16,7 +16,8 @@ pub(super) struct Samples {
     pub classes: Vec<String>,
     pub partitions: Vec<String>,
     pub label: String,
-    fold_ids: Vec<String>,
+    /// The fold of each row, when the dataset names one.
+    fold_ids: Option<Codes>,
     /// Rows that an `exclude` step removed, with the names of its filters.
     pub removed: BTreeMap<usize, String>,
     /// The operator that made each copy.
@@ -24,6 +25,38 @@ pub(super) struct Samples {
     /// What the steps before a chart change in the training rows, by fold. The final fit has no
     /// name.
     pub changes: BTreeMap<String, Change>,
+}
+
+/// The names of the training rows and of the validation rows of a fold.
+#[derive(Clone, Debug)]
+pub(super) struct Fold {
+    pub name: String,
+    pub sides: [Vec<String>; 2],
+}
+
+impl Fold {
+    pub fn of_set(set: &FoldSet) -> Vec<Self> {
+        let folds = set.folds.iter().map(|fold| Self {
+            name: fold.fold_id.to_string(),
+            sides: [&fold.train_sample_ids, &fold.validation_sample_ids]
+                .map(|ids| ids.iter().map(ToString::to_string).collect()),
+        });
+        folds.collect()
+    }
+
+    /// The folds that the dataset lists.
+    pub fn of_dataset(data: &CheckedDataset) -> Vec<Self> {
+        let names = &data.rows.names;
+        let named = |rows: &[u32]| {
+            let rows = rows.iter().map(|row| names[*row as usize].to_string());
+            rows.collect()
+        };
+        let folds = data.listed_folds.iter().map(|fold| Self {
+            name: fold.id.to_string(),
+            sides: [named(&fold.train), named(&fold.validation)],
+        });
+        folds.collect()
+    }
 }
 
 /// What some steps change in the training rows of one fit.
@@ -140,107 +173,137 @@ fn blocks(tables: &[Table]) -> Result<Vec<(&Table, &Block)>> {
     Ok(blocks)
 }
 
-/// A run has already read the dataset. Its fold chart only needs the rows and their colours.
-pub(super) fn samples(record: &Value, by: Option<&str>, chart: &str) -> Result<Samples> {
-    let data = &record["dataset"];
-    let mut cells: Vec<Value> = match by {
-        Some(column) => {
-            let cells = data["metadata"][column].as_array();
-            let cells = cells.ok_or_else(|| format!("no metadata column `{column}`"))?;
-            let text = |cell: &Value| match cell {
-                Value::String(_) => cell.clone(),
-                Value::Null => json!("none"),
-                other => json!(other.to_string()),
-            };
-            cells.iter().map(text).collect()
-        }
-        None => {
-            let known = items(&data["target_mask"]["values"]);
-            let first = |row: &Value| row.get(0).unwrap_or(row).clone();
-            let hidden = |row: usize| known.get(row).map(first) == Some(json!(false));
-            let cells = items(&data["y"]["values"]).iter().enumerate();
-            let cell = |(row, cell)| {
-                if hidden(row) {
-                    Value::Null
-                } else {
-                    first(cell)
-                }
-            };
-            cells.map(cell).collect()
-        }
+/// The number of the class of each row, NaN without one, and the names of the classes in their
+/// order: that of the numbers, of the texts, or of the numbers in the texts.
+fn in_classes(cells: &Column, by_numbers_in_texts: bool) -> (Vec<f64>, Vec<String>) {
+    let written = |cell: Cell| match cell {
+        Cell::None => None,
+        Cell::Text(text) => Some(text.to_string()),
+        other => Some(other.json().to_string()),
     };
-    let mut by = by;
-    if cells.is_empty() || (chart != "folds" && cells.iter().all(Value::is_null)) {
-        if matches!(chart, "folds" | "targets") {
+    let (codes, texts) = match cells {
+        Column::Text(codes) => (codes.clone(), true),
+        _ => (Codes::of(cells.cells().map(written)), false),
+    };
+    let words = codes.words();
+    let mut used = vec![false; words.len()];
+    for code in codes.rows().iter().filter(|code| **code != NONE) {
+        used[*code as usize] = true;
+    }
+    let mut order = (0..words.len())
+        .filter(|word| used[*word])
+        .collect::<Vec<_>>();
+    let number = |word: usize| words[word].parse::<f64>().ok().filter(|_| !texts);
+    order.sort_by(|a, b| match (number(*a), number(*b)) {
+        (Some(a), Some(b)) => a.total_cmp(&b),
+        (one, other) => {
+            let numbers_first = other.is_some().cmp(&one.is_some());
+            numbers_first.then_with(|| words[*a].cmp(&words[*b]))
+        }
+    });
+    if by_numbers_in_texts {
+        order.sort_by_cached_key(|word| natural(&words[*word]));
+    }
+    let mut places = vec![f64::NAN; words.len()];
+    for (at, word) in order.iter().enumerate() {
+        places[*word] = at as f64;
+    }
+    let place = |code: &u32| places.get(*code as usize).copied().unwrap_or(f64::NAN);
+    (
+        codes.rows().iter().map(place).collect(),
+        order.iter().map(|word| words[*word].to_string()).collect(),
+    )
+}
+
+/// The rows of a dataset, which a run has already read. The colours come from the first target, or
+/// from the metadata column `by`.
+pub(super) fn samples(data: &CheckedDataset, by: Option<&str>, chart: &str) -> Result<Samples> {
+    let target = data.target.as_ref().filter(|_| !data.is_empty());
+    let first = target.and_then(|target| target.columns.first());
+    let has_value = |cells: &&Column| {
+        chart == "folds" || by.is_some() || (0..cells.len()).any(|row| cells.has(row))
+    };
+    let (label, (values, classes)) = match (by, first.filter(has_value)) {
+        (Some(column), _) => {
+            let cells = data.metadata.get(column);
+            let cells = cells.ok_or_else(|| format!("no metadata column `{column}`"))?;
+            let text = |cell: Cell| match cell {
+                Cell::None => "none".to_owned(),
+                Cell::Text(text) => text.to_string(),
+                other => other.json().to_string(),
+            };
+            let named = Column::of_texts(cells.cells().map(|cell| Some(text(cell))));
+            (column.to_owned(), in_classes(&named, true))
+        }
+        (None, Some(cells)) => {
+            let text = |cell: Cell| matches!(cell, Cell::Text(_));
+            let classified = data.task == Some(Task::Classification) || cells.cells().any(text);
+            let values = match classified {
+                true => in_classes(cells, false),
+                false => (cells.measured().to_vec(), Vec::new()),
+            };
+            let name = target.and_then(|target| target.names.first());
+            (name.map_or("y".into(), |name| name.to_string()), values)
+        }
+        (None, None) if matches!(chart, "folds" | "targets") => {
             return Err("this chart needs a dataset with targets".into());
         }
         // Without targets the lines of the spectra have one colour.
-        cells = vec![json!("samples"); items(&data["sample_ids"]).len()];
-        by = Some("samples");
-    }
-    let mut levels: Vec<Value> = Vec::new();
-    let task = data["task_type"].as_str().unwrap_or_default();
-    if by.is_some() || task.contains("class") || cells.iter().any(Value::is_string) {
-        levels = cells
-            .iter()
-            .filter(|cell| !cell.is_null())
-            .cloned()
-            .collect();
-        levels.sort_by(|a, b| match (a.as_f64(), b.as_f64()) {
-            (Some(a), Some(b)) => a.total_cmp(&b),
-            _ => a.as_str().cmp(&b.as_str()),
-        });
-        if by.is_some() {
-            levels.sort_by_cached_key(|cell| natural(cell.as_str().unwrap_or_default()));
+        (None, None) => {
+            let one = ["samples".to_owned()].to_vec();
+            ("samples".into(), (vec![0.0; data.len()], one))
         }
-        levels.dedup();
-    }
-    let code = |cell: &Value| match levels.iter().position(|level| level == cell) {
-        _ if levels.is_empty() => cell.as_f64(),
-        class => class.map(|class| class as f64),
     };
-    let values = cells.iter().map(|cell| code(cell).unwrap_or(f64::NAN));
-    let target = strings(&data["target_names"]).into_iter().next();
+    let rows = &data.rows;
+    let partitions = (0..rows.len()).map(|row| rows.partition(row).to_owned());
     Ok(Samples {
-        ids: strings(&data["sample_ids"]),
-        values: values.collect(),
-        classes: strings(&Value::Array(levels.clone())),
-        partitions: strings(&data["partitions"]["values"]),
-        label: by.map(str::to_owned).or(target).unwrap_or("y".into()),
-        fold_ids: strings(&record["fold_ids"]),
+        ids: rows.names.iter().map(ToString::to_string).collect(),
+        values,
+        classes,
+        partitions: partitions.collect(),
+        label,
+        fold_ids: rows.folds.clone(),
         removed: BTreeMap::new(),
         copies: BTreeMap::new(),
         changes: BTreeMap::new(),
     })
 }
 
-/// Read a public dataset record. The colours come from the first target, or from the metadata
-/// column `by`.
-pub(super) fn read(record: &Value, by: Option<&str>, chart: &str) -> Result<Table> {
-    let record = normalize_dataset(record)
-        .map_err(|error| format!("this chart needs a public `dataset` record: {error}"))?;
-    let samples = samples(&record, by, chart)?;
-    let data = &record["dataset"];
-    let sources = items(&data["sources"]).iter().filter_map(|source| {
-        let [_, width] = items(&source["array"]["shape"]) else {
-            return None;
+/// A line for each row of the dataset. A row without this source has an empty one.
+fn lines_of(source: &Source, rows: usize) -> Result<Vec<Vec<Option<f64>>>> {
+    let present = (0..rows).filter(|row| source.line(*row).is_some());
+    let present = present.collect::<Vec<_>>();
+    let places = present.iter().map(|row| *row as u32).collect::<Vec<_>>();
+    let own = source.matrix(&places)?;
+    let mut lines = vec![vec![None; own.width()]; rows];
+    for (row, cells) in present.into_iter().zip(own.iter()) {
+        let cells = cells.iter().map(|cell| (!cell.is_nan()).then_some(*cell));
+        lines[row] = cells.collect();
+    }
+    Ok(lines)
+}
+
+/// The rows of a dataset with the sources that have a line of numbers for each row. An image or a
+/// table with words has no line to draw.
+pub(super) fn read(data: &CheckedDataset, by: Option<&str>, chart: &str) -> Result<Table> {
+    let samples = samples(data, by, chart)?;
+    let mut blocks = Vec::new();
+    for source in data.sources.iter() {
+        let [axis] = &source.axes[..] else {
+            continue;
         };
-        let kind = source["axes"][1].as_str().unwrap_or_default();
-        let known = items(&source["axis_coordinates"][kind]).iter();
-        let known = known.filter_map(Value::as_f64).collect();
-        let line = |line: &Value| items(line).iter().map(Value::as_f64).collect();
-        let name = source["name"].as_str().unwrap_or_default().to_owned();
-        let unit = source["axis_units"][kind].as_str();
-        let rows = items(&source["array"]["values"]).iter().map(line).collect();
-        Some(Block::new(
-            name,
-            unit,
-            Some(known),
-            rows,
-            width.as_u64()? as usize,
-        ))
-    });
-    let blocks = sources.collect();
+        if source.has_words() {
+            continue;
+        }
+        let known = axis.places.as_ref().and_then(Column::numbers);
+        blocks.push(Block::new(
+            source.name.to_string(),
+            axis.unit.as_deref(),
+            known.map(|known| known.to_vec()),
+            lines_of(source, data.len())?,
+            source.columns()?,
+        ));
+    }
     Ok(Table {
         branch: None,
         steps: String::new(),
@@ -277,7 +340,7 @@ impl Samples {
             classes,
             partitions,
             label,
-            fold_ids: Vec::new(),
+            fold_ids: None,
             removed: BTreeMap::new(),
             copies: BTreeMap::new(),
             changes: BTreeMap::new(),
@@ -343,11 +406,9 @@ impl Samples {
     }
 
     /// Where a run read the rows of the partition `val`: in its folds, or as its test rows.
-    pub fn place_validation(&mut self, folds: &Value) {
-        let held = items(folds).iter();
-        let held: Vec<_> = held
-            .flat_map(|fold| strings(&fold["validation_sample_ids"]))
-            .collect();
+    pub fn place_validation(&mut self, folds: &[Fold]) {
+        let held = folds.iter().flat_map(|fold| &fold.sides[1]);
+        let held = held.collect::<HashSet<_>>();
         let tested = self.partitions.iter().any(|part| part == "test");
         for (id, part) in self.ids.iter().zip(&mut self.partitions) {
             if part == "val" && held.contains(id) {
@@ -401,29 +462,24 @@ impl Samples {
 
     /// The name and the training and validation rows of each fold: those of the run, or those of
     /// the dataset.
-    fn folds(&self, declared: &Value) -> Vec<(String, [Vec<usize>; 2])> {
+    fn folds(&self, declared: &[Fold]) -> Vec<(String, [Vec<usize>; 2])> {
         let mut folds: Vec<(String, [Vec<usize>; 2])> = Vec::new();
-        let ids = self.ids.iter().enumerate();
-        let at: BTreeMap<&str, usize> = ids.map(|(row, id)| (id.as_str(), row)).collect();
-        for fold in items(declared) {
-            let sides = ["train_sample_ids", "validation_sample_ids"].map(|side| {
-                let ids = strings(&fold[side]);
-                ids.iter()
-                    .filter_map(|id| at.get(id.as_str()).copied())
-                    .collect()
-            });
-            let name = fold["fold_id"].as_str().unwrap_or_default();
-            folds.push((name.to_owned(), sides));
+        let at = self.ids.iter().zip(0..).collect::<HashMap<_, usize>>();
+        for fold in declared {
+            let sides = fold.sides.each_ref();
+            let sides = sides.map(|ids| ids.iter().filter_map(|id| at.get(id).copied()).collect());
+            folds.push((fold.name.clone(), sides));
         }
-        let labels = &self.fold_ids;
-        if folds.is_empty() {
-            let mut names: Vec<&String> = labels.iter().filter(|name| *name != "null").collect();
-            names.sort_by_cached_key(|name| (natural(name), name.to_string()));
-            names.dedup();
-            for name in names {
-                let known = (0..labels.len()).filter(|row| labels[*row] != "null");
-                let (own, others) = known.partition(|row| labels[*row] == *name);
-                folds.push((name.clone(), [others, own]));
+        if let Some(labels) = self.fold_ids.as_ref().filter(|_| folds.is_empty()) {
+            let rows = labels.rows();
+            let known = || (0..rows.len()).filter(|row| rows[*row] != NONE);
+            let words = known().map(|row| rows[row]).collect::<BTreeSet<_>>();
+            let name = |word: u32| labels.words()[word as usize].to_string();
+            let mut words = Vec::from_iter(words.into_iter().map(|word| (name(word), word)));
+            words.sort_by_cached_key(|(name, _)| (natural(name), name.clone()));
+            for (name, word) in words {
+                let (own, others) = known().partition(|row| rows[*row] == word);
+                folds.push((name, [others, own]));
             }
         }
         folds
@@ -458,7 +514,7 @@ pub(super) fn spectra(tables: &[Table], partition: Option<&str>, highlight: bool
 /// The spread of the spectra of each set of rows: from the smallest to the largest value, the
 /// quartiles and the mean. With folds, each fold has its panel. The copies that an
 /// augmentation made are no measured spectra, so they have no part in it.
-pub(super) fn spectral_distribution(tables: &[Table], folds: &Value) -> Result<Chart> {
+pub(super) fn spectral_distribution(tables: &[Table], folds: &[Fold]) -> Result<Chart> {
     let mut panels = Vec::new();
     for (table, block) in blocks(tables)? {
         let samples = &table.samples;
@@ -705,7 +761,7 @@ pub(super) fn exclusion(tables: &[Table], options: &DslChartOptions) -> Result<C
     Ok(chart)
 }
 
-pub(super) fn folds(mut samples: Samples, folds: &Value) -> Result<Chart> {
+pub(super) fn folds(mut samples: Samples, folds: &[Fold]) -> Result<Chart> {
     let mut folds = samples.folds(folds);
     // A row without the first target can have another one, and a hidden test target is still tested.
     let mut test = samples.every(Some("test"));
@@ -779,7 +835,7 @@ fn stacks(samples: &Samples, label: &str, title: String, bars: Vec<(String, Vec<
 
 /// The targets of the training rows beside those of the validation or test rows. With `highlight`,
 /// the rows that the training leaves out stand above the training rows, in a colour of their own.
-pub(super) fn targets(mut samples: Samples, folds: &Value, highlight: bool) -> Result<Chart> {
+pub(super) fn targets(mut samples: Samples, folds: &[Fold], highlight: bool) -> Result<Chart> {
     let mut folds = samples.folds(folds);
     let test = samples.rows(Some("test"));
     folds.push((String::new(), [samples.rows(Some("train")), test]));

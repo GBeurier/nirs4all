@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 use super::host::{Host, HostAction, HostAnswer, HostCall, HostError, TRAINED_OPERATOR};
 use crate::n4a::OwnedN4a;
+use crate::request::Request;
 
 pub(crate) const LANGUAGE: &str = "file";
 /// The operator that reads each kind of file. Core reads the first two for every language, and the
@@ -138,14 +139,9 @@ fn matrix(value: &Value) -> Option<NumericMatrix> {
 fn predict_archive(archive: &OwnedN4a, x: &NumericMatrix) -> Result<Prediction, String> {
     let library = crate::methods_library::configured_source();
     let library = library.ok_or("no library of Methods is loaded")?;
-    let rows = x.values.chunks(x.cols.max(1)).collect::<Vec<_>>();
+    let rows = Request::of_rows(x.clone());
     let answer = super::host::with_same_hosts(|| {
-        crate::n4a_owner_native::predict_rows(
-            archive,
-            &json!({"x": rows}),
-            &library,
-            "run:predict:file",
-        )
+        crate::n4a_owner_native::predict_rows(archive, &rows, &library, "run:predict:file")
     });
     let answer = answer.map_err(|error| error.to_string())?;
     let texts = |value: &Value| {
@@ -196,7 +192,7 @@ impl Fitted {
         let few = NumericMatrix {
             rows: few,
             cols: x.cols,
-            values: x.values[..few * x.cols].to_vec().into(),
+            values: x.values.slice(0..few * x.cols),
         };
         let found = model.predict(&few).map_err(refused)?;
         let known = call.rows.class_names.first();
@@ -460,8 +456,8 @@ impl Host for FileHost {
 #[cfg(feature = "onnx-runtime")]
 mod onnx {
     use super::{NumericMatrix, Prediction};
-    use ort::session::Session;
-    use ort::value::{DynMapValueType, DynValue, Tensor, TensorElementType, ValueType};
+    use ort::session::{Session, SessionInputValue};
+    use ort::value::{DynMapValueType, Tensor, TensorElementType, TensorRef, ValueType};
     use std::collections::HashMap;
     use std::sync::{Mutex, PoisonError};
 
@@ -541,15 +537,13 @@ mod onnx {
                     "this `.onnx` was trained on {wanted} columns, and receives {cols}"
                 ));
             }
-            let input: DynValue = match self.double {
-                true => Tensor::from_array((shape, x.values.to_vec()))
+            let input: SessionInputValue = match self.double {
+                true => TensorRef::from_array_view((shape, &x.values[..]))
                     .map_err(failed)?
-                    .into_dyn(),
+                    .into(),
                 false => {
                     let values: Vec<f32> = x.values.iter().map(|value| *value as f32).collect();
-                    Tensor::from_array((shape, values))
-                        .map_err(failed)?
-                        .into_dyn()
+                    Tensor::from_array((shape, values)).map_err(failed)?.into()
                 }
             };
             let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);

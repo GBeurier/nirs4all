@@ -516,15 +516,35 @@ pub(crate) fn configured_source() -> Option<PathBuf> {
     Some(library.as_ref()?.source_canonical_path.clone())
 }
 
+type Finder = dyn Fn() -> Result<Option<PathBuf>, String> + Send + Sync;
+static FINDER: OnceLock<Box<Finder>> = OnceLock::new();
+
+/// How the host finds the library. Core asks at the first method outside a run: a question about
+/// stored results can need none, and finding the library can load a large package. The first
+/// finder of a process stays.
+pub fn find_methods_library_with(
+    finder: impl Fn() -> Result<Option<PathBuf>, String> + Send + Sync + 'static,
+) {
+    let _ = FINDER.set(Box::new(finder));
+}
+
 /// A question about a method comes before a run or after it. It selects the library of
-/// `N4M_LIBRARY_PATH` as the run does, because one process has one image of the library.
+/// `N4M_LIBRARY_PATH` as the run does, or the one that the host finds, because one process has one
+/// image of the library.
 pub(crate) fn select_methods_library() -> Result<(), String> {
-    let selected = configured_source().is_some();
-    match std::env::var_os("N4M_LIBRARY_PATH") {
-        Some(path) if !selected => configure_methods_runtime_for_source(Path::new(&path))
+    if configured_source().is_some() {
+        return Ok(());
+    }
+    let path = match (std::env::var_os("N4M_LIBRARY_PATH"), FINDER.get()) {
+        (Some(path), _) => Some(path.into()),
+        (None, Some(find)) => find()?,
+        (None, None) => None,
+    };
+    match path {
+        Some(path) => configure_methods_runtime_for_source(&path)
             .map(|_| ())
             .map_err(|error| error.to_string()),
-        _ => Ok(()),
+        None => Ok(()),
     }
 }
 

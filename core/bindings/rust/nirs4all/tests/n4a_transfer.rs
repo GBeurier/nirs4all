@@ -3,8 +3,13 @@
 //! scikit-learn (`conformance/tools/derive_composition_scenarios.py`).
 use nirs4all::n4a::*;
 use nirs4all::n4a_owner_native::*;
+use nirs4all::request;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+
+#[path = "../src/test_fixture.rs"]
+#[allow(dead_code)]
+mod test_fixture;
 
 fn library() -> std::path::PathBuf {
     std::env::var_os("N4M_LIBRARY_PATH")
@@ -101,16 +106,16 @@ fn runtime<T>(run: impl FnOnce(NativeRuntime<'_>) -> T) -> T {
 
 struct Trained {
     container: OwnedN4a,
-    outcome: Value,
+    outcome: std::sync::Arc<dag_ml_core::TrainingOutcome>,
 }
 
 fn train(steps: Value, record: &Value) -> Trained {
-    let request = json!({"dataset": record, "pipeline": steps});
+    let request = test_fixture::request(json!({"dataset": record, "pipeline": steps}));
     let run = nirs4all::pipeline_workflow::run(&request, "spectra", &library(), "run:first");
-    let mut run = run.unwrap().record;
+    let model = run.unwrap().model(None).unwrap();
     Trained {
-        container: recipe_archive(&run, N4aMemoryBudget::default()).unwrap(),
-        outcome: run["training_outcome"].take(),
+        container: recipe_archive(&model, N4aMemoryBudget::default()).unwrap(),
+        outcome: model.outcome.unwrap(),
     }
 }
 
@@ -132,7 +137,7 @@ fn retrain(
         let request = NativeRetrainRequest {
             random_state: None,
             mode,
-            record: &serde_json::to_vec(record).unwrap(),
+            record: &test_fixture::dataset(record),
             runtime,
             run_id: "run:again",
             container_id: "again",
@@ -141,7 +146,7 @@ fn retrain(
         let made = retrain_n4a_native(source, request).map_err(|e| e.to_string())?;
         Ok(Again {
             warnings: made.warnings.clone(),
-            has_folds: made.run.is_some(),
+            is_a_run: made.run.is_some(),
             container: made.file().map_err(|e| e.to_string())?,
         })
     })
@@ -151,7 +156,7 @@ fn retrain(
 struct Again {
     container: OwnedN4a,
     warnings: Vec<String>,
-    has_folds: bool,
+    is_a_run: bool,
 }
 
 fn transfer(source: &OwnedN4a, record: &Value) -> Again {
@@ -167,11 +172,11 @@ fn refusal(source: &OwnedN4a, record: &Value, new_model: Option<Value>) -> Strin
 fn predict(container: &OwnedN4a, dtype: &str) -> Value {
     let mut query = record(&scenario!("data/composition.query.json"), "predict");
     query["dataset"]["sources"][0]["array"]["dtype"] = json!(dtype);
-    let bytes = serde_json::to_vec(&query).unwrap();
+    let query = test_fixture::dataset(&query);
     runtime(|runtime| {
         let action = NativeActionRequest {
             entrypoint: "predict-external",
-            record: &bytes,
+            record: &query,
             source_id: "spectra",
             partition: "predict",
             request_id: "request:transfer",
@@ -244,7 +249,7 @@ fn a_transfer_keeps_the_scaler_and_fits_the_ridge() {
     assert_eq!(holds(&moved.container), 1);
     assert_eq!(copy_n4a_bytes(&source.container), source_bytes);
     // One fit without folds: no score, nothing to calibrate from.
-    assert!(!moved.has_folds && moved.warnings.is_empty());
+    assert!(!moved.is_a_run && moved.warnings.is_empty());
     let entrypoints = &moved.container.manifest().entrypoints;
     assert_eq!(entrypoints.len(), 1);
     assert_eq!(entrypoints[0].id, "predict-external");
@@ -254,7 +259,7 @@ fn a_transfer_keeps_the_scaler_and_fits_the_ridge() {
         let full = retrain(file, &new(), "full", None).unwrap();
         assert_close(&values(&full.container), &anchor(again));
         assert_eq!(holds(&full.container), 0);
-        assert_eq!(full.has_folds, std::ptr::eq(file, &source.container));
+        assert!(full.is_a_run);
     }
     // A transfer of the new file still keeps the first scaler.
     let back = transfer(&moved.container, &old());
@@ -276,8 +281,8 @@ fn a_transfer_fits_the_selected_configuration_on_the_training_rows() {
     choice["model"]["params"]["alpha"] = json!({"_or_": [900.0, 1.0, 50.0]});
     let source = train(json!([scale(), choice]), &old());
     assert_ne!(
-        source.outcome["selected_variant_id"],
-        source.outcome["effective_plan"]["variants"][0]["variant_id"]
+        source.outcome.selected_variant_id,
+        source.outcome.effective_plan.variants[0].variant_id
     );
     let moved = transfer(&source.container, &new());
     assert_close(&values(&moved.container), &expected);
@@ -394,11 +399,11 @@ fn a_model_of_text_classes_gives_the_names_back() {
     let answer = |container: &OwnedN4a| {
         let mut query = record(&scenario!("data/composition.query.json"), "predict");
         query["dataset"]["task_type"] = json!("classification");
-        let bytes = serde_json::to_vec(&query).unwrap();
+        let query = test_fixture::dataset(&query);
         let predicted = runtime(|runtime| {
             let action = NativeActionRequest {
                 entrypoint: "predict-external",
-                record: &bytes,
+                record: &query,
                 source_id: "spectra",
                 partition: "predict",
                 request_id: "request:text",
@@ -438,7 +443,7 @@ fn a_model_of_text_classes_gives_the_names_back() {
     assert_eq!(found, [["orge", "riz", "\u{e9}peautre"]]);
     // The moved model has no folds: a full retrain reads its recipe and new names.
     let again = retrain(&moved, &text(old(), &codes, &names), "full", None).unwrap();
-    assert!(!again.has_folds);
+    assert!(again.is_a_run);
     let (found, replay) = answer(&again.container);
     assert_eq!(found, [names]);
     assert_eq!(values_of(&replay), values_of(&expected));
@@ -493,7 +498,7 @@ fn what_a_transfer_cannot_do_is_refused() {
         assert!(found.contains(reason), "{found}");
     }
     for (mode, step, reason) in [
-        ("finetune", None, "mode must be full or transfer"),
+        ("finetune", None, "mode must be full, model or transfer"),
         ("full", Some(ridge(9.0)), "new_model needs mode transfer"),
     ] {
         let message = retrain(&source, &new(), mode, step).err().unwrap();

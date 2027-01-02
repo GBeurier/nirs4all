@@ -7,12 +7,12 @@
 nirs4all_transform(model, data, step = NULL, sample_ids = NULL)
 }
 \arguments{
-\item{model}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, a session, or the path of a \code{.n4a} file.}
+\item{model}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, one of its \link[=nirs4all_models]{models}, a session, or the path of a \code{.n4a} file.}
 
 \item{data}{The new rows, as in \code{\link[=nirs4all_predict]{nirs4all_predict()}}.}
 
-\item{step}{The name of a step, as \code{"snv"}, or its \code{node}: \code{nirs4all_results(model, "steps")} lists them. By default the
-rows as the model reads them.}
+\item{step}{The name of a step, as \code{"snv"}: the field \code{steps} of the \link[=nirs4all_models]{model} lists them. Or its \code{node}. By default
+the rows as the model reads them.}
 
 \item{sample_ids}{The names of the rows of a matrix. By default those of the metadata column \code{sample_id}, or else
 \code{predict:1}, \code{predict:2}..., and \code{s0}, \code{s1}... for a matrix with names of columns.}

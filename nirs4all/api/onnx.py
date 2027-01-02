@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import torch
-    from nirs4all_core._run_result import RunResult
+    from nirs4all_core._models import Model
+    from nirs4all_core._results import Results
     from sklearn.linear_model import LinearRegression, Ridge
     from sklearn.pipeline import Pipeline
 
@@ -95,7 +97,7 @@ def export_onnx_linear(
 
 
 def export_onnx_neural(
-    estimator: RunResult | torch.nn.Module | bytes,
+    estimator: Results | Model | torch.nn.Module | bytes,
     *,
     feature_names: Sequence[str],
     target_names: Sequence[str],
@@ -105,7 +107,7 @@ def export_onnx_neural(
     """Export a fitted dense regression pipeline as a prediction-only Core archive.
 
     Args:
-        estimator: A trusted run of a single PyTorch regressor optionally preceded
+        estimator: A trusted run, or its model, of a single PyTorch regressor optionally preceded
             by StandardScaler, a CPU float32 module in evaluation mode, or
             complete ONNX bytes. Include any fitted input standardization in
             the graph. The supported network has dense ReLU hidden layers and
@@ -134,11 +136,12 @@ def export_onnx_neural(
         from tempfile import TemporaryDirectory
 
         import torch
-        from nirs4all_core._run_result import RunResult
+
+        from .core_model import core_model
 
         input_dtype = torch.float32
-        if isinstance(estimator, RunResult):
-            estimator, input_dtype = _from_run(estimator, features, targets)
+        if (fitted := core_model(estimator)) is not None:
+            estimator, input_dtype = _from_run(fitted, features, targets)
         if not isinstance(estimator, torch.nn.Module):
             raise TypeError("expected a fitted PyTorch module or ONNX bytes")
         if any(layer.training for layer in estimator.modules()):
@@ -164,14 +167,32 @@ def export_onnx_neural(
     )
 
 
-def _from_run(result: RunResult, features: list[str], targets: list[str]) -> tuple[torch.nn.Module, torch.dtype]:
+def _from_run(model: Model, features: list[str], targets: list[str]) -> tuple[torch.nn.Module, torch.dtype]:
     """Lower the refitted input scaler and network together, preserving their order."""
+    import numpy as np
     import torch
+    from nirs4all_core._exported_model import unpickled
     from sklearn.preprocessing import StandardScaler
 
     from nirs4all.hosts.pytorch import TorchNetwork
 
-    fitted, scaler = result._neural_pipeline(features, targets)
+    steps = model._fitted_steps
+    if model.task not in (None, "regression") or model._about.get("inputs") or len(steps) > 1 or any(step["kind"] != "transform" for step in steps):
+        raise ValueError("neural export requires one final regression model with at most one input transform")
+    row = np.zeros((1, len(features)))
+    answer = json.loads(model._sdk.call(model._fitted.predict, {"x": row}))
+    if not answer.get("unnamed_targets") and answer["target_names"] != targets:
+        raise ValueError("target_names must match the fitted targets in order")
+    (read,) = model.transform(row)
+    if len(read.sources) > 1:
+        raise ValueError("neural export needs one table, and this model reads several sources")
+    for source in read.sources:
+        if not _same_columns(source, features):
+            raise ValueError("feature_names must match the fitted columns in order")
+    fitted = unpickled(model._fitted.fitted_model(), lambda: ())
+    scaler: Any = model.fitted_step(steps[0]["node"]) if steps else None
+    if steps and scaler is None:
+        raise ValueError("the input transform cannot be exported to ONNX")
     if type(fitted) is not TorchNetwork or hasattr(fitted, "classes_"):
         raise TypeError("expected a single PyTorch regression network")
     if fitted.layout != "2d":
@@ -198,3 +219,13 @@ def _from_run(result: RunResult, features: list[str], targets: list[str]) -> tup
             return self.network(((x - self.center) / self.scale).float())
 
     return Standardized().eval(), torch.float64
+
+
+def _same_columns(source: dict[str, Any], names: list[str]) -> bool:
+    """Whether these are the columns of a model, by their names or by the positions of its bands."""
+    if source["coordinates"] is None:
+        return source["feature_names"] in (None, names)
+    try:
+        return [float(name) for name in names] == source["coordinates"]
+    except ValueError:
+        return False

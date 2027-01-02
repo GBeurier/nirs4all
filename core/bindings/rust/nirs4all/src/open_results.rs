@@ -4,34 +4,37 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use dag_ml_core::StatesBeside;
 use dag_ml_results::store::{FitState, ModelRole, RunStore};
 use dag_ml_results::table::Answer;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::ask::{ask, Question, Results};
 use crate::conformal_rows::PredictionCalibration;
 use crate::given_results;
 use crate::model_contents;
 use crate::n4a::{open_owned_n4a_bytes, N4aMemoryBudget, OwnedN4a};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::native_workspace::Pins;
 use crate::open_model::OpenModel;
-use crate::pipeline_workflow::dsl_unscored::archive_of;
-use crate::run_folder::Folder;
+use crate::pipeline_workflow::dsl_pipeline::KEEP_MODELS;
+use crate::run_folder::{Call, Folder};
 use crate::run_output::{another_program, effective, node_inside, RunOutput};
+use crate::trained::Fitted;
 
 /// Where the fitted models of results are.
 #[derive(Clone)]
 enum Models {
-    /// In memory, after a run, with the bytes of their states.
-    Run(Arc<RunOutput>, Arc<StatesBeside>),
-    /// Beside the results of a call of `run`.
-    Folder(Folder),
+    /// In memory, after a run.
+    Run(Arc<RunOutput>),
+    /// Beside the results of a call of `run`, which are the second part.
+    Folder(Folder, Vec<Arc<RunStore>>),
     /// A model file, with its name for a message.
     File(Arc<OwnedN4a>, String),
     /// The file of a model of another program.
     External(Arc<Vec<u8>>),
+    /// A workspace, in the state that the results were read from.
     #[cfg(not(target_arch = "wasm32"))]
-    Workspace(PathBuf),
+    Workspace(PathBuf, Pins),
 }
 
 /// Results with their fitted models.
@@ -41,19 +44,34 @@ pub struct OpenResults {
     models: Vec<Models>,
 }
 
+fn has_refit(run: &RunStore, model: u32) -> bool {
+    let mut fits = run.fits.iter();
+    fits.any(|fit| fit.model == model && fit.fold.is_none() && fit.state == FitState::Completed)
+}
+
+/// Whether the run kept the fitted models of the folds of this model.
+fn has_fold_models(run: &RunStore, model: u32) -> bool {
+    let chosen = run.selection.iter().any(|own| {
+        own.effective == Some(model) || own.refits.iter().any(|refit| refit.model == model)
+    });
+    chosen && run.run.extra.contains_key(KEEP_MODELS)
+}
+
 impl OpenResults {
-    pub fn of_run(output: RunOutput, states: StatesBeside) -> Self {
+    pub fn of_run(output: RunOutput) -> Self {
         let results = output.results();
-        let models = vec![Models::Run(Arc::new(output), Arc::new(states))];
+        let models = vec![Models::Run(Arc::new(output))];
         Self { results, models }
     }
 
-    /// The answer of a recipe without a model: the rows after its steps.
-    pub fn rows(&self) -> Option<&Value> {
-        match &self.models[..] {
-            [Models::Run(output, _)] if output.stores.is_empty() => Some(&output.record),
+    /// The rows after the steps of each recipe without a model, in the order of the runs.
+    pub fn rows(&self) -> Vec<&Value> {
+        let outputs = self.models.iter().filter_map(|models| match models {
+            Models::Run(output) => Some(&output.runs),
             _ => None,
-        }
+        });
+        let rows = outputs.flatten().filter_map(|run| run.rows.as_ref());
+        rows.collect()
     }
 
     /// What [`Self::save`] wrote, or a model file with the results that it holds.
@@ -71,10 +89,9 @@ impl OpenResults {
     }
 
     pub fn of_folder(folder: Folder) -> Result<Self, String> {
-        Ok(Self {
-            results: folder.results()?,
-            models: vec![Models::Folder(folder)],
-        })
+        let results = folder.results()?;
+        let models = vec![Models::Folder(folder, results.stores.clone())];
+        Ok(Self { results, models })
     }
 
     /// The bytes of a model file, with the results that it holds. `name` is for a message.
@@ -92,42 +109,73 @@ impl OpenResults {
         Ok(Self {
             results: Results {
                 stores: store.into_iter().map(Arc::new).collect(),
-                call: None,
+                ..Results::default()
             },
             models: vec![Models::File(file, name.to_owned())],
         })
     }
 
-    /// The runs of a workspace that `filter` accepts.
+    /// The runs of a workspace that `filter` accepts, for the readers of `pins`.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn of_workspace(root: &Path, filter: &Value) -> Result<Self, String> {
-        use crate::native_workspace::{results, Filter, Pins};
+    pub fn of_workspace(root: &Path, pins: &Pins, filter: &Value) -> Result<Self, String> {
+        use crate::native_workspace::{results, Filter};
         let root = std::path::absolute(root).map_err(|error| error.to_string())?;
         let filter = match filter {
             Value::Null => Filter::default(),
             filter => serde::Deserialize::deserialize(filter)
                 .map_err(|error: serde_json::Error| error.to_string())?,
         };
-        let results = results(&root, &Pins::default(), &filter);
+        let results = results(&root, pins, &filter);
+        // A workspace can have more runs when a model is opened.
+        let pins = Pins {
+            expected_revision: None,
+            ..pins.clone()
+        };
         Ok(Self {
             results: results.map_err(|error| error.to_string())?,
-            models: vec![Models::Workspace(root)],
+            models: vec![Models::Workspace(root, pins)],
         })
     }
 
-    /// Results put together. They have no choice of their own: a question ranks them.
+    /// The predictions that a workspace keeps under `name`, for the readers of `pins`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn of_saved_predictions(root: &Path, pins: &Pins, name: &str) -> Result<Self, String> {
+        let results = crate::native_workspace::load_predictions(root, pins, name);
+        Ok(Self {
+            results: results.map_err(|error| error.to_string())?,
+            models: Vec::new(),
+        })
+    }
+
+    /// Results put together, each run once. They have no choice of their own: a question ranks
+    /// them.
     pub fn join(parts: &[&Self]) -> Self {
         let mut joined = Self::default();
+        let mut new = Vec::new();
         for part in parts {
+            let stores = &mut joined.results.stores;
+            let before = stores.len();
             for store in &part.results.stores {
-                let known = |own: &Arc<_>| Arc::ptr_eq(own, store);
-                if !joined.results.stores.iter().any(known) {
-                    joined.results.stores.push(store.clone());
+                match stores.iter_mut().find(|own| same_run(own, store)) {
+                    // A model file can hold a part of its run.
+                    Some(own) if parts_left_out(store) < parts_left_out(own) => {
+                        *own = store.clone();
+                    }
+                    Some(_) => {}
+                    None => stores.push(store.clone()),
                 }
             }
+            if stores.len() > before {
+                new.push(&part.results);
+            }
             joined.models.extend(part.models.iter().cloned());
+            for warning in &part.results.warnings {
+                if !joined.results.warnings.contains(warning) {
+                    joined.results.warnings.push(warning.clone());
+                }
+            }
         }
-        joined.results.call = joined_call(parts.iter().map(|part| &part.results));
+        joined.results.call = joined_call(new.into_iter());
         joined
     }
 
@@ -136,7 +184,7 @@ impl OpenResults {
         Self {
             results: Results {
                 stores: vec![Arc::new(store)],
-                call: None,
+                ..Results::default()
             },
             models: Vec::new(),
         }
@@ -201,8 +249,13 @@ impl OpenResults {
         run.cloned()
     }
 
-    /// The files of the other models that the run of `id` refitted.
-    pub(crate) fn other_refits(&self, id: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+    /// The files of the other models that the run of `id` refitted, with the models of their folds
+    /// or without them.
+    pub(crate) fn other_refits(
+        &self,
+        id: &str,
+        folds: bool,
+    ) -> Result<Vec<(String, Vec<u8>)>, String> {
         let run = self.run_of(id);
         let Some((run, own)) = run.as_ref().and_then(|run| {
             let own = run.models.iter().find(|model| model.id == id)?;
@@ -210,15 +263,10 @@ impl OpenResults {
         }) else {
             return Ok(Vec::new());
         };
-        let fitted = |model: u32| {
-            let mut fits = run.fits.iter();
-            fits.any(|fit| {
-                fit.model == model && fit.fold.is_none() && fit.state == FitState::Completed
-            })
-        };
         let chosen = run.selection.iter().flat_map(|selection| &selection.refits);
         let mut files = Vec::new();
-        for refit in chosen.filter(|refit| fitted(refit.model)) {
+        let predicts = |model| has_refit(run, model) || folds && has_fold_models(run, model);
+        for refit in chosen.filter(|refit| predicts(refit.model)) {
             let model = &run.models[refit.model as usize];
             // The models of the groups of one refit share a file.
             let same_file = model.group.is_some() && model.variant == own.variant;
@@ -227,7 +275,8 @@ impl OpenResults {
             }
             match self.find(Some(&model.id)) {
                 Ok(other) => {
-                    files.push((model.id.clone(), other.file()?.archive_bytes().to_vec()));
+                    let file = other.file_with(folds)?;
+                    files.push((model.id.clone(), file.archive_bytes().to_vec()));
                 }
                 // A file does not always hold the other models of its run.
                 Err(error) if error.starts_with("no model") => {}
@@ -267,14 +316,20 @@ impl OpenResults {
         Err(why)
     }
 
+    /// Whether these results are `stores` and nothing else: no run nor prediction was added.
+    fn are(&self, stores: &[Arc<RunStore>]) -> bool {
+        let own = &self.results.stores;
+        let mut pairs = own.iter().zip(stores);
+        own.len() == stores.len() && pairs.all(|(own, store)| Arc::ptr_eq(own, store))
+    }
+
     /// The files of these results and of their models, for a page.
     pub fn files(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
         match &self.models[..] {
-            [Models::Run(output, states)] => {
-                let given = states.values().cloned().collect();
-                crate::run_states::beside(given, || crate::run_folder::files_of(output)).0
+            [Models::Run(output)] if self.are(&output.stores) => {
+                crate::run_folder::files_of(output)
             }
-            [Models::Folder(Folder::Files(files))] => {
+            [Models::Folder(Folder::Files(files), stores)] if self.are(stores) => {
                 let files = files.iter();
                 Ok(files
                     .map(|(name, bytes)| (name.clone(), bytes.clone()))
@@ -285,19 +340,24 @@ impl OpenResults {
                 let runs = self.results.stores.iter();
                 let runs = runs.map(|run| Ok((run.clone(), self.refits_of(run)?)));
                 let runs = runs.collect::<Result<_, String>>()?;
-                crate::run_folder::files_of_runs(runs, self.results.call.clone())
+                let mut call = Call::default();
+                call.selection.clone_from(&self.results.call);
+                for models in &self.models {
+                    match models {
+                        Models::Run(output) => call.add(Call::of(output)),
+                        Models::Folder(folder, _) => call.add(folder.call()?),
+                        _ => {}
+                    }
+                }
+                crate::run_folder::files_of_runs(runs, call)
             }
         }
     }
 
-    /// The files of the refitted models of a run, by their ids.
+    /// The files of the models of a run that predict new rows, by their ids.
     fn refits_of(&self, run: &RunStore) -> Result<Vec<(String, Vec<u8>)>, String> {
         let fitted = |(at, model): &(u32, &dag_ml_results::store::Model)| {
-            let mut fits = run.fits.iter();
-            model.role == ModelRole::Candidate
-                && fits.any(|fit| {
-                    fit.model == *at && fit.fold.is_none() && fit.state == FitState::Completed
-                })
+            model.role == ModelRole::Candidate && (has_refit(run, *at) || has_fold_models(run, *at))
         };
         let mut files = Vec::new();
         for (_, model) in (0..).zip(&run.models).filter(fitted) {
@@ -323,7 +383,7 @@ impl OpenResults {
                 return publish_model(&bytes, target);
             }
             Some("html") => {
-                let page = json!({"ask": {
+                let page = serde_json::json!({"ask": {
                     "what": "save", "content": {"what": "report"}, "format": "html"
                 }});
                 let page = serde_json::from_value(page).map_err(|error| error.to_string())?;
@@ -333,10 +393,68 @@ impl OpenResults {
             _ => {}
         }
         match &self.models[..] {
-            [Models::Folder(Folder::Path(folder))] => crate::run_folder::copy(folder, target),
+            [Models::Folder(Folder::Path(folder), stores)] if self.are(stores) => {
+                crate::run_folder::copy(folder, target)
+            }
             _ => crate::run_folder::write(target, &self.files()?),
         }
     }
+}
+
+/// Whether these are one run, read twice. Two runs can have one id: their dates, their models and
+/// their scores then differ, or the numbers of predictions that no run made.
+fn same_run(one: &Arc<RunStore>, other: &Arc<RunStore>) -> bool {
+    if Arc::ptr_eq(one, other) {
+        return true;
+    }
+    let header = |store: &RunStore| {
+        let run = &store.run;
+        let dates = (run.started.clone(), run.completed.clone());
+        let models = store.models.iter();
+        let models = models.map(|model| (model.id.clone(), model.recipe_id.clone()));
+        (dates, run.recipe_id.clone(), models.collect::<Vec<_>>())
+    };
+    // A model file can hold no score.
+    let scores = |store: &RunStore| {
+        let scores = store.scores.iter();
+        let scores = scores.map(|score| {
+            let value = score.value.as_ref().ok().map(|value| value.to_bits());
+            (score.key, score.metric.clone(), value, score.count)
+        });
+        Some(scores.collect::<Vec<_>>()).filter(|scores| !scores.is_empty())
+    };
+    let differ = || {
+        scores(one)
+            .zip(scores(other))
+            .is_some_and(|(one, two)| one != two)
+    };
+    one.run.id == other.run.id
+        && header(one) == header(other)
+        && !differ()
+        && (!one.is_given() || same_predictions(one, other))
+}
+
+fn same_predictions(one: &RunStore, other: &RunStore) -> bool {
+    one.evaluations.len() == other.evaluations.len()
+        && (0..one.evaluations.len()).all(|at| match (one.block(at), other.block(at)) {
+            (Ok(one), Ok(other)) => one.values == other.values,
+            (one, other) => one.is_err() && other.is_err(),
+        })
+}
+
+/// The number of parts that the files of a run do not hold.
+fn parts_left_out(store: &RunStore) -> usize {
+    use dag_ml_results::files::Part::*;
+    let parts = [
+        Samples,
+        Measured,
+        Predictions,
+        Folds,
+        Searches,
+        Identity,
+        Messages,
+    ];
+    parts.iter().filter(|part| store.left_out(**part)).count()
 }
 
 /// The choice of the only call among `parts`: the predictions of other programs have none.
@@ -353,20 +471,14 @@ impl Models {
     /// `results` has the runs of these models.
     fn model(&self, id: Option<&str>, results: &Results) -> Result<OpenModel, String> {
         match self {
-            Self::Run(output, states) => {
-                let given = states.values().cloned().collect();
-                let (record, archive) = crate::run_states::beside(given, || {
-                    let record = output.model(id)?;
-                    let archive = archive_of(&record)?;
-                    Ok::<_, String>((record, archive))
-                })
-                .0?;
-                if let Some(archive) = archive {
-                    return OpenModel::of_bytes(archive, None, "the model of this run");
+            Self::Run(output) => {
+                let model = output.model(id)?;
+                if let Some(Fitted::File(file)) = &model.fitted {
+                    return OpenModel::of_bytes(file.to_vec(), None, "the model of this run");
                 }
-                Ok(OpenModel::of_run(record, states))
+                Ok(OpenModel::of_run(model))
             }
-            Self::Folder(folder) => {
+            Self::Folder(folder, _) => {
                 let (name, node) = folder.model(id)?;
                 OpenModel::of_bytes(folder.read(&name)?, node.as_deref(), &name)
             }
@@ -395,13 +507,13 @@ impl Models {
             }
             Self::External(bytes) => OpenModel::of_bytes(bytes.to_vec(), None, "this file"),
             #[cfg(not(target_arch = "wasm32"))]
-            Self::Workspace(root) => {
+            Self::Workspace(root, pins) => {
                 let id = id.map_or_else(|| effective(results), |id| Ok(id.to_owned()))?;
                 let mut runs = results.stores.iter();
                 let run = runs.find(|run| run.models.iter().any(|model| model.id == id));
                 let run =
                     run.ok_or_else(|| format!("no model of this workspace has the id `{id}`"))?;
-                crate::native_workspace::model(root, &run.run.id, Some(&id))
+                crate::native_workspace::model(root, pins, &run.run.id, Some(&id))
                     .map_err(|error| error.to_string())
             }
         }

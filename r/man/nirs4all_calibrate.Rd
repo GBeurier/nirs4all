@@ -19,8 +19,8 @@ nirs4all_calibrate(
 )
 }
 \arguments{
-\item{model}{A result of \code{\link[=nirs4all_run]{nirs4all_run()}}, session, transfer, \code{.n4a} file, fitted \code{lm}, \code{ranger} or \code{plsr}, or a function
-of a matrix. A function can also name \code{sample_ids}, \code{numbered_rows}, \code{groups} and \code{metadata}. Return a vector,
+\item{model}{A result of \code{\link[=nirs4all_run]{nirs4all_run()}}, one of its \link[=nirs4all_models]{models}, a session, a \code{.n4a} file, a fitted \code{lm}, \code{ranger} or
+\code{plsr}, or a function of a matrix. A function can also name \code{sample_ids}, \code{numbered_rows}, \code{groups} and \code{metadata}. Return a vector,
 a matrix of targets, or \code{list(values = probabilities, classes = names)} with a column per class.
 Fit a \code{ranger} classifier with \code{probability = TRUE}. Core selects the rows before prediction.
 Unnamed rows have numbers within this dataset. Scans of one sample give one calibration score.}
@@ -45,7 +45,7 @@ sample together.}
 
 \item{selector}{Conditions on partition, sample or metadata as in \code{\link[=nirs4all_rows]{nirs4all_rows()}}.}
 
-\item{archive}{A new \code{.n4a} file for the model and its calibration, when \code{model} is a \code{.n4a} file.}
+\item{archive}{A new \code{.n4a} file for the model and its calibration.}
 }
 \value{
 The calibration, for \code{\link[=nirs4all_predict_calibrated]{nirs4all_predict_calibrated()}}. \code{guarantee} is \code{"invalidated"} when some of its samples trained
@@ -63,7 +63,6 @@ result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(
 X_new <- matrix(rnorm(200), 20)
 new <- list(X = X_new, y = X_new[, 1] - X_new[, 2], sample_ids = 101:120)
 calibration <- nirs4all_calibrate(result, new, coverages = 0.8)
-prediction <- nirs4all_predict(result, X)
-nirs4all_predict_calibrated(calibration, prediction)$intervals
+nirs4all_predict_calibrated(calibration, result$predict(X[1:3, ]))$intervals
 }
 }

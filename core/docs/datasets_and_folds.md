@@ -82,23 +82,23 @@ for `.mat`. An array holds numbers or texts, as the names of classes.
 
 ## Join scans after a run
 
-Use the same options for `results` and for a chart of predictions. For example, in JavaScript:
+When several scans of a sample were predicted, `average_scans` joins them before the scores, the tables and the charts. For
+example, in JavaScript:
 
 ```javascript
-const options = { by_repetition: 'leaf', repetition_method: 'median' };
-const rows = await results(run, 'top', options);
-const figure = await chart('observed_predicted', { result: run, ...options });
+const by_leaf = result.models.average_scans('leaf', { method: 'median' });
+const best = await by_leaf.sort('cv.rmse').table();
+await by_leaf.chart('measured_predicted', 'leaves.svg');
 ```
 
-Set `by_repetition` to a metadata column name or to `true` for the dataset's repetitions.
-If only `aggregate` was declared, `true` uses its column. Omit the option or set it to `false` to keep scans separate.
-With a join, `repetition_method` selects `mean`, `median` (regression) or `vote` (classification).
-`repetition_exclude_outliers` controls whether to leave out outliers within a sample.
-The run supplies both defaults, otherwise Core uses the mean and keeps all scans.
+`by` names a metadata column. Without it, the dataset says which scans are of one sample, with `repetition` or `aggregate`.
+`method` is `mean`, `median` (regression) or `vote` (classification), and `exclude_outliers` leaves out the scans far from the
+others of their sample. The run supplies both defaults, otherwise Core uses the mean and keeps all scans.
+`score_on('scan')` counts each scan.
 
-`top` and `best` rank the new scores. `query` includes the joined rows beside the scans, and
-`compare` scores the scans common to both models. To rank sample scores already stored by a run
-with `aggregate`, use `aggregated: true` in `top`. In a heatmap, `aggregate` combines scores in each cell.
+This changes the scores that you read, not the fitted models nor the choice of the run. If the run did not know the
+repetitions, scans of one sample can be on both sides of a fold, and the error of the cross-validation is then too small.
+In a heatmap, `cell` combines the scores of each cell.
 
 ## Preview the folds of a recipe
 
@@ -116,18 +116,19 @@ gets the spectra prepared by the preceding steps. No model is fitted.
 Each entry has `fold_id`, `train_sample_ids` and `validation_sample_ids`. The first
 entry gives bars T0 and V0, the next T1 and V1, and so on. The Test bar is separate.
 The `names` of each series give its sample IDs. Without a pipeline, the chart reads
-the folds of the dataset or of a supplied result.
+the folds of the dataset. `result.models.chart('folds')` shows those of a run.
 
 ## Plot the prepared spectra in two principal components
 
 Use the [transformed rows](native_pipeline_contract.md#run-transformations-alone)
 of the last block. Put the training and held-out values in the same order as their
-sample IDs. In JavaScript, the following draws the PCA of that matrix alone.
+sample IDs. In JavaScript, the following draws the PCA of that matrix alone. Here `result` is the run of a recipe without a model.
 
 ```js
+const block = result.transformed.at(-1);
 const values = [...block.values, ...(block.held_out?.values ?? [])];
-const result = await compare_preprocessings({ prepared: values }, {});
-const plane = await chart('preprocessing_planes', { result });
+const compared = await compare_preprocessings({ prepared: values }, {});
+const plane = await chart('preprocessing_planes', { explanation: compared });
 ```
 
 To compare several preparations, give `compare_preprocessings` the raw matrices

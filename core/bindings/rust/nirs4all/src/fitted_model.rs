@@ -1,16 +1,25 @@
 //! A model of a DAG-ML recipe outside its run: what its file holds, its training on new
 //! rows, and its answer in the shape of `predict`.
+use std::collections::HashMap;
+
 use super::*;
 use crate::conformal_rows::RowIdentity;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::methods_library::read_methods_library_identity;
 use crate::pipeline_workflow::class_names;
-use crate::pipeline_workflow::dsl_cut_target::{CUT_POINTS, CUT_TARGETS};
-use crate::pipeline_workflow::dsl_sources::{
-    names_of_new_rows, several_repetitions, sources_of_rows, with_unread,
-};
+use crate::pipeline_workflow::dsl_sources::{several_repetitions, sources_of_rows, with_unread};
 use crate::pipeline_workflow::pipeline_steps::{asked_step, StoredSteps};
-use dag_ml_core::{GraphSpec, NodeId, NodeKind, NodeSpec, StateBytes};
+use crate::request::{PlainRows, Request};
+use crate::trained::Trained;
+use dag_ml_core::{
+    ClassificationProbabilityBlock, GraphSpec, NodeId, NodeKind, NodeSpec, NumericMatrix,
+    PredictionBlock, SampleId, StateBytes,
+};
+use dag_ml_data_crate::{Codes, Matrix};
+use nirs4all_io_core::dataset::{
+    sample_names, Axis, Dataset, Representation, Rows, Source, SourceSchema, Values,
+};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 /// What the file of a model holds.
@@ -50,14 +59,14 @@ impl ModelFile {
         })
     }
 
-    /// A fit stays in its archive. A run gives its record to the host.
+    /// The model of a file: the one of a run, or a fit, which stays in its archive.
     pub(crate) fn load(
         file: &impl N4aMemberBytes,
         name: impl std::fmt::Display,
-    ) -> ActionResult<Value> {
+    ) -> ActionResult<LoadedModel> {
         match Self::kind(file.metadata().manifest(), name)? {
-            "fit" => Ok(json!({"kind":"fit"})),
-            _ => recipe_record(file),
+            "fit" => Ok(LoadedModel::Fit),
+            _ => Ok(LoadedModel::Run(recipe_record(file)?)),
         }
     }
 
@@ -69,19 +78,24 @@ impl ModelFile {
     }
 }
 
-/// The model to train again.
+/// What [`ModelFile::load`] finds.
+pub enum LoadedModel {
+    Run(Trained),
+    Fit,
+}
+
+/// A model of this process, or the one of a file.
 pub enum ModelSource<'a> {
-    /// The record of a run.
-    Run(&'a Value),
+    Run(&'a Trained),
     Archive(&'a OwnedN4a),
 }
 
-/// Train `model` on the rows of `record`, the JSON of a dataset: [`RetrainMode::Transfer`]
-/// keeps its fitted steps and fits its last model, or a new one, once on all the rows.
-/// `random_state` is the seed of a full training, in place of the one of the recipe.
+/// Train `model` on the rows of `record`: [`RetrainMode::Transfer`] keeps its fitted steps and fits
+/// its last model, or a new one, once on all the rows. `random_state` is the seed of a
+/// training with another mode, in place of the one of the recipe.
 pub fn retrain_model(
     model: ModelSource<'_>,
-    record: &[u8],
+    record: &CheckedDataset,
     mode: RetrainMode,
     random_state: Option<u64>,
     library: &Path,
@@ -111,44 +125,45 @@ pub fn retrain_model(
     retrain_n4a_native(container, request)
 }
 
-/// [`retrain_model`] from a request with `dataset`, `mode`, `new_model`, `random_state` and,
-/// without an archive, `model`.
+/// [`retrain_model`] from a request with `dataset`, `mode`, `new_model` and `random_state`.
 pub fn retrain_request(
-    archive: Option<&OwnedN4a>,
-    request: &Value,
+    source: ModelSource<'_>,
+    request: &Request,
     library: &Path,
     run_id: &str,
 ) -> ActionResult<NativeRetrained> {
     let refused = |text: &str| NativeActionError::Record(text.into());
-    let source = match (archive, request.get("model")) {
-        (Some(archive), None) => ModelSource::Archive(archive),
-        (None, Some(run)) => ModelSource::Run(run),
-        _ => {
-            let text = "give the model as an archive or in the request, and not both";
-            return Err(refused(text));
-        }
-    };
+    let rows = request.dataset("dataset");
+    let rows = rows.map_err(NativeActionError::Record)?;
+    let request = &request.fields;
     let new_model = request.get("new_model").filter(|model| !model.is_null());
     let new_model = new_model.map(Value::to_string);
     let mode = request["mode"].as_str();
-    let mode = mode.ok_or_else(|| refused("mode must be full or transfer"))?;
+    let mode = mode.ok_or_else(|| refused("mode must be full, model or transfer"))?;
     let budget = N4aMemoryBudget::host_allocator();
     let mode = RetrainMode::parse(mode, new_model.as_deref(), budget)?;
-    let rows = serde_json::to_vec(&request["dataset"]).map_err(FacetRefusal::from)?;
     let seed = request.get("random_state").filter(|seed| !seed.is_null());
     let seed = seed.map(|seed| {
         let whole = seed.as_u64();
         whole.ok_or_else(|| refused("`random_state` is a whole number from 0"))
     });
     let seed = seed.transpose()?;
-    retrain_model(source, &rows, mode, seed, library, run_id)
+    retrain_model(source, rows, mode, seed, library, run_id)
 }
 
 /// The program and a page take the same fields for a model.
 pub(crate) fn model_fields(command: &str, input: &Value) -> Result<(), String> {
     let allowed: &[&str] = match command {
         "model" => &["model", "row"],
-        "predict" => &["model", "dataset", "x", "sample_ids", "metadata"],
+        "predict" => &[
+            "model",
+            "dataset",
+            "x",
+            "sample_ids",
+            "metadata",
+            "predictor",
+            "mask",
+        ],
         "transform" => &["model", "dataset", "x", "sample_ids", "metadata", "step"],
         "retrain" => &["model", "dataset", "mode", "new_model", "random_state"],
         _ => return Ok(()),
@@ -170,31 +185,36 @@ pub fn is_external_model(bytes: &[u8]) -> bool {
 /// Predict new rows with the bytes of an `.onnx` alone. The answer has the fields of
 /// [`predict_rows`]; a classifier answers its own classes.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn predict_external(model: Vec<u8>, rows: &Value) -> Result<Value, String> {
+pub fn predict_external(model: Vec<u8>, request: &Request) -> Result<Value, String> {
     use crate::methods::file_host::ModelBytes;
-    use crate::pipeline_workflow::dsl_sources::read_matrix;
-    let (x, ids) = match rows.get("dataset") {
-        Some(record) => {
-            let dataset = &record["dataset"];
-            let sources = dataset["sources"].as_array().map(Vec::as_slice);
-            let Some([source]) = sources else {
+    let (x, ids) = match request.datasets.given(&request.fields["dataset"])? {
+        Some(dataset) => {
+            let [source] = dataset.sources.as_slice() else {
                 return Err(
                     "an external model reads one table: give a dataset of one source".into(),
                 );
             };
+            if source.has_words() {
+                return Err("an external model reads numbers, and the source of this dataset has words: leave their columns out".into());
+            }
+            let present =
+                (0..dataset.len() as u32).filter(|row| source.line(*row as usize).is_some());
+            let present = present.collect::<Vec<_>>();
+            let names = present
+                .iter()
+                .map(|row| dataset.rows.names[*row as usize].as_str());
             (
-                read_matrix(&source["array"]["values"])?,
-                source["sample_ids"].clone(),
+                numeric(source.matrix(&present)?),
+                json!(names.collect::<Vec<_>>()),
             )
         }
         None => {
-            let x = read_matrix(&rows["x"])?;
-            let ids = names_of_new_rows(rows, x.rows);
-            (x, ids)
+            let rows = request.rows.as_ref().ok_or(NEEDS_ROWS)?;
+            (rows.x.clone(), json!(rows.names()))
         }
     };
     let found = ModelBytes::open(model)?.predict(&x)?;
-    let numbers = |matrix: &dag_ml_core::NumericMatrix| {
+    let numbers = |matrix: &NumericMatrix| {
         let rows = matrix.values.chunks(matrix.cols.max(1));
         rows.map(|row| match row {
             [value] => json!(value),
@@ -225,101 +245,93 @@ pub fn predict_external(model: Vec<u8>, rows: &Value) -> Result<Value, String> {
         answer["y_proba"] = json!(scores.values.chunks(scores.cols.max(1)).collect::<Vec<_>>());
         answer["class_names"] = json!(found.classes);
     }
-    RowIdentity::of_new_rows(rows, x.rows).write_to(&mut answer);
+    RowIdentity::of_new_rows(request).write_to(&mut answer);
     Ok(answer)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn numeric(matrix: Matrix) -> NumericMatrix {
+    NumericMatrix {
+        rows: matrix.len(),
+        cols: matrix.width(),
+        values: matrix.into_numbers(),
+    }
 }
 
 /// Predict with a file or a run.
 pub fn predict_request(
-    archive: Option<&OwnedN4a>,
-    input: Value,
+    source: ModelSource<'_>,
+    rows: &Request,
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
-    match (archive, input.get("model")) {
-        (Some(file), None) => {
-            predict_rows(file, &input, library, run_id).map_err(|e| e.to_string())
+    match source {
+        ModelSource::Archive(file) => {
+            predict_rows(file, rows, library, run_id).map_err(|e| e.to_string())
         }
-        (None, Some(_)) => crate::pipeline_workflow::predict(&input, library, run_id),
-        _ => Err("give the model as an archive or in the request, and not both".into()),
+        ModelSource::Run(model) => crate::pipeline_workflow::predict(model, rows, library, run_id),
     }
 }
 
-/// Predict new rows with the model of an archive, as `predict` does with the one of a
-/// run. `rows` has the record `dataset`, whose rows are all read without the name of a `partition`,
-/// or `x` with `sample_ids` and `metadata`.
+const NEEDS_ROWS: &str =
+    "give `dataset`, with or without a `partition`, or `x` with `sample_ids` and `metadata`";
+
+/// Predict new rows with the model of an archive, as `predict` does with the one of a run. `rows`
+/// has a `dataset`, whose rows are all read without the name of a `partition`, or a matrix.
 pub fn predict_rows(
     container: &OwnedN4a,
-    rows: &Value,
-    library: &Path,
-    run_id: &str,
-) -> ActionResult<Value> {
-    let mut answer = answer_rows(container, rows, library, run_id)?;
-    let count = rows["x"].as_array().map_or(0, Vec::len);
-    RowIdentity::of_new_rows(rows, count).write_to(&mut answer);
-    crate::pipeline_workflow::prediction_columns(&mut answer);
-    Ok(answer)
-}
-
-fn answer_rows(
-    container: &OwnedN4a,
-    rows: &Value,
+    rows: &Request,
     library: &Path,
     run_id: &str,
 ) -> ActionResult<Value> {
     let refused = |text: &str| NativeActionError::Record(text.into());
-    let fields = rows.as_object();
+    let fields = rows.fields.as_object();
     let given = |name: &str| fields.is_some_and(|fields| fields.contains_key(name));
     let mut partition = "predict";
-    let record = match (given("dataset"), given("x")) {
-        (true, false) if fields.is_some_and(|fields| fields.len() == 2) && given("partition") => {
-            let name = rows["partition"].as_str();
+    let data = match (given("dataset"), &rows.rows) {
+        (true, None) if fields.is_some_and(|fields| fields.len() == 2) && given("partition") => {
+            let name = rows.fields["partition"].as_str();
             partition = name.ok_or_else(|| refused("`partition` is the name of a partition"))?;
-            rows["dataset"].clone()
+            rows.dataset("dataset").cloned()
         }
-        (true, false) if fields.is_some_and(|fields| fields.len() == 1) => {
-            // Every row is new, whatever its partition and its fold.
-            let mut record = rows["dataset"].clone();
-            let count = record["dataset"]["sample_ids"]
-                .as_array()
-                .map_or(0, Vec::len);
-            record["dataset"]["partitions"] = predicted(count);
-            record["fold_ids"] = json!(vec![Value::Null; count]);
-            record
-        }
-        (false, true) => matrix_dataset(container, rows)?,
-        _ => {
-            let text = "give `dataset`, with or without a `partition`, or `x` with `sample_ids` and `metadata`";
-            return Err(NativeActionError::Record(
-                crate::pipeline_workflow::invalid_rows(rows, text),
-            ));
-        }
+        // Every row is new, whatever its partition and its fold.
+        (true, None) if fields.is_some_and(|fields| fields.len() == 1) => rows
+            .dataset("dataset")
+            .and_then(|data| data.with_one_partition(partition)),
+        (false, Some(rows)) => Ok(matrix_dataset(container, rows)?),
+        _ => Err(crate::pipeline_workflow::invalid_rows(
+            &rows.fields,
+            NEEDS_ROWS,
+        )),
     };
-    let record = serde_json::to_vec(&record).map_err(FacetRefusal::from)?;
-    let answer = predict_model(container, &record, partition, library, run_id)?.answer_json();
-    answer.map_err(|error| refused(&error))
+    let data = data.map_err(NativeActionError::Record)?;
+    let answer = predict_model(container, &data, partition, library, run_id)?.answer_json();
+    let mut answer = answer.map_err(NativeActionError::Record)?;
+    RowIdentity::of_new_rows(rows).write_to(&mut answer);
+    crate::pipeline_workflow::prediction_columns(&mut answer);
+    Ok(answer)
 }
 
 /// The rows of [`predict_rows`] through the fitted steps of the model: see
 /// [`crate::pipeline_workflow::transform`], whose optional `step` is in `rows`.
 pub fn transform_rows(
     container: &OwnedN4a,
-    mut rows: Value,
+    mut rows: Request,
     library: &Path,
     run_id: &str,
 ) -> ActionResult<Value> {
-    let step = rows.as_object_mut().and_then(|rows| rows.remove("step"));
+    let fields = rows.fields.as_object_mut();
+    let step = fields.and_then(|fields| fields.shift_remove("step"));
     let step = asked_step(step.as_ref()).map_err(NativeActionError::Record)?;
     let stored = read_stored_training(container, container.memory_budget())?;
-    let ids = match rows.get("dataset") {
-        Some(dataset) => dataset["dataset"]["sample_ids"].clone(),
-        None => names_of_new_rows(&rows, rows["x"].as_array().map_or(0, Vec::len)),
+    let data = rows.datasets.given(&rows.fields["dataset"]);
+    let ids = match (data.map_err(NativeActionError::Record)?, &rows.rows) {
+        (Some(data), _) => data.rows.names.iter().map(ToString::to_string).collect(),
+        (None, rows) => rows.as_ref().map_or_else(Vec::new, PlainRows::names),
     };
-    let ids = ids.as_array().into_iter().flatten();
-    let ids = ids.filter_map(Value::as_str).map(str::to_owned);
     let predict =
         || predict_rows(container, &rows, library, run_id).map_err(|error| error.to_string());
-    let answer = StoredSteps::of(stored.fit.plan()).rows(step, &ids.collect::<Vec<_>>(), predict);
+    let answer = StoredSteps::of(stored.fit.plan()).rows(step, &ids, predict);
     answer.map_err(NativeActionError::Record)
 }
 
@@ -334,15 +346,14 @@ pub fn model_steps(container: &OwnedN4a) -> ActionResult<Vec<Value>> {
 /// of a step of Methods. A step that learns nothing gives `None`. A step on the target is fitted with the model that it
 /// leads to.
 pub fn host_step(model: ModelSource<'_>, node: &str) -> ActionResult<Option<StateBytes>> {
-    let (stored, package);
+    let stored;
     let (graph, states) = match model {
         ModelSource::Archive(container) => {
             stored = read_stored_training(container, container.memory_budget())?;
             (&stored.fit.plan().graph_plan.graph, stored.fit.states())
         }
         ModelSource::Run(run) => {
-            package = crate::native_pipeline_contract::validate_pipeline(run)
-                .map_err(NativeActionError::Record)?;
+            let package = run.package().map_err(NativeActionError::Record)?;
             let bundle = &package.execution_bundle;
             let records = bundle.refit_artifacts.iter();
             let records = records.filter(|record| record.fold_id.is_none());
@@ -414,84 +425,58 @@ fn state_of<'a>(graph: &'a GraphSpec, node: &str) -> Option<(&'a NodeId, Option<
     Some((&at.id, Some(before)))
 }
 
-fn predicted(rows: usize) -> Value {
-    json!({"dtype": "<U7", "shape": [rows], "values": vec!["predict"; rows]})
-}
-
-/// The record of a matrix for a model of one source, or of several ones side by side. Its columns
+/// The dataset of a matrix for a model of one source, or of several ones side by side. Its columns
 /// have no names, so the reader of the dataset warns when the model knows its bands.
-fn matrix_dataset(container: &OwnedN4a, rows: &Value) -> ActionResult<Value> {
+fn matrix_dataset(container: &OwnedN4a, rows: &PlainRows) -> ActionResult<CheckedDataset> {
     let refused = |text: &str| NativeActionError::Record(text.into());
     let stored = read_stored_training(container, container.memory_budget())?;
-    let x = rows["x"].as_array();
-    let x = x.ok_or_else(|| refused("`x` is a list of rows"))?;
-    let ids = names_of_new_rows(rows, x.len());
-    let count = ids.as_array().map(Vec::len);
-    let count =
-        count.ok_or_else(|| refused("`sample_ids` is a list with one name for each row"))?;
+    let (x, ids) = (&rows.x, rows.names());
+    let partitions = Codes::of(ids.iter().map(|_| Some("predict")));
+    let names = sample_names(ids).map_err(NativeActionError::Record)?;
     let plan = stored.fit.plan();
     let sources = if stored.source_id.is_empty() {
-        let config = StoredRecipe::of(&plan.campaign)?.config(&plan.campaign, "");
-        let config = with_unread(config, &plan.graph_plan.graph);
+        let config = with_unread(stored.config(), &plan.graph_plan.graph);
         if let Some(count) = config["repetitions"].as_u64() {
             return Err(NativeActionError::Record(several_repetitions(count)));
         }
         let schemas = config["sources"].as_array();
         let schemas = schemas.ok_or_else(|| refused("the model names no source"))?;
-        sources_of_rows(schemas, x, &ids).map_err(NativeActionError::Record)?
+        sources_of_rows(schemas, x).map_err(NativeActionError::Record)?
     } else {
-        let width = x.first().and_then(Value::as_array).map_or(0, Vec::len);
         let trained = plan.campaign.metadata.get("raw_source_schema");
-        let trained = |name: &str, other: Value| match trained.map(|schema| &schema[name]) {
-            Some(value) if !value.is_null() => value.clone(),
-            _ => other,
-        };
-        vec![json!({
-            "name": stored.source_id, "sample_ids": ids, "feature_names": null,
-            "representation_id": trained("representation_id", json!("tabular_numeric")),
-            "axes": trained("axes", json!(["sample", "feature"])),
-            "axis_units": {}, "axis_coordinates": {},
-            "array": {"dtype": "float64", "shape": [x.len(), width], "values": x},
-        })]
+        let trained = trained.map(SourceSchema::deserialize).transpose();
+        let trained = trained.map_err(|error| NativeActionError::Record(error.to_string()))?;
+        let is = trained.as_ref().map(|schema| schema.representation);
+        let axis = trained.as_ref().and_then(|schema| schema.axes.first());
+        let axis = Axis::new(axis.map_or("feature", |axis| &*axis.name), x.cols);
+        let values = Matrix::from_numbers(x.values.clone(), x.rows);
+        let values = values.ok_or_else(|| refused("`x` is a list of rows"))?;
+        let is = is.unwrap_or(Representation::NumericTable);
+        let values = Values::Numbers(values.into());
+        vec![Source::new(&*stored.source_id, is, values, [axis])]
     };
-    let mut dataset = json!({
-        "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "rows",
-        "sample_ids": ids, "task_type": "regression", "groups": null, "y": null, "target_names": [],
-        "sources": sources,
-        "partitions": predicted(count),
-    });
-    if let Some(metadata) = rows.get("metadata") {
-        dataset["metadata"] = metadata.clone();
-    }
-    Ok(json!({
-        "schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids,
-        "fold_ids": vec![Value::Null; count], "dataset": dataset,
-    }))
+    let mut data = Dataset::new("rows", Rows::new(names, partitions), sources);
+    data.metadata = rows.metadata.clone();
+    data.check().map_err(NativeActionError::Record)
 }
 
 /// Predict the rows of a partition of `record` with the model of an archive, scored or not.
 pub fn predict_model(
     container: &OwnedN4a,
-    record: &[u8],
+    record: &CheckedDataset,
     partition: &str,
     library: &Path,
     run_id: &str,
 ) -> ActionResult<ModelPrediction> {
     let stored = read_stored_training(container, container.memory_budget())?;
-    let request = NativeActionRequest {
-        entrypoint: "predict-external",
+    ModelPrediction::of(
+        container,
+        &stored.source_id,
         record,
-        source_id: &stored.source_id,
         partition,
-        request_id: &format!("request:{run_id}"),
+        library,
         run_id,
-        memory_budget: container.memory_budget(),
-        runtime: NativeRuntime {
-            library,
-            expected_sha256: &library_sha256(library)?,
-        },
-    };
-    predict_n4a_model(container, request)
+    )
 }
 
 /// The page has loaded its module, which is no file.
@@ -511,27 +496,49 @@ fn library_sha256(library: &Path) -> ActionResult<String> {
 }
 
 impl ModelPrediction {
+    /// [`predict_model`] for a caller that knows the source of the model, empty for several.
+    pub(crate) fn of(
+        container: &OwnedN4a,
+        source_id: &str,
+        record: &CheckedDataset,
+        partition: &str,
+        library: &Path,
+        run_id: &str,
+    ) -> ActionResult<Self> {
+        let request = NativeActionRequest {
+            entrypoint: "predict-external",
+            record,
+            source_id,
+            partition,
+            request_id: &format!("request:{run_id}"),
+            run_id,
+            memory_budget: container.memory_budget(),
+            runtime: NativeRuntime {
+                library,
+                expected_sha256: &library_sha256(library)?,
+            },
+        };
+        predict_n4a_model(container, request)
+    }
+
     /// The answer of `predict`, with the rows in the order of the record.
     pub fn answer_json(&self) -> Result<Value, String> {
-        let mut replay = self.replay_json().map_err(|e| e.to_string())?;
-        let output = &replay["outputs"][0];
-        let block = output
-            .get("prediction")
-            .unwrap_or(&output["predictions"][0]);
-        let mut answer = json!({"outputs": [{"predictions": [self.in_order(block)?]}]});
-        if let Some(blocks) = replay["classification_probabilities"].as_array() {
-            let blocks = blocks.iter().map(|block| self.in_order(block));
-            answer["classification_probabilities"] = blocks.collect::<Result<_, _>>()?;
+        let (block, probabilities) = self.blocks()?;
+        let mut answer = json!({"outputs": [{"predictions": [block]}]});
+        if !probabilities.is_empty() {
+            answer["classification_probabilities"] = json!(probabilities);
         }
-        let names = class_names(&replay, &self.sample_ids, &self.class_labels)?;
+        let names = class_names(
+            &answer,
+            &self.sample_ids,
+            &self.class_labels,
+            self.class_values.as_ref(),
+        )?;
         let fields = answer.as_object_mut().expect("an object");
         fields.extend(names);
-        fields.insert("warnings".into(), replay["warnings"].take());
+        fields.insert("warnings".into(), json!(self.warnings()));
         if self.unnamed_targets {
-            fields.insert(
-                nirs4all_io_core::public_dataset::UNNAMED_TARGETS.into(),
-                true.into(),
-            );
+            fields.insert(UNNAMED_TARGETS.into(), true.into());
         }
         for (key, value) in [
             (CUT_POINTS, &self.cut_points),
@@ -544,30 +551,75 @@ impl ModelPrediction {
         Ok(answer)
     }
 
-    fn in_order(&self, block: &Value) -> Result<Value, String> {
-        let rows = |key: &str| block[key].as_array().into_iter().flatten();
-        let ids = rows("sample_ids").filter_map(Value::as_str);
-        let rows: BTreeMap<_, _> = ids.zip(rows("values")).collect();
-        let values = self.sample_ids.iter().map(|id| rows.get(id.as_str()));
-        let values: Option<Vec<_>> = values.collect();
-        let mut block = block.clone();
-        block["values"] = json!(values.ok_or("the model predicted other rows")?);
-        block["sample_ids"] = json!(self.sample_ids);
-        Ok(block)
+    pub(crate) fn warnings(&self) -> &[String] {
+        match &self.replay {
+            FacetMethodsReplayOutcome::Predictor(replay) => &replay.warnings,
+            FacetMethodsReplayOutcome::InitialRefit(_, _, warnings) => warnings,
+        }
+    }
+
+    /// The predictions and the probabilities of the classes, with the rows in the order of the
+    /// record.
+    pub(crate) fn blocks(
+        &self,
+    ) -> Result<(PredictionBlock, Vec<ClassificationProbabilityBlock>), String> {
+        let (block, probabilities) = match &self.replay {
+            FacetMethodsReplayOutcome::Predictor(replay) => {
+                let output = replay.outputs.first();
+                let block = output.and_then(|output| output.predictions.first());
+                (block, &replay.classification_probabilities)
+            }
+            FacetMethodsReplayOutcome::InitialRefit(replay, probabilities, _) => {
+                let output = replay.outputs.first();
+                (output.map(|output| &output.prediction), probabilities)
+            }
+        };
+        let block = block.ok_or("the model predicted no row")?;
+        let (sample_ids, values) = self.in_order(&block.sample_ids, &block.values)?;
+        let probabilities = probabilities.iter().map(|block| {
+            let (sample_ids, values) = self.in_order(&block.sample_ids, &block.values)?;
+            Ok(ClassificationProbabilityBlock {
+                sample_ids,
+                values,
+                ..block.clone()
+            })
+        });
+        let block = PredictionBlock {
+            sample_ids,
+            values,
+            ..block.clone()
+        };
+        Ok((block, probabilities.collect::<Result<_, String>>()?))
+    }
+
+    fn in_order(
+        &self,
+        ids: &[SampleId],
+        values: &Matrix,
+    ) -> Result<(Vec<SampleId>, Matrix), String> {
+        let rows = ids.iter().enumerate().map(|(row, id)| (id.as_str(), row));
+        let rows = rows.collect::<HashMap<_, _>>();
+        let rows = self
+            .sample_ids
+            .iter()
+            .map(|id| rows.get(id.as_str()).copied());
+        let rows = rows.collect::<Option<Vec<_>>>();
+        let rows = rows.ok_or("the model predicted other rows")?;
+        let ids = rows.iter().map(|row| ids[*row].clone()).collect();
+        Ok((ids, values.at(rows)))
     }
 }
 
 /// The fitted model of a run without its other steps, as the host of its operator stored
-/// it. A model of Methods has no such object: `.n4a` is its file.
-pub fn host_model(run: &Value) -> Result<StateBytes, String> {
-    let package = crate::native_pipeline_contract::validate_pipeline(run)?;
-    let (bundle, node) = (
-        &package.execution_bundle,
-        &package.output_bindings[0].node_id,
-    );
+/// it: the final model, or the one of a `fold`. A model of Methods has no such object: `.n4a` is
+/// its file.
+pub fn host_model(run: &Trained, fold: Option<&str>) -> Result<StateBytes, String> {
+    let package = run.package()?;
+    let (node, fold) = crate::pipeline_workflow::fold_answers::fold_of_model(package, fold)?;
+    let bundle = &package.execution_bundle;
     let own = bundle.refit_artifacts.iter().find(|record| {
-        record.node_id == *node
-            && record.fold_id.is_none()
+        record.node_id == node
+            && record.fold_id == fold
             && crate::methods::target_state_index(&record.artifact).is_none()
     });
     let artifact = match own {
@@ -578,7 +630,7 @@ pub fn host_model(run: &Value) -> Result<StateBytes, String> {
     };
     if artifact.kind != crate::methods::host::HOST_ESTIMATOR_ARTIFACT_KIND {
         let graph = &package.effective_plan.graph_plan.graph;
-        let operator = graph.nodes.iter().find(|other| other.id == *node);
+        let operator = graph.nodes.iter().find(|other| other.id == node);
         let operator = operator.and_then(|node| node.operator.as_ref()?.as_str());
         return Err(format!(
             "`{}` is a model of Methods and no object of this language: `export` writes it as `.n4a`, which every language reads",

@@ -17,6 +17,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import searches
 
 ALPHAS = [0.1, 3.0, 30.0, 300.0, 3000.0]
 _rng = np.random.default_rng(0)
@@ -72,14 +73,14 @@ def test_rows_without_a_repetition_name_do_not_refuse_the_declared_folds(tmp_pat
         result = nirs4all.run([PredefinedSplit(PLANT), Ridge()], dataset, verbose=0, save_charts=False, workspace_path=tmp_path / "workspace")
     with result:
         errors = np.concatenate([Ridge().fit(X[PLANT != k], Y[PLANT != k]).predict(X[PLANT == k]) - Y[PLANT == k] for k in range(4)])
-        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean(errors**2)), abs=1e-5)
+        assert result.best.score() == pytest.approx(np.sqrt(np.mean(errors**2)), abs=1e-5)
 
 
 def test_declared_folds_on_independent_rows_are_not_checked(tmp_path):
     """Without a repetition or a group, a column that repeats a value does not refuse the folds."""
     dataset = _dataset(np.arange(len(PLANT)) // 3)
     with nirs4all.run([PredefinedSplit(PLANT), Ridge()], dataset, verbose=0, save_charts=False, workspace_path=tmp_path / "workspace") as result:
-        assert np.isfinite(result.cv_best_score)
+        assert np.isfinite(result.best.score())
 
 
 @pytest.mark.filterwarnings("ignore:6 of 66 training rows are in no fold")
@@ -88,15 +89,15 @@ def test_rows_in_no_declared_fold_stay_out_of_the_search(tmp_path):
     kept = np.arange(len(PLANT)) % 11 != 4
     path = tmp_path / "folds.json"
     path.write_text(json.dumps(_rows(PLANT, kept)))
-    searches = []
+    found = []
     for shift in (0.0, 100.0):
         dataset = SpectroDataset("declared")
         dataset.add_samples(X, {"partition": "train"})
         dataset.add_targets(Y + shift * ~kept)
         steps = [{"split": str(path)}, StandardScaler(), {"model": Ridge(), "finetune_params": {"sampler": "grid", "model_params": {"alpha": ALPHAS}}}]
         with nirs4all.run(steps, dataset, verbose=0, save_charts=False, workspace_path=tmp_path / str(shift)) as result:
-            searches.append([(search["params"], [trial["score"] for trial in search["trials"]]) for search in result.searches])
-    assert len(searches[0]) == 5 and searches[0] == searches[1]
+            found.append([(search["params"], [trial["score"] for trial in search["trials"]]) for search in searches(result)])
+    assert len(found[0]) == 5 and found[0] == found[1]
     rows = np.flatnonzero(kept)
     chosen = [_search(part, PredefinedSplit(PLANT[part])).best_params_["ridge__alpha"] for part in (*(rows[PLANT[rows] != k] for k in range(4)), rows)]
-    assert [params["alpha"] for params, _ in searches[0]] == chosen
+    assert [params["alpha"] for params, _ in found[0]] == chosen

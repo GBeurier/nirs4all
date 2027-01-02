@@ -21,6 +21,8 @@ import numpy as np
 from nirs4all_core._sklearn_host import SklearnHost
 from sklearn.utils.metaestimators import available_if
 
+from nirs4all.utils.backend import load_tensorflow
+
 from .networks import Network, imported
 
 #: The library that reads each kind of file.
@@ -462,9 +464,7 @@ def _alone(name: str) -> str:
 
 
 def _keras(path: Path) -> Any:
-    from tensorflow import keras
-
-    return keras.models.load_model(path, compile=False)
+    return load_tensorflow().keras.models.load_model(path, compile=False)
 
 
 def _torch(block: bytes, name: str, network: str | None, params: Mapping[str, Any] | None) -> Any:
@@ -569,9 +569,7 @@ class SavedModel(_Folder):
     """The folder of a TensorFlow `SavedModel`."""
 
     def _read(self, folder: str) -> None:
-        import tensorflow
-
-        self._loaded = tensorflow.saved_model.load(folder)
+        self._loaded = load_tensorflow().saved_model.load(folder)
         signatures = self._loaded.signatures
         if "serving_default" not in signatures:
             raise ValueError("This SavedModel has no signature `serving_default`, so nothing says how it predicts. Save the network as `.keras`.")

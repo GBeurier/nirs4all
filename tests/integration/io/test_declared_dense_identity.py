@@ -9,6 +9,7 @@ from sklearn.linear_model import Ridge
 import nirs4all
 from nirs4all import open_workspace
 from nirs4all.data import DatasetConfigs
+from tests._core_reads import lines
 
 _ROWS = (
     ("val", "v-10", 2.0, 12.25),
@@ -72,24 +73,23 @@ def test_declared_dense_ids_survive_from_io_training_and_reopen(tmp_path, revers
         [Ridge()], dataset, workspace_path=project,
         save_charts=False, verbose=0,
     ) as result:
-        live = result.predictions.to_dicts()
+        live = lines(result)
 
     with open_workspace(project) as workspace:
-        run, = workspace.runs()
-        saved = workspace.query_predictions(run["run_id"])
+        saved = lines(workspace.results())
 
-    for partition, fold_id in (("val", "fold0"), ("train", "final"), ("test", "final")):
-        current, = [r for r in live if (r["partition"], str(r["fold_id"])) == (partition, fold_id)]
-        stored, = [r for r in saved if (r["partition"], str(r["fold_id"])) == (partition, fold_id)]
-        ids = stored["sample_ids"]
-        assert ids == [expected_ids[index] for index in stored["sample_indices"]]
-        assert set(ids) == set(ids_by_partition[partition])
-        assert len(ids) == len(set(ids)) == len(ids_by_partition[partition])
-        assert current["sample_ids"] == ids
+    for partition, fold_id in (("validation", "folds"), ("train", "refit"), ("test", "refit")):
+        current, = [r for r in live if (r["partition"], str(r["fold"])) == (partition, fold_id)]
+        stored, = [r for r in saved if (r["partition"], str(r["fold"])) == (partition, fold_id)]
+        ids = list(stored["sample_ids"])
+        assert ids == [expected_ids[index] for index in stored["positions"]]
+        assert set(ids) == set(ids_by_partition["val" if partition == "validation" else partition])
+        assert len(ids) == len(set(ids)) == len(ids_by_partition["val" if partition == "validation" else partition])
+        assert list(current["sample_ids"]) == ids
         features = np.array([[x_by_id[sample_id]] for sample_id in ids])
-        np.testing.assert_array_equal(np.ravel(stored["y_true"]), [truth_by_id[sample_id] for sample_id in ids])
-        np.testing.assert_allclose(np.ravel(stored["y_pred"]), oracle.predict(features), atol=2e-6, rtol=0)
-        np.testing.assert_array_equal(np.ravel(current["y_pred"]), np.ravel(stored["y_pred"]))
+        np.testing.assert_array_equal(np.ravel(stored["measured"]), [truth_by_id[sample_id] for sample_id in ids])
+        np.testing.assert_allclose(np.ravel(stored["predicted"]), oracle.predict(features), atol=2e-6, rtol=0)
+        np.testing.assert_array_equal(np.ravel(current["predicted"]), np.ravel(stored["predicted"]))
 
 
 def test_an_absent_column_of_names_is_refused_before_any_fit(tmp_path, monkeypatch):
@@ -105,7 +105,7 @@ def test_an_absent_column_of_names_is_refused_before_any_fit(tmp_path, monkeypat
         )
     if project.exists():
         with open_workspace(project) as workspace:
-            assert workspace.runs() == []
+            assert not workspace.results().models
 
 
 @pytest.mark.parametrize(("name", "warning"), [("v:10", None), ("Blé dur 10", None), ("2026/10 (b)", None), ("", None), ("t-9", "1 name(s) of 'sid' are in the training data and in the test")])
@@ -114,10 +114,10 @@ def test_a_sample_name_that_is_no_wire_id_trains_as_in_1_10(tmp_path, recwarn, n
     dataset = DatasetConfigs.from_io(_spec(tmp_path / "names.csv", rows), task_type="regression")
     assert dataset.get_dataset_at(0).repetition is None
     with nirs4all.run([Ridge()], dataset, workspace_path=tmp_path / "workspace", save_artifacts=False, save_charts=False, verbose=0) as result:
-        test, = [row for row in result.predictions.to_dicts() if (row["partition"], str(row["fold_id"])) == ("test", "final")]
+        test, = [row for row in lines(result) if (row["partition"], str(row["fold"])) == ("test", "refit")]
     train = [row for row in rows if row[0] == "train"]
     oracle = Ridge().fit([[row[2]] for row in train], [row[3] for row in train])
-    np.testing.assert_allclose(np.ravel(test["y_pred"]), oracle.predict([[row[2]] for row in rows if row[0] == "test"]), atol=2e-6, rtol=0)
+    np.testing.assert_allclose(np.ravel(test["predicted"]), oracle.predict([[row[2]] for row in rows if row[0] == "test"]), atol=2e-6, rtol=0)
     messages = [str(item.message) for item in recwarn if "name(s) of" in str(item.message)]
     assert len(messages) == (warning is not None)
     if warning:

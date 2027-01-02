@@ -11,7 +11,7 @@ In NIRS applications, it's common to have multiple spectral measurements (repeti
 The **repetition** feature handles this by:
 
 1. **Fold grouping**: Keeping all spectra from the same sample in the same cross-validation fold (prevents data leakage)
-2. **Prediction aggregation**: Combining predictions from multiple spectra into one prediction per physical sample, and storing the scores per sample beside the scores per spectrum
+2. **One prediction for each sample**: the predictions of its scans are joined, and you can read the error by sample beside the error by scan
 
 Setting `repetition` automatically enables both behaviors. You only need a single parameter.
 
@@ -22,7 +22,6 @@ Setting `repetition` automatically enables both behaviors. You only need a singl
 ```python
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all import chart
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
@@ -40,8 +39,9 @@ result = nirs4all.run(pipeline=[
     {"model": PLSRegression(n_components=10)}
 ], dataset=dataset, name="PLS", verbose=1)
 
-# One point for each physical sample
-chart("top_models", result, k=5, by_repetition="sample_id").save("top_models.svg")
+# The error for each physical sample, and a chart with one point for each
+result.best.average_scans().score("cv.rmse")
+result.best.average_scans().chart("measured_predicted", file="samples.svg")
 ```
 
 ## Setting Repetition
@@ -74,42 +74,43 @@ The predictions can be joined by another column than the one that keeps rows tog
 dataset = DatasetConfigs("path/to/data", repetition="sample_id", aggregate="batch_id")
 ```
 
-## Results per Sample
+## Errors by Scan and by Sample
 
-A run with `repetition` stores two sets of rows. The rows of a fold, such as
-`fold_id="fold0"`, are scored per spectrum. The rows ending in `_agg`, such as
-`fold_id="fold0_agg"`, are scored per sample, after the predictions of its spectra
-are combined:
+A run with `repetition` keeps the two scores. Say which one you read:
 
 ```python
-for row in result.predictions.filter_predictions(partition="val"):
-    if str(row["fold_id"]).endswith("_agg"):
-        print(row["fold_id"], row["n_samples"], row["val_score"])
+best = result.best
+best.score_on(unit="scan").score("cv.rmse")       # each scan counts once
+best.score_on(unit="sample").score("cv.rmse")     # each sample counts once, with its mean prediction
+
+result.models.report()                            # both, side by side
 ```
 
-To rank stored sample scores, use `result.top(5, aggregated=True)`. To join scans now,
-use `by_repetition=True` for the declared repetitions or give the metadata column that
-identifies each sample. If the run declared only `aggregate`, `True` uses that column.
+`average_scans` joins the scans after the run, for the scores, the tables and the charts that follow:
 
 ```python
-result.top(5, rank_metric="rmse", by_repetition=True)
-nirs4all.results(result, "best", by_repetition="sample_id", repetition_method="median")
+per_sample = result.models.average_scans()
+per_sample.sort("cv.rmse").table()
+per_sample.chart("top_models", n=5, file="top_models.svg")
+
+rows = result.best.predictions("cv").average_scans()
+rows.table()                                      # one line for each sample
+rows.n_scans                                      # the number of scans of each sample
 ```
 
-This changes the scores you read. The run keeps its original fitted models and selection.
-`nirs4all.results(result, "query", by_repetition=True)` returns both the scans and the joined rows.
-With `"compare"`, Core joins the scans that both models predict.
+| Option of `average_scans` | Meaning |
+| --- | --- |
+| `by` | The metadata column that names the sample, when the dataset does not declare it. A list names several |
+| `method` | `"mean"`, `"median"` or `"vote"` |
+| `exclude_outliers=True` | Leaves out a scan that is far from the others of its sample, with the rule of [the method](#aggregation-method) |
+| `outlier_level` | The level of this rule, 0.95 by default |
+| `weights` | The metadata column that says how much each scan counts in a mean |
 
-## Visualization with Aggregation
+This changes the scores that you read. The fitted models and the choice of the run stay the same.
 
-`by_repetition` of `chart` joins the predictions of the scans of a sample, as `result.top` does:
-
-```python
-from nirs4all import chart
-
-chart("top_models", result, k=5)                            # One point for each spectrum
-chart("top_models", result, k=5, by_repetition="sample_id")  # One point for each sample
-chart("score_heatmap", result, x="model", y="steps", by_repetition="sample_id")
+```{warning}
+If the run did not know the repetitions, the scans of one sample can be in several folds. The model then learned from the sample that it
+predicts, and the error of the cross-validation is too small, also after `average_scans(by=...)`. Declare `repetition` and run again.
 ```
 
 ## Multi-Dataset Configuration
@@ -169,7 +170,7 @@ dataset = DatasetConfigs(config, repetition="batch_id")  # Uses "batch_id"
 
 ## Aggregation Algorithm
 
-For regression, Core takes the mean or median of each sample's predictions and of its observed values.
+For regression, nirs4all takes the mean or median of each sample's predictions and of its measured values.
 For classification, `"mean"` selects the class with the highest mean probability. Without probabilities,
 the scans vote. With `"vote"`, the most frequent prediction wins even when probabilities are available.
 
@@ -183,7 +184,6 @@ Each soil sample has 4 spectral scans to reduce measurement noise.
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all import chart
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
@@ -214,9 +214,10 @@ for n in [5, 10, 15, 20]:
 # Run
 result = nirs4all.run(pipeline=pipeline, dataset=dataset, name="SoilPLS", verbose=1)
 
-# Analyze with aggregation
-chart("top_models", result, k=3, by_repetition="sample_id").save("top_models.svg")
-chart("score_heatmap", result, x="model", y="steps", by_repetition="sample_id").save("heatmap.svg")
+# Read the results for each physical sample
+by_sample = result.models.average_scans()
+by_sample.sort("cv.rmse").table()
+by_sample.chart("top_models", n=3, file="top_models.svg")
 ```
 
 ## Units That Count Once
@@ -278,11 +279,9 @@ dataset = DatasetConfigs(
 )
 ```
 
-These settings determine the stored `_agg` rows. When joining scans in results or charts,
-`repetition_method` and `repetition_exclude_outliers` override them for that request.
-Both options require `by_repetition=True` or a column name. Without stored settings,
-Core keeps every scan and uses the mean. For classes, it uses the vote when the dataset
-declares a `repetition`: write `repetition_method="mean"` for the mean probability.
+These settings decide how the run joins the scans. The options of `average_scans` change them for what you read. Without any
+setting, every scan counts, and the mean is used. For classes, the scans vote when the dataset declares a
+`repetition`: write `average_scans(method="mean")` for the mean probability.
 
 ## Properties and Methods Reference
 

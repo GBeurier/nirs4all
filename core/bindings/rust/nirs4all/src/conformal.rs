@@ -15,7 +15,7 @@ use crate::n4a::{N4aMemoryBudget, OwnedN4a};
 use crate::n4a_file::{
     open_n4a_file, write_n4a_file, N4aStreamBase, N4aStreamInput, N4aStreamRequest,
 };
-use crate::pipeline_uncertainty::Trained;
+use crate::pipeline_uncertainty::TrainedOn;
 use crate::run_folder::ModelPlace;
 
 /// Calibrate the model of a `.n4a` from its predictions, and write a new file that holds
@@ -33,7 +33,7 @@ pub fn calibrate_n4a_predictions(
         id: None,
     };
     let (file, run) = open_place(place, budget)?;
-    if let Some(trained) = run.as_ref().and_then(Trained::of_run) {
+    if let Some(trained) = run.as_ref().and_then(TrainedOn::of_run) {
         // The rows say nothing of the dataset of a training that is not theirs.
         trained.tell(&mut options, rows, None, false);
     }

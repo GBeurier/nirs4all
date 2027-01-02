@@ -6,10 +6,7 @@ import pickle
 import warnings
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from ._native_pipeline import NativePipeline
+from typing import Any
 
 
 def unpickled(state: bytes | None, classes: Callable[[], Sequence[Any]] | None = None) -> Any:
@@ -26,30 +23,16 @@ def unpickled(state: bytes | None, classes: Callable[[], Sequence[Any]] | None =
     return made
 
 
-def write_model(pipeline: NativePipeline, path: Path) -> None:
-    """Write the last model of a fitted recipe, and say what the file leaves out."""
-    package = pipeline._record["package"]
-    graph = package["effective_plan"]["graph_plan"]["graph"]
-    node = package["output_bindings"][0]["node_id"]
-    model = pipeline.fitted_step(node)
-    if model is None:
-        raise ValueError(f"`{node}` keeps no fitted object. Write the whole recipe with `export(\"model.n4a\")`.")
+def write_model(model: Any, before: set[str], classes: Sequence[Any], path: Path) -> None:
+    """Write a fitted model alone, and say what the file leaves out. `before` has the kinds of the steps before it."""
     _writer(path, model)(path)
-    kinds = {step["id"]: step["kind"] for step in graph["nodes"]}
-    before, found = [node], set[str]()
-    while before:
-        target = before.pop()
-        sources = {edge["source"]["node_id"] for edge in graph["edges"] if edge["target"]["node_id"] == target} - found
-        found |= sources
-        before.extend(sources)
     left = []
-    if any(kinds[step] != "y_transform" for step in found):
+    if before - {"y_transform"}:
         left.append("it reads the rows that the steps before it give, which `transform` computes")
-    if any(kinds[step] == "y_transform" for step in found):
+    if "y_transform" in before:
         left.append("its predictions are on the scale of the transformed target")
-    names = pipeline.classes
-    if any(isinstance(name, str) for name in names) and not hasattr(model, "to_n4me"):
-        left.append(f"it gives the numbers 0 to {len(names) - 1} for the classes {', '.join(map(str, names))}")
+    if any(isinstance(name, str) for name in classes) and not hasattr(model, "to_n4me"):
+        left.append(f"it gives the numbers 0 to {len(classes) - 1} for the classes {', '.join(map(str, classes))}")
     if left:
         warnings.warn(f"{path.name} holds the last model alone: {'; '.join(left)}. `export(\"model.n4a\")` writes the whole recipe.", UserWarning, stacklevel=3)
 

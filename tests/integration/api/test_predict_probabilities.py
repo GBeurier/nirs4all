@@ -20,6 +20,7 @@ from sklearn.svm import LinearSVC
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.sklearn import NIRSPipelineClassifier
+from tests._core_reads import lines, numbers
 
 FOLDS = StratifiedKFold(3)
 
@@ -43,12 +44,13 @@ def exported(pipeline: list[Any], x: np.ndarray, y: np.ndarray, tmp_path: Path) 
 
 def check(path: Path, new: np.ndarray, expected: np.ndarray, classes: np.ndarray, atol: float) -> None:
     result = nirs4all.predict(path, new)
-    assert result.class_names == classes.tolist()
-    np.testing.assert_allclose(result.y_proba, expected, rtol=0, atol=atol)
-    np.testing.assert_array_equal(np.ravel(result.y_pred), classes[expected.argmax(axis=1)])
+    assert result.classes == list(map(str, classes))
+    np.testing.assert_allclose(result.probabilities, expected, rtol=0, atol=atol)
+    np.testing.assert_array_equal(np.ravel(numbers(result.predicted)), classes[expected.argmax(axis=1)])
 
     wrapped = NIRSPipelineClassifier.from_bundle(path)
     np.testing.assert_array_equal(wrapped.classes_, classes)
+    np.testing.assert_array_equal(wrapped.predict(new), classes[expected.argmax(axis=1)])
     np.testing.assert_allclose(wrapped.predict_proba(new), expected, rtol=0, atol=atol)
 
 
@@ -112,9 +114,9 @@ def test_classifier_on_joined_sources(spectra: Any, tmp_path: Path) -> None:
         ColumnTransformer([("first", StandardScaler(), slice(0, 3)), ("second", MinMaxScaler(), slice(3, None))]), LogisticRegression(),
     ).fit(x, y)
     predicted = nirs4all.predict(path, {"X": [new[:, :3], new[:, 3:]]})
-    assert predicted.class_names == direct.classes_.tolist()
-    np.testing.assert_array_equal(np.asarray(predicted.class_names)[predicted.raw_values.astype(int)], predicted.y_pred)
-    np.testing.assert_allclose(predicted.y_proba, direct.predict_proba(new), rtol=0, atol=1e-5)
+    assert predicted.classes == list(map(str, direct.classes_))
+    np.testing.assert_array_equal(predicted.predicted, direct.predict(new).astype(str))
+    np.testing.assert_allclose(predicted.probabilities, direct.predict_proba(new), rtol=0, atol=1e-5)
 
 
 class _Scores(ClassifierMixin, BaseEstimator):
@@ -149,13 +151,13 @@ def test_an_unusual_predict_proba_is_left_out(spectra: Any, tmp_path: Path, kind
         warnings.simplefilter("always")
         with nirs4all.run(steps, (x, y), verbose=0, save_charts=False, workspace_path=tmp_path / "run") as result:
             assert sum("probabilities of _Scores are left out" in str(item.message) for item in given) == 1
-            score = result.cv_best_score
+            score = result.best.score()
             predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), new)
     if not last:
         assert score == pytest.approx(balanced_accuracy_score(y, cross_val_predict(LogisticRegression(), x, y, cv=folds)))
-        np.testing.assert_array_equal(np.ravel(predicted.y_pred), LogisticRegression().fit(x, y).predict(new))
-    assert set(np.ravel(predicted.y_pred)) <= set(y)
-    assert predicted.y_proba is None
+        np.testing.assert_array_equal(np.ravel(numbers(predicted.predicted)), LogisticRegression().fit(x, y).predict(new))
+    assert set(np.ravel(numbers(predicted.predicted))) <= set(y)
+    assert predicted.probabilities is None
 
 
 class _Some(KNeighborsClassifier):
@@ -197,29 +199,31 @@ def test_probabilities_that_only_some_models_give(two_classes: Any, tmp_path: Pa
         result = nirs4all.run([KFold(3), model], {"train_x": x, "train_y": y, "test_x": new, "test_y": truth}, verbose=0, save_charts=False, workspace_path=tmp_path)
     texts = [str(item.message) for item in given if "probabilities of _Some are left out" in str(item.message)]
     assert len(texts) == bool(invalid) and all(place in text and "sum to one" in text for text in texts)
-    rows = {(row["fold_id"], row["partition"]): row for row in result.predictions.filter_predictions()}
-    average = rows["avg", "test"]
-    without = {key for key, row in rows.items() if row.get("y_proba") is None or not np.size(row["y_proba"])}
+    rows = {(row["fold"], row["partition"]): row for row in lines(result)}
+    average = rows["average", "test"]
+    without = {key for key, row in rows.items() if row["probabilities"] is None or not np.size(row["probabilities"])}
     if invalid.endswith("fold"):
-        assert without == set(rows)
-        np.testing.assert_array_equal(np.ravel(average["y_pred"]), votes)
-        assert average["test_score"] == pytest.approx(0.6416, abs=5e-5)
+        # A fold that gives some keeps them. A mean with the fold that gives none counts votes.
+        bad = f"fold{place[-1]}"
+        assert without == {key for key in rows if key[0] not in {"fold0", "fold1", "fold2", "refit"} - {bad}}
+        np.testing.assert_array_equal(np.ravel(average["predicted"]), votes)
+        assert average["score"] == pytest.approx(0.6416, abs=5e-5)
     else:
-        assert without == ({("final", "train"), ("final", "test")} if invalid else set())
-        np.testing.assert_allclose(average["y_proba"], mean, rtol=0, atol=1e-12)
-        np.testing.assert_array_equal(np.ravel(average["y_pred"]), mean.argmax(axis=1))
-        assert average["test_score"] == pytest.approx(0.6917, abs=5e-5)
-    assert result.best_score == pytest.approx(balanced_accuracy_score(truth, KNeighborsClassifier(3).fit(x, y).predict(new)))
+        assert without == ({("refit", "train"), ("refit", "test")} if invalid else set())
+        np.testing.assert_allclose(average["probabilities"], mean, rtol=0, atol=1e-12)
+        np.testing.assert_array_equal(np.ravel(average["predicted"]), mean.argmax(axis=1))
+        assert average["score"] == pytest.approx(0.6917, abs=5e-5)
+    assert result.best.score(partition="test") == pytest.approx(balanced_accuracy_score(truth, KNeighborsClassifier(3).fit(x, y).predict(new)))
     predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), new)
-    assert (predicted.y_proba is None) == (invalid == "final")
+    assert (predicted.probabilities is None) == (invalid == "final")
 
 
 def test_a_model_without_folds_keeps_no_part_of_its_probabilities(two_classes: Any, tmp_path: Path) -> None:
     x, y, new, truth = two_classes
     with pytest.warns(UserWarning, match="probabilities of _Some are left out: in the final model"):
         result = nirs4all.run([_Some(rows=60, size=40)], {"train_x": x, "train_y": y, "test_x": new, "test_y": truth}, verbose=0, save_charts=False, workspace_path=tmp_path)
-    assert result.best_score == pytest.approx(balanced_accuracy_score(truth, KNeighborsClassifier(3).fit(x, y).predict(new)))
-    assert not any(np.size(row["y_proba"]) for row in result.predictions.filter_predictions(fold_id="final") if row.get("y_proba") is not None)
+    assert result.best.score(partition="test") == pytest.approx(balanced_accuracy_score(truth, KNeighborsClassifier(3).fit(x, y).predict(new)))
+    assert not any(np.size(row["probabilities"]) for row in lines(result, fold="refit") if row["probabilities"] is not None)
 
 
 def test_another_value_of_a_choice_does_not_remove_the_probabilities(two_classes: Any, tmp_path: Path) -> None:
@@ -228,8 +232,8 @@ def test_another_value_of_a_choice_does_not_remove_the_probabilities(two_classes
     with pytest.warns(UserWarning, match="probabilities of _Some are left out: in fold 0") as given:
         result = nirs4all.run(steps, (x, y), verbose=0, save_charts=False, workspace_path=tmp_path)
     assert sum("are left out" in str(item.message) for item in given) == 1
-    (final,) = result.predictions.filter_predictions(fold_id="final", partition="train")
-    np.testing.assert_allclose(final["y_proba"], KNeighborsClassifier(7).fit(x, y).predict_proba(x), rtol=0, atol=1e-12)
+    (final,) = lines(result, fold="refit", partition="train")
+    np.testing.assert_allclose(final["probabilities"], KNeighborsClassifier(7).fit(x, y).predict_proba(x), rtol=0, atol=1e-12)
 
 
 @pytest.mark.parametrize("model", [LinearSVC(), Ridge()], ids=["no predict_proba", "regressor"])
@@ -237,5 +241,5 @@ def test_other_models_return_no_probabilities(spectra: Any, tmp_path: Path, mode
     x, y, new = spectra
     target = y if isinstance(model, LinearSVC) else x[:, 0]
     result = nirs4all.predict(exported([KFold(3), {"model": model}], x, target, tmp_path), new)
-    assert result.y_proba is None and result.class_names == (np.unique(y).tolist() if isinstance(model, LinearSVC) else None)
-    assert not [name for name in result.to_dataframe() if name.startswith("y_proba")]
+    assert result.probabilities is None and result.classes == (list(map(str, np.unique(y))) if isinstance(model, LinearSVC) else None)
+    assert not [name for name in result.table() if name.startswith("probability")]

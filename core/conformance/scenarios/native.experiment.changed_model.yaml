@@ -1,10 +1,10 @@
 schema: nirs4all.test-scenario.v0
 id: native.experiment.changed_model
-title: "An experiment whose model file changed after publication"
+title: "Saved results whose model file is damaged"
 families: [T10]
 origin:
   kind: new
-  ref: "An experiment binds the SHA-256 of model.n4a"
+  ref: "The files of a folder of results are read again by other programs"
 route: native
 data: data/native_dense_14x3.json
 operations: [fit, changed_model]
@@ -13,7 +13,4 @@ recipe:
     - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0}}}
   schema: dag-ml.pipeline-dsl.v1
 expect:
-  outcome: {refused: "model archive hash mismatch"}
-hosts:
-  browser:
-    pending: {refused: "A page has no folder", gap: "Saving the fixture needs a folder"}
+  outcome: {refused: "is not the model file of this run"}

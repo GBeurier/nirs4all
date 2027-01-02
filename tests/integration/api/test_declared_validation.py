@@ -7,6 +7,7 @@ from sklearn.linear_model import Ridge
 import nirs4all
 from nirs4all.operators.models.meta import MetaModel
 from nirs4all.operators.models.residual import ResidualModel
+from tests._core_reads import lines
 
 
 def _measurements():
@@ -31,10 +32,10 @@ def test_a_residual_model_never_learns_from_the_declared_validation(tmp_path):
         changed[[24, 25]] += shift
         recipe = [{"model": ResidualModel(base=Ridge(), learner=Ridge(), gate=False)}]
         result = nirs4all.run(recipe, (x, changed, {"train": 24, "val": [24, 25]}), workspace_path=tmp_path / str(number), verbose=0)
-        rows = result.predictions.filter_predictions(partition="val", fold_id="fold0")
-        (validation,) = (row for row in rows if row["model_id"] == result.final["model_id"])
-        assert sorted(validation["sample_indices"]) == [24, 25]
-        predicted.append(np.ravel(validation["y_pred"]))
+        rows = lines(result, partition="validation", fold="folds")
+        (validation,) = (row for row in rows if row["id"] == result.best.id)
+        assert sorted(validation["positions"]) == [24, 25]
+        predicted.append(np.ravel(validation["predicted"]))
     np.testing.assert_array_equal(*predicted)
 
 

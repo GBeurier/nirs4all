@@ -4,8 +4,8 @@ import json
 import sys
 
 import pytest
-
 from nirs4all_core import _native_pipeline
+from nirs4all_core._results import open_results
 
 pytest.importorskip("nirs4all_core._native")
 
@@ -52,6 +52,7 @@ def test_run_fits_methods_operators_and_those_of_python(tmp_path, capfd, monkeyp
     library = pytest.importorskip("n4m").library_path()
     monkeypatch.setenv("NIRS4ALL_HOST_PYTHON", sys.executable)
     for model in ("n4m:models.regularized.ridge", "python:sklearn.linear_model.Ridge"):
-        command = _request(tmp_path, model)
-        assert _native_pipeline.run_command([*command, "--run-id", "first", "--methods-library", library]) == 0
-        assert json.loads(capfd.readouterr().out)["results"]["predictions"]
+        command, folder = _request(tmp_path, model), tmp_path / model.partition(":")[0]
+        assert _native_pipeline.run_command([*command, "--run-id", "first", "--methods-library", library, "--destination", str(folder)]) == 0
+        assert json.loads(capfd.readouterr().out) == {"results": str(folder), "charts": [], "rows": []}
+        assert len(open_results(folder).best.predictions("cv")) == 12

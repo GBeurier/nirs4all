@@ -80,8 +80,8 @@ def make_dataset() -> SpectroDataset:
 def run(title: str, pipeline: list) -> None:
     """Run a pipeline and print its scores."""
     result = nirs4all.run(pipeline, make_dataset(), verbose=0, plots_visible=args.show)
-    test_rows = len(result.best["y_pred"])
-    print(f"{title}: validation RMSE = {result.best_score:.3f}, {test_rows} predictions in the best entry")
+    test_rows = len(result.best.predictions("test"))
+    print(f"{title}: validation RMSE = {result.best.score('cv.rmse'):.3f}, {test_rows} predictions on the test rows")
 
 
 splitter = KFold(n_splits=3, shuffle=True, random_state=42)

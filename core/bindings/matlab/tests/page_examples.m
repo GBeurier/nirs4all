@@ -15,7 +15,7 @@ end
 function count = run_page(page_, package_)
 % The examples of one page share their variables, as in the session of a user. One that defines a function is its file.
 blocks_ = regexp(strrep(fileread(page_), sprintf('\r'), ''), '(?<=\n)```matlab\n(.*?)\n```', 'tokens'); count = numel(blocks_);
-X = rand(3, 8); sample_ids = {'a', 'b', 'c'}; %#ok<NASGU>
+X = rand(3, 8); sample_ids = {'a', 'b', 'c'}; names = sample_ids; %#ok<NASGU>
 for index_ = 1:count
     code_ = strrep(blocks_{index_}{1}, '/path/to/nirs4all', package_);
     name_ = regexp(code_, '^function \w+ = (\w+)', 'tokens', 'once');
@@ -25,7 +25,7 @@ end
 end
 
 function inputs(place)
-% The files that the pages take as known: spectra.csv, new.csv and wheat.csv, and the workspaces `fruit` and `project` with a run.
+% The files that the pages take as known: spectra.csv, new.csv and wheat.csv, and the workspaces `fruit` and `project` with a run on `corn`.
 rand('state', 2); names = arrayfun(@(i) sprintf('s%d', i), 1:30, 'UniformOutput', false); X = rand(30, 8); y = 3 * X(:, 2) - X(:, 5) + 10;
 table = @(rows, values) strrep(strjoin(arrayfun(@(i) strjoin([names(i), arrayfun(@(v) sprintf('%.6f', v), values(i, :), 'UniformOutput', false)], ';'), ...
     rows, 'UniformOutput', false), sprintf('\n')), '.', ',');
@@ -35,7 +35,7 @@ rows = arrayfun(@(i) sprintf('p%d,%s%.6f', mod(i, 6), sprintf('%.6f,', X(i, :)),
 write(fullfile(place, 'wheat.csv'), sprintf('plot,%sprotein\n%s\n', sprintf('%d,', 1100:20:1240), strjoin(rows, sprintf('\n'))));
 for name = {'fruit', 'project'}
     nirs4all.create_workspace(name{1}, name{1});
-    nirs4all.run({struct('model', nirs4all.operator('n4m:models.regularized.ridge'))}, struct('X', X, 'y', y), 'workspace_path', name{1});
+    nirs4all.run({struct('model', nirs4all.operator('n4m:models.regularized.ridge'))}, nirs4all.dataset(X, y, 'name', 'corn'), 'workspace_path', name{1});
 end
 end
 

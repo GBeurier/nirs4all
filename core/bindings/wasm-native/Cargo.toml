@@ -14,6 +14,7 @@ crate-type = ["cdylib", "rlib"]
 doctest = false
 
 [dependencies]
+indexmap = "2"
 dag-ml-results = { version = "0.13", default-features = false }
 js-sys = "0.3"
 serde = { version = "1", features = ["derive"] }

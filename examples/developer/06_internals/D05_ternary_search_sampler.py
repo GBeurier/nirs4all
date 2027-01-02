@@ -48,9 +48,9 @@ def search(title: str, **options):
         verbose=0,
     )
     print(f"\n{title}")
-    for trial in result.searches[-1]["trials"]:
-        print(f"  {trial['params']}  {trial['score']:.4f}")
-    print(f"  Best: {result.tuning_best_params}, test RMSE {result.best_rmse:.4f}")
+    trials = result.searches
+    print(trials[trials["fold"] == "refit"][["trial", "params.n_components", "score"]].to_string(index=False))
+    print(f"  Best: {result.best.refit_params}, test RMSE {result.best.score('test.rmse'):.4f}")
 
 
 print("=" * 60)

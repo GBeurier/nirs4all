@@ -21,7 +21,7 @@ expect:
   outcome: run
   conformal_rows:
     guarantee: active
-    warnings: ["2 units have rows in several groups: p1, p2. The coverage is promised in each group alone"]
+    warnings: ["2 units have rows in several groups. The coverage is promised in each group alone", "the units with rows in several groups are p1, p2"]
   cross_host:
     fields: []
     numeric_atol: 0.0

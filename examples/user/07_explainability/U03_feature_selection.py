@@ -61,9 +61,8 @@ for name, steps in [("Baseline", []), ("CARS", [cars]), ("MC-UVE", [mcuve])]:
     # fitted column mask to that fold's validation rows.
     pipeline = [*steps, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=rank)}]
     result = nirs4all.run(pipeline=pipeline, dataset=dataset, name=name, save_artifacts=False, verbose=0)
-    assert isinstance(result, nirs4all.RunResult)
     with result:
-        scores[name] = result.cv_best_score
+        scores[name] = result.best.score("cv.rmse")
         print(f"{name:<12} validation RMSE {scores[name]:.5f}")
 
 print("Lowest validation RMSE", min(scores, key=scores.__getitem__))

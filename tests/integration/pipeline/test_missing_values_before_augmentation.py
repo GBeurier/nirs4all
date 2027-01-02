@@ -53,10 +53,10 @@ def test_a_model_that_takes_missing_values_trains_and_predicts(tmp_path: Path) -
         model.fit(np.concatenate((smooth[train], smooth[train] * 1.25)), np.tile(y[train], 2))
         held_out[held] = model.predict(smooth[held])
     with nirs4all.run(_steps(model), (X, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-5)
+        assert result.best.score() == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-5)
         result.export(tmp_path / "model.n4a")
     model.fit(np.concatenate((smooth, smooth * 1.25)), np.tile(y, 2))
-    predicted = np.ravel(nirs4all.predict(tmp_path / "model.n4a", X).y_pred)
+    predicted = np.ravel(nirs4all.predict(tmp_path / "model.n4a", X).predicted)
     np.testing.assert_allclose(predicted, model.predict(smooth), rtol=1e-5)
 
 

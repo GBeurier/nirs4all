@@ -90,7 +90,7 @@ result = nirs4all.run(pipeline=[
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"model": TabPFNNIRSRegressor(n_estimators=16)},
 ], dataset="path/to/data", verbose=1)
-print(f"best RMSE: {result.best_rmse:.4f}")
+print(f"RMSECV: {result.best.score('cv.rmse'):.4f}")
 ```
 
 The estimator is sklearn-compatible (`get_params`, `set_params`,

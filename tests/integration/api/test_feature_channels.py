@@ -43,9 +43,9 @@ def test_public_export_replay_matches_channel_local_oracle(tmp_path, with_cv):
         dataset, workspace_path=tmp_path / "workspace", verbose=0, save_charts=False,
     )
     try:
-        assert np.isfinite(result.cv_best_score)
+        assert np.isfinite(result.best.score())
         archive = result.export(tmp_path / "channels.n4a")
         prediction = nirs4all.predict(archive, new_X)
-        np.testing.assert_allclose(np.asarray(prediction.y_pred).ravel(), expected, rtol=5e-6, atol=1e-4)
+        np.testing.assert_allclose(np.asarray(prediction.predicted).ravel(), expected, rtol=5e-6, atol=1e-4)
     finally:
         result.close()

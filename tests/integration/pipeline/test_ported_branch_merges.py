@@ -27,6 +27,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
 
 import nirs4all
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -285,12 +286,12 @@ def _pipeline(case: Case) -> list[Any]:
 
 
 def _check(row: dict[str, Any], ids: Rows, expected: Rows, y: Rows) -> None:
-    indices = np.asarray(row["sample_indices"])
+    indices = np.asarray(row["positions"])
     assert sorted(indices) == sorted(ids)
     aligned = np.asarray([dict(zip(ids, expected, strict=True))[index] for index in indices])
-    np.testing.assert_array_equal(np.ravel(row["y_true"]), y[indices])
-    np.testing.assert_allclose(np.ravel(row["y_pred"]), aligned, rtol=TOLERANCE, atol=TOLERANCE)
-    assert row[f"{row['partition']}_score"] == pytest.approx(root_mean_squared_error(y[indices], aligned), abs=TOLERANCE)
+    np.testing.assert_array_equal(np.ravel(row["measured"]), y[indices])
+    np.testing.assert_allclose(np.ravel(row["predicted"]), aligned, rtol=TOLERANCE, atol=TOLERANCE)
+    assert row["score"] == pytest.approx(root_mean_squared_error(y[indices], aligned), abs=TOLERANCE)
 
 
 def _check_merge(case: Case, cohort: tuple[Rows, Rows, Rows], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **options: Any) -> None:
@@ -303,21 +304,21 @@ def _check_merge(case: Case, cohort: tuple[Rows, Rows, Rows], tmp_path: Path, mo
     fold_scores = []
     with nirs4all.run(_pipeline(case), (x, y, {"train": TRAIN}), workspace_path=tmp_path / "workspace",
                       save_charts=False, verbose=0, **options) as result:
-        rows = result.predictions.to_dicts()
+        rows = lines(result)
         for terminal in case.terminals:
-            mine = {(row["partition"], str(row["fold_id"])): row for row in rows
-                    if not row["branch_name"] and row["model_name"].removeprefix("MetaModel_") == type(terminal).__name__}
+            mine = {(row["partition"], str(row["fold"])): row for row in rows
+                    if not row["branch"] and row["name"].removeprefix("MetaModel_") == type(terminal).__name__}
             scores = []
             for fold, (fit, validation) in enumerate(folds):
                 expected = _terminal_points(case, terminal, x, y, fit, _inner_folds(fit), _inner_folds(fit), x[validation])
-                _check(mine["val", f"fold{fold}"], validation, expected, y)
+                _check(mine["cv", f"fold{fold}"], validation, expected, y)
                 scores.append(root_mean_squared_error(y[validation], expected))
             if len(case.terminals) == 1:
-                _check(mine["test", "final"], test, _terminal_points(case, terminal, x, y, train, refit_splits, folds, x[test]), y)
+                _check(mine["test", "refit"], test, _terminal_points(case, terminal, x, y, train, refit_splits, folds, x[test]), y)
             fold_scores.append(np.mean(scores))
         winner = case.terminals[int(np.argmin(fold_scores))]
-        assert result.final["model_name"].removeprefix("MetaModel_") == type(winner).__name__
-        assert not result.final["branch_name"]
+        assert result.best.name.removeprefix("MetaModel_") == type(winner).__name__
+        assert not result.best.branch
         archive = result.export(tmp_path / "merged.n4a")
 
     for cls in (roles.SNV, roles.MSC, roles.SavitzkyGolay, FirstDerivative, StandardScaler, MinMaxScaler, PCA, PLSRegression, Ridge, Lasso, LinearRegression):
@@ -325,9 +326,9 @@ def _check_merge(case: Case, cohort: tuple[Rows, Rows, Rows], tmp_path: Path, mo
     ids = [f"unseen-{index}" for index in reversed(range(len(unseen)))]
     replay = nirs4all.predict(archive, {"X": unseen[::-1], "sample_ids": ids})
     monkeypatch.undo()
-    assert replay.sample_ids == ids
+    assert list(replay.sample_ids) == ids
     expected = _terminal_points(case, winner, x, y, train, refit_splits, folds, unseen)
-    np.testing.assert_allclose(np.ravel(replay.y_pred), expected[::-1], rtol=TOLERANCE, atol=TOLERANCE)
+    np.testing.assert_allclose(np.ravel(replay.predicted), expected[::-1], rtol=TOLERANCE, atol=TOLERANCE)
 
 
 @pytest.mark.parametrize("name", FEATURES)

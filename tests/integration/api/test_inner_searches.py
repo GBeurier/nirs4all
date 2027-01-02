@@ -10,6 +10,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import searches
 
 QUIET = {"verbose": 0, "save_charts": False, "random_state": 0}
 SEEN: list[tuple[np.ndarray, np.ndarray]] = []
@@ -33,9 +34,9 @@ def test_the_distances_of_an_inner_split_are_those_of_its_own_rows(tmp_path):
                           (x, y, {"train": 40}), workspace_path=tmp_path, **QUIET)
     whole = StandardScaler().fit_transform(x[:40])
     outer = next(splitter.split(whole))[0]
-    searches = result.searches
-    assert len(searches) == 2
-    for found, rows in zip(searches, (outer, np.arange(40)), strict=True):
+    done = searches(result)
+    assert len(done) == 2
+    for found, rows in zip(done, (outer, np.arange(40)), strict=True):
         own = StandardScaler().fit_transform(x[rows])
         train, held = next(splitter.split(own))
         assert set(held) != set(next(splitter.split(x[rows]))[1])

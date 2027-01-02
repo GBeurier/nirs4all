@@ -4,13 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use dag_ml_core::{ExecutionPlan, GraphSpec, NodeId, NodeKind, NodeSpec, DSL_SOURCES_METADATA_KEY};
-use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{read_rows, runtime_for_series, FittedPipeline};
 use crate::methods::{ReadColumns, ShownSteps, StepRows};
+use crate::request::Request;
 use crate::run_models::described;
 use crate::run_store::RANDOM_STATE;
+use crate::trained::Trained;
 
 /// The answer of [`transform`].
 pub const STEP_ROWS_SCHEMA: &str = "nirs4all.step-rows.v1";
@@ -215,60 +216,37 @@ pub(crate) fn fitted_rows(
     Ok(block)
 }
 
-/// The graph and the signed metadata of the record of a run.
-fn stored(model: &Value) -> Result<(GraphSpec, BTreeMap<String, Value>), String> {
-    let template = &model["package"]["template"];
-    let read = |error: serde_json::Error| format!("`model` is the record of a run: {error}");
-    let graph = GraphSpec::deserialize(&template["graph"]).map_err(read)?;
-    let metadata = BTreeMap::deserialize(&template["campaign"]["metadata"]).map_err(read)?;
-    Ok((graph, metadata))
+/// The steps of a model: see [`StoredSteps::describe`].
+pub(crate) fn steps_of(model: &Trained) -> Result<Vec<Value>, String> {
+    Ok(stored(model)?.describe())
 }
 
-/// The steps of the record of a run: see [`StoredSteps::describe`].
-pub(crate) fn steps_of(model: &Value) -> Result<Vec<Value>, String> {
-    let (graph, metadata) = stored(model)?;
-    let steps = StoredSteps {
-        graph: &graph,
-        metadata: &metadata,
-    };
-    Ok(steps.describe())
+fn stored(model: &Trained) -> Result<StoredSteps<'_>, String> {
+    let template = &model.package()?.template;
+    Ok(StoredSteps {
+        graph: &template.graph,
+        metadata: &template.campaign.metadata,
+    })
 }
 
 /// New rows through the fitted steps of a stored model: what each of its models reads, or what
 /// `step` gives. The request is the one of [`super::predict`] with an optional `step`: the name
 /// of a step, which can be in several branches, or its `node`. The answer has one table for each
 /// model or step, with the rows in the order of the request.
-pub fn transform(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
-    transform_rows_at_step(record, None, library, run_id)
-}
-
-/// [`transform`] for a host that has the rows as a matrix, whatever `x` holds.
-pub fn transform_pipeline_matrix(
-    record: &Value,
-    x: dag_ml_core::NumericMatrix,
+pub fn transform(
+    model: &Trained,
+    request: &Request,
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
-    transform_rows_at_step(record, Some(x), library, run_id)
-}
-
-fn transform_rows_at_step(
-    record: &Value,
-    x: Option<dag_ml_core::NumericMatrix>,
-    library: &Path,
-    run_id: &str,
-) -> Result<Value, String> {
-    let (graph, metadata) = stored(&record["model"])?;
-    let steps = StoredSteps {
-        graph: &graph,
-        metadata: &metadata,
-    };
-    let step = asked_step(record.get("step"))?;
-    runtime_for_series(record, library)?;
-    let rows = read_rows(record, "transform", &["step"], x)?;
+    let steps = stored(model)?;
+    let step = asked_step(request.fields.get("step"))?;
+    let dataset = request.datasets.given(&request.fields["dataset"])?;
+    runtime_for_series(model, dataset, library)?;
+    let rows = read_rows(model, request, "transform", &["step"])?;
     let order = rows.sample_ids.clone();
     steps.rows(step, &order, || {
-        FittedPipeline::open(&record["model"], library, run_id)?.answer(rows, run_id)
+        FittedPipeline::open(model, library, run_id)?.answer(rows, run_id)
     })
 }
 

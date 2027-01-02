@@ -75,7 +75,7 @@ Expand small datasets with synthetic training samples and feature views.
 :link: predictions_and_deployment
 :link-type: doc
 
-RunResult, export, predict, explain, retrain, and the Session API.
+Read the results, export, predict, explain, retrain, and the Session API.
 :::
 
 ::::

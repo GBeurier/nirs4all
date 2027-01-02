@@ -4,10 +4,7 @@ listed = dir(fullfile(directory, 'case*.mat'));
 for i = 1:numel(listed)
     if ~isempty(strfind(listed(i).name, 'replayed')), continue; end %#ok<STREMP>
     prefix = fullfile(directory, listed(i).name(1:end-4)); query = load([prefix '.mat']); found = struct();
-    if ~isempty(query.fitted), found.record = attempt(@() applied(query));
-    else
-        found.record = attempt(@() predicted([prefix '.json'], query));
-    end
+    found.record = attempt(@() predicted([prefix '.model.n4a'], query));
     if exist([prefix '.n4a'], 'file') == 2, found.archive = attempt(@() fromArchive(prefix, query)); end
     save('-v7', [prefix '.replayed.mat'], '-struct', 'found');
 end
@@ -18,13 +15,9 @@ answer = struct('values', [], 'message', '');
 try, answer.values = action(); catch err, answer.message = err.message; end
 end
 
-function values = applied(query)
-request = nirs4all.internal.object('fitted', query.fitted, 'x', nirs4all.internal.matrixJSON(query.xTest));
-reply = nirs4all.command('role-apply', struct('methods_library', getenv('N4M_LIBRARY_PATH')), request); values = reply.values;
-end
-
 function values = predicted(file, query)
-reply = nirs4all.predict(nirs4all.load_model(file), query.xTest, 'sample_ids', query.idsTest); values = reply.y_pred;
+reply = nirs4all.predict(nirs4all.load_model(file), query.xTest, 'sample_ids', query.idsTest); values = reply.predicted;
+if iscell(values), values = str2double(values); end   % a model of classes gives their names, and the battery their numbers
 end
 
 function values = fromArchive(prefix, query)

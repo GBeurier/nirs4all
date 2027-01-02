@@ -20,6 +20,25 @@ mixomics <- function(name, X, y, ...) {
 }
 named <- function(new) structure(new, dimnames = list(paste0("s", seq_len(nrow(new))), paste0("x", seq_len(ncol(new)))))
 
+test_that("a model for one task learns whole numbers as its task says", {
+  skip_without_core()
+  # Whole numbers can be classes or quantities. The model decides, as a library for regression alone does.
+  data <- nirs4all_dataset(example$X, as.numeric(1:36), example$ids, folds = example_folds)
+  average <- nirs4all_controller(fit = function(X, y) mean(y), predict = function(model, X) rep(model, nrow(X)))
+  run <- quiet_run(list(list(model = average)), data)
+  expect_identical(run$best$metric, "rmse")
+  # Each fold holds every third number: its own mean is one below, at, or one above that of the others.
+  expected <- unlist(lapply(1:3, function(k) rep(mean(setdiff(1:36, seq(k, 36, 3))), 12L)))
+  measured <- unlist(lapply(1:3, function(k) seq(k, 36, 3)))
+  expect_equal(run$best$score("cv.rmse"), sqrt(mean((measured - expected)^2)))
+  common <- nirs4all_controller(fit = function(X, y) names(which.max(table(y))), predict = function(model, X) rep(model, nrow(X)), task = "classification")
+  classes <- nirs4all_dataset(example$X, rep(c(0, 1, 1), 12L), example$ids, folds = lapply(1:2, function(k) list(
+    fold_id = paste0("f", k), train_sample_ids = example$ids[-(18L * k - 17:0)], validation_sample_ids = example$ids[18L * k - 17:0])))
+  run <- quiet_run(list(list(model = common)), classes)
+  expect_identical(run$best$metric, "balanced_accuracy")
+  expect_equal(run$best$score("cv.accuracy"), 2 / 3)
+})
+
 # `direct` calls the library alone: numbers, or the probabilities in the order of the levels.
 libraries <- list(
   "stats::lm" = list(two = TRUE, weights = TRUE, params = list(), direct = function(X, y, new, w) if (is.matrix(y))
@@ -116,7 +135,7 @@ for (number in seq_along(libraries)) local({
   test_that(paste(operator, if (classes) "with classes" else "with numbers", "runs in the folds, and its file predicts"), {
     skip_without_core()
     for (package in packages) skip_if_not_installed(package)
-    # A run orders the classes by their names, and its rows have their positions from zero.
+    # A run orders the classes by their names.
     if (classes) y <- factor(as.character(y))
     run <- example_run(do.call(nirs4all_operator, c(list(operator), case$params)), y, random_state = 7L)
     expected <- suppressWarnings(case$direct(example$X, y, example$new, NULL))
@@ -125,17 +144,19 @@ for (number in seq_along(libraries)) local({
     nirs4all_export(run, file)
     found <- suppressWarnings(nirs4all_predict(file, example$new))
     held <- seq_len(36L) %% 3L == 0L
-    fold <- Filter(function(row) row$fold_id == "fold1", nirs4all_results(run, "query", filters = list(partition = "val")))[[1L]]
+    fold <- run$best$predictions("cv", "fold1")
+    expect_setequal(fold$sample_ids, example$ids[held])
+    fold <- fold$predicted[match(example$ids[held], fold$sample_ids)]
     alone <- suppressWarnings(case$direct(example$X[!held, ], y[!held], example$X[held, ], NULL))
     if (!classes) {
-      expect_equal(as.numeric(found$y_pred), as.numeric(expected), tolerance = 1e-12)
-      expect_equal(as.numeric(fold$y_pred), as.numeric(alone), tolerance = 1e-12)
+      expect_equal(as.numeric(found$predicted), as.numeric(expected), tolerance = 1e-12)
+      expect_equal(as.numeric(fold), as.numeric(alone), tolerance = 1e-12)
     } else {
       winner <- function(values) if (is.character(values)) values else levels(y)[max.col(values, ties.method = "first")]
-      expect_identical(as.character(found$y_pred), winner(expected))
-      expect_identical(levels(y)[as.integer(fold$y_pred) + 1L], winner(alone))
+      expect_identical(as.character(found$predicted), winner(expected))
+      expect_identical(as.character(fold), winner(alone))
       if (!is.character(expected))
-        expect_equal(unname(found$y_proba[, levels(y)]), unname(expected), tolerance = 1e-12)
+        expect_equal(unname(found$probabilities[, levels(y)]), unname(expected), tolerance = 1e-12)
     }
   })
 })

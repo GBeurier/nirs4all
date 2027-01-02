@@ -46,9 +46,9 @@ def test_repeated_channels_cv_and_export_match_independent_oracle(tmp_path, monk
         MinMaxScaler(), KFold(3), Ridge(),
     ], dataset, workspace_path=tmp_path / "workspace", verbose=0, save_charts=False)
     try:
-        np.testing.assert_allclose(result.cv_best_score, np.sqrt(np.mean(errors)), rtol=1e-5, atol=1e-6)
+        np.testing.assert_allclose(result.best.score(), np.sqrt(np.mean(errors)), rtol=1e-5, atol=1e-6)
         archive = result.export(tmp_path / "channels.n4a")
         predicted = nirs4all.predict(archive, unseen)
-        np.testing.assert_allclose(np.asarray(predicted.y_pred).ravel(), expected, rtol=1e-5, atol=1e-6)
+        np.testing.assert_allclose(np.asarray(predicted.predicted).ravel(), expected, rtol=1e-5, atol=1e-6)
     finally:
         result.close()

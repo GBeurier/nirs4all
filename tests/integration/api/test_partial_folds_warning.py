@@ -32,4 +32,4 @@ def test_a_warning_gives_the_number_of_rows_that_no_fold_names(tmp_path: Path, t
     assert [message[:32] for message in messages] == (["12 of 48 training rows are in no"] if test_size == 12 else [])
     with result:
         predicted = Ridge().fit(x[named], y[named]).predict(x[48:])
-        assert result.best_score == pytest.approx(np.sqrt(np.mean((predicted - y[48:]) ** 2)), abs=1e-6)
+        assert result.best.score(partition="test") == pytest.approx(np.sqrt(np.mean((predicted - y[48:]) ** 2)), abs=1e-6)

@@ -19,5 +19,5 @@ expect:
   scores: {kind: regression, by: independent_unit_ids, atol: 1.0e-12}
   fit_scope: {folds: recorded, groups: unit}
   cross_host:
-    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    fields: [recipe_id, dataset_id, folds_id]
     numeric_atol: 0.0

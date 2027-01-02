@@ -537,7 +537,9 @@ fn class_sets_keep_their_promise_with_a_model_that_is_too_sure() {
     );
 }
 
+use nirs4all::request::{self, Request};
 #[path = "../src/test_fixture.rs"]
+#[allow(dead_code)]
 mod test_fixture;
 
 #[test]
@@ -547,14 +549,14 @@ fn a_file_keeps_the_calibration_with_its_model() {
     let library = std::fs::canonicalize(library).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let path = |name: &str| directory.path().join(name);
-    let request = json!({"dataset":test_fixture::dense_training_record(),
+    let request = test_fixture::request(json!({"dataset":test_fixture::dense_training_record(),
     "pipeline":{"schema":"dag-ml.pipeline-dsl.v1","dsl":[
         {"model":{"class":"n4m:models.pls.pls_regression","params":{"n_components":1}}}
-    ]}});
+    ]}}));
     let run =
         nirs4all::pipeline_workflow::run(&request, "spectra", &library, "run:rust:rows").unwrap();
-    let model =
-        nirs4all::n4a_owner_native::recipe_archive(&run.record, Default::default()).unwrap();
+    let trained = run.model(None).unwrap();
+    let model = nirs4all::n4a_owner_native::recipe_archive(&trained, Default::default()).unwrap();
     std::fs::write(path("model.n4a"), model.archive_bytes()).unwrap();
     let keep_with = |rows: Value, options: Value, source: &str, target: &str| {
         let calibration = calibrate_n4a_predictions(
@@ -609,6 +611,7 @@ fn a_file_keeps_the_calibration_with_its_model() {
     let bytes = std::fs::read(path("calibrated.n4a")).unwrap();
     let archive = nirs4all::n4a::open_owned_n4a_bytes(bytes.into(), Default::default()).unwrap();
     let rows = json!({"x":[[1.,2.,3.,1.,2.,3.,1.]],"sample_ids":["fresh"]});
+    let rows = Request::of_json(rows).unwrap();
     let predict = |file| {
         nirs4all::n4a_owner_native::predict_rows(file, &rows, &library, "run:predict").unwrap()
     };

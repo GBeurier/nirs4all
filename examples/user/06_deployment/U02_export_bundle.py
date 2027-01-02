@@ -91,9 +91,9 @@ result = nirs4all.run(
     workspace_path=workspace_path, save_artifacts=True, save_charts=False, verbose=0,
 )
 
-print(f"\nModel: {result.final['model_name']}")
-print(f"CV validation RMSE: {result.cv_best_score:.4f}")
-print(f"Held-out test RMSE (assessment only): {result.best_rmse:.4f}")
+print(f"\nModel: {result.best.name}")
+print(f"CV validation RMSE: {result.best.score('cv.rmse'):.4f}")
+print(f"Held-out test RMSE (assessment only): {result.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Section 3: Export to .n4a Bundle
@@ -104,9 +104,12 @@ print("-" * 60)
 
 print("""
 result.export(path) writes the final model of the run:
-  - manifest.json: the list of the members and their checksums
-  - dagml/: the recipe, the scores and the fitted state of each step
-  - host/: the Python objects, when a step comes from a Python library
+  - the recipe, its scores and the fitted state of each step
+  - the Python objects, when a step comes from a Python library
+  - no spectra, no measured values and no sample names: you can give the file to a colleague
+
+result.export(path, contents="results") adds the predictions and the measured values,
+and contents="all" everything that the run kept.
 """)
 
 # Create exports directory
@@ -133,12 +136,12 @@ Load a bundle and make predictions without the original workspace.
 prediction_dataset = DatasetConfigs({"test_x": "sample_data/regression/Xval.csv.gz", "global_params": {"has_header": False}})
 
 bundle_prediction = nirs4all.predict(model=bundle_path, data=prediction_dataset)
-print(f"Predictions generated: {len(bundle_prediction.y_pred)} samples")
-print(f"  First 5: {bundle_prediction.flatten()[:5]}")
+print(f"Predictions generated: {len(bundle_prediction)} samples")
+print(f"  First 5: {bundle_prediction.predicted[:5]}")
 
-original_prediction = nirs4all.predict(model=result.final, data=prediction_dataset)
-np.testing.assert_allclose(bundle_prediction.y_pred, original_prediction.y_pred, rtol=1e-5)
-print("Bundle predictions match the workspace refit")
+original_prediction = result.predict(prediction_dataset)
+np.testing.assert_allclose(bundle_prediction.predicted, original_prediction.predicted, rtol=1e-5)
+print("The file and the open result give the same predictions")
 
 # =============================================================================
 # Section 5: Inspect Bundle Contents
@@ -169,7 +172,7 @@ print("""
 Export multiple models to create a "model zoo" for comparison.
 """)
 
-# One run per candidate retains a fitted artifact for each model.
+# Each run keeps one final model.
 pipeline_steps = [
     roles.SNV(),
     MinMaxScaler(),
@@ -191,13 +194,13 @@ model_zoo = exports_dir / "model_zoo"
 model_zoo.mkdir(exist_ok=True)
 
 print("\nExporting three models ranked by CV validation:")
-ranked_models = sorted(candidates, key=lambda candidate: candidate.cv_best_score)
+ranked_models = sorted(candidates, key=lambda candidate: candidate.best.score("cv.rmse"))
 for rank, candidate in enumerate(ranked_models, 1):
-    model_name = candidate.final["model_name"]
+    model_name = candidate.best.name
     bundle = candidate.export(model_zoo / f"rank_{rank}_{model_name.lower()}.n4a")
     print(f"  {rank}. {model_name} -> {bundle.name}")
-    print(f"     CV validation RMSE: {candidate.cv_best_score:.4f}")
-    print(f"     Held-out test RMSE (assessment only): {candidate.best_rmse:.4f}")
+    print(f"     CV validation RMSE: {candidate.best.score('cv.rmse'):.4f}")
+    print(f"     Held-out test RMSE (assessment only): {candidate.best.score('test.rmse'):.4f}")
 
 print(f"\nExported {len(ranked_models)} models to {model_zoo}")
 

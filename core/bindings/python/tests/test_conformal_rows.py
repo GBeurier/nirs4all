@@ -5,11 +5,12 @@ import json
 import subprocess
 import sys
 import warnings
+from functools import partial
 from pathlib import Path
 
-from nirs4all_core import _conformal, _native_pipeline
 import numpy as np
 import pytest
+from nirs4all_core import _conformal, _native_pipeline
 
 pytest.importorskip("nirs4all_core._native")
 SCANS = np.array(["a", "a", "b", "b", "c", "c"])
@@ -37,7 +38,9 @@ def test_groups_and_named_units():
 
 
 def test_an_overlap_with_the_training_samples_warns():
-    with pytest.warns(UserWarning, match="1 of 3 calibration samples were used to train or select this model: b"):
+    # Two warnings: the count, which the calibration keeps, and the names, which are for the caller alone.
+    with pytest.warns(UserWarning, match="1 of 3 calibration samples were used to train or select this model"), \
+            pytest.warns(UserWarning, match="samples that the model knows already are b$"):
         calibration = _conformal.calibrate_predictions(MEASURED, PREDICTED, SCANS, coverages=[0.5], training_ids=["b"])
     assert calibration["guarantee"] == "invalidated"
     # A list of NumPy strings, a set and a tuple are names too.
@@ -83,9 +86,14 @@ def test_another_process_applies_the_calibration_of_a_file(tmp_path):
     data["origin_ids"] = data["dataset"]["sample_ids"] = list(names.values())
     for source in data["dataset"]["sources"]:
         source["sample_ids"] = [names[name] for name in source["sample_ids"]]
-    named = tmp_path / "named.n4a"
-    _native_pipeline.run_pipeline(data, pls_recipe()).export(named)
+    named, alone = tmp_path / "named.n4a", tmp_path / "alone.n4a"
+    run = _native_pipeline.run_pipeline(data, pls_recipe())
+    run.export(named, ["model", "samples"])
+    run.export(alone)
     trained = data["dataset"]["sample_ids"][0]
-    with pytest.warns(UserWarning, match=f"1 of 3 calibration samples .* model: {trained}"):
-        _conformal.calibrate_predictions(MEASURED, PREDICTED, [trained, trained, *SCANS[2:]], coverages=[0.5],
-                                   model=named, archive=tmp_path / "overlap.n4a")
+    calibrated_with = partial(_conformal.calibrate_predictions, MEASURED, PREDICTED, [trained, trained, *SCANS[2:]], coverages=[0.5])
+    with pytest.warns(UserWarning, match="1 of 3 calibration samples were used"), pytest.warns(UserWarning, match=f"knows already are {trained}$"):
+        assert calibrated_with(model=named, archive=tmp_path / "overlap.n4a")["guarantee"] == "invalidated"
+    # By default a file names no sample, and the user reads that nobody could look for them.
+    with pytest.warns(UserWarning, match="nobody could check.*give `training_ids`"):
+        assert calibrated_with(model=alone, archive=tmp_path / "unknown.n4a")["training_overlap"] == "not checked"

@@ -12,6 +12,9 @@ use serde_json::{json, Value};
 
 use super::*;
 
+#[path = "of_rows_tests.rs"]
+mod of_rows_tests;
+
 /// A run on the rows `r0`, `r1`… with a target `protein` and two folds of its training rows.
 fn run(dataset: &str, measured: &[f64]) -> RunStore {
     let rows = measured.len();
@@ -152,7 +155,7 @@ fn results(stores: impl IntoIterator<Item = RunStore>) -> Results {
     });
     Results {
         stores: stores.collect(),
-        call: None,
+        ..Results::default()
     }
 }
 
@@ -400,6 +403,145 @@ fn each_target_has_its_own_rows_in_common() {
         error.contains("water") && error.contains("protein, fat"),
         "{error}"
     );
+}
+
+/// The scans `r0` and `r1` are of the sample S, `r2` is T. The run chose by scan, and its scores
+/// are by sample.
+#[test]
+fn the_order_of_the_choice_has_its_unit() {
+    let mut store = run("corn", &[1.0, 1.0, 3.0]);
+    store.samples.sample = Some(Labels {
+        values: ["S", "T"].map(String::from).into(),
+        codes: vec![0, 0, 1].into(),
+    });
+    store.run.joins_scans = Some(Default::default());
+    with_errors(&mut store, "a", &[0.0, 0.0, 3.0]);
+    with_errors(&mut store, "b", &[2.0; 3]);
+    choose(&mut store, 0, Some(0));
+    let results = results([store]);
+    let shown = json!({"what": "table", "columns": ["name", "rank", "rank_score", "cv.rmse"]});
+    let ask = |select| table_of(&results, select, shown.clone());
+    let told = |table: &Table, text: &str| table.notes.iter().any(|note| note.contains(text));
+
+    let table = ask(json!([{"op": "sort"}]));
+    assert_eq!(cells_of(&table, "name"), ["a", "b"]);
+    assert_numbers(cells_of(&table, "rank_score"), &[3.0_f64.sqrt(), 2.0]);
+    assert_numbers(cells_of(&table, "cv.rmse"), &[3.0_f64.sqrt(), 2.0]);
+    assert!(
+        told(&table, "by scan, as the run chose"),
+        "{:?}",
+        table.notes
+    );
+
+    // By sample, the errors of `a` are 0 and 3: another order, which says so.
+    let table = ask(json!([{"op": "score_on", "unit": "sample"}, {"op": "sort"}]));
+    assert_eq!(cells_of(&table, "name"), ["b", "a"]);
+    assert_numbers(cells_of(&table, "rank_score"), &[2.0, 4.5_f64.sqrt()]);
+    assert!(
+        told(&table, "the run chose its models by scan"),
+        "{:?}",
+        table.notes
+    );
+}
+
+/// The errors of `a` are (0, 10) on a fold and (10, 0) on the other one: its worst fold is 5.
+#[test]
+fn targets_on_their_own_rows_are_reduced_as_in_the_usual_score() {
+    let mut store = run("corn", &[1.0, 2.0, 3.0, 5.0]);
+    store.samples.targets.push(target("fat"));
+    store.samples.measured = Matrix::new(vec![0.0; 8], 4).unwrap();
+    store.selection.as_mut().unwrap().score = "cv_max.rmse".into();
+    for (name, errors, last) in [
+        ("a", [[0.0, 10.0], [10.0, 0.0]], &[2u32, 3][..]),
+        ("misses_a_row", [[6.0, 6.0], [6.0, 6.0]], &[2][..]),
+    ] {
+        let model = add(&mut store, name);
+        for (fold, rows) in [&[0, 1][..], last].into_iter().enumerate() {
+            let values = errors[fold].repeat(rows.len());
+            let fold = Predictor::Fold(fold as u32);
+            predict(&mut store, model, Partition::Cv, fold, rows, &values);
+        }
+    }
+    let results = results([store]);
+    let table = table_of(&results, json!([{"op": "sort"}]), usual_table());
+    assert_eq!(cells_of(&table, "name"), ["a", "misses_a_row"]);
+    assert_numbers(cells_of(&table, "cv_max.rmse"), &[5.0, 6.0]);
+}
+
+/// The run compared the models on the two rows that both predict.
+#[test]
+fn the_score_of_a_model_is_the_one_that_chose_it() {
+    use dag_ml_results::store::Ranked;
+    let mut store = run("corn", &[1.0, 2.0, 3.0]);
+    with_errors(&mut store, "a", &[0.0, 0.0, 6.0]);
+    with_errors(&mut store, "b", &[1.0, 1.0, f64::NAN]);
+    choose(&mut store, 0, Some(0));
+    let selection = store.selection.as_mut().unwrap();
+    let ranked = |(model, value)| Ranked { model, value };
+    selection.ranked = [(0, 0.0), (1, 1.0)].map(ranked).into();
+    selection.common_rows = Some(2);
+    let results = results([store]);
+    let score = |ask: Value| {
+        let record = answer_to(&results, json!([]), ask).unwrap().record;
+        (record["value"].as_f64().unwrap(), record["count"].clone())
+    };
+    assert_eq!(score(json!({"what": "score"})), (0.0, json!(2)));
+    let (own, count) = score(json!({"what": "score", "score": "cv.rmse"}));
+    assert!((own - 12.0_f64.sqrt()).abs() < 1e-12 && count == 3);
+    let columns = ["metric", "rank", "ranked_by", "rank_score", "rank_count"];
+    let ask = json!({"what": "table", "columns": columns});
+    let table = table_of(&results, json!([{"op": "sort"}]), ask.clone());
+    assert_eq!(cells_of(&table, "metric"), ["rmse", "rmse"]);
+    assert_eq!(cells_of(&table, "ranked_by"), ["cv.rmse", "cv.rmse"]);
+    assert_numbers(cells_of(&table, "rank_score"), &[0.0, 1.0]);
+    assert_eq!(cells_of(&table, "rank_count"), [2, 2]);
+    // Without an order there is nothing to say of it.
+    let table = table_of(&results, json!([]), ask);
+    assert_eq!(cells_of(&table, "rank_score"), [Value::Null, Value::Null]);
+}
+
+/// The plot P has scans in the training rows and in the test ones.
+#[test]
+fn a_group_of_the_question_on_both_sides_is_told() {
+    let mut store = run("corn", &[0.0, 0.0, 10.0]);
+    store.folds.truncate(1);
+    store.folds[0].predicted = vec![0].into();
+    store.folds[0].learned = vec![1].into();
+    store.samples.role[2] = RowRole::Test;
+    let plots = Labels {
+        values: ["P", "Q"].map(String::from).into(),
+        codes: vec![0, 1, 0].into(),
+    };
+    store.samples.metadata = vec![("plot".into(), Column::Text(plots))];
+    let model = add(&mut store, "a");
+    predict(
+        &mut store,
+        model,
+        Partition::Cv,
+        Predictor::Fold(0),
+        &[0],
+        &[5.0],
+    );
+    predict(
+        &mut store,
+        model,
+        Partition::Test,
+        Predictor::Refit,
+        &[2],
+        &[5.0],
+    );
+    let results = results([store]);
+    let ask = json!({"what": "table", "columns": ["cv.rmse", "test.rmse"]});
+    let table = table_of(
+        &results,
+        json!([{"op": "average_scans", "by": "plot"}]),
+        ask,
+    );
+    // The measured value is 0 in the cross-validation and 10 in the test.
+    assert_numbers(cells_of(&table, "cv.rmse"), &[5.0]);
+    assert_numbers(cells_of(&table, "test.rmse"), &[5.0]);
+    let told = |note: &String| note.contains("1 of 1 samples") && note.contains("test rows");
+    assert!(table.notes.iter().any(told), "{:?}", table.notes);
 }
 
 #[test]
@@ -1060,10 +1202,35 @@ fn a_thousand_models_rank_on_their_stored_scores() {
     }
     let results = Results {
         stores: vec![Arc::new(store)],
-        call: None,
+        ..Results::default()
     };
     let select = json!([
         {"op": "filter", "where": {"cv.rmse": {"max": 500.5}}}, {"op": "top", "n": 3}
     ]);
     assert_eq!(names(&results, select), ["m0", "m143", "m286"]);
+}
+
+/// One number has one text, and a list is read as it is written in a sentence.
+#[test]
+fn a_cell_of_a_table_is_a_number_or_a_readable_text() {
+    use super::table::column;
+    use dag_ml_results::store::Column;
+    let Column::Number(numbers) = column(&[json!(1), json!(1.0), json!(null)]) else {
+        panic!("numbers")
+    };
+    assert_eq!(numbers[0], numbers[1]);
+    let cells = [
+        (json!(1.0), "1"),
+        (json!(1), "1"),
+        (json!("snv"), "snv"),
+        (json!(["snv", "detrend"]), "[snv, detrend]"),
+        (json!([[1, 2.5], [3.0, null]]), "[[1, 2.5], [3, null]]"),
+        (json!({"low": 1.0, "high": 2}), "{low=1, high=2}"),
+    ];
+    let Column::Text(labels) = column(&cells.clone().map(|(value, _)| value)) else {
+        panic!("texts")
+    };
+    for (code, (_, text)) in labels.codes.iter().zip(cells) {
+        assert_eq!(labels.values[*code as usize], text);
+    }
 }

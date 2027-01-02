@@ -20,5 +20,8 @@ recipe:
 expect:
   outcome: run
   batch:
-    pipelines: [criteria]
-    refits: [1, 2]
+    runs: [criteria]
+    models: 3
+    refits:
+      - {model: 1, selected_by: cv.rmse}
+      - {model: 2, selected_by: cv_mean.mae}

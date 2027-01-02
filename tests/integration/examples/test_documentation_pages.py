@@ -225,4 +225,4 @@ def test_guide_blocks_run(page: str, guide_folder: Path) -> None:
 @pytest.mark.parametrize("recipe", sorted(path.name for path in GUIDE_FILES.glob("*.recipe.json")))
 def test_guide_recipes_run(recipe: str, guide_folder: Path) -> None:
     data = "sources.json" if recipe.startswith("residual") else "dataset.json"
-    assert nirs4all.run(recipe, data, verbose=0).cv_best_score < 1
+    assert nirs4all.run(recipe, data, verbose=0).best.score() < 1

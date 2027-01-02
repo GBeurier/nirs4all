@@ -32,3 +32,6 @@ recipe:
         model.n_components: {type: int, low: 1, high: 2}
 expect:
   outcome: {refused: "the metadata of the dataset has no column `batch`"}
+hosts:
+  browser:
+    pending: {refused: "needs a `python` host", gap: "A page has no Python"}

@@ -16,7 +16,10 @@ use crate::n4a_file::{
     open_n4a_file, write_n4a_stage, N4aFile, N4aStreamBase, N4aStreamInput, N4aStreamRequest,
 };
 use crate::n4a_owner_portable::n4a_container_view;
-use crate::pipeline_robustness::{change_spectra, robustness, robustness_report};
+use crate::pipeline_robustness::{change_spectra, changed_datasets, robustness, robustness_report};
+use crate::request::Request;
+use dag_ml_data_crate::frame::Frame;
+use nirs4all_io_core::dataset::CheckedDataset;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -34,9 +37,22 @@ mod results;
 mod roles;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn options(
-    args: impl IntoIterator<Item = OsString>,
-) -> Result<(String, BTreeMap<String, OsString>)> {
+/// The options of a command. `--data` comes once for each dataset that the input names.
+#[derive(Debug, Default)]
+struct Values {
+    named: BTreeMap<String, OsString>,
+    data: Vec<PathBuf>,
+}
+
+impl std::ops::Deref for Values {
+    type Target = BTreeMap<String, OsString>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.named
+    }
+}
+
+fn options(args: impl IntoIterator<Item = OsString>) -> Result<(String, Values)> {
     let mut args = args.into_iter();
     let command = args.next().unwrap_or("help".into());
     let mut command = command.into_string().map_err(|_| "command must be UTF-8")?;
@@ -56,12 +72,10 @@ fn options(
         return named_values(command, &["input", "output"], args);
     }
     let allowed: &[&str] = match command.as_str() {
-        "dataset-normalize" | "dataset-content" | "dataset-compatible-schemas" => {
-            &["input", "output"]
-        }
-        "workspace" => &["workspace", "input", "output", "methods-library"],
+        "workspace" => &["workspace", "input", "data", "output", "methods-library"],
         "chart" => &[
             "input",
+            "data",
             "output",
             "format",
             "methods-library",
@@ -89,6 +103,7 @@ fn options(
         "get_keyword_registry" => &["output"],
         "robustness" => &[
             "input",
+            "data",
             "archive",
             "model",
             "methods-library",
@@ -96,11 +111,13 @@ fn options(
             "output",
             "memory-budget-bytes",
         ],
-        "training_columns" => &["input", "archive", "model", "output"],
+        "training_columns" => &["input", "data", "archive", "model", "output"],
         "scoring_targets" | "prediction-names" | "explanation-summary" => &["input", "output"],
-        "robustness_report" | "change_spectra" => &["input", "methods-library", "output"],
+        "robustness_report" => &["input", "data", "methods-library", "output"],
+        "change_spectra" => &["input", "data", "methods-library", "output-data", "output"],
         "calibrate" => &[
             "input",
+            "data",
             "archive",
             "model",
             "destination",
@@ -117,8 +134,8 @@ fn options(
             "output",
             "memory-budget-bytes",
         ],
-        "pipeline_columns" => &["input", "output", "source-id", "methods-library"],
-        "transfer-choice" => &["input", "output", "methods-library"],
+        "pipeline_columns" => &["input", "data", "output", "source-id", "methods-library"],
+        "transfer-choice" => &["input", "data", "output", "methods-library"],
         // Canonical V1 `.n4a` operations. None of them accepts a recipe on
         // retrain, a phase, an adapter or a controller: owners decide.
         "inspect_n4a" => &[
@@ -154,15 +171,21 @@ fn named_values(
     command: String,
     allowed: &[&str],
     mut args: impl Iterator<Item = OsString>,
-) -> Result<(String, BTreeMap<String, OsString>)> {
-    let mut values = BTreeMap::new();
+) -> Result<(String, Values)> {
+    // A model of a workspace is read in the state that the user saw.
+    let mut allowed = allowed.to_vec();
+    if ["archive", "model"].iter().all(|own| allowed.contains(own)) {
+        allowed.extend(["at-revision", "workspace-id"]);
+    }
+    let mut values = Values::default();
     while let Some(key) = args.next() {
         let key = key
             .into_string()
             .map_err(|_| "option names must be UTF-8")?;
         if ["--help", "-h"].contains(&key.as_str()) {
-            let usage = project::usage(&command, allowed);
-            return Ok(("help".into(), [("usage".into(), usage.into())].into()));
+            let usage = project::usage(&command, &allowed);
+            values.named = [("usage".into(), usage.into())].into();
+            return Ok(("help".into(), values));
         }
         let key = key.strip_prefix("--").ok_or_else(|| {
             format!("expected a named --option, not `{key}`; `help` lists the commands")
@@ -176,7 +199,10 @@ fn named_values(
         // An empty name reads every source.
         let every_source =
             matches!(command.as_str(), "run" | "pipeline_columns") && key == "source-id";
-        if value.is_empty() && !every_source || values.insert(key.to_owned(), value).is_some() {
+        let refused = value.is_empty() && !every_source;
+        if key == "data" && !refused {
+            values.data.push(value.into());
+        } else if refused || values.named.insert(key.to_owned(), value).is_some() {
             return Err(format!("empty or duplicate --{key}").into());
         }
     }
@@ -242,25 +268,6 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// The file of an exported model: `model_v1.2` is `model_v1.2.n4a`. The suffix of another
-/// format is refused, as the file would not hold what its name says.
-fn model_file(path: &Path) -> Result<PathBuf> {
-    let name = path.file_name().and_then(|name| name.to_str());
-    let name = name.ok_or("the destination of an export must name a file")?;
-    if name.ends_with(".n4a") {
-        return Ok(path.to_owned());
-    }
-    for suffix in [".n4a.py", ".pkl", ".pickle", ".joblib", ".onnx"] {
-        if let Some(stem) = name.strip_suffix(suffix) {
-            return Err(format!(
-                "an exported model is a `.n4a` file, and not a `{suffix}` file: write '{stem}.n4a'"
-            )
-            .into());
-        }
-    }
-    Ok(path.with_file_name(format!("{name}.n4a")))
-}
-
 fn new_destination(path: &Path) -> Result<PathBuf> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => return Err(format!("training output already exists: {}", path.display()).into()),
@@ -281,38 +288,79 @@ fn new_destination(path: &Path) -> Result<PathBuf> {
     Ok(parent.join(filename))
 }
 
-/// Read the `dataset` of a request that names files, or holds a configuration, in place of a
-/// record. New rows need nothing else. A run also takes the folds and the other fields that the
-/// files give, and what the request says itself replaces them.
-fn read_named_dataset(request: &mut Value, new_rows: bool) -> Result<()> {
-    let Some(fields) = request.as_object_mut() else {
-        return Ok(());
+/// The bytes of the files of `--data`, with the name of each one.
+fn read_files(paths: &[PathBuf]) -> Result<Vec<(String, Vec<u8>)>> {
+    let read = paths.iter().map(|path| {
+        let name = path.display().to_string();
+        let bytes = std::fs::read(path).map_err(|error| format!("{name}: {error}"))?;
+        Ok((name, bytes))
+    });
+    read.collect()
+}
+
+fn read_frame<'a>((name, bytes): &'a (String, Vec<u8>)) -> Result<Frame<'a>> {
+    Ok(Frame::read(bytes).map_err(|error| format!("{name}: {error}"))?)
+}
+
+/// Read the field `name` when it names the files of a dataset, or holds a configuration. The folds
+/// and the scans that the request declares replace those of the files.
+fn read_named_dataset(fields: &mut Value, name: &str) -> Result<Option<CheckedDataset>> {
+    let named = |given: &Value| match given {
+        Value::String(_) => true,
+        Value::Array(files) => !files.is_empty() && files.iter().all(Value::is_string),
+        Value::Object(own) => !["schema", "frame", "dataset"]
+            .iter()
+            .any(|name| own.contains_key(*name)),
+        _ => false,
     };
-    let named = |given: &Value| !given.is_null() && given.get("schema").is_none();
-    let Some(given) = fields.get_mut("dataset").filter(|given| named(given)) else {
-        return Ok(());
+    let Some(fields) = fields.as_object_mut() else {
+        return Ok(None);
     };
-    let (read, warnings) = crate::dataset_read::read_dataset(json!({"input": given.take()}))?;
+    let Some(given) = fields.get_mut(name).filter(|given| named(given)) else {
+        return Ok(None);
+    };
+    let input = given.take();
+    let own = ["folds", "repetition", "aggregate"];
+    let own = own.into_iter().filter_map(|name| {
+        let value = fields.remove(name).filter(|value| !value.is_null());
+        value.map(|value| (name.to_owned(), value))
+    });
+    let (dataset, warnings) = crate::dataset_read::read_named(input, own.collect())?;
     for warning in warnings {
         eprintln!("{warning}");
     }
-    let Value::Object(mut read) = read else {
-        return Err("the dataset has no fields".into());
-    };
-    *given = read.remove("dataset").unwrap_or_default();
-    if !new_rows {
-        for (name, value) in read {
-            fields.entry(name).or_insert(value);
-        }
+    Ok(Some(dataset))
+}
+
+/// The fields of `--input` with the frames of `--data`, which they name by their numbers as
+/// `{"frame": 0}`: new rows in the field `x`, and datasets in the others. The field `name` can also
+/// name files.
+fn request_with(command: &str, values: &Values, name: &str) -> Result<Request> {
+    let text = read_json_transport(Path::new(required(values, "input")?))?;
+    let mut fields: Value = serde_json::from_str(&text)
+        .map_err(|error| format!("--input of `{command}` is a JSON file: {error}"))?;
+    let files = read_files(&values.data)?;
+    let frames = files.iter().map(|file| Ok((read_frame(file)?, Vec::new())));
+    let named = read_named_dataset(&mut fields, name)?;
+    let (mut request, warnings) = Request::of_frames(fields, frames.collect::<Result<_>>()?)?;
+    for warning in warnings {
+        eprintln!("{warning}");
     }
-    Ok(())
+    if let Some(named) = named {
+        request.add(name, named);
+    }
+    Ok(request)
+}
+
+fn request(command: &str, values: &Values) -> Result<Request> {
+    request_with(command, values, "dataset")
 }
 
 fn read_json_transport(path: &Path) -> Result<String> {
     Ok(std::fs::read_to_string(path)?)
 }
 
-fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
+fn execute(command: &str, values: &Values) -> Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
     if project::options(command).is_some() {
         return project::execute(command, values);
@@ -339,10 +387,9 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     if command == "workspace" {
-        let request = read_json_transport(Path::new(required(values, "input")?))?;
-        let response = crate::native_workspace::execute(
+        let response = crate::native_workspace::execute_request(
             Path::new(required(values, "workspace")?),
-            &request,
+            request(command, values)?,
             values.get("methods-library").map(Path::new),
         )?;
         return emit_json(values, &response);
@@ -392,28 +439,10 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     if command == "procedure-charts-run" {
         return procedure_charts_run(values);
     }
-    if command == "dataset-content" || command == "dataset-compatible-schemas" {
-        let input: Value =
-            serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
-        if command == "dataset-content" {
-            let bytes = nirs4all_io_crate::core::public_dataset::dataset_content_bytes(&input)?;
-            let fingerprint = format!("{:x}", Sha256::digest(&bytes));
-            return emit_json(
-                values,
-                &json!({"canonical_content_utf8": String::from_utf8(bytes)?, "fingerprint": fingerprint}),
-            );
-        }
-        let saved = nirs4all_io_crate::core::public_dataset::compatible_source_schemas(
-            &input["current"],
-            &input["saved"],
-        )?;
-        return emit_json(values, &saved);
-    }
     if command == "transfer-choice" {
-        let request: Value =
-            serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
         let library = Path::new(required(values, "methods-library")?);
-        let choice = crate::pipeline_workflow::transfer_choice(&request, library)?;
+        let asked = request(command, values)?;
+        let choice = crate::pipeline_workflow::transfer_choice(&asked, library)?;
         return emit_json(values, &choice);
     }
     if command == "generate" {
@@ -439,7 +468,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     if command == "generate_variants" {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct Request {
+        struct Variants {
             recipe: Value,
             random_state: Option<u64>,
             sample: Option<usize>,
@@ -447,7 +476,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             start: usize,
             stop: Option<usize>,
         }
-        let input: Request =
+        let input: Variants =
             serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
         let variants = crate::generate_variants(
             input.recipe,
@@ -482,8 +511,8 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     }
     if command == "calibrate" {
         let result = crate::pipeline_uncertainty::calibrate(
-            &read_json_transport(Path::new(required(values, "input")?))?,
             models::place(values)?,
+            &request(command, values)?,
             values.get("destination").map(Path::new),
             Path::new(required(values, "methods-library")?),
             text_option(values, "run-id")?,
@@ -491,32 +520,25 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         )?;
         return emit_json(values, &result);
     }
+    if command == "training_columns" {
+        // The data of a training can stand in place of its model.
+        let asked = request_with(command, values, "trained")?;
+        let columns = match values.contains_key("archive") {
+            true => models::open(values)?.training_columns(&asked)?,
+            false => crate::pipeline_workflow::dsl_sources::training_columns(None, &asked)?,
+        };
+        return emit_json(values, &columns);
+    }
     if matches!(
         command,
-        "training_columns" | "scoring_targets" | "prediction-names" | "explanation-summary"
+        "scoring_targets" | "prediction-names" | "explanation-summary"
     ) {
-        use crate::pipeline_workflow::{dsl_cut_target, dsl_sources};
         let input = read_json_transport(Path::new(required(values, "input")?))?;
-        let mut input: Value = serde_json::from_str(&input)?;
+        let input: Value = serde_json::from_str(&input)?;
         let result = match command {
             "prediction-names" => nirs4all_io_crate::core::dataset_rows::prediction_names(&input)?,
             "explanation-summary" => crate::pipeline_workflow::explanation_summary(&input)?,
-            "scoring_targets" => dsl_cut_target::scoring_targets(&input)?,
-            _ => {
-                if values.contains_key("archive") {
-                    let columns = models::open(values)?.training_columns(input)?;
-                    return emit_json(values, &columns);
-                } else if let Some(path) = input["trained"].as_str() {
-                    // The data of a training, in place of its model.
-                    let read = crate::dataset_read::read_dataset(json!({"input": path}))?;
-                    let (mut item, warnings) = read;
-                    for warning in warnings {
-                        eprintln!("{warning}");
-                    }
-                    input["trained"] = item["dataset"].take();
-                }
-                dsl_sources::training_columns(&input)?
-            }
+            _ => crate::pipeline_workflow::dsl_cut_target::scoring_targets(&input)?,
         };
         return emit_json(values, &result);
     }
@@ -524,22 +546,22 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         command,
         "robustness" | "robustness_report" | "change_spectra"
     ) {
-        let input = read_json_transport(Path::new(required(values, "input")?))?;
+        let asked = request(command, values)?;
         let library = Path::new(required(values, "methods-library")?);
-        let result = match command {
-            "robustness_report" => robustness_report(&input, library)?,
-            "change_spectra" => change_spectra(&input, library)?,
-            _ => {
-                let archive = models::place(values)?;
-                let budget = memory_budget(values)?;
-                robustness(
-                    &input,
-                    archive,
-                    library,
-                    text_option(values, "run-id")?,
-                    budget,
-                )?
+        let result = match (command, values.get("output-data")) {
+            ("robustness_report", _) => robustness_report(&asked, library)?,
+            ("change_spectra", None) => change_spectra(&asked, library)?,
+            ("change_spectra", Some(folder)) => {
+                let (datasets, scenario) = changed_datasets(&asked, library)?;
+                json!({"scenario": scenario, "datasets": write_datasets(&datasets, folder)?})
             }
+            _ => robustness(
+                models::place(values)?,
+                &asked,
+                library,
+                text_option(values, "run-id")?,
+                memory_budget(values)?,
+            )?,
         };
         return emit_json(values, &result);
     }
@@ -548,51 +570,50 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         let _runtime = library
             .map(crate::methods::configure_methods_runtime_for_source)
             .transpose()?;
-        let input = read_json_transport(Path::new(required(values, "input")?))?;
         if command == "compare_preprocessings" {
+            let input = read_json_transport(Path::new(required(values, "input")?))?;
             let comparison = crate::compare_preprocessings(&serde_json::from_str(&input)?)?;
             return emit_bytes(values, &serde_json::to_vec(&comparison)?);
         }
+        let asked = request(command, values)?;
         let format = values.get("format").map(|_| text_option(values, "format"));
         if let Some(path) = values.get("destination") {
-            let (kind, bytes) = crate::charts::chart_output(&input, None, "auto")?;
+            let (kind, bytes) = crate::charts::chart_output(&asked, None, "auto")?;
             let path = Path::new(path).with_extension(kind);
             write_new(&path, &bytes)?;
             return emit_json(values, &json!(path));
         }
         let chart =
-            crate::charts::chart_json(&input, format.transpose()?.unwrap_or("description"))?;
+            crate::charts::chart_json(&asked, format.transpose()?.unwrap_or("description"))?;
         return match values.get("output") {
             Some(path) => write_new(Path::new(path), &chart),
             None => Ok(std::io::stdout().write_all(&chart)?),
         };
     }
     if command == "pipeline_columns" {
-        let mut record: Value =
-            serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
-        read_named_dataset(&mut record, false)?;
+        let asked = request(command, values)?;
         let source = match values.contains_key("source-id") {
             true => text_option(values, "source-id")?,
             false => "",
         };
         let library = Path::new(required(values, "methods-library")?);
-        let columns = crate::pipeline_workflow::pipeline_columns(&record, source, library)?;
+        let columns = crate::pipeline_workflow::pipeline_columns(&asked, source, library)?;
         return emit_json(values, &columns);
     }
-    if command == "dataset-normalize" {
-        let input = read_json_transport(Path::new(required(values, "input")?))?;
-        let raw: Value = serde_json::from_str(&input)?;
-        let normalized = nirs4all_io_crate::core::public_dataset::normalize_dataset(&raw)
-            .map_err(|error| format!("IO dataset validation refused: {error}"))?;
-        let output = serde_json::to_vec_pretty(&normalized)?;
-        if let Some(path) = values.get("output") {
-            write_new(Path::new(path), &output)?;
-        } else {
-            std::io::stdout().write_all(&output)?;
-        }
-        return Ok(());
-    }
     unreachable!("all commands admitted by options have a handler")
+}
+
+/// Write each dataset as a frame in a new folder, and give the places of the files.
+fn write_datasets(datasets: &[CheckedDataset], folder: &OsString) -> Result<Vec<PathBuf>> {
+    let folder = Path::new(folder);
+    std::fs::create_dir(folder)
+        .map_err(|error| format!("--output-data {}: {error}", folder.display()))?;
+    let written = datasets.iter().enumerate().map(|(number, dataset)| {
+        let path = folder.join(format!("{number}.n4f"));
+        write_new(&path, &dataset.frame().frame().write())?;
+        Ok(path)
+    });
+    written.collect()
 }
 
 fn procedure_charts_run(values: &BTreeMap<String, OsString>) -> Result<()> {
@@ -600,7 +621,7 @@ fn procedure_charts_run(values: &BTreeMap<String, OsString>) -> Result<()> {
 
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct Request {
+    struct Procedure {
         #[serde(default)]
         sample_ids: Vec<String>,
         cols: usize,
@@ -617,7 +638,7 @@ fn procedure_charts_run(values: &BTreeMap<String, OsString>) -> Result<()> {
         procedure_references: Option<Value>,
     }
 
-    let request: Request =
+    let request: Procedure =
         serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
     let matrix = std::fs::read(Path::new(required(values, "matrix")?))?;
     if !matrix.len().is_multiple_of(8) {
@@ -980,15 +1001,62 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("wheat.csv");
         std::fs::write(&path, "1100,1102\n0.1,0.2\n0.3,0.4\n").unwrap();
-        let mut run = json!({"pipeline": [], "dataset": path});
-        read_named_dataset(&mut run, false).unwrap();
-        let names = run["dataset"]["dataset"]["sample_ids"].as_array();
-        assert_eq!(names.unwrap().len(), 2);
-        let record = run.clone();
-        read_named_dataset(&mut run, false).unwrap();
-        assert_eq!(run, record);
-        let mut rows = json!({"dataset": folder.path().join("none.csv")});
-        assert!(read_named_dataset(&mut rows, true).is_err());
+        let input = folder.path().join("request.json");
+        let asked = |fields: Value| {
+            std::fs::write(&input, fields.to_string()).unwrap();
+            let named = BTreeMap::from([("input".to_owned(), input.clone().into_os_string())]);
+            let values = Values {
+                named,
+                data: Vec::new(),
+            };
+            request("run", &values)
+        };
+        let run = asked(json!({"pipeline": [], "dataset": path})).unwrap();
+        assert_eq!(run.fields["dataset"], json!({"frame": 0}));
+        let wheat = run.dataset("dataset").unwrap();
+        assert_eq!(wheat.len(), 2);
+
+        // The file of a written dataset, with the folds of the request.
+        let written = folder.path().join("wheat.json");
+        std::fs::write(&written, wheat.record().to_string()).unwrap();
+        let names = wheat.record()["dataset"]["sample_ids"].clone();
+        let fold = json!({"fold_id": "one", "train_sample_ids": [names[0]], "validation_sample_ids": [names[1]]});
+        for place in [&path, &written] {
+            let run = asked(json!({"dataset": place, "folds": [fold]})).unwrap();
+            assert_eq!(run.fields, json!({"dataset": {"frame": 0}}));
+            let folds = &run.dataset("dataset").unwrap().listed_folds;
+            assert_eq!(folds.len(), 1, "{place:?}");
+        }
+        assert!(asked(json!({"dataset": folder.path().join("none.csv")})).is_err());
+    }
+
+    #[test]
+    fn a_request_names_the_datasets_of_its_files_by_their_numbers() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = |name: &str| folder.path().join(name);
+        let dataset = crate::test_fixture::dataset(&crate::test_fixture::dense_training_record());
+        std::fs::write(place("corn.n4f"), dataset.frame().frame().write()).unwrap();
+        std::fs::write(place("request.json"), r#"{"dataset": {"frame": 1}}"#).unwrap();
+        let asked = |files: &[&str]| {
+            let mut args: Vec<OsString> = vec!["run".into()];
+            args.extend(["--input".into(), place("request.json").into()]);
+            for file in files {
+                args.extend(["--data".into(), place(file).into()]);
+            }
+            let (command, values) = options(args).unwrap();
+            request(&command, &values).map_err(|error| error.to_string())
+        };
+        let read = asked(&["corn.n4f", "corn.n4f"]).unwrap();
+        let read = read.dataset("dataset").unwrap();
+        assert_eq!(read.identity(), dataset.identity());
+        assert_eq!(read.record(), dataset.record());
+        assert!(asked(&["corn.n4f"]).unwrap().dataset("dataset").is_err());
+        std::fs::write(place("text.n4f"), "text").unwrap();
+        for file in ["text.n4f", "none.n4f"] {
+            assert!(asked(&[file]).unwrap_err().contains(file));
+        }
+        assert!(options(["ask", "--data", "corn.n4f"].map(OsString::from)).is_err());
+        assert!(options(["run", "--data", ""].map(OsString::from)).is_err());
     }
 
     #[test]
@@ -1089,10 +1157,14 @@ mod tests {
         let archive = directory.path().join("invalid.n4a");
         std::fs::write(&archive, b"not a canonical container").unwrap();
         let output = directory.path().join("must-not-exist.json");
-        let args = BTreeMap::from([
+        let named = BTreeMap::from([
             ("archive".to_owned(), archive.into_os_string()),
             ("output".to_owned(), output.clone().into_os_string()),
         ]);
+        let args = Values {
+            named,
+            data: Vec::new(),
+        };
         assert!(execute("inspect_n4a", &args).is_err());
         assert!(!output.exists());
     }

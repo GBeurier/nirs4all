@@ -5,13 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Unpack
 
-from nirs4all_core._fitted_model import FittedModel
-from nirs4all_core._native_pipeline import NativePipeline
-from nirs4all_core._run_result import RunResult
+from nirs4all_core._models import Model
+from nirs4all_core._predictions import Predictions
+from nirs4all_core._results import Results
 
 from .core_model import core_model
 from .predict import predict
-from .results import PredictResult
 from .retrain import retrain
 from .run import Data, Recipe, RunOptions, run
 
@@ -47,7 +46,7 @@ class Session:
 
     def __init__(self, pipeline: Recipe | None = None, name: str = "", **options: Unpack[RunOptions]) -> None:
         self.pipeline, self.name, self.options = pipeline, name, options
-        self.model: RunResult | NativePipeline | FittedModel | None = None
+        self.model: Results | Model | None = None
         self._closed = False
 
     @property
@@ -55,7 +54,7 @@ class Session:
         """Whether the session has a model."""
         return self.model is not None
 
-    def run(self, dataset: Data | list[Data], **options: Unpack[RunOptions]) -> RunResult:
+    def run(self, dataset: Data | list[Data], **options: Unpack[RunOptions]) -> Results:
         """Train the recipe of the session. A failed run keeps the previous model."""
         self.check_open()
         if self.pipeline is None:
@@ -64,11 +63,11 @@ class Session:
         self.model = result
         return result
 
-    def predict(self, data: Any, **options: Any) -> PredictResult:
+    def predict(self, data: Any, **options: Any) -> Predictions:
         """Predict new rows with the last model, as :func:`nirs4all.predict`."""
         return predict(self._trained(), data, **options)
 
-    def retrain(self, data: Any, **options: Any) -> RunResult | FittedModel:
+    def retrain(self, data: Any, **options: Any) -> Results | Model:
         """Train the last model again, as :func:`nirs4all.retrain`. The session keeps the new model."""
         self.model = made = retrain(self._trained(), data, **options)
         return made

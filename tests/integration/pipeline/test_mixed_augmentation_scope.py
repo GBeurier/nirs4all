@@ -14,6 +14,7 @@ from sklearn.neighbors import KNeighborsRegressor
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from tests._core_reads import lines, numbers
 
 
 def _pipeline() -> list[Any]:
@@ -97,9 +98,9 @@ def test_choices_after_an_augmentation_are_compared_on_the_measured_rows(step: d
     assert best == 5  # The last choice: a run that reads the first one only is wrong.
     pipeline = [splitter, {"sample_augmentation": {"transformers": [_Shift()], "count": 1, "selection": "all"}}, step]
     with nirs4all.run(pipeline, (x, y, {"train": 36}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        final = result.final
-        assert result.cv_best_score == pytest.approx(errors[best], rel=1e-6)
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), predict(best, np.arange(36), np.asarray(final["sample_indices"])), rtol=1e-6)
+        final = result.best
+        assert result.best.score() == pytest.approx(errors[best], rel=1e-6)
+    np.testing.assert_allclose(numbers(final.predictions("test").predicted), predict(best, np.arange(36), np.asarray(final.predictions("test").positions)), rtol=1e-6)
 
 
 @pytest.mark.parametrize("kind", ["regression", "text_classes"])
@@ -116,7 +117,7 @@ def test_models_around_an_augmentation_keep_every_row_of_their_own_run(kind: str
 
     def rows(name: str, steps: list[Any]) -> dict[Any, Any]:
         result = nirs4all.run([cv, *steps], (X, y, {"train": 60}), workspace_path=tmp_path / name, save_charts=False, verbose=0)
-        return {(row["model_name"], row["partition"], row["fold_id"]): row for row in result.predictions.filter_predictions()}
+        return {(row["name"], row["partition"], row["fold"]): row for row in lines(result)}
 
     first_alone = [{"model": first}] if first_before_the_augmentation else [noise, {"model": first}]
     alone = {**rows("first", first_alone), **rows("second", [noise, {"model": second}])}
@@ -124,6 +125,6 @@ def test_models_around_an_augmentation_keep_every_row_of_their_own_run(kind: str
 
     assert set(both) == set(alone)
     for key, row in both.items():
-        assert len(row["y_pred"]) > 0, key
-        for field in ("sample_indices", "y_true", "y_pred", "y_proba", "val_score"):
+        assert len(row["predicted"]) > 0, key
+        for field in ("positions", "measured", "predicted", "probabilities", "score"):
             np.testing.assert_array_equal(row[field], alone[key][field], err_msg=f"{key} {field}")

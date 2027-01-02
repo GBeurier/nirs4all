@@ -18,6 +18,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import DatasetConfigs, SpectroDataset
+from tests._core_reads import lines
 
 BANDS = [str(1000 + 5 * band) for band in range(8)]
 
@@ -205,11 +206,12 @@ def test_group_by_combines_predictions_and_no_spectra(tmp_path):
     with pytest.warns(UserWarning, match="'group_by' is read as 'aggregate'"):
         dataset = DatasetConfigs({**config, "task_type": "regression", "group_by": "batch"})
     result = nirs4all.run([KFold(3), DummyRegressor()], dataset, workspace_path=tmp_path, verbose=0, refit=False, save_artifacts=False, save_charts=False)
-    validation = result.predictions.filter_predictions(partition="val")
-    assert [len(row["y_pred"]) for row in validation if row["fold_id"] in ("fold0", "fold1", "fold2")] == [2, 2, 2]
-    rows = {str(row["fold_id"]): row["val_score"] for row in validation}
+    validation = lines(result.models.score_on(unit="scan"), partition="cv")
+    assert [len(row["predicted"]) for row in validation if row["fold"] in ("fold0", "fold1", "fold2")] == [2, 2, 2]
+    rows = {row["fold"]: row["score"] for row in validation}
+    batches = {row["fold"]: row["score"] for row in lines(result, partition="cv")}
     # Each fold holds one batch, with the means 1, 11 and 21. The other batches predict 16, 11 and 6.
-    assert sorted(rows[f"fold{fold}_agg"] for fold in range(3)) == pytest.approx([0.0, 15.0, 15.0], abs=1e-9)
+    assert sorted(batches[f"fold{fold}"] for fold in range(3)) == pytest.approx([0.0, 15.0, 15.0], abs=1e-9)
     # For each spectrum, the errors are 16 and 14, 1 and 1, 14 and 16: no spectrum was averaged.
     assert sorted(rows[f"fold{fold}"] for fold in range(3)) == pytest.approx([1.0, 226**0.5, 226**0.5])
 
@@ -220,11 +222,10 @@ def test_group_by_combines_predictions_and_no_spectra(tmp_path):
 def test_a_run_scores_each_sample_and_refuses_an_aggregate_that_is_no_column(tmp_path, files):
     def scores(dataset, name):
         result = nirs4all.run([KFold(3), Ridge()], dataset, workspace_path=tmp_path / name, verbose=0, save_artifacts=False)
-        rows = result.predictions.filter_predictions(partition="val")
-        return {row["fold_id"]: (row["n_samples"], row["val_score"]) for row in rows if str(row["fold_id"]).endswith("_agg")}
+        return {row["fold"]: (len(row["predicted"]), row["score"]) for row in lines(result.models.average_scans(), partition="cv")}
 
     each = scores(DatasetConfigs({**files, "aggregate": "sample_id"}), "mapping")
-    assert each["fold0_agg"][0] == 4  # 8 scans
+    assert each["fold0"][0] == 4  # 8 scans
     assert scores(DatasetConfigs.from_io(specification(files, aggregate={"by": "sample_id"})), "io") == each
     with pytest.raises(ValueError, match="the dataset has no `smaple_id`. Its metadata columns: sample_id, batch"):
         scores(DatasetConfigs({**files, "aggregate": "smaple_id"}), "wrong")
@@ -239,7 +240,7 @@ def test_a_plan_keeps_the_scans_of_a_named_sample_in_one_fold(tmp_path):
     configs = DatasetConfigs.from_io(nio.infer(str(tmp_path / "scans.csv")))
     assert configs.get_dataset_at(0).repetition == "sample_id"
     result = nirs4all.run([KFold(4, shuffle=True, random_state=1), Ridge()], configs, workspace_path=tmp_path / "ws", verbose=0, save_artifacts=False)
-    folds = [row["sample_indices"] for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] in {"fold0", "fold1", "fold2", "fold3"}]
+    folds = [row["positions"] for row in lines(result.models.score_on(unit="scan"), partition="cv") if row["fold"] in {"fold0", "fold1", "fold2", "fold3"}]
     assert sorted(row for rows in folds for row in rows) == list(range(36))
     assert sum(len({names[row] for row in rows}) for rows in folds) == 12
 
@@ -251,7 +252,7 @@ def test_a_run_reads_later_batches_without_targets_and_refuses_rows_that_do_not_
     dataset.add_targets(x[:20, 0])
     for start in (20, 25):
         dataset.add_samples(x[start:start + 5], {"partition": "predict"})
-    assert nirs4all.run([KFold(3), Ridge()], dataset, workspace_path=tmp_path, verbose=0).num_predictions
+    assert len(nirs4all.run([KFold(3), Ridge()], dataset, workspace_path=tmp_path, verbose=0).models)
     dataset.add_metadata(pd.DataFrame({"plant": range(19)}))
     with pytest.raises(ValueError, match=r"metadata have 19 rows for 20 \+ 10 samples"):
         nirs4all.run([KFold(3), Ridge()], dataset, workspace_path=tmp_path, verbose=0)

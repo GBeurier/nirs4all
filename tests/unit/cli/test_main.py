@@ -17,7 +17,7 @@ def test_the_help_shows_the_checks_and_the_commands_of_core(capfd):
     for args in ([], ["help"], ["--help"], ["-h"]):
         assert main(args) == 0
         text = capfd.readouterr().out
-        assert text.index("--test-install") < text.index("workspace-best")
+        assert text.index("--test-install") < text.index("workspace-runs")
 
 
 def test_the_version_is_the_one_of_the_package(monkeypatch, capsys):

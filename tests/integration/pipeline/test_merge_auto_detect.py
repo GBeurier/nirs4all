@@ -12,6 +12,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from tests._core_reads import lines
 from tests.fixtures.data_generators import TestDataManager
 from tests.fixtures.spectra import regression_dataset
 
@@ -90,16 +91,16 @@ class TestAutoMergeBySource:
         with pytest.warns(UserWarning), nirs4all.run(
             pipeline=pipeline, dataset=DatasetConfigs(dataset_folder), verbose=0, workspace_path=tmp_path,
         ) as result:
-            assert set(result.predictions.get_unique_values("branch_name")) == {"source_0", "source_1"}
-            heldout = result.predictions.filter_predictions(partition="test", fold_id="final")
+            assert set(result.models.table(columns=["branch"])["branch"]) == {"source_0", "source_1"}
+            heldout = lines(result, partition="test", fold="refit")
             assert len(heldout) == 2
-            assert {row["branch_name"] for row in heldout} == {"source_0", "source_1"}
+            assert {row["branch"] for row in heldout} == {"source_0", "source_1"}
             for row in heldout:
-                error = np.asarray(row["y_pred"]).ravel() - np.asarray(row["y_true"]).ravel()
-                assert np.isfinite(row["test_score"])
-                assert row["test_score"] == pytest.approx(np.sqrt(np.mean(error**2)))
-            validated = result.predictions.filter_predictions(partition="val", fold_id="avg")
-            assert {row["branch_name"] for row in validated} == {"source_0", "source_1"}
-            chosen = min(validated, key=lambda row: row["val_score"])
-            assert result.cv_best_score == chosen["val_score"]
-            assert result.final["branch_name"] == chosen["branch_name"]
+                error = np.asarray(row["predicted"]).ravel() - np.asarray(row["measured"]).ravel()
+                assert np.isfinite(row["score"])
+                assert row["score"] == pytest.approx(np.sqrt(np.mean(error**2)))
+            validated = lines(result, partition="cv", fold="folds")
+            assert {row["branch"] for row in validated} == {"source_0", "source_1"}
+            chosen = min(validated, key=lambda row: row["score"])
+            assert result.best.score() == chosen["score"]
+            assert result.best.branch == [chosen["branch"]]

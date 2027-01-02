@@ -14,6 +14,7 @@ from sklearn.pipeline import make_pipeline
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines
 
 
 class _TargetScores(TransformerMixin, BaseEstimator):
@@ -62,8 +63,8 @@ def _final_test_predictions(pipeline: list[Any], X: np.ndarray, y: np.ndarray) -
         dataset.add_samples(X[rows], {"partition": partition}, wavelengths=[str(1000 + i) for i in range(8)], unit="nm")
         dataset.add_targets(y[rows])
     result = nirs4all.run(pipeline, dataset, verbose=0, save_artifacts=False, save_charts=False, plots_visible=False, random_state=0)
-    row, = result.predictions.filter_predictions(partition="test", fold_id="final")
-    return np.asarray(row["y_pred"]).reshape(18, -1)
+    row, = lines(result, partition="test", fold="refit")
+    return np.asarray(row["predicted"]).reshape(18, -1)
 
 
 AUGMENT = {"sample_augmentation": {"transformers": [_Copy()], "count": 1, "selection": "all", "random_state": 0}}
@@ -106,10 +107,10 @@ def test_a_supervised_transform_learns_from_targets_before_a_multi_block_model()
         dataset.add_samples([block[rows] for block in blocks], {"partition": partition})
         dataset.add_targets(y[rows, 0])
     result = nirs4all.run([KFold(3), _TargetScores(), {"model": roles.MBPLS(n_components=1)}], dataset, verbose=0, save_artifacts=False, random_state=0)
-    final = next(row for row in result.predictions.filter_predictions() if str(row["fold_id"]) == "final" and row["partition"] == "test")
+    final = next(row for row in lines(result) if str(row["fold"]) == "refit" and row["partition"] == "test")
 
     scores = [LinearRegression().fit(block[:60], y[:60, 0]).predict(block) for block in blocks]
     features = np.column_stack(scores)
     model = roles.MBPLS(n_components=1)
     model.fit(features[:60], y[:60, 0], blocks=[1, 1])
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), np.ravel(model.predict(features[60:])), rtol=1e-5)
+    np.testing.assert_allclose(np.ravel(final["predicted"]), np.ravel(model.predict(features[60:])), rtol=1e-5)

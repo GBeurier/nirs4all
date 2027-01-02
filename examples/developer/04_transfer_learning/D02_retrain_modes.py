@@ -88,7 +88,7 @@ result = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nBase model trained: RMSE = {result.best_rmse:.4f}")
+print(f"\nBase model trained: RMSE = {result.best.score('test.rmse'):.4f}")
 
 # Export the model for retraining
 export_path = Path("D02_base_model.n4a")
@@ -120,7 +120,7 @@ result_full = nirs4all.retrain(
     mode='full'
 )
 
-print(f"\nFull retrain: RMSE = {result_full.best_rmse:.4f}")
+print(f"\nFull retrain: RMSE = {result_full.best.score('test.rmse'):.4f}")
 print("  All steps retrained from scratch")
 
 # =============================================================================
@@ -133,6 +133,7 @@ print("-" * 60)
 print("""
 mode='transfer' keeps preprocessing frozen, retrains model only.
 Use when: New instrument, similar samples.
+It learns from all the rows that you give and has no scores: the answer is the new model.
 
     Preprocessing   │ Model
     ────────────────┼──────────────
@@ -143,14 +144,14 @@ Use when: New instrument, similar samples.
 
 X_new = DatasetConfigs("sample_data/regression.yaml").get_datasets()[0].x({"partition": "test"}, layout="2d")[:3]
 
-result_transfer = nirs4all.retrain(
+model_transfer = nirs4all.retrain(
     source=result.best,
     data="sample_data/regression.yaml",
     mode='transfer',
 
 )
 
-print(f"\nTransfer retrain, first predictions: {nirs4all.predict(result_transfer, X_new).flatten()}")
+print(f"\nTransfer retrain, first predictions: {model_transfer.predict(X_new).predicted}")
 print("  Preprocessing frozen, only model retrained")
 
 # =============================================================================
@@ -173,13 +174,13 @@ This is useful for sharing models between teams.
 """)
 
 # Retrain from the exported bundle
-result_from_bundle = nirs4all.retrain(
+model_from_bundle = nirs4all.retrain(
     source=str(export_path),
     data="sample_data/regression.yaml",
     mode='transfer'
 )
 
-print(f"\nRetrain from bundle, first predictions: {nirs4all.predict(result_from_bundle, X_new).flatten()}")
+print(f"\nRetrain from bundle, first predictions: {model_from_bundle.predict(X_new).predicted}")
 print("  Loaded pipeline from .n4a bundle and retrained model")
 
 # =============================================================================
@@ -232,7 +233,7 @@ Keeps preprocessing, uses different model.
 
 from sklearn.ensemble import RandomForestRegressor
 
-result_new_model = nirs4all.retrain(
+model_with_forest = nirs4all.retrain(
     source=result.best,
     data="sample_data/regression.yaml",
     mode='transfer',
@@ -240,7 +241,7 @@ result_new_model = nirs4all.retrain(
 
 )
 
-print(f"\nTransfer with RF, first predictions: {nirs4all.predict(result_new_model, X_new).flatten()}")
+print(f"\nTransfer with RF, first predictions: {model_with_forest.predict(X_new).predicted}")
 print("  Same preprocessing, different model")
 
 # =============================================================================

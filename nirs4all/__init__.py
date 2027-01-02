@@ -9,7 +9,7 @@ Example:
     >>> from sklearn.preprocessing import MinMaxScaler
     >>>
     >>> result = nirs4all.run([MinMaxScaler(), PLSRegression(10)], "sample_data/regression.yaml")
-    >>> result.best_rmse
+    >>> result.best.score("rmse", "test")
     >>> result.export("model.n4a")
     >>> nirs4all.predict("model.n4a", new_spectra)
 """
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from nirs4all_core._charts import compare_preprocessings
     from nirs4all_core._conformal import apply_calibration, calibrate_predictions
     from nirs4all_core._generator import expand_recipe, generate_variants, get_keyword_registry
-    from nirs4all_core._metrics import diagnostics
+    from nirs4all_core._models import Model, Models
     from nirs4all_core._native import UnsupportedRecipe
     from nirs4all_core._native_pipeline import (
         command,
@@ -32,10 +32,10 @@ if TYPE_CHECKING:
         operator,
     )
     from nirs4all_core._native_workspace import workspace
-    from nirs4all_core._results import open_experiment, save_experiment
+    from nirs4all_core._predictions import Predictions
+    from nirs4all_core._results import Results
     from nirs4all_core._robustness import robustness_rows
-    from nirs4all_core._run_result import Predictions, RunResult
-    from nirs4all_core._workspace import Workspace, create_workspace, import_workspace, open_workspace
+    from nirs4all_core._workspace import Workspace
 
     from ._workspace import (
         get_active_workspace,
@@ -43,18 +43,23 @@ if TYPE_CHECKING:
     )
     from .api import (
         ExplainResult,
-        PredictionInterval,
-        PredictResult,
         Session,
         SessionClosedError,
         conformal_metrics,
+        create_workspace,
+        export,
         export_onnx_linear,
         export_onnx_neural,
+        import_workspace,
         inspect_n4a,
+        load_model,
         load_session,
         load_workspace_calibrated_result,
         load_workspace_robustness_report,
+        open_results,
+        open_workspace,
         predict_calibrated,
+        predictions,
         robustness_report,
         save_workspace_calibrated_result,
         save_workspace_robustness_report,
@@ -79,10 +84,10 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ExplainResult",
-    "PredictResult",
-    "PredictionInterval",
+    "Model",
+    "Models",
     "Predictions",
-    "RunResult",
+    "Results",
     "Session",
     "SessionClosedError",
     "UnsupportedRecipe",
@@ -98,7 +103,6 @@ __all__ = [
     "controller",
     "create_workspace",
     "dataset",
-    "diagnostics",
     "expand_recipe",
     "explain",
     "export",
@@ -117,25 +121,22 @@ __all__ = [
     "load_session",
     "load_workspace_calibrated_result",
     "load_workspace_robustness_report",
-    "model",
     "native_json",
-    "open_experiment",
+    "open_results",
     "open_workspace",
     "operator",
     "pipeline_columns",
     "predict",
     "predict_calibrated",
-    "results",
+    "predictions",
     "register_controller",
     "retrain",
     "robustness",
     "robustness_report",
     "robustness_rows",
     "run",
-    "save_experiment",
     "save_workspace_calibrated_result",
     "save_workspace_robustness_report",
-    "scoring_targets",
     "session",
     "set_active_workspace",
     "trained",
@@ -145,28 +146,29 @@ __all__ = [
     "workspace",
 ]
 _MODULES = {
-    "Predictions": "nirs4all_core._run_result",
-    "RunResult": "nirs4all_core._run_result",
+    "Model": "nirs4all_core._models",
+    "Models": "nirs4all_core._models",
+    "Predictions": "nirs4all_core._predictions",
+    "Results": "nirs4all_core._results",
     "UnsupportedRecipe": "nirs4all_core._native",
     "Workspace": "nirs4all_core._workspace",
     "apply_calibration": "nirs4all_core._conformal",
     "calibrate_predictions": "nirs4all_core._conformal",
     "command": "nirs4all_core._native_pipeline",
     "compare_preprocessings": "nirs4all_core._charts",
-    "create_workspace": "nirs4all_core._workspace",
-    "diagnostics": "nirs4all_core._metrics",
     "expand_recipe": "nirs4all_core._generator",
     "generate": "nirs4all_core._native_pipeline",
     "generate_variants": "nirs4all_core._generator",
     "get_keyword_registry": "nirs4all_core._generator",
-    "import_workspace": "nirs4all_core._workspace",
     "native_json": "nirs4all_core._native_pipeline",
-    "open_experiment": "nirs4all_core._results",
-    "open_workspace": "nirs4all_core._workspace",
     "operator": "nirs4all_core._native_pipeline",
     "robustness_rows": "nirs4all_core._robustness",
-    "save_experiment": "nirs4all_core._results",
     "workspace": "nirs4all_core._native_workspace",
+    "create_workspace": "._reading",
+    "import_workspace": "._reading",
+    "open_results": "._reading",
+    "open_workspace": "._reading",
+    "predictions": "._reading",
     "get_active_workspace": "._workspace",
     "set_active_workspace": "._workspace",
     "chart": ".visualization.core_charts",
@@ -192,22 +194,13 @@ def __dir__() -> list[str]:
     return sorted(set(globals()) | set(__all__))
 
 
-def load_model(path: Any) -> Any:
-    """Load a trusted model with the Python host used by predict, or the trained model of another program."""
-    from .api._trained import trained_operator
-    from .api.core_model import core_model
-
-    return trained_operator(path) or core_model(path)
-
-
-def change_spectra(datasets: Any, scenario: dict[str, Any], *, sources: Any = None, methods_library_path: Any = None, cli: Any = None) -> list[dict[str, Any]]:
-    """Apply one robustness scenario to the spectra of each dataset."""
+def change_spectra(datasets: Any, scenario: dict[str, Any], *, sources: Any = None, methods_library_path: Any = None, cli: Any = None) -> list[Any]:
+    """Apply one robustness scenario to the spectra of each dataset. The answer has one `nirs4all_io.Dataset` for each one."""
     from nirs4all_core import _robustness
 
-    from .api.core_run import record_of
     from .data.dataset import SpectroDataset
 
-    rows = [record_of(data) if isinstance(data, SpectroDataset) else data for data in datasets]
+    rows = [data.declared() if isinstance(data, SpectroDataset) else data for data in datasets]
     return _robustness.change_spectra(rows, scenario, sources=sources, methods_library_path=methods_library_path, cli=cli)
 
 
@@ -215,84 +208,37 @@ def pipeline_columns(recipe: Any, data: Any, source_id: str | None = None) -> di
     """Describe the columns before and after each step without fitting."""
     from nirs4all_core import _pipeline_columns
 
-    from .api.core_run import record_of
     from .data.dataset import SpectroDataset
     from .hosts import PythonHost
 
     if isinstance(data, SpectroDataset):
-        data = record_of(data)
+        data = data.declared()
     return _pipeline_columns.pipeline_columns(data, recipe, source_id=source_id, host=PythonHost())
 
 
 def training_columns(object: Any, data: Any) -> Any:
-    """Find the columns of the training in new data."""
-    from nirs4all_core import _training_columns
-    from nirs4all_core._run_result import RunResult
+    """Find the columns of the training in new data. `object` is a model, its results, its file, or the dataset of the training."""
+    from pathlib import Path
 
-    from .api.core_run import record_of
+    from nirs4all_core import _training_columns
+
+    from .api.core_model import core_model
     from .api.session import Session
     from .data.dataset import SpectroDataset
 
     if isinstance(data, SpectroDataset):
-        data = record_of(data)
+        data = data.declared()
     if isinstance(object, SpectroDataset):
-        object = record_of(object)
-    elif isinstance(object, (RunResult, Session)):
-        object = model(object)
+        object = object.declared()
+    elif isinstance(object, Session) or isinstance(object, (str, Path)) and str(object).lower().endswith(".n4a"):
+        object = core_model(object)
     return _training_columns.training_columns(data, object)
 
 
 def trained_on(object: Any, data: Any) -> bool:
     """Whether a model trained on the same samples and values."""
-    from .api.core_run import record_of
+    from .api.core_model import fitted_model
+    from .api.core_run import dataset_of
 
-    return model(object).trained_on(record_of(data))
-
-
-def scoring_targets(prediction: Any, values: Any, validity_mask: Any = None) -> Any:
-    """Use the target cuts learned by this model."""
-    return prediction.scoring_targets(values, validity_mask)
-
-
-def results(object: Any, what: str = "top", **options: Any) -> Any:
-    """Read or rank the results of a run, session, experiment or workspace."""
-    from nirs4all_core._native_pipeline import NativePipeline, command
-    from nirs4all_core._results import Experiment
-    from nirs4all_core._run_result import Predictions, RunResult
-    from nirs4all_core._workspace import Workspace
-
-    from .api.session import Session
-
-    if isinstance(object, Session):
-        object = object._trained()
-    if isinstance(object, NativePipeline):
-        return command("results", record={"model": object._record, "request": {"name": what, **options}})["rows"]
-    if what in ("classes", "steps", "notes") and isinstance(object, RunResult):
-        model = {"runs": [run._record for run in object.pipelines], "warnings": object._failures, "failed": object.failed_recipes}
-        return command("results", record={"model": model, "request": {"name": what, **options}})["rows"]
-    if isinstance(object, Workspace):
-        rows = object.predictions()
-    elif isinstance(object, Experiment):
-        rows = Predictions(object.view, runs={object.index["run_id"]: object})
-    else:
-        rows = object.predictions
-    if what in ("top", "query"):
-        return rows._ask(what, **options)
-    if what == "best":
-        return {key: rows._row(value) if isinstance(value, dict) else value for key, value in rows._answers(what, **options).items()}
-    return rows._answers(what, **options)
-
-
-def model(object: Any, row: Any = None) -> Any:
-    """Select the final model of a result or of a row."""
-    from .api.core_model import core_model
-
-    fitted = core_model(object, row)
-    if fitted is None:
-        raise ValueError("Give a trained model, its run, or its file")
-    return fitted
-
-
-def export(object: Any, path: Any) -> Any:
-    """Write the trained model to a file."""
-    return model(object).export(path)
+    lent = dataset_of(data).lent
+    return bool(fitted_model(object, "trained_on")._fitted.trained_on((lent.header, lent.arrays)))

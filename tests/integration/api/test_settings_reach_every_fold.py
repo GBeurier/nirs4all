@@ -20,6 +20,7 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.data import DatasetConfigs, SpectroDataset
 from nirs4all.operators.filters import MetadataFilter
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -41,16 +42,16 @@ def _dataset(y: np.ndarray = Y) -> SpectroDataset:
 def test_the_name_of_a_choice_belongs_to_its_parameters(refit: bool, tmp_path: Path) -> None:
     steps = [KFold(3), {"model": PLSRegression(), "n_components": {"_range_": [1, 3, 1]}}]
     with nirs4all.run(steps, _dataset(), refit=refit, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions()
-    held = [row for row in rows if row["partition"] == "val" and row["fold_id"].startswith("fold")]
-    assert len(held) == 9 and any(row["fold_id"] == "final" for row in rows) is refit
+        rows = lines(result)
+    held = [row for row in rows if row["partition"] == "cv" and row["fold"][4:].isdigit()]
+    assert len(held) == 9 and any(row["fold"] == "refit" for row in rows) is refit
     counts: dict[str, set[int]] = {}
     for row in held:
-        train, rest = list(KFold(3).split(X))[int(row["fold_id"][4:])]
+        train, rest = list(KFold(3).split(X))[int(row["fold"][4:])]
         errors = [np.sqrt(np.mean((np.ravel(PLSRegression(count).fit(X[train], Y[train]).predict(X[rest])) - Y[rest]) ** 2)) for count in (1, 2, 3)]
-        found = np.flatnonzero(np.isclose(errors, row["val_score"], rtol=1e-8)) + 1
-        assert found.tolist() == [row["best_params"]["n_components"]] if row["best_params"] else len(found) == 1
-        counts.setdefault(row["config_name"], set()).update(found.tolist())
+        found = np.flatnonzero(np.isclose(errors, row["score"], rtol=1e-8)) + 1
+        assert found.tolist() == [row["model"].params["n_components"]]
+        counts.setdefault(row["id"], set()).update(found.tolist())
     assert sorted(map(sorted, counts.values())) == [[1], [2], [3]]
 
 
@@ -60,12 +61,12 @@ def test_the_weights_of_the_classes_keep_their_whole_numbers(scaled: bool, tmp_p
     model = LogisticRegression(class_weight={0: 1, 1: 5}, tol=1e-9, max_iter=5000)
     model = make_pipeline(StandardScaler(), model) if scaled else model
     with nirs4all.run([StratifiedKFold(3), model], _dataset(kinds), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"].startswith("fold")]
+        rows = [row for row in lines(result, partition="cv") if row["fold"][4:].isdigit()]
     assert len(rows) == 3
     for row in rows:
-        at = np.asarray(row["sample_indices"])
+        at = np.asarray(row["positions"])
         rest = np.setdiff1d(np.arange(24), at)
-        np.testing.assert_allclose(row["y_proba"], model.fit(X[rest], kinds[rest]).predict_proba(X[at]), atol=1e-7)
+        np.testing.assert_allclose(row["probabilities"], model.fit(X[rest], kinds[rest]).predict_proba(X[at]), atol=1e-7)
 
 
 def test_a_tag_of_the_metadata_follows_its_samples(tmp_path: Path) -> None:
@@ -77,16 +78,16 @@ def test_a_tag_of_the_metadata_follows_its_samples(tmp_path: Path) -> None:
     rule = MetadataFilter("batch", values_to_exclude=["bad"], tag_name="bad_batch")
     steps = [{"split": str(path)}, {"tag": rule}, {"branch": {"by_tag": "bad_batch", "steps": {"true": [StandardScaler()], "false": [StandardScaler()]}}}, {"merge": "concat"}, Ridge()]
     with pytest.warns(UserWarning, match="4 of 24"), nirs4all.run(steps, _dataset(), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-        rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"].startswith("fold")]
+        rows = [row for row in lines(result, partition="cv") if row["fold"][4:].isdigit()]
     seen = []
     for row in rows:
-        at, (train, held) = np.asarray(row["sample_indices"]), folds[int(row["fold_id"][4:])]
+        at, (train, held) = np.asarray(row["positions"]), folds[int(row["fold"][4:])]
         assert set(at) == set(held)
         scaled = X.copy()
         for kind in ("good", "bad"):
             learned = [sample for sample in train if BATCH[sample] == kind]
             scaled[BATCH == kind] = StandardScaler().fit(X[learned]).transform(X[BATCH == kind])
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), Ridge().fit(scaled[train], Y[train]).predict(scaled[at]), rtol=1e-8)
+        np.testing.assert_allclose(np.ravel(row["predicted"]), Ridge().fit(scaled[train], Y[train]).predict(scaled[at]), rtol=1e-8)
         seen += at.tolist()
     assert sorted(seen) == sorted(order.tolist())
 

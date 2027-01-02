@@ -1,9 +1,7 @@
 # Workspace Introduction
 
-A workspace is a native Core project directory for training runs, measured
-scores, predictions and retained fitted state. You can reopen it after training
-to inspect the evidence, copy a supported fitted archive, or replay a retained
-fit on a compatible host.
+A workspace is a folder that keeps your runs: their scores, their predictions and their final models. You open it later to
+read them, to compare several runs, or to predict with a model.
 
 ## Choose a workspace
 
@@ -20,12 +18,10 @@ nirs4all workspace-inspect --workspace trial
 nirs4all workspace-runs --workspace trial
 ```
 
-The Core project stores its catalog in `catalog.sqlite` and immutable,
-content-addressed payloads under `objects/`. Use the SDK and Core APIs to read
-the catalog. Each read-only handle reads the revision that was current when it
-was opened. If another process stores a run, open a new handle to see it.
+Do not edit the files of this folder: `open_workspace` reads them, in every language. If another program stores a run while the
+workspace is open, open it again to see this run.
 
-## Publish and inspect a run
+## Keep a run and read it
 
 This example trains a Ridge model with three validation folds and a separate
 held-out partition.
@@ -44,20 +40,19 @@ y = (2 * x[:, 0] + np.sin(x[:, 1])).astype(np.float32)
 nirs4all.run([KFold(3), Ridge()], (x, y, {"train": 24}), name="ridge", workspace_path="trial", save_charts=False, verbose=0)
 
 with open_workspace("trial") as workspace:
-    for run in workspace.find_runs():
-        print(run["name"], run["status"], run["completed_at"])
-    ranked = workspace.predictions().top(10)
+    stored = workspace.results()                        # all the runs, as one result
+    print(stored.runs)                                  # one line for each run
+    print(stored.models.top(10).table())                # the ten best models
 ```
 
-The ranking uses validation scores. Held-out scores describe generalization and
-do not choose a winner. Compare runs on one dataset and one metric. See the
-[workspace reference](../reference/storage.md) for every method.
+`workspace.results` takes conditions, such as `dataset="corn"` or `started={"min": "2027-01-01"}`, and gives the same object as
+`nirs4all.run`. The ranking uses the cross-validation. With several datasets, write `top(10, each="dataset")`: two errors with
+different units have no common order. See the [workspace reference](../reference/storage.md) for every method.
 
-After a run, the command line ranks the models and lists the predictions:
+The command line lists the runs, with the best model of each:
 
 ```bash
-nirs4all workspace-best --workspace trial --metric rmse --count 10
-nirs4all workspace-predictions --workspace trial
+nirs4all workspace-runs --workspace trial --order best
 ```
 
 ## Export and predict
@@ -66,7 +61,7 @@ A stored run keeps its final model. Write it to a `.n4a` file, then predict:
 
 ```python
 with open_workspace("trial") as workspace:
-    workspace.export_model(ranked[0]["run_id"], "ridge.n4a")
+    workspace.results().models.top(1)[0].export("ridge.n4a")
 
 prediction = nirs4all.predict("ridge.n4a", x[24:])
 ```
@@ -76,8 +71,7 @@ open only files that you trust.
 
 ## Back up a project
 
-Use Core's read-only backup for a consistent directory copy, or export a
-whole-project `.n4w` archive for transport.
+`backup` copies the folder, and `export` writes it in one `.n4w` file for another computer.
 
 ```python
 from nirs4all import import_workspace, open_workspace
@@ -86,7 +80,7 @@ with open_workspace("trial") as workspace:
     workspace.backup("trial-backup")
     workspace.export("trial.n4w")
 with import_workspace("trial.n4w", "trial-restored") as restored:
-    restored_runs = restored.runs()
+    restored_runs = restored.results().runs
 ```
 
 `remove_run(run_id)` removes a run, and `merge(path)` copies the runs of another

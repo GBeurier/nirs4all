@@ -14,6 +14,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all import open_workspace
+from tests._core_reads import lines
 
 
 class _PlainRidge:
@@ -45,8 +46,8 @@ def test_a_model_without_a_base_class_runs_with_folds(model: _PlainRidge, alpha:
     reference = Ridge(alpha=alpha)
     validated = cross_val_predict(reference, x[:40], y[:40], cv=KFold(4))
     with nirs4all.run([KFold(4), model], (x, y, {"train": 40}), workspace_path=tmp_path / "run", save_charts=False, verbose=0) as result:
-        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((validated - y[:40]) ** 2)), rel=1e-5)
-        predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), x[40:]).y_pred
+        assert result.best.score() == pytest.approx(np.sqrt(np.mean((validated - y[:40]) ** 2)), rel=1e-5)
+        predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), x[40:]).predicted
     np.testing.assert_allclose(np.ravel(predicted), reference.fit(x[:40], y[:40]).predict(x[40:]), rtol=1e-4)
 
 
@@ -75,28 +76,26 @@ def test_full_train_spectral_width_boundaries(
         save_charts=False,
         verbose=0,
     ) as result:
-        (evaluation,) = result.predictions.filter_predictions(partition="test", fold_id="final")
-        np.testing.assert_array_equal(evaluation["sample_indices"], np.arange(40, 50))
-        np.testing.assert_array_equal(np.ravel(evaluation["y_true"]), y[40:])
-        np.testing.assert_allclose(np.ravel(evaluation["y_pred"]), reference, atol=1e-5, rtol=1e-5)
+        (evaluation,) = lines(result, partition="test", fold="refit")
+        np.testing.assert_array_equal(evaluation["positions"], np.arange(40, 50))
+        np.testing.assert_array_equal(np.ravel(evaluation["measured"]), y[40:])
+        np.testing.assert_allclose(np.ravel(evaluation["predicted"]), reference, atol=1e-5, rtol=1e-5)
         rmse = np.sqrt(np.mean(np.square(y[40:] - reference)))
-        assert evaluation["test_score"] == pytest.approx(rmse, abs=1e-5)
+        assert evaluation["score"] == pytest.approx(rmse, abs=1e-5)
         archive = result.export(tmp_path / "fitted.n4a")
 
     with open_workspace(project) as workspace:
-        (entry,) = workspace.runs()
-        assert entry["model_retained"]
-        rows = workspace.query_predictions(entry["run_id"])
-        (stored,) = [row for row in rows if row["partition"] == "test" and row["fold_id"] == "final"]
-        np.testing.assert_array_equal(stored["y_pred"], evaluation["y_pred"])
-        np.testing.assert_array_equal(stored["y_true"], evaluation["y_true"])
+        assert workspace.results().best.refitted
+        (stored,) = lines(workspace.results(), partition="test", fold="refit")
+        np.testing.assert_array_equal(stored["predicted"], evaluation["predicted"])
+        np.testing.assert_array_equal(stored["measured"], evaluation["measured"])
 
     request_order = [8, 2, 5]
     with monkeypatch.context() as guard:
         for step in steps:
             guard.setattr(type(step), "fit", lambda *args, **kwargs: pytest.fail("fitted archive must not train again"))
         replay = nirs4all.predict(archive, x[40:][request_order])
-    np.testing.assert_allclose(np.ravel(replay.y_pred), reference[request_order], atol=1e-5, rtol=1e-5)
+    np.testing.assert_allclose(np.ravel(replay.predicted), reference[request_order], atol=1e-5, rtol=1e-5)
 
 
 def test_seeded_forest_repeats_real_validation_predictions(tmp_path: Path) -> None:
@@ -123,15 +122,15 @@ def test_seeded_forest_repeats_real_validation_predictions(tmp_path: Path) -> No
             verbose=0,
         ) as result:
             for fold, ((_, validation), estimator) in enumerate(zip(folds, expected, strict=True)):
-                (row,) = result.predictions.filter_predictions(partition="val", fold_id=f"fold{fold}")
-                ids = np.asarray(row["sample_indices"])
+                (row,) = lines(result, partition="cv", fold=f"fold{fold}")
+                ids = np.asarray(row["positions"])
                 np.testing.assert_array_equal(np.sort(ids), np.sort(validation))
-                np.testing.assert_array_equal(np.ravel(row["y_true"]), y[ids])
+                np.testing.assert_array_equal(np.ravel(row["measured"]), y[ids])
                 reference = estimator.predict(x[ids])
-                np.testing.assert_allclose(np.ravel(row["y_pred"]), reference, atol=1e-5, rtol=1e-5)
+                np.testing.assert_allclose(np.ravel(row["predicted"]), reference, atol=1e-5, rtol=1e-5)
                 rmse = np.sqrt(np.mean(np.square(y[ids] - reference)))
-                assert row["val_score"] == pytest.approx(rmse, abs=1e-5)
-                points.append((ids, np.asarray(row["y_pred"])))
+                assert row["score"] == pytest.approx(rmse, abs=1e-5)
+                points.append((ids, np.asarray(row["predicted"])))
         return points
 
     for first, again in zip(run("first"), run("again"), strict=True):

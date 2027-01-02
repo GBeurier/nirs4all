@@ -11,6 +11,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.parity
 
@@ -77,7 +78,7 @@ def test_exclude_then_metadata_branch_matches_per_group_oracle() -> None:
     dataset, features, targets, groups = _case()
     expected_cv, expected_test, expected_oof_rows = _oracle(features, targets, groups)
     native = nirs4all.run(_pipeline(), dataset, save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(expected_cv, abs=1e-5)
-    assert native.best_rmse == pytest.approx(expected_test, abs=1e-5)
-    average, = [row for row in native.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_id"] == native.cv_best["model_id"]]
-    assert len(average["sample_indices"]) == expected_oof_rows
+    assert native.best.score() == pytest.approx(expected_cv, abs=1e-5)
+    assert native.best.score("test.rmse") == pytest.approx(expected_test, abs=1e-5)
+    average, = [row for row in lines(native, partition="cv", fold="folds") if row["id"] == native.best.id]
+    assert len(average["positions"]) == expected_oof_rows

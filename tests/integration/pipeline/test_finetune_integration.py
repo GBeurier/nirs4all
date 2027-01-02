@@ -15,6 +15,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from tests._core_reads import lines
 from tests.fixtures.data_generators import TestDataManager
 
 
@@ -62,12 +63,12 @@ class TestFinetuneIntegration:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Should have predictions from finetuned model
-        assert result.num_predictions > 0
+        assert len(result.models) > 0
 
         # Verify finetuning produced results
         best_pred = result.best
-        assert 'model_name' in best_pred
-        assert np.isfinite(best_pred['val_score'])
+        assert best_pred.name == "PLS-Finetuned"
+        assert np.isfinite(best_pred.score())
 
     @pytest.mark.optuna
     def test_finetune_with_feature_augmentation(self, test_data_manager):
@@ -103,7 +104,7 @@ class TestFinetuneIntegration:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Should have predictions from multiple augmentation + finetuning combinations
-        assert result.num_predictions >= 2
+        assert len(result.models) >= 2
 
     @pytest.mark.optuna
     def test_finetune_comparison_with_baseline(self, test_data_manager):
@@ -138,9 +139,9 @@ class TestFinetuneIntegration:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Should have predictions from all models
-        assert result.num_predictions >= 3
+        assert len(result.models) >= 3
 
         # Verify different models
-        all_preds = result.predictions.filter_predictions()
-        model_names = {pred['model_name'] for pred in all_preds}
+        all_preds = lines(result)
+        model_names = {pred['name'] for pred in all_preds}
         assert len(model_names) >= 3

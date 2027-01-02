@@ -110,7 +110,7 @@ new = MultimodalDataset(
     sample_ids=names,
 )
 prediction = nirs4all.predict(result, new)
-print(prediction.y_pred[:3])
+print(prediction.predicted[:3])
 ```
 
 ## See also

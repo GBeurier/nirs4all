@@ -22,7 +22,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering",
 ]
-dependencies = []
+dependencies = ["nirs4all-io>=0.9,<0.10", "numpy>=1.24"]
 
 [project.optional-dependencies]
 onnx = ["numpy>=1.24", "onnxruntime>=1.23.2,<2"]

@@ -23,5 +23,8 @@ recipe:
 expect:
   outcome: run
   anchor: anchors/host.residual.auto_gate.json
-  host_run: {atol: 1.0e-9}
+  folds: {atol: 1.0e-9}
   cross_host: {numeric_atol: 1.0e-9}
+hosts:
+  browser:
+    pending: {refused: "needs a `python` host", gap: "A page has no Python"}

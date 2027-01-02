@@ -10,6 +10,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -34,10 +35,10 @@ def test_tuning_never_selects_on_the_predicted_outer_fold(tmp_path: Path) -> Non
         result = nirs4all.run(
             [KFold(3), _tuned_model()], _dataset(shift), workspace_path=tmp_path / str(shift), save_artifacts=False, save_charts=False, verbose=0
         )
-        assert isinstance(result, nirs4all.RunResult)
+        assert isinstance(result, nirs4all.Results)
         with result:
-            row, = [r for r in result.predictions.to_dicts() if r["partition"] == "val" and r["fold_id"] == "fold0"]
-            np.testing.assert_array_equal(row["sample_indices"], np.arange(5))
-            return np.ravel(row["y_pred"])
+            row, = [r for r in lines(result) if r["partition"] == "cv" and r["fold"] == "fold0"]
+            np.testing.assert_array_equal(row["positions"], np.arange(5))
+            return np.ravel(row["predicted"])
 
     np.testing.assert_array_equal(predictions(0), predictions(1000))

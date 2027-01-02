@@ -108,7 +108,7 @@ result_multiphase = nirs4all.run(
     verbose=1
 )
 
-print(f"\nMulti-phase best RMSE: {result_multiphase.best_score:.4f}")
+print(f"\nMulti-phase best RMSE: {result_multiphase.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 3: Custom Metric Optimization
@@ -154,7 +154,7 @@ result_r2 = nirs4all.run(
     verbose=1
 )
 
-print(f"\nR2-optimized best score: {result_r2.best_score:.4f}")
+print(f"\nR2 in cross-validation: {result_r2.best.score('cv.r2'):.4f}")
 
 # =============================================================================
 # Section 4: Force-Params (Known Good Starting Points)
@@ -196,7 +196,7 @@ result_force = nirs4all.run(
     verbose=1
 )
 
-print(f"\nSeeded optimization best RMSE: {result_force.best_score:.4f}")
+print(f"\nSeeded optimization best RMSE: {result_force.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 5: Dict-Format Parameters (Most Flexible)
@@ -243,7 +243,7 @@ result_dict = nirs4all.run(
     verbose=1
 )
 
-print(f"\nDict-format best RMSE: {result_dict.best_score:.4f}")
+print(f"\nDict-format best RMSE: {result_dict.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 6: Nested Parameter Tuning
@@ -309,7 +309,7 @@ result_nested = nirs4all.run(
     verbose=1
 )
 
-print(f"\nNested params best RMSE: {result_nested.best_score:.4f}")
+print(f"\nNested params best RMSE: {result_nested.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 7: PyTorch Model Tuning (customizable_nicon)
@@ -377,7 +377,7 @@ if TORCH_AVAILABLE:
         verbose=1
     )
 
-    print(f"\nPyTorch tuning best RMSE: {result_torch.best_score:.4f}")
+    print(f"\nPyTorch tuning best RMSE: {result_torch.best.score('cv.rmse'):.4f}")
 else:
     print("\n  (PyTorch not installed - skipping. Install with: pip install torch)")
     print("  Code shown above demonstrates the configuration pattern.")
@@ -462,15 +462,13 @@ result_complex = nirs4all.run(
     verbose=1
 )
 
-print(f"\nPrediction rows: {result_complex.num_predictions}")
-print(f"Best RMSE: {result_complex.best_score:.4f}")
+print(f"\nModels compared: {len(result_complex.models)}")
+print(f"Test RMSE: {result_complex.best.score('test.rmse'):.4f}")
 
 # Show top results
 print("\nTop 5 configurations:")
-for i, pred in enumerate(result_complex.top(5), 1):
-    preproc = pred.get('preprocessings', 'N/A')
-    model = pred.get('model_name', 'Unknown')
-    print(f"   {i}. {preproc} + {model}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
+for i, model in enumerate(result_complex.models.top(5), 1):
+    print(f"   {i}. {model.preprocessings} + {model.name}: RMSE={model.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Summary

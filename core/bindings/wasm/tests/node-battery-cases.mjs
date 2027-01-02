@@ -1,7 +1,9 @@
 // One case of the shared node battery: the reference composed from direct Methods
 // calls, and the same case as a browser pipeline. The pack README defines both.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { foldsOf } from './folds.mjs';
 
 export const pack = process.env.NIRS4ALL_NODE_BATTERY;
 export const read = (...path) => JSON.parse(readFileSync(join(pack, ...path), 'utf8'));
@@ -47,6 +49,19 @@ function fitInputs(item, data, rows) {
   return Object.assign({}, ...Object.keys(item.inputs).map((name) => read[name]?.() ?? {}));
 }
 
+const SEED = 91;
+/** The options of the run of a case. The model of a survival answers a risk, which is none of its targets. */
+export const runOptions = (item) => ({ random_state: SEED, ...fixture(item.fixture).y_columns && { prediction_names: ['risk'] } });
+
+/** The seed of the first copy of the row `original` by the first augmenter of the first step: the rule of the scenarios of
+ * Core. Without a name, one call makes all the copies. */
+function copySeed(seed, original = '') {
+  const start = Buffer.alloc(8);
+  start.writeBigUInt64LE(BigInt(seed));
+  const text = Buffer.from(`\0sample_augmentation\x000\x000`), digest = createHash('sha256').update(start).update(text).update(Buffer.of(255)).update(`${original}\x000`).digest();
+  return Number(digest.readBigUInt64LE() >> 11n);
+}
+
 export function directCalls(methods, downstream) {
   const make = (id, params) => new (methods.methodClass(id))(params);
   const ridge = (x, y, query) => {
@@ -58,11 +73,13 @@ export function directCalls(methods, downstream) {
     const x = pick(data.x, fit), y = pick(data.y, fit), probe = pick(data.x, query), inputs = fitInputs(item, data, fit);
     if (item.role === 'splitter') return ridge(x, y, probe);
     if (item.role === 'augmenter') {
-      const takesTarget = 'y' in item.inputs;
-      const made = Object.fromEntries(make(node.id, params).runTyped(matrix(x), takesTarget ? targets(y) : undefined, inputs)
-        .map(({ name, value }) => [name, value]));
-      const children = rowsOf(made.X);
-      return ridge([...x, ...children], [...y, ...(takesTarget ? rowsOf(made.Y) : y)], probe);
+      const takesTarget = 'y' in item.inputs, scope = item.scope && node.parameters.some(({ name }) => name === 'variation_scope') && { variation_scope: item.scope };
+      const copies = (rows, original) => Object.fromEntries(make(node.id, { ...params, ...scope, seed: copySeed(item.parameters.seed ?? SEED, original) })
+        .runTyped(matrix(rows), takesTarget ? targets(y) : undefined, inputs).map(({ name, value }) => [name, rowsOf(value)]));
+      // Each copy is a call with its own seed, unless the method reads the other rows.
+      const apart = !takesTarget && item.scope !== 'batch' && !node.capabilities.includes('batch_dependent');
+      const made = apart ? { X: x.flatMap((row, i) => copies([row], data.sample_ids[fit[i]]).X) } : copies(x);
+      return ridge([...x, ...made.X], [...y, ...(takesTarget ? made.Y : y)], probe);
     }
     if (item.role === 'classifier') {
       const model = methods.RolePipeline.fromSteps([{ class: node.id, params }]);
@@ -94,13 +111,11 @@ export function directCalls(methods, downstream) {
       fitPredict(node, item, params, data, leak ? data.train : fit, held)
         .forEach((row, i) => seen.set(held[i], [...(seen.get(held[i]) ?? []), row]));
     }
-    // One declared fold is a hold-out: the model is the one fitted on its training rows.
-    const refit = item.role === 'splitter' && folds.length === 1 ? folds[0][0] : data.train;
     const average = (rows) => (rows.length === 1 ? rows[0] : rows[0].map((_, j) => rows.reduce((sum, row) => sum + row[j], 0) / rows.length));
     return {
       folds: folds.map((parts) => parts.map((rows) => pick(data.sample_ids, rows).sort())),
       oof: Object.fromEntries([...seen].map(([row, values]) => [data.sample_ids[row], average(values)])),
-      test: Object.fromEntries(fitPredict(node, item, params, data, refit, data.test).map((row, i) => [data.sample_ids[data.test[i]], row])),
+      test: Object.fromEntries(fitPredict(node, item, params, data, data.train, data.test).map((row, i) => [data.sample_ids[data.test[i]], row])),
     };
   };
 }
@@ -110,14 +125,18 @@ export function record(item, partition) {
   const data = fixture(item.fixture), rows = data[partition], ids = pick(data.sample_ids, rows), n = rows.length;
   const training = partition === 'train', column = (dtype, values) => ({ dtype, shape: [n], values });
   const y = pick(data.y, rows), width = Array.isArray(y[0]) ? y[0].length : 1;
+  const source = (name, values) => ({ name, sample_ids: ids, representation_id: 'signal_1d', axes: ['sample', 'wavelength'],
+    feature_names: data.columns, axis_units: { wavelength: 'nm' }, axis_coordinates: { wavelength: data.axis.values },
+    array: { dtype: 'float64', shape: [n, data.columns.length], values: pick(values, rows) } });
+  const metadata = Object.fromEntries(['groups', 'sample_weight'].filter((name) => name in item.inputs).map((name) => [name, pick(data[name], rows)]));
   const names = data.y_columns ? ['time', 'event'] : width > 1 ? y[0].map((_, j) => `y${j}`) : ['response'];
-  return { schema: 'nirs4all.dataset.v1', schema_version: 1, origin_ids: ids,
+  return { schema: 'nirs4all.dataset.v4', schema_version: 4, origin_ids: ids,
     fold_ids: rows.map((row) => (training && item.role !== 'splitter' ? `fold.${data.fold[row]}` : null)),
-    dataset: { schema: 'nirs4all.multimodal-dataset', schema_version: 1, name: 'battery', sample_ids: ids,
+    dataset: { name: 'battery', sample_ids: ids,
       task_type: data.labels ? 'classification' : 'regression',
-      sources: [{ name: 'spectra', sample_ids: ids, representation_id: 'signal_1d', axes: ['sample', 'wavelength'],
-        feature_names: data.columns, axis_units: { wavelength: 'nm' }, axis_coordinates: { wavelength: data.axis.values },
-        array: { dtype: 'float64', shape: [n, data.columns.length], values: pick(data.x, rows) } }],
+      // New rows need only the instrument that the model reads.
+      sources: [source('spectra', data.x), ...'target_domain' in item.inputs && training ? [source('reference', data.x_target)] : []],
+      metadata,
       target_names: names, y: training ? { dtype: data.labels ? 'int64' : 'float64', shape: width > 1 ? [n, width] : [n], values: y } : null,
       groups: training && item.inputs.groups ? column('int64', pick(data.groups, rows)) : null,
       partitions: column('<U7', rows.map(() => (training ? 'train' : 'predict'))) } };
@@ -125,49 +144,33 @@ export function record(item, partition) {
 
 /** The case as a recipe: only its own parameters, no default. */
 export function pipelineCase(node, item, downstream) {
-  const data = fixture(item.fixture), transforms = item.compare.includes('transform');
-  const role = { transform: node.roles.includes('selector') ? 'selector' : 'transformer', filter: 'sample_filter',
-    multi_source: transforms ? 'transformer' : 'regressor' }[item.role] ?? item.role;
-  const step = { method_id: node.id, role, params: item.parameters }, bound = {}, operands = {};
-  if (node.capabilities.includes('retains_training_rows')) step.allow_training_rows_in_artifact = true;
-  if (role === 'augmenter') step.augmentation_policy = { sample_scope: 'train_only', feature_scope: 'none' };
-  const keyed = (rows, values) => Object.fromEntries(rows.map((row) => [data.sample_ids[row], values[row]]));
-  for (const name of Object.keys(item.inputs)) {
-    if (name === 'axis') bound.axis = { source: true, unit: 'nm' };
-    if (name === 'groups') bound.groups = { relations: true };
-    if (name === 'blocks') bound.blocks = data.blocks;
-    if (name === 'sample_weight') {
-      bound.sample_weight = { metadata: 'weight' };
-      operands.metadata = { weight: keyed(data.train, data.sample_weight) };
-    }
-    if (name === 'feature_groups') {
-      bound.feature_groups = { source: true };
-      operands.feature_groups = Object.fromEntries(data.columns.map((column, j) => [column, data.featureGroups[j]]));
-    }
-    if (name === 'target_domain') {
-      bound.target_domain = 'standards';
-      operands.domains = { standards: { mode: 'paired', feature_ids: data.columns, rows: keyed([...data.train].reverse(), data.x_target) } };
-    }
-  }
-  if (Object.keys(bound).length > 0) step.fit_inputs = bound;
-  const steps = ['regressor', 'classifier'].includes(role) ? [step]
-    : [step, { method_id: downstream.method_id, role: 'regressor', params: downstream.parameters }];
-  return { recipe: { steps, candidates: [{}] }, options: {
-    ...(Object.keys(operands).length > 0 && { operands }), ...(data.y_columns && { prediction_names: ['risk'] }) } };
+  const data = fixture(item.fixture), named = (id, params) => ({ class: `n4m:${id}`, params }), uses = (name) => name in item.inputs;
+  const step = named(node.id, item.parameters), model = { model: named(downstream.method_id, downstream.parameters) }, bound = {}, beside = {};
+  for (const name of ['groups', 'sample_weight']) if (uses(name)) bound[name] = name;
+  if (uses('blocks')) bound.blocks = data.blocks;
+  if (uses('feature_groups')) bound.feature_groups = data.featureGroups;
+  if (uses('target_domain')) bound.target_source = 1;
+  if (item.role !== 'splitter' && Object.keys(bound).length > 0) beside.fit_inputs = bound;
+  if (node.capabilities.includes('retains_training_rows')) beside.allow_training_rows_in_artifact = true;
+  if (item.role === 'splitter') return [{ split: step, ...uses('groups') && { group_by: 'groups' } }, model];
+  if (item.role === 'filter') return [{ exclude: step }, model];
+  if (item.role === 'augmenter') return [{ sample_augmentation: { transformers: [step], count: 1, ...item.scope && { variation_scope: item.scope } } }, model];
+  return item.compare.includes('transform') ? [{ preprocessing: step, ...beside }, model] : [{ model: step, ...beside }];
 }
 
-export const byId = (ids, values) => Object.fromEntries(ids.map((id, i) => [id, values[i]]));
+const byId = (ids, values) => Object.fromEntries(ids.map((id, i) => [id, values[i]]));
+
+/** The predictions by sample ID, a row of numbers for each one. Classes come back as their names, which are numbers here. */
+export async function rowsById(predictions) {
+  const [ids, predicted] = await Promise.all([predictions.sample_ids, predictions.predicted]);
+  const columns = ArrayBuffer.isView(predicted) || Array.isArray(predicted) ? [predicted] : Object.values(predicted);
+  return byId(ids, ids.map((_, row) => columns.map((cells) => Number(cells[row]))));
+}
 
 /** What the pipeline reports: out-of-fold predictions and folds, by sample ID. */
-export function reported(model) {
-  if (model.blocks) {
-    const held = model.blocks.filter((block) => block.fold_id != null);
-    return { oof: Object.assign({}, ...held.map((block) => byId(block.sample_ids, block.values))) };
-  }
-  const { oof_averages: averages, effective_plan: plan } = model.outcome;
-  const { predictions } = averages.find((entry) => entry.predictions.partition === 'validation' && entry.predictions.fold_id === 'avg');
-  return { oof: byId(predictions.unit_ids.map((unit) => unit.id ?? unit), predictions.values),
-    folds: plan.fold_set.folds.map((fold) => [[...fold.train_sample_ids].sort(), [...fold.validation_sample_ids].sort()]) };
+export async function reported(model) {
+  return { oof: await rowsById(model.best.predictions(['cv', 'validation'], 'average')),
+    folds: (await foldsOf(model)).map(([learned, predicted]) => [learned.sort(), predicted.sort()]) };
 }
 
 /** Sample IDs that are missing, extra or not equal in every bit (or within the declared tolerance). */

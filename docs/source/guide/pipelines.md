@@ -131,8 +131,8 @@ recipe = [
     {"model": {"class": roles.PLSRegression, "params": {"n_components": {"_range_": [2, 6, 2]}}}},
 ]
 result = nirs4all.run(recipe, "dataset.json", random_state=17)
-for row in result.top(6):
-    print(row["preprocessings"], row["params"]["n_components"], round(row["val_score"], 3))
+for model in result.models.sort():
+    print(model.preprocessings, model.params["n_components"], round(model.score("cv.rmse"), 3))
 ```
 
 :::
@@ -189,7 +189,7 @@ recipe = [
     {"model": roles.Ridge(alpha=1.0)},
 ]
 result = nirs4all.run(recipe, "dataset.json", random_state=17)
-print(result.cv_best_score)
+print(result.best.score("cv.rmse"))
 ```
 
 :::
@@ -229,7 +229,7 @@ recipe = [
 ]
 result = nirs4all.run(recipe, "dataset.json", random_state=17)
 result.export("stack.n4a")
-print(result.cv_best_score, nirs4all.predict("stack.n4a", "new.json").y_pred)
+print(result.best.score("cv.rmse"), nirs4all.predict("stack.n4a", "new.json").predicted)
 ```
 
 :::
@@ -279,7 +279,7 @@ recipe = [
     {"model": ResidualModel(base=roles.PLSRegression(n_components=3), learner=roles.Ridge(alpha=1.0), gate=False)},
 ]
 result = nirs4all.run(recipe, "sources.json", random_state=17)
-print(result.cv_best_score)
+print(result.best.score("cv.rmse"))
 ```
 
 :::

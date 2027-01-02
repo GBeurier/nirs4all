@@ -19,6 +19,12 @@ _TEST_WORKSPACE_DIR = tempfile.mkdtemp(prefix="nirs4all_test_")
 os.environ["NIRS4ALL_WORKSPACE"] = _TEST_WORKSPACE_DIR
 
 # Now safe to import other modules
+from contextlib import suppress
+
+# A process that loads TensorFlow before Triton, which torch needs, crashes.
+with suppress(ImportError):
+    import triton  # noqa: F401
+
 import matplotlib
 
 

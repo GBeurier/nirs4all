@@ -620,8 +620,25 @@ To write the page again after a change in `conformance/`, run
 """
 
 
+def render_objects(objects: dict[str, Any], labels: dict[str, str]) -> list[str]:
+    """The properties and the methods of each object that a function gives."""
+    lines: list[str] = []
+    for name, spec in objects.items():
+        lines += [f"### {name}", "", spec["help"], *([spec["notes"]] if "notes" in spec else []), ""]
+        if spec["properties"]:
+            lines += ["| Property | Type | What it is |", "| --- | --- | --- |"]
+            lines += [f"| `{key}` | {kind} | {text} |" for key, (kind, text) in spec["properties"].items()] + [""]
+        lines += ["| Method | Ordered arguments | Result | What it does |", "| --- | --- | --- | --- |"]
+        for key, method in spec["methods"].items():
+            args = ", ".join(f"`{arg}`" for arg in method["arguments"])
+            only = f" Only in {', '.join(labels.get(one, one) for one in method['languages'])}." if "languages" in method else ""
+            lines.append(f"| `{key}` | {args} | {method['result']} | {method['help']}{only} |")
+        lines.append("")
+    return lines[:-1]
+
+
 def render_api() -> str:
-    """One row per shared operation, including the dataset methods of Python."""
+    """One row per shared operation, including the dataset methods of Python, then the objects."""
     api = json.loads((ROOT / "conformance/api.yaml").read_text(encoding="utf-8"))
     labels = {**LABELS, "javascript": "JavaScript"}
     lines = [
@@ -642,6 +659,7 @@ def render_api() -> str:
         fields = ", ".join(f"`{field}`" for field in spec["fields"])
         result = spec["result"] + (f" ({fields})" if fields else "")
         lines.append(f"| `{name}` | {args} | {result} | {spec['refuses']} |")
+    lines += ["", "## Objects", "", "The names and the arguments are the same in every language.", "", *render_objects(api["objects"], labels)]
     lines += ["", "## Choices shared by the hosts", "", *["- " + text for text in api["decisions"]]]
     lines += ["", "## Host facilities", "", *["- " + text for text in api["local"].values()]]
     lines += ["", "## Internal commands", "", ", ".join(f"`{name}`" for name in api["internal_commands"])]
