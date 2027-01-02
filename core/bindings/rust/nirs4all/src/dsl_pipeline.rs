@@ -2050,7 +2050,7 @@ fn fit_dsl_fields(
                 task: dag_ml_results::store::Task::Regression,
                 graph: &graph,
                 sample_ids: dataset_names(
-                    &written,
+                    written,
                     input.row_numbers.as_deref(),
                     &provider,
                     repetitions.is_some(),
@@ -2154,7 +2154,7 @@ fn fit_dsl_fields(
     let class_names = class_names.map(|name| provider.categories(name).unwrap_or_default());
     notices.extend(crate::run_options::checkpoint_notice());
     let sample_ids = dataset_names(
-        &written,
+        written,
         input.row_numbers.as_deref(),
         &provider,
         repetitions.is_some(),

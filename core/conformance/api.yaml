@@ -798,7 +798,7 @@
       ],
       "result": "Results",
       "fields": [],
-      "help": "Open a folder of results, or a .n4a file that holds results. A page takes the bytes of the file.",
+      "help": "Open what Results.save wrote, a folder or a zip file, or a .n4a file that holds results. A page takes the bytes of the file.",
       "refuses": "A path without results, or a damaged file.",
       "python": "path",
       "r": "path",
@@ -1476,7 +1476,7 @@
             "path:Path"
           ],
           "result": "Path",
-          "help": "Write the results and the models in a folder that open_results reads."
+          "help": "Write the results and the models in a folder, or in one file with the suffix zip. open_results reads both. With the suffix html it is a page to read: the report and its charts."
         },
         "close": {
           "arguments": [],

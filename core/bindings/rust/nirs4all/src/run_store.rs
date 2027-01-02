@@ -1110,7 +1110,7 @@ impl Builder<'_> {
             .flat_map(|one| &one.test_rows_without_prediction);
         let failed = failed.map(|(id, reason)| Ok((self.rows.place(id)?, reason.clone())));
         let failed = failed.collect::<Result<BTreeMap<_, _>, String>>()?;
-        for (row, _) in &failed {
+        for row in failed.keys() {
             self.store.samples.role[*row as usize] = RowRole::Test;
         }
         let groups = members

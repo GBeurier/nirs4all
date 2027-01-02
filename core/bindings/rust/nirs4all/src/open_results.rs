@@ -7,7 +7,7 @@ use std::sync::Arc;
 use dag_ml_core::StatesBeside;
 use dag_ml_results::store::{FitState, ModelRole, RunStore};
 use dag_ml_results::table::Answer;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::ask::{ask, Question, Results};
 use crate::conformal_rows::PredictionCalibration;
@@ -56,14 +56,18 @@ impl OpenResults {
         }
     }
 
-    /// A folder of results, or a model file with the results that it holds.
+    /// What [`Self::save`] wrote, or a model file with the results that it holds.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open(path: &Path) -> Result<Self, String> {
         if path.is_dir() {
             return Self::of_folder(Folder::Path(path.to_owned()));
         }
-        let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        Self::of_file(bytes, &path.display().to_string())
+        let name = path.display().to_string();
+        let bytes = std::fs::read(path).map_err(|error| format!("{name}: {error}"))?;
+        match Folder::of_zip(&bytes, &name)? {
+            Some(folder) => Self::of_folder(folder),
+            None => Self::of_file(bytes, &name),
+        }
     }
 
     pub fn of_folder(folder: Folder) -> Result<Self, String> {
@@ -307,9 +311,27 @@ impl OpenResults {
         Ok(files)
     }
 
-    /// Write these results and their models in a new folder.
+    /// Write these results and their models in a new folder, or in one file when `target` ends
+    /// with `.zip`. With `.html` it is a page to read: the report and its charts.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn save(&self, target: &Path) -> Result<(), String> {
+        use crate::publication::publish_model;
+        let suffix = target.extension().and_then(|suffix| suffix.to_str());
+        match suffix.map(str::to_ascii_lowercase).as_deref() {
+            Some("zip") => {
+                let bytes = crate::run_folder::zipped(&self.files()?)?;
+                return publish_model(&bytes, target);
+            }
+            Some("html") => {
+                let page = json!({"ask": {
+                    "what": "save", "content": {"what": "report"}, "format": "html"
+                }});
+                let page = serde_json::from_value(page).map_err(|error| error.to_string())?;
+                let page = self.ask(&page)?;
+                return publish_model(&page.files[0].1, target);
+            }
+            _ => {}
+        }
         match &self.models[..] {
             [Models::Folder(Folder::Path(folder))] => crate::run_folder::copy(folder, target),
             _ => crate::run_folder::write(target, &self.files()?),
@@ -385,3 +407,7 @@ impl Models {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "open_results_tests.rs"]
+mod tests;

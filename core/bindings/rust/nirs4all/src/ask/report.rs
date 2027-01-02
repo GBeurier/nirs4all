@@ -171,7 +171,7 @@ pub fn report(selected: &Selected, vocabulary: Option<&str>) -> Result<Answer, S
     let describe = |names: &[&'static str], place: Place| {
         let values = names
             .iter()
-            .map(|name| (name.to_string(), Field::Of(*name).value(selected, place)));
+            .map(|name| (name.to_string(), Field::Of(name).value(selected, place)));
         values.collect::<Vec<_>>()
     };
 

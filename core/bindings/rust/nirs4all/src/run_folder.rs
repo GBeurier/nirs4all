@@ -2,6 +2,8 @@
 //! `.n4a` file for each refitted model. A workspace keeps the same files.
 use std::collections::BTreeMap;
 use std::fs;
+#[cfg(not(target_arch = "wasm32"))]
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -19,6 +21,9 @@ pub struct ModelPlace<'a> {
     pub path: &'a Path,
     pub id: Option<&'a str>,
 }
+
+/// Names and bytes.
+type Files = Vec<(String, Vec<u8>)>;
 
 /// What a call says of its runs.
 pub(crate) const CALL: &str = "call.json";
@@ -44,7 +49,7 @@ pub(crate) fn model_file(id: &str) -> String {
 }
 
 /// The files of one run.
-pub(crate) fn files(record: &Value, store: &RunStore) -> Result<Vec<(String, Vec<u8>)>, String> {
+pub(crate) fn files(record: &Value, store: &RunStore) -> Result<Files, String> {
     let mut files = store.files(&Parts::all())?;
     for (refit, model) in refits(record, store) {
         let budget = crate::n4a::N4aMemoryBudget::host_allocator();
@@ -99,7 +104,7 @@ pub(crate) fn write(target: &Path, files: &[(String, Vec<u8>)]) -> Result<(), St
 }
 
 /// The files of a call of `run`: its results and its models.
-pub fn files_of(output: &RunOutput) -> Result<Vec<(String, Vec<u8>)>, String> {
+pub fn files_of(output: &RunOutput) -> Result<Files, String> {
     let answer = &output.record;
     if let [only] = output.stores.as_slice() {
         return files(records(answer)[0], only);
@@ -128,9 +133,9 @@ pub fn files_of(output: &RunOutput) -> Result<Vec<(String, Vec<u8>)>, String> {
 
 /// The files of runs that were put together: each run with its model files, by the id of the model.
 pub(crate) fn files_of_runs(
-    runs: Vec<(Arc<RunStore>, Vec<(String, Vec<u8>)>)>,
+    runs: Vec<(Arc<RunStore>, Files)>,
     selection: Option<CallSelection>,
-) -> Result<Vec<(String, Vec<u8>)>, String> {
+) -> Result<Files, String> {
     let single = runs.len() == 1;
     let mut call = Call {
         selection,
@@ -169,6 +174,24 @@ pub fn save(output: &RunOutput, target: &Path) -> Result<(), String> {
     write(target, &files_of(output)?)
 }
 
+/// The files of results in one ZIP file. Their tables and models are compressed already.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn zipped(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored);
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in files {
+        let large = bytes.len() as u64 >= zip::ZIP64_BYTES_THR;
+        archive
+            .start_file(name, options.large_file(large))
+            .map_err(|error| error.to_string())?;
+        archive.write_all(bytes).map_err(|error| error.to_string())?;
+    }
+    let file = archive.finish().map_err(|error| error.to_string())?;
+    Ok(file.into_inner())
+}
+
 /// Where the files of [`files_of`] are: in a folder, or in memory for a page.
 #[derive(Clone)]
 pub enum Folder {
@@ -177,6 +200,30 @@ pub enum Folder {
 }
 
 impl Folder {
+    /// The files of [`zipped`]. Another kind of file gives nothing.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn of_zip(bytes: &[u8], name: &str) -> Result<Option<Self>, String> {
+        let text = |error: &dyn std::fmt::Display| format!("{name}: {error}");
+        let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(bytes)) else {
+            return Ok(None);
+        };
+        if ![RUN, CALL].iter().any(|name| archive.index_for_name(name).is_some()) {
+            return Ok(None);
+        }
+        let mut files = BTreeMap::new();
+        for place in 0..archive.len() {
+            let mut member = archive.by_index(place).map_err(|error| text(&error))?;
+            let mut bytes = Vec::new();
+            member.read_to_end(&mut bytes).map_err(|error| text(&error))?;
+            // A name that leaves the folder would be written elsewhere by the next save.
+            let inside = member.enclosed_name();
+            let inside = inside.as_ref().and_then(|path| path.to_str());
+            let inside = inside.ok_or_else(|| text(&"a name in this file is not valid"))?;
+            files.insert(inside.replace('\\', "/"), bytes);
+        }
+        Ok(Some(Self::Files(Arc::new(files))))
+    }
+
     fn has(&self, name: &str) -> bool {
         match self {
             Self::Path(path) => path.join(name).is_file(),
