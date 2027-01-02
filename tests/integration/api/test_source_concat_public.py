@@ -169,6 +169,8 @@ def test_source_concat_trials_fit_the_declared_recipe_on_inner_training_rows(tmp
 
     outer_scopes = [train for train, _ in KFold(3).split(x)] + [np.arange(len(x))]
     assert len(seen) == 3 * len(outer_scopes)
+    # The trials of the three folds come before the winners of these folds.
+    seen = [seen[place] for fold in range(3) for place in (2 * fold, 2 * fold + 1, 6 + fold)] + seen[9:]
     position = {float(value): row for row, value in enumerate(y)}
     for index, outer in enumerate(outer_scopes):
         a, b, selected = seen[index * 3:index * 3 + 3]

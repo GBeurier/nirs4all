@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,7 +10,6 @@ from typing import Any
 from uuid import uuid4
 
 from nirs4all_core._fitted_model import FittedModel, retrain_model
-from nirs4all_core._native_multimodal import NativeMultimodal
 from nirs4all_core._native_pipeline import NativePipeline, _invoke, _warned
 from nirs4all_core._run_result import RunResult
 
@@ -20,14 +20,14 @@ from .core_run import in_text, item_of, methods_library
 
 
 def retrain(
-    source: RunResult | NativePipeline | NativeMultimodal | FittedModel | Mapping[str, Any] | str | Path,
+    source: RunResult | NativePipeline | FittedModel | Mapping[str, Any] | str | Path,
     data: Any,
     *,
     mode: str = "full",
     new_model: Any = None,
     random_state: int | None = None,
     **options: Any,
-) -> RunResult | NativeMultimodal | FittedModel:
+) -> RunResult | FittedModel:
     """Train the recipe of a model on new data.
 
     Args:
@@ -48,8 +48,6 @@ def retrain(
     if fitted is None:
         raise ValueError("`retrain` reads the result of `nirs4all.run`, one of its rows, or a `.n4a` file of `result.export` of nirs4all 1.11 or later.")
     refuse(options)
-    if isinstance(fitted, NativeMultimodal):
-        return fitted.retrain(data, mode=mode, new_model=new_model, random_state=random_state)
     item = item_of(data)
     record = in_text(item.pop("dataset"))
     host, library = PythonHost(), methods_library()
@@ -65,4 +63,7 @@ def retrain(
         answer = _invoke(fitted._cli, "retrain", request, hosts=hosts, methods_library=library, run_id=f"run:retrain:{uuid4().hex}", destination=Path(folder) / "model.n4a")
         if "path" in answer:
             return FittedModel(Path(_warned(answer)["path"]).read_bytes(), library, hosts)
-    return RunResult(NativePipeline(answer, fitted._cli, library, hosts))
+    result = RunResult(NativePipeline(answer, fitted._cli, library, hosts))
+    for text in result.warnings:
+        warnings.warn(text, UserWarning, stacklevel=2)
+    return result

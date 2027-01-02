@@ -14,7 +14,7 @@ from nirs4all_core._conformal import _apply, _labels, calibrate_pipeline
 from nirs4all._workspace.records import read_record, save_record
 from nirs4all.hosts import PythonHost
 
-from ._model_rows import model_source, points, prediction_columns, rows_of_a_run
+from ._model_rows import external_model, model_source, points, prediction_columns, rows_of_a_run
 from .core_run import methods_library
 from .results import PredictionInterval, PredictResult, row_names
 
@@ -73,6 +73,7 @@ def calibrate(
         "coverages": coverages, "unit": unit, "group_by": group_by, "multi_target_policy": multi_target_policy, "small_sample_policy": small_sample_policy,
         "training_ids": training_ids, "training_unit_ids": training_unit_ids, "repetition": repetition,
     }
+    model = external_model(model)
     with model_source(model, load=archive is None) as source, warnings.catch_warnings(record=True) as caught:
         if source is None and archive is not None:
             raise ValueError("archive needs a .n4a file as model")

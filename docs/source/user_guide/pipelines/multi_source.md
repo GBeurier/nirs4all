@@ -120,14 +120,20 @@ Rules:
   empty list for a source that needs no preparation.
 - To apply the same steps to every source, pass a list:
   `{"branch": {"by_source": True, "steps": [roles.SNV()]}}`.
+- The steps after the branch run on each source until the merge. Without a merge, each source has its own model.
 - Write the merge when one model learns from all the sources. `{"merge": "concat"}` and `{"merge_sources": "concat"}`
   mean the same as `{"merge": {"sources": "concat"}}`.
 - Steps can follow the merge, for example a scaler for all the joined features.
-- One model follows the merge. Give one pipeline per model to compare models.
+- A model, a choice of models or a second branch follows the merge.
 
-`run` refuses the keyword `source_branch`, and the merge options `stack`,
-`average`, `dict`, `weights` and lists of selected sources. To leave a source
-out, load the dataset without it.
+Other merges than `concat`:
+
+- `{"merge": {"sources": "stack"}}` gives a network one channel for each source. The sources need the same number of
+  columns, and a model that reads a table refuses it.
+- `{"merge": {"sources": "dict"}}` keeps the sources apart, for a model that reads them by name.
+- `{"merge": {"sources": ["source_0"]}}` keeps the sources of the list, and leaves the others out.
+
+`run` refuses the keyword `source_branch` and the merge options `average` and `weights`.
 
 Without a source branch, each step still reads each source alone. `roles.SNV()`
 normalizes the spectrum of each source, and `PCA(3)` learns three components for

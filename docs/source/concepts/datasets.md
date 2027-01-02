@@ -56,8 +56,8 @@ Pass `include_augmented=False` to omit them. Use `x_rows([3, 1])` to request ids
 Use `add_metadata_column` or `update_metadata` to change the table. Tags stay local to the dataset.
 `set_repetition` keeps scans together in folds, `set_groups` names a grouping column,
 `set_aggregate` joins predictions for scoring and `set_independent_unit_ids` names the units
-that count once in scores. Check the source with `signal_type()`, `wavelengths_nm()` or
-`wavelengths_cm1()`. Use `set_signal_type` and `set_header_unit` to declare what the numbers mean.
+that count once in scores. Check the source with `signal_type()`, `bands("nm")` or
+`bands("cm-1")`. Use `set_signal_type` and `set_header_unit` to declare what the numbers mean.
 Pass the dataset directly to `nirs4all.run`.
 
 ## Partitions

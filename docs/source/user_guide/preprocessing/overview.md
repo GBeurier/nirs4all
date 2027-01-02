@@ -231,7 +231,9 @@ pipeline = [
 ```
 
 :::{note}
-After concatenating multi-layer preprocessing, apply **per-channel** scaling, not a single global scaler.
+Scale each channel alone. A scaler written after `feature_augmentation` does it, because each step there treats each
+view alone. The views need the same number of columns: see
+[the input of a network](../models/deep_learning.md#the-input-of-a-network).
 :::
 
 ## SciPy Functions Reference

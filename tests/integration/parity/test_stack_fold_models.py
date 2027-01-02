@@ -89,8 +89,7 @@ def test_new_rows_read_the_fold_models(tmp_path, rule):
     meta = MetaModel(Ridge(0.1), stacking_config=StackingConfig(test_aggregation=rule))
     with nirs4all.run([split, *bases(), {"model": meta}], (X, Y), workspace_path=tmp_path / "workspace") as result:
         path = result.export(tmp_path / "stack.n4a")
-
-    states = nirs4all.inspect_n4a(path)["training"]["outcome"]["execution_bundle"]["refit_artifacts"]
+        states = result.pipeline.outcome["execution_bundle"]["refit_artifacts"]
     folds = [state.get("fold_id") for state in states]
     # The two base models of each fold, or the best fold of each one, then the final models.
     assert (len(folds) - folds.count(None), folds.count(None)) == (2 if rule == "best_fold" else 6, 3)

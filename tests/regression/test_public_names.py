@@ -20,8 +20,8 @@ if not (ROOT / "api.yaml").is_file():
     pytest.skip(f"no table of the functions in {ROOT}; NIRS4ALL_CONFORMANCE names core/conformance", allow_module_level=True)
 API = json.loads((ROOT / "api.yaml").read_text())["functions"]
 LOCAL = {
-    "ExplainResult", "NativeMultimodal", "PredictResult", "PredictionInterval", "Predictions", "RunResult", "Session",
-    "SessionClosedError", "UnsupportedRecipe", "Workspace", "export_onnx_linear", "export_onnx_neural", "framework", "is_gpu_available", "is_tensorflow_available",
+    "ExplainResult", "PredictResult", "PredictionInterval", "Predictions", "RunResult", "Session",
+    "SessionClosedError", "UnsupportedRecipe", "Workspace", "export_onnx_linear", "export_onnx_neural", "framework", "is_gpu_available", "is_tensorflow_available", "register_controller", "trained",
 }
 
 
@@ -153,8 +153,7 @@ def test_core_only_exports_product_functions() -> None:
     import nirs4all_core
 
     products = {
-        "inspect_n4a_bytes", "open_n4a_file", "predict_methods_archive_v2_matrix", "predict_n4a_native",
-        "produce_n4a_native", "write_n4a_container", "write_n4a_file",
+        "open_n4a_file", "write_n4a_container", "write_n4a_file",
         "inspect_onnx_neural", "predict_onnx_neural", "write_onnx_neural",
     }
     assert set(nirs4all_core.__all__) == products
@@ -180,7 +179,7 @@ def test_read_a_model_member(tmp_path: Path) -> None:
     X = np.arange(24.).reshape(12, 2)
     result = nirs4all.run([Ridge()], (X, X[:, 0]), save_artifacts=False, verbose=0)
     archive = nirs4all.export(result, tmp_path / "model.n4a")
-    member = nirs4all.inspect_n4a(archive)["manifest"]["members"][0]
+    member = nirs4all.inspect_n4a(archive)["readability"]["manifest"]["members"][0]
     directory = tmp_path / "parts"
     report = nirs4all.command("n4a-read", {"archive": archive, "directory": directory, "member": member["path"]})
     part, = report["members"]

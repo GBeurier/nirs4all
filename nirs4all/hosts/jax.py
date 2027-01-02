@@ -12,7 +12,7 @@ import numpy as np
 from nirs4all.core.logging import get_logger
 from nirs4all.utils.backend import is_gpu_available
 
-from .networks import Network, NetworkHost, Rows, column_targets, has_base
+from .networks import Network, NetworkHost, Rows, column_targets, has_base, read_loss
 
 logger = get_logger(__name__)
 
@@ -164,6 +164,10 @@ def loss_of(name: Any, classifies: bool) -> Callable[[Any, Any], Any]:
     """The training loss as a function of the outputs and the targets. An unknown loss, or one of the other task, is refused."""
     import jax.numpy as jnp
     import optax
+
+    name = read_loss(name)
+    if callable(name):
+        return name
 
     def cross_entropy(outputs: Any, classes: Any) -> Any:
         if outputs.shape[-1] == 1:

@@ -133,6 +133,8 @@ def test_a_wrong_configuration_is_refused_before_a_run(files):
     for config, message in ((42, "Invalid dataset configuration type: int"), ("does_not_exist", "there is no file `does_not_exist`"), ({"task_type": "regression"}, "names no data")):
         with pytest.raises(ValueError, match=message):
             DatasetConfigs(config)
+    with pytest.raises(ValueError, match=r"`configs` has no entry 'other' with this configuration. .*DatasetConfigs\(config\)"):
+        DatasetConfigs(files).get_dataset(files, "other")
 
 
 # Settings
@@ -150,11 +152,17 @@ def test_an_argument_replaces_the_setting_of_the_configuration_and_of_a_dataset(
         assert settings_of(DatasetConfigs(dataset, aggregate=False).get_dataset_at(0))[:2] == ("batch", False)
         with pytest.raises(ValueError, match="the target does not name the samples"):
             DatasetConfigs(dataset, aggregate=True).get_dataset_at(0)
+    for config in (DatasetConfigs({**files, "task_type": "classification"}), DatasetConfigs(files, task_type="classification")):
+        assert config.get_dataset_at(0).is_classification
+    for dataset in (memory, {**files, **written}):
         assert DatasetConfigs(dataset, task_type="multiclass", signal_type="absorbance").get_dataset_at(0).is_classification
 
 
 def test_a_setting_beside_a_dataset_in_memory_keeps_its_other_ones(files):
     memory = DatasetConfigs(files).get_dataset_at(0)
+    for value in (True, 1, ["batch"]):
+        with pytest.raises(ValueError, match="`aggregate`"):
+            memory.set_aggregate(value)
     memory.set_aggregate("batch")
     for dataset in (memory, {**files, "aggregate": "batch"}):
         assert settings_of(DatasetConfigs(dataset, repetition="sample_id").get_dataset_at(0)) == ("sample_id", "batch", None, False)

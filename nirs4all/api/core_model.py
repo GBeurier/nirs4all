@@ -13,7 +13,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from nirs4all_core._fitted_model import FittedModel, load_model
-from nirs4all_core._native_multimodal import NativeMultimodal
 from nirs4all_core._native_pipeline import NativePipeline
 from nirs4all_core._results import Experiment
 from nirs4all_core._run_result import RunResult
@@ -27,7 +26,7 @@ from .core_run import methods_library, record_of
 from .results import PredictResult
 
 
-def core_model(source: Any, row: Any = None) -> NativePipeline | NativeMultimodal | FittedModel | None:
+def core_model(source: Any, row: Any = None) -> NativePipeline | FittedModel | None:
     """The model of Core that `source` names, or None when Core did not make it."""
     from .session import Session
 
@@ -61,17 +60,14 @@ def core_model(source: Any, row: Any = None) -> NativePipeline | NativeMultimoda
         raise ValueError("Give a run, its .n4a file, an experiment or a workspace with the row")
     if isinstance(source, RunResult):
         return source.pipeline
-    if isinstance(source, (NativePipeline, NativeMultimodal, FittedModel)):
+    if isinstance(source, (NativePipeline, FittedModel)):
         return source
     return None
 
 
-def predict(model: NativePipeline | NativeMultimodal | FittedModel, data: Any, sample_ids: Any) -> PredictResult:
+def predict(model: NativePipeline | FittedModel, data: Any, sample_ids: Any) -> PredictResult:
     """Predict new rows and return the arrays of Core."""
-    if isinstance(model, NativeMultimodal):
-        answer = model.predict(data, sample_ids=sample_ids)
-    else:
-        answer = model.predict(**_given(data, sample_ids))
+    answer = model.predict(**_given(data, sample_ids))
     return PredictResult(
         y_pred=np.asarray(answer["y_pred"]),
         metadata={key: answer[key] for key in ("target_names", "unnamed_targets", "row_identity", "cut_points") if key in answer},

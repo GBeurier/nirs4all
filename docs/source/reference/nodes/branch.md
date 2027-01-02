@@ -760,6 +760,23 @@ changes the two pass/fail branch labels.
 | `by_filter` | Filter definitions | Check overlaps and unmatched rows |
 | `by_source` | Multiple declared sources | Match `steps` to source names |
 
+The list of a group holds what a recipe holds: `y_processing`, `exclude`, `sample_augmentation`,
+`feature_augmentation`, `concat_transform`, other branches and models. Each step learns from the rows of its group.
+Two models in the list, or after the branch, are two pipelines, each with one model for each group:
+
+<!-- docs-test: skip, needs a metadata column with two sites -->
+```python
+pipeline = [
+    KFold(n_splits=3, shuffle=True, random_state=17),
+    {"branch": {"by_metadata": "site", "steps": [roles.SNV()]}},
+    {"model": PLSRegression(n_components=3)},
+    {"model": Ridge()},
+]
+```
+
+Without a model in the list and with `{"merge": "concat"}`, the list holds transforms of X only, and the next model
+learns from all the groups. Models of groups end the recipe: a stack cannot read them.
+
 Models that end a `by_metadata` branch without a merge keep one line of
 predictions and scores per group in `result.predictions`.
 `result.cv_best_score` and `result.best_score` cover the rows of all groups
@@ -778,7 +795,8 @@ for the requested CV folds or PLS components.
 
 ## Avoid surprises
 
-- `_or_` compares recipes; `branch` keeps paths in one workflow.
+- `_or_` compares recipes; `branch` keeps paths in one workflow. `_or_` directly under `branch` gives one branch for
+  each choice.
 - Nested branches multiply complexity. Confirm a simple branch/merge first.
 - New metadata values require a routing decision; they are not automatically
   interchangeable with training sites.

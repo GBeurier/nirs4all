@@ -13,7 +13,7 @@ import numpy as np
 
 from nirs4all.core.logging import get_logger
 
-from .networks import Network, NetworkHost, Rows, build, column_targets, has_base
+from .networks import Network, NetworkHost, Rows, build, column_targets, has_base, read_loss
 
 logger = get_logger(__name__)
 
@@ -23,13 +23,10 @@ LOSSES = {"mse": "MSELoss", "mae": "L1Loss", "crossentropy": "CrossEntropyLoss"}
 class TorchNetwork(Network):
     """A `torch.nn.Module`, on the processor or on the GPU."""
 
-    def __init__(self, name: str, params: Mapping[str, Any]) -> None:
-        self.table = params.get("force_layout") == "2d"
-        super().__init__(name, {key: value for key, value in params.items() if key != "force_layout"})
-
     framework = "pytorch"
     framework_module = "torch"
     library = "torch"
+    convolution = "3d"
     training = frozenset({"epochs", "verbose", "batch_size", "patience", "validation_split", "optimizer", "lr", "learning_rate", "loss", "device"})
 
     @staticmethod
@@ -40,8 +37,14 @@ class TorchNetwork(Network):
     def is_trained(model: Any) -> bool:
         return is_trained(model)
 
-    def _shape(self) -> tuple[int, ...]:
-        return (self.channels, self.features)
+    def _channels_read(self, network: Any) -> int | None:
+        import torch
+
+        if len(self.given) == 2:  # A stack of sources stays an array.
+            return None
+        # The other network objects read a table. A lazy convolution has 0 channels before its first rows.
+        first = next((layer for layer in network.modules() if isinstance(layer, torch.nn.Conv1d)), None)
+        return 0 if first is None else first.in_channels or None
 
     def _new(self) -> Any:
         network = super()._new()
@@ -52,14 +55,7 @@ class TorchNetwork(Network):
             return network
         # A network that waits for the number of features before it makes its layers. It keeps its parameters under their names.
         own = {name: value for name, value in vars(network).items() if name in parameters}
-        return build(type(network), {**own, "input_shape": self._shape()})
-
-    def _layout(self, network: Any, x: np.ndarray) -> np.ndarray:
-        import torch
-
-        # A convolution reads channels. The other network objects read a table, as those of a step with `force_layout: 2d`.
-        channels = not self.table and (self.template is None or any(isinstance(layer, torch.nn.Conv1d) for layer in network.modules()))
-        return x.astype(np.float32).reshape(len(x), *self._shape()) if channels else x.astype(np.float32)
+        return build(type(network), {**own, "input_shape": self.shape})
 
     def _train(self, network: Any, rows: Rows, watch: Rows | None) -> Any:
         import torch
@@ -223,6 +219,7 @@ def _optimizer(given: Any, network: Any, lr: float) -> Any:
 def _loss(given: Any) -> Any:
     import torch
 
+    given = read_loss(given)
     if not isinstance(given, str):
         return given
     found = getattr(torch.nn, LOSSES.get(given.lower(), given), None)
@@ -303,6 +300,8 @@ def _classification_loss(network: Any, outputs: Any, loss: Any, classes: int | N
     if one_output_for_all:  # Its predictions are the nearest class numbers, without probabilities.
         return loss
     network._nirs4all_probabilities = normalized or (width == 1 and (measured or isinstance(loss, nn.BCELoss)))
+    if loss is not None and width > 1 and not type(loss).__module__.startswith("torch."):
+        return lambda values, y: loss(values, y.reshape(-1).long())  # A loss of the user reads the classes as CrossEntropyLoss does.
     if loss is not None:
         return loss
     if width == 1:
@@ -324,4 +323,3 @@ class TorchHost(NetworkHost):
     """Runs the PyTorch networks of a recipe."""
 
     network = TorchNetwork
-    options = ("force_layout",)

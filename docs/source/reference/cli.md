@@ -28,6 +28,70 @@ what each one changes from the first, such as `step 2 (Ridge): alpha 10, was 1`.
 and the keys that nothing uses. `dataset-diff` lists the places where two files are read differently, such as
 `sources[0].params.delimiter`.
 
+## Fit a recipe
+
+`run` needs three things:
+
+| Option | Value |
+| --- | --- |
+| `--input` | A JSON file with the recipe in `pipeline` and the data in `dataset`: a dataset file, or a record |
+| `--run-id` | A name for this run |
+| `--methods-library` | The path of the library of Methods. `python -c "import n4m; print(n4m.library_path())"` prints it |
+
+The dataset file `dataset.json` names the files of the spectra and of the target:
+
+```json
+{"train_x": "spectra.csv", "train_y": "moisture.csv"}
+```
+
+Here `spectra.csv` has the wavelengths in its first line, then one line for each sample, with `;` between the cells.
+`moisture.csv` has the name of the target, then one value on each line.
+
+The request `run.json` holds the recipe. An operator of Methods starts with `n4m:`:
+
+```json
+{
+  "pipeline": [
+    "n4m:preprocessing.scatter.snv",
+    {"split": "kfold", "n_splits": 3},
+    {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 2}}}
+  ],
+  "dataset": "dataset.json"
+}
+```
+
+```bash
+LIBRARY=$(python -c "import n4m; print(n4m.library_path())")
+
+nirs4all run --input run.json --run-id first --methods-library "$LIBRARY" --output first.json
+nirs4all export --input first.json --destination model.n4a
+nirs4all predict --archive model.n4a --input new.json --run-id first-prediction --methods-library "$LIBRARY"
+```
+
+`new.json` has the new spectra and their names, such as
+`{"x": [[0.1, 0.2, 0.3, 0.4, 0.5, 0.6]], "sample_ids": ["new"]}`, with as many columns as `spectra.csv`.
+
+To keep the run in a workspace and read its scores:
+
+```bash
+nirs4all save_experiment --input first.json --destination first-run
+nirs4all create_workspace --workspace trial
+nirs4all workspace-import --workspace trial --input first-run
+nirs4all workspace-best --workspace trial
+```
+
+For an operator of Python, write `python:` before its name, and name the Python that runs it:
+
+```bash
+# In run.json: {"model": {"class": "python:sklearn.linear_model.Ridge"}}
+export NIRS4ALL_HOST_PYTHON=$(which python)
+nirs4all run --input run.json --run-id ridge --methods-library "$LIBRARY" --output ridge.json
+```
+
+The same prefix exists for other languages, such as `r:`:
+[Operators of several languages](https://github.com/GBeurier/nirs4all/blob/main/core/docs/host_programs.md).
+`--progress stderr` follows the run, and `--stop FILE` stops it when this file exists.
+
 ## Read a workspace
 
 ```bash

@@ -384,11 +384,25 @@ def test_a_fold_preview_needs_a_dataset_and_no_run():
 
 def test_transformation_blocks_include_held_out_rows():
     data, x = _dataset()
-    pipeline = {"steps": [{"method_id": "preprocessing.scaling.standard_scale", "role": "transformer"}], "candidates": [{}]}
-    run, = nirs4all.run(pipeline, data, save_artifacts=False, verbose=0)
-    block = run.to_dict()["blocks"][-1]
-    assert block["coordinates"] == [1000, 1100, 1200, 1300]
-    assert block["unit"] == "nm"
-    assert block["sample_ids"] + block["held_out"]["sample_ids"] == [f"s{i}" for i in range(8)]
-    values = block["values"] + block["held_out"]["values"]
+    run, = nirs4all.run([{"class": "n4m:preprocessing.scaling.standard_scale"}], data, save_artifacts=False, verbose=0)
+    block = run.blocks[-1]
+    source, = block.sources
+    assert (source["coordinates"], source["unit"]) == ([1000, 1100, 1200, 1300], "nm")
+    assert len(block.sample_ids) == 6 and len(block.held_out.sample_ids) == 2
+    values = np.concatenate([block.values, block.held_out.values])
     np.testing.assert_allclose(values, (x - x[:6].mean(axis=0)) / x[:6].std(axis=0))
+
+
+@pytest.mark.parametrize("form", ["tuple", "dictionary", "features", "file"])
+def test_a_chart_takes_the_datasets_of_run(form, tmp_path):
+    x = np.random.default_rng(0).normal(size=(12, 5))
+    y = np.arange(12.0)
+    pd.DataFrame(x).to_csv(tmp_path / "x.csv", index=False, sep=";")
+    pd.DataFrame({"y": y}).to_csv(tmp_path / "y.csv", index=False, sep=";")
+    given = {
+        "tuple": (x, y), "dictionary": {"X": x, "y": y}, "features": x,
+        "file": {"train_x": str(tmp_path / "x.csv"), "train_y": str(tmp_path / "y.csv")},
+    }[form]
+    panel, = chart("spectra", dataset=given).description["panels"]
+    lines = np.concatenate([series["y"] for series in panel["series"]])
+    np.testing.assert_allclose(lines, x)

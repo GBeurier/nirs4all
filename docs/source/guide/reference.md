@@ -80,7 +80,7 @@ Runnable examples: [U03 several sources](https://github.com/GBeurier/nirs4all/bl
 | A search that does not resume | The data, the space and the metric | Start a new search when one of them changed |
 | Values beside the wrong samples | The names in the sources and in the output | Join by name |
 
-Further help: {doc}`/user_guide/troubleshooting/faq`, {doc}`/user_guide/troubleshooting/dataset_troubleshooting`, {doc}`/migration/python_1_11`.
+Further help: {doc}`/user_guide/troubleshooting/faq`, {doc}`/user_guide/troubleshooting/dataset_troubleshooting`, {doc}`/migration/python_1_11`, {doc}`/migration/python_1_6`.
 
 ```{dropdown} For validators, forms and advanced tools
 

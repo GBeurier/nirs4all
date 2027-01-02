@@ -122,8 +122,8 @@ and so on, in the order of the sources. Your own names need a
 
 ## Merging
 
-Follow a branch step with a merge step that
-recombines the outputs. The merge strategy depends on the branch family.
+A merge step recombines the outputs of the branches. The steps written between the branch and the merge, or up to the
+end of the recipe without a merge, run on every branch. The merge strategy depends on the branch family.
 
 ### Merge strategies for duplication branches
 
@@ -210,9 +210,21 @@ Separation branches:
 
 ## Combining Branch Types
 
-One pipeline takes one branch and its merge. `run` refuses a second branch after
-a merge and a branch inside a branch. To compare models on merged sources, pass
-one pipeline per model:
+A second branch can follow a merge, and a branch can hold another branch with its own merge:
+
+```python
+[
+    KFold(5),
+    {"branch": [
+        [StandardScaler(), {"branch": [[roles.SNV()], [roles.MSC()]]}, {"merge": "features"}],
+        [roles.FirstDerivative()],
+    ]},
+    {"merge": "features"},
+    PLSRegression(10),
+]
+```
+
+To compare models on merged sources, pass one pipeline per model:
 
 ```python
 def per_source(model):

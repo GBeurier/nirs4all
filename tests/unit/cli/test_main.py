@@ -5,7 +5,7 @@ import os
 import signal
 import subprocess
 import sys
-from importlib.metadata import metadata, requires, version
+from importlib.metadata import version
 
 import pytest
 
@@ -66,8 +66,3 @@ def test_ctrl_c_stops_a_command_of_core(tmp_path):
             assert process.wait(30) == -signal.SIGINT  # A shell shows 130.
     finally:
         process.kill()
-
-
-def test_no_extra_installs_the_old_workspace_converter():
-    assert not {"migration", "transition"} & set(metadata("nirs4all").get_all("Provides-Extra") or [])
-    assert not [name for name in requires("nirs4all") or [] if name.startswith("nirs4all-tools")]

@@ -1,4 +1,4 @@
-# Workspaces, experiments, charts and runtimes. Core reads and writes all of them.
+# Workspaces, experiments and charts. Core reads and writes all of them.
 
 #' The workspace that the runs use
 #'
@@ -254,48 +254,3 @@ nirs4all_chart <- function(name, result = NULL, dataset = NULL, file = NULL, pip
     .nirs4all_call("chart", list(destination = path), step$description)
   }, "")
 }
-
-#' Prepare and check the runtimes of other languages
-#'
-#' A recipe with Python or R operators needs the libraries that trained it. These functions make an installation from
-#' local files, and check one before a training. None of them uses the network.
-#' @param requirements,lock,request,training_request The records that Core documents, as lists, as JSON text, or for
-#'   `training_request` as a file.
-#' @param python,uv,wheelhouse The Python program, the program `uv`, and the folder of wheels.
-#' @param bundle The folder of an R distribution.
-#' @param destination The new installation.
-#' @param restore_inventory_sha256 The digest of the installation that is made again.
-#' @param workspace The folder of the workspace with the run.
-#' @return The answer of Core.
-#' @name nirs4all_runtimes
-NULL
-
-#' @rdname nirs4all_runtimes
-#' @export
-nirs4all_resolve_python_runtime <- function(requirements, python, uv, wheelhouse)
-  .nirs4all_call("resolve_python_runtime", list(python = python, uv = uv, wheelhouse = wheelhouse), requirements)
-
-#' @rdname nirs4all_runtimes
-#' @export
-nirs4all_resolve_r_runtime <- function(requirements, bundle) .nirs4all_call("resolve_r_runtime", list(bundle = bundle), requirements)
-
-#' @rdname nirs4all_runtimes
-#' @export
-nirs4all_prepare_python_runtime <- function(lock, destination, python, uv, wheelhouse, restore_inventory_sha256 = NULL)
-  .nirs4all_call("prepare_python_runtime", list(destination = destination, python = python, uv = uv, wheelhouse = wheelhouse,
-                                                restore_inventory_sha256 = restore_inventory_sha256), lock)
-
-#' @rdname nirs4all_runtimes
-#' @export
-nirs4all_prepare_r_runtime <- function(lock, destination, bundle, restore_inventory_sha256 = NULL)
-  .nirs4all_call("prepare_r_runtime", list(destination = destination, bundle = bundle, restore_inventory_sha256 = restore_inventory_sha256), lock)
-
-#' @rdname nirs4all_runtimes
-#' @export
-nirs4all_restore_runtimes <- function(workspace, request, destination)
-  .nirs4all_call("restore_runtimes", list(workspace = workspace, destination = destination), request)
-
-#' @rdname nirs4all_runtimes
-#' @export
-nirs4all_bind_training_runtimes <- function(training_request, request)
-  .nirs4all_call("bind_training_runtimes", list(training_request = training_request), request)

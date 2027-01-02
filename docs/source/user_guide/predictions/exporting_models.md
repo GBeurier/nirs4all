@@ -30,6 +30,29 @@ for row in result.top(2, score_scope="refit"):
     result.export(f"{row['variant_id'].replace(':', '_')}.n4a", source=row)
 ```
 
+## Write the model alone
+
+`export` writes the whole recipe. `export_model` writes its last model alone, for a program that has its own
+preprocessing:
+
+```python
+import joblib
+
+model = joblib.load(result.export_model("model.joblib"))
+```
+
+| File | Model |
+| --- | --- |
+| `.joblib`, `.pkl` | Any model |
+| `.keras`, `.h5` | A Keras network |
+| `.pt` | A PyTorch network |
+| `.n4me` | A model of n4m |
+| `.json`, `.cbm` | A model of XGBoost, a model of CatBoost |
+
+The model reads the rows that the steps before it give: `result.transform(X)[-1].values`. A warning says so when the
+recipe has such steps, when it transforms the target, and when the model gives numbers in place of the names of the
+classes. These files are also steps of a new recipe, as `{"model": "model.joblib"}`.
+
 ## Write the model of a stored run
 
 ```python

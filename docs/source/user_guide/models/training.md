@@ -174,8 +174,9 @@ backend. For JAX, install CPU `jax` and `jaxlib` with Flax and Optax and set
 Both backends support the SDK's `customizable_decon` and
 `customizable_decon_classification` factories. Use concrete factory
 `model_params` and fixed `train_params` or `refit_params`, such as
-`epochs` and `batch_size`. The workspace profile refuses model parameter
-generators, custom callbacks, nested compile or fit overrides, and
+`epochs` and `batch_size`. `custom_callbacks` takes your own Keras
+callbacks. The workspace profile refuses model parameter
+generators, nested compile or fit overrides, and
 replacing the factory or template through training controls.
 
 The following step uses TensorFlow. For JAX, import the same factory name

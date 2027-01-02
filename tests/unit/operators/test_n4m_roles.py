@@ -274,17 +274,17 @@ def test_reference_partition_reaches_every_fit():
         run([KFold(3), {"model": model(n_components=2), "fit_inputs": {"target_partition": "test"}}], stored)
 
 
-def test_a_recipe_reads_the_short_names_of_methods(tmp_path):
-    """`n4m.SNV` is `n4m.roles.SNV`, here before a model whose groups of columns alternate."""
+def test_a_recipe_names_a_class_of_methods(tmp_path):
+    """`n4m.roles.SNV` as text, here before a model whose groups of columns alternate."""
     rng = np.random.default_rng(0)
     x = rng.normal(size=(40, 6))
     y = x[:, 0] - x[:, 2] + 0.1 * x[:, 1]
     groups = np.array([0, 1, 0, 1, 0, 1])
     model = {
-        "model": {"class": "n4m.GroupSparsePLS", "params": {"n_components": 2, "keep_groups": [1, 1]}},
+        "model": {"class": "n4m.roles.GroupSparsePLS", "params": {"n_components": 2, "keep_groups": [1, 1]}},
         "fit_inputs": {"feature_groups": {"features": {f"x{i}": int(group) for i, group in enumerate(groups)}}},
     }
-    result = run([{"class": "n4m.SNV"}, KFold(3), model], (x, y))
+    result = run([{"class": "n4m.roles.SNV"}, KFold(3), model], (x, y))
     scaled = roles.SNV().fit(x).transform(x)
 
     def expected(groups):
@@ -293,5 +293,5 @@ def test_a_recipe_reads_the_short_names_of_methods(tmp_path):
     assert not np.allclose(expected(groups), expected(np.sort(groups)), atol=1e-3)
     for trained in (result, result.export(tmp_path / "model.n4a")):
         np.testing.assert_allclose(nirs4all.predict(trained, x).y_pred, expected(groups), rtol=1e-10)
-    with pytest.raises(ValueError, match="`n4m.PLSX` is no name of an operator of Methods"):
-        run([{"model": {"class": "n4m.PLSX"}}], (x, y))
+    with pytest.raises(ValueError, match="`n4m.roles.PLSX`, which n4m does not have"):
+        run([{"model": {"class": "n4m.roles.PLSX"}}], (x, y))

@@ -60,3 +60,14 @@ def test_the_extra_explain_installs_the_engines_that_explain_names() -> None:
     project = tomllib.loads((SCRIPT.parents[1] / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     names = {re.split(r"[<>=\[ ]", requirement)[0] for requirement in project["optional-dependencies"]["explain"]}
     assert {"shap", "lime"} <= names
+
+
+@pytest.mark.parametrize("complete", ["all", "all-gpu"])
+def test_the_complete_installation_has_every_small_extra(complete):
+    project = tomllib.loads((SCRIPT.parents[1] / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    extras = {
+        extra: {re.split(r"[<>=\[ ]", requirement)[0] for requirement in requirements}
+        for extra, requirements in project["optional-dependencies"].items()
+    }
+    for extra in ("tensorflow", "keras", "jax", "optuna", "onnx", "viz", "explain"):
+        assert extras[extra] <= extras[complete], extra

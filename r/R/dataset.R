@@ -27,7 +27,7 @@
 #' @param target_names Names of the columns of the target.
 #' @param wavelengths The position of each column, or one vector for each source.
 #' @param unit The unit of `wavelengths` or of the names of the columns: `"nm"` or `"cm-1"`. By default the unit that the
-#'   names write, or `"nm"`.
+#'   names write, and `"nm"` for `wavelengths`. Names that are bare numbers have no unit.
 #' @param task_type `"regression"` or `"classification"`, for a target whose type does not say it.
 #' @param folds Your folds: a list of `list(fold_id =, train_sample_ids =, validation_sample_ids =)`.
 #' @param aggregate The name of a metadata column, or `list(column =, method =, exclude_outliers =)`: also score the joined
@@ -373,6 +373,10 @@ nirs4all_get_tag <- function(data, name, selector = list()) .nirs4all_cells(.nir
 nirs4all_set_tag <- function(data, name, sample_ids, values) {
   .nirs4all_edit(data, "set_tag", list(name = name, sample = as.list(.nirs4all_id_cells(sample_ids)), values = values))
 }
+
+#' @rdname nirs4all_rows
+#' @export
+nirs4all_remove_tag <- function(data, name) .nirs4all_edit(data, "remove_tag", list(name = name))
 
 #' @rdname nirs4all_rows
 #' @export

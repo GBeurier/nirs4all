@@ -69,7 +69,7 @@ and \code{folds_done} of \code{folds_total}. An error of this function stops the
 
 \item{source_id}{The name of the one source to read. By default a recipe reads every source.}
 
-\item{prediction_names}{Names of the unscored outputs of one fixed model, for each dataset.}
+\item{prediction_names}{Names of the outputs of one fixed model that no target scores, as \code{"risk"} for a survival model.}
 
 \item{test_data}{A separate dataset of test rows.}
 }

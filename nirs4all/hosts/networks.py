@@ -17,7 +17,7 @@ import pickle
 import random
 import sys
 import warnings
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from importlib import import_module, metadata
 from typing import Any, ClassVar
@@ -32,6 +32,8 @@ Rows = tuple[np.ndarray, np.ndarray]
 TEMPLATE = "template"
 #: What a factory receives, and can ignore.
 GIVEN = {"input_shape", "num_classes"}
+#: The values of `force_layout`: a table of the channels one after another, or of the channels of each wavelength together, channels x wavelengths, and wavelengths x channels.
+LAYOUTS = ("2d", "2d_interleaved", "3d", "3d_transpose")
 
 
 class Network:
@@ -47,6 +49,10 @@ class Network:
     library: ClassVar[str]
     #: Parameters of the training.
     training: ClassVar[frozenset[str]]
+    #: What a convolution of the library reads, in the words of `force_layout`.
+    convolution: ClassVar[str] = "3d_transpose"
+    #: What the run must say of the fit.
+    _run_note: str | None = None
 
     def __init__(self, name: str, params: Mapping[str, Any]) -> None:
         given = {key: value for key, value in params.items() if value is not None}
@@ -54,33 +60,45 @@ class Network:
         # The host fills an empty seed with the one of Core.
         self.seed: int | None = given.pop("random_state", given.pop("seed", None))
         self.template: str | None = given.pop(TEMPLATE, None)
+        self.forced: str | None = given.pop("force_layout", None)
+        if self.forced not in (None, *LAYOUTS):
+            raise ValueError(f"`force_layout` is {', '.join(LAYOUTS[:-1])} or {LAYOUTS[-1]}, and not {self.forced!r}.")
         self.options = {key: given.pop(key) for key in sorted(self.training & given.keys())}
         self.params = given
+        if "custom_callbacks" in given:
+            raise ValueError(f"`custom_callbacks` takes callbacks of Keras, and the network `{name}` is one of {self.framework}. Remove this option.")
         if self.template is not None and given:
             raise ValueError(f"The network `{name}` is an object, so `{next(iter(given))}` changes nothing in it. Give a factory to choose the layers, or one of the training parameters: "
                              f"{', '.join(sorted(self.training))}.")
         self.model: Any = None
-        self.features = 0
-        self.channels = 1
+        #: The shape of one row, as Core gives it and as the network reads it.
+        self.given: tuple[int, ...] = ()
+        self.shape: tuple[int, ...] = ()
+        self.layout = self.forced or self.convolution
+        #: The numbers of columns of the views of each source, when each view is a channel.
+        self.views: Sequence[Sequence[int]] = ()
         #: A trained network whose weights the next fit starts from.
         self.start: Network | None = None
 
-    def fit(self, x: np.ndarray, y: np.ndarray, watch: np.ndarray | None = None) -> None:
+    def fit(self, x: np.ndarray, y: np.ndarray, watch: np.ndarray | None = None, views: Sequence[Sequence[int]] = ()) -> None:
         """Train a new network on these rows. Whole numbers are classes.
 
         `watch` has the positions of the rows that only watch the training, to stop it early. Core draws them from the
-        rows of the fit, for `validation_split` and `patience`.
+        rows of the fit, for `validation_split` and `patience`. `views` has the numbers of columns of the views that
+        `feature_augmentation` made of each source.
         """
         if y.dtype.kind == "i":
             self.classes_, y = np.unique(y, return_inverse=True)
-        # An array of sources x columns for each row, as `{"merge": {"sources": "stack"}}` makes, has one channel for each source.
-        self.features, self.channels = x.shape[-1], x.shape[1] if x.ndim == 3 else 1
+        self._look(x, views)
         import_module(self.framework_module)
         with self._generators():
+            self.shape = self._layout(x[:1]).shape[1:]
             network = self._new()
+            if self.template is not None:
+                self._follow(network)
             if self.start is not None:
                 network = self._continued(network, self.start)
-            x, train = self._layout(network, x), np.ones(len(x), dtype=bool)
+            x, train = self._layout(x), np.ones(len(x), dtype=bool)
             if watch is not None:
                 train[watch] = False
             self.model = self._train(network, (x[train], y[train]), None if watch is None else (x[watch], y[watch]))
@@ -89,13 +107,13 @@ class Network:
     def predict(self, x: np.ndarray) -> np.ndarray:
         """The values, or the classes of the training rows."""
         if hasattr(self, "classes_"):
-            return np.asarray(self.classes_[self._class_numbers(self._layout(self.model, x))])
-        return self._values(self._layout(self.model, x))
+            return np.asarray(self.classes_[self._class_numbers(self._layout(x))])
+        return self._values(self._layout(x))
 
     @available_if(lambda self: hasattr(self, "classes_") and self._has_probabilities())
     def predict_proba(self, x: np.ndarray) -> np.ndarray:
         """One column for each class."""
-        return self._probabilities(self._layout(self.model, x))
+        return self._probabilities(self._layout(x))
 
     def __getstate__(self) -> dict[str, Any]:
         state = {**self.__dict__, "model": None}
@@ -123,13 +141,9 @@ class Network:
         """Whether an earlier training left a trace in this object."""
         return False
 
-    def _shape(self) -> tuple[int, ...]:
-        """The shape of one row for a factory."""
-        return (self.features, self.channels)
-
-    def _layout(self, network: Any, x: np.ndarray) -> np.ndarray:
-        """The rows in the shape that the network reads."""
-        return (x if x.ndim == 2 else np.swapaxes(x, 1, 2)).astype(np.float32).reshape(len(x), *self._shape())
+    def _channels_read(self, network: Any) -> int | None:
+        """The channels that a network object reads, 0 when it reads a table, or None when its layers do not say."""
+        return None
 
     def _train(self, network: Any, rows: Rows, watch: Rows | None) -> Any:
         """Train the network on `rows`, and stop it early with `watch`. For a classification, `classes_` exists and `y` holds positions in it."""
@@ -165,6 +179,40 @@ class Network:
 
     # Shared steps.
 
+    def _look(self, x: np.ndarray, views: Sequence[Sequence[int]]) -> None:
+        """Choose the array that the network reads from these rows.
+
+        An array of sources x columns for each row, as `{"merge": {"sources": "stack"}}` makes, has one channel for each
+        source. In a row of numbers, each view of `feature_augmentation` is a channel, with the sources one after another.
+        """
+        self.given, self.views, self.layout, self._run_note = x.shape[1:], views, self.forced or self.convolution, None
+        if self.layout != "2d" and (len({len(source) for source in views}) > 1 or any(len(set(source)) > 1 for source in views)):
+            self._one_line(f"channels need views of one width, and theirs are {', '.join(str(width) for source in views for width in source)}")
+
+    def _follow(self, network: Any) -> None:
+        """Give a network object what its layers read."""
+        read = None if self.forced else self._channels_read(network)
+        if read == 0:
+            self.layout, self.views, self._run_note = "2d", (), None
+        elif read == 1 and self.views:
+            self._one_line("its first layer reads one channel")
+
+    def _one_line(self, reason: str) -> None:
+        self._run_note = f"The network `{self.name}` reads the views of `feature_augmentation` one after another in one channel: {reason}."
+        self.views = ()
+
+    def _layout(self, x: np.ndarray) -> np.ndarray:
+        """The rows in the shape that the network reads."""
+        x = x.astype(np.float32)
+        if self.layout == "2d":
+            return x.reshape(len(x), -1)
+        if x.ndim == 2:
+            x = _channels(x, self.views) if self.views else x[:, np.newaxis]
+        if self.layout == "3d":
+            return x
+        x = np.swapaxes(x, 1, 2)
+        return x if self.layout == "3d_transpose" else x.reshape(len(x), -1)
+
     def _new(self) -> Any:
         """A new network, from the template or from the factory."""
         if self.template is not None:
@@ -172,7 +220,7 @@ class Network:
 
             return cloudpickle.loads(base64.b64decode(self.template))
         classes = {"num_classes": len(self.classes_)} if hasattr(self, "classes_") else {}
-        return build(imported(self.name), {**self.params, "input_shape": self._shape(), **classes})
+        return build(imported(self.name), {**self.params, "input_shape": self.shape, **classes})
 
     @contextmanager
     def _generators(self) -> Iterator[None]:
@@ -192,7 +240,7 @@ class NetworkHost(SklearnHost):
     #: The part of the rows that watches a training without `validation_split` and `patience`.
     watched: ClassVar[float | None] = None
     #: The options of a step, beside its parameters, that change the network.
-    options: ClassVar[tuple[str, ...]] = ()
+    options: ClassVar[tuple[str, ...]] = ("force_layout",)
 
     def owns(self, operator: Any) -> bool:
         """Whether `operator` is a factory or a network of this library."""
@@ -225,7 +273,7 @@ class NetworkHost(SklearnHost):
         library = f"{self.network.library} {_version(self.network.library)}"
         params: list[dict[str, Any]] = [{"name": name, "type": "any", "default": None} for name in self.options]
         params += [] if self.watched is None else [{"name": "validation_split", "type": "any", "default": self.watched}]
-        capabilities = ["open_params", "predict_proba", "warm_start", "watched_training"]
+        capabilities = ["open_params", "predict_proba", "reads_views", "warm_start", "watched_training"]
         return {"roles": ["regressor", "classifier"], "capabilities": capabilities, "inputs": {"y": "required"}, "params": params, "library": library}
 
     def _make(self, name: str, params: Mapping[str, Any]) -> Network:
@@ -242,6 +290,14 @@ def _version(library: str) -> str:
         return metadata.version(library)
     except metadata.PackageNotFoundError:
         return str(import_module(library).__version__)
+
+
+def _channels(x: np.ndarray, views: Sequence[Sequence[int]]) -> np.ndarray:
+    """The rows as views x columns. Each view has its columns of every source, in the order of the sources."""
+    widths = [width for source in views for width in source]
+    blocks = iter(np.split(x, np.cumsum(widths)[:-1], axis=1))
+    sources = [[next(blocks) for _ in source] for source in views]
+    return np.stack([np.hstack(view) for view in zip(*sources, strict=True)], axis=1)
 
 
 def column_targets(rows: Rows) -> Rows:
@@ -302,6 +358,27 @@ def imported(name: str) -> Any:
     except (ImportError, TypeError, ValueError):
         return None
     return found if callable(found) else None
+
+
+def write_loss(loss: Any) -> str | dict[str, str]:
+    """A loss or a callback as the recipe holds it: its name, or its bytes when it is an object or when no import finds it."""
+    name = f"{loss.__module__}.{getattr(loss, '__qualname__', '')}"
+    if not name.startswith("__main__.") and imported(name) is loss:
+        return f"python:{name}"
+    import cloudpickle
+
+    return {"pickle": base64.b64encode(cloudpickle.dumps(loss)).decode("ascii")}
+
+
+def read_loss(written: Any) -> Any:
+    """A new copy of the loss or of the callback that `write_loss` wrote. A class gives its object. Another value, as `mse`, stays as it is."""
+    if isinstance(written, dict) and "pickle" in written:
+        import cloudpickle
+
+        written = cloudpickle.loads(base64.b64decode(written["pickle"]))
+    elif isinstance(written, str) and written.startswith("python:"):
+        written = imported(written.removeprefix("python:"))
+    return written() if isinstance(written, type) else written
 
 
 def has_base(cls: type, package: str, name: str) -> bool:

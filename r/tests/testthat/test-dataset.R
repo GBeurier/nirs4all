@@ -78,7 +78,10 @@ test_that("columns keep their names, and wavelengths their unit", {
   source <- record(bands, wavelengths = c(1100, 1102.5, 1105), unit = "nm")$sources[[1L]]
   expect_identical(source$axis_units$feature, "nm")
   expect_identical(unlist(source$axis_coordinates$feature), c(1100, 1102.5, 1105))
-  expect_identical(record(as.data.frame(bands))$sources[[1L]]$axis_coordinates, source$axis_coordinates)
+  # Numbers without a unit are names, as in a file.
+  named <- record(as.data.frame(bands))$sources[[1L]]
+  expect_identical(unlist(named$feature_names), colnames(bands))
+  expect_length(named$axis_coordinates, 0L)
   waves <- structure(X[, 1:2], dimnames = list(NULL, c("5000", "4000")))
   expect_identical(record(waves, unit = "cm-1")$sources[[1L]]$axis_units$feature, "cm-1")
   expect_identical(record(structure(waves, dimnames = list(NULL, c("5000 cm-1", "4000 cm-1"))))$sources[[1L]]$axis_units$feature, "cm-1")
@@ -185,6 +188,7 @@ test_that("a row table indexes the original R matrix without dropping dimensions
   expect_identical(positions$position, 2L)
   expect_identical(nirs4all_x(marked, list(checked = TRUE)), block[2L, , drop = FALSE])
   expect_identical(nirs4all_x_rows(marked, c("s1", "s0")), block[2:1, ])
+  expect_length(nirs4all_dataset_summary(nirs4all_remove_tag(marked, "checked"))$tags, 0L)
   expect_identical(dim(nirs4all_x(marked, list(site = "C"))), c(0L, 2L))
 })
 

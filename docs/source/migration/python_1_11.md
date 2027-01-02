@@ -1,6 +1,6 @@
 # Move from 1.10 to 1.11 (Python)
 
-This page is for people with scripts written for nirs4all 1.10. It says what to change, which results move, and what
+This page is for people with scripts written for nirs4all 1.10. For a script of 1.6, start with {doc}`python_1_6`. It says what to change, which results move, and what
 to do with saved work. The [changelog](https://github.com/GBeurier/nirs4all/blob/main/CHANGELOG.md) has the full list,
 with the rare cases and the reasons.
 
@@ -65,7 +65,7 @@ The dataset operations take their dataset as the receiver. For example, `data.ro
 IO takes column names from file headers, explicit DataFrame labels and the name of a Series. Digits count too.
 Headerless files, lists and NumPy arrays have no column names. A default pandas DataFrame displays its column numbers.
 Use `feature_names` or `wavelengths` for bands and `target_names` for targets to supply your own.
-Numeric band labels normally give wavelengths in nm. Labels such as `5000 cm-1` give their own unit, also in `feature_names` and in the header of a file, and `unit="cm-1"` of `nirs4all.dataset` or `header_unit` declares it. Whole numbers from 0 or 1, also one in four such as `1, 5, 9`, are names unless you declare a unit. After a training in cm⁻¹, a table with the same numbers and no unit is read in cm⁻¹, with a warning.
+Numeric band labels have no unit, in a file and in a pandas table: 1.10 took them for cm⁻¹. Declare `unit="nm"` or `"cm-1"` in `nirs4all.dataset`, or `header_unit` in a configuration. Labels such as `5000 cm-1` give their own unit, also in `feature_names` and in the header of a file. Whole numbers from 0 or 1, also one in four such as `1, 5, 9`, are names unless you declare a unit. After a training in cm⁻¹, a table with the same numbers and no unit is read in cm⁻¹, with a warning.
 
 | Names on the new rows | Names in training | How bands and targets match |
 |---|---|---|
@@ -102,7 +102,7 @@ to change. No other engine tries it.
 | `tuning` over a choice between one model and a stack | The same, with a name for each model, `("meta", Ridge())` or `{"name": "meta", "model": Ridge()}`, and its parameters under this name: `"space": {"meta.alpha": [0.1, 1.0], "single.alpha": [0.1, 1.0]}`. One budget of trials serves all the choices |
 | `tuning` in `run` with `finetune_params` in the recipe | One of them. `tuning` searches the parameters of all the steps: `"space": {"scale__with_std": [True, False], "model__alpha": [0.1, 1.0]}` for the steps `("scale", StandardScaler())` and `("model", Ridge())` |
 | `PipelineRunner`, `PipelineOrchestrator`, `PipelineConfigs`, `nirs4all.pipeline` | `nirs4all.run(recipe, dataset)` |
-| `register_controller`, `OperatorController`, `nirs4all.controllers` | A class with `fit` and `transform` or `predict`: see {doc}`/developer/architecture` |
+| `OperatorController`, `nirs4all.controllers` | `nirs4all.register_controller` takes a class with `matches(operator)` and `make(operator)`. An object with `fit` and `transform` or `predict` needs nothing: see {doc}`/developer/architecture` |
 | `nirs4all.pipeline.config.generator` | `nirs4all.generate_variants(spec)` returns values. `nirs4all.expand_recipe(recipe, changes=True)` includes choices and changes |
 | `nirs4all.core.metrics`: `eval`, `eval_multi`, `eval_list` | `nirs4all.diagnostics({"task": "regression", "truth": y, "predicted": predicted})` returns the scores. For classes, use `"classification"`. `balanced_precision` and `balanced_recall` are `precision_macro` and `recall_macro` |
 | `eval_multi(y, probabilities, "binary_classification")` on rows of one class | Name the two classes: `nirs4all.diagnostics({"task": "classification", "truth": y, "predicted": probabilities, "prediction_kind": "probabilities", "class_labels": [0, 1]})` |
@@ -113,7 +113,7 @@ to change. No other engine tries it.
 | `stack_params(final_estimator_params={"alpha": [1, 2]}, cv=3)` | The mapping that it gave: `"model_params": {"final_estimator__alpha": [1, 2], "cv": 3}` |
 | `MergeConfig(...).to_dict()`, `BranchPredictionConfig` | The step of the recipe is this mapping: `{"merge": {"predictions": [{"branch": 0, "select": "best"}]}}` |
 | `BranchScope.SPECIFIED` | The branches in the merge: `{"merge": {"predictions": [0, 2]}}`, then the model |
-| `nirs4all.workspace.compat`: `inspect_workspace_format`, `WorkspaceFormatInfo` | `nirs4all.open_workspace(path)` refuses a folder of 1.10 with a message, and does not change it |
+| `nirs4all.workspace.compat`: `inspect_workspace_format`, `WorkspaceFormatInfo` | Removed: a folder of 1.10 is no workspace of this version |
 | `sources` in a selection of `{"merge": {"predictions": [...]}}` | 1.10 read the word and did not use it. Give the source to the branch: `{"branch": {"by_source": True, "steps": {...}}}` |
 | `top(display_metrics=..., display_partition=...)`, `row["rmse"]` | `row["scores"]["val"]["rmse"]`, `row["val_score"]` |
 | `result.failed_variants` | `result.warnings` |
@@ -160,7 +160,7 @@ to change. No other engine tries it.
 | `dataset.add_samples_batch(list_of_rows, ...)` | `dataset.add_samples(np.stack(list_of_rows), ...)` |
 | `dataset.keep_sources(...)` | `add_samples` with the matrices of `x(concat_source=False)` that you keep |
 | `dataset.add_processed_targets(...)`, `dataset.y({"y": "scaled"})` | `{"y_processing": ...}` in the recipe. `y()` gives the values of the user, and the numbers of the classes |
-| `dataset.add_tag`, `remove_tag`, `has_tag`, `tag_info` | `dataset.set_tag(name, ids, values)`, `get_tag(name)` and `tags` |
+| `dataset.add_tag`, `has_tag`, `tag_info` | `dataset.set_tag(name, ids, values)`, `get_tag(name)` and `tags`. `remove_tag(name)` stays |
 | `dataset.x({"partition": "train", "tag_filters": {"score": "> 0.5"}})` | The tag beside the other entries: `dataset.x({"partition": "train", "score": "> 0.5"})`. The conditions are those of 1.10, for the metadata columns too |
 | `dataset.is_multi_source()`, `dataset.num_folds` | `dataset.n_sources > 1`, `len(dataset.folds)` |
 | `Targets` of `nirs4all.data.targets`, without a dataset | `nirs4all_io.read_targets(nirs4all_io.target_cells(["b", "a", "b"]))`: the numbers 1, 0, 1, the task and a warning, or `None` |
@@ -169,7 +169,10 @@ to change. No other engine tries it.
 | `nirs4all.utils.header_units`: `parse_numeric_headers`, `get_x_values_and_label` | `nirs4all_io.band_positions(["852.78_nm", "860_nm"])` gives `[852.78, 860.0]`, or `None` for names that are no numbers. `dataset.header_unit()` has the unit |
 | `FitInfluencePolicy`, `resolve_fit_influence` in your own code | With `ids = pandas.Series(sample_ids)` and `counts = ids.map(ids.value_counts())`, the weights are `1 / counts`. For a model without weights, repeat the rows so that each unit has the same number of them, and each scan of a unit too: `numpy.repeat(numpy.arange(len(ids)), numpy.lcm.reduce(counts) // counts)` |
 | `x`, `y` or `metadata` with `include_excluded` | Remove it: a dataset has no excluded rows. The step `exclude` leaves rows out of the training of a run |
-| `dataset.has_nan`, `nan_summary`, `describe()`, `content_hash()` | `np.isnan(dataset.x()).any()` and `str(dataset)`. `content_hash` has no replacement |
+| `dataset.has_nan`, `nan_summary`, `describe()`, `content_hash()` | `np.isnan(dataset.x()).any()`. `str(dataset)` gives the range, the mean, the standard deviation and the number of missing cells of the spectra and the targets. `content_hash` has no replacement |
+| `short_preprocessings_str()` of a dataset | No replacement: a dataset has no list of preprocessings. The recipe has it |
+| `mark_excluded` with a reason, `mark_included`, `get_excluded_samples`, `get_exclusion_summary`, `reset_exclusions` | The step `exclude` leaves rows out of the training. To keep a reason for later, write it in a tag: `dataset.set_tag("outlier", ids, ["high residual"] * len(ids))` |
+| `add_samples` with `group`, `branch` or another key beside `partition` and `sample`, which did nothing visible | Refused. Give these columns with `add_metadata` |
 | `SignalType.from_string("A")`, `SignalType.is_percent` and the like | `normalize_signal_type("A")`, and a comparison with `SignalType.REFLECTANCE_PERCENT` |
 | `HeaderUnit`, `FeatureLayout`, `FeatureSource` | The texts `"nm"` and `"cm-1"`. The other two have no replacement |
 | `unsafe` in `merge`, `keep_in_oof` in `exclude` | Remove them |
@@ -188,7 +191,6 @@ to change. No other engine tries it.
 | `n_jobs` in `finetune_params` | `n_jobs` of `run`: the workers share the folds, and the trials of one search follow each other |
 | `MultimodalRegressor(..., fusion="intermediate")` with a Torch module or factory that reads its inputs by their names | An estimator with both parts: see [below](#one-torch-network-on-several-sources) |
 | `"warm_start_fold": "best"`, `"last"` or `"fold_1"` | The name of a fold: `"fold0"`, `"fold1"` |
-| The path of a saved operator as a step, `{"model": "model.joblib"}` | `{"model": joblib.load("model.joblib")}` |
 | `"approach": "individual"` in `finetune_params` | `"grouped"`, the default, or `"single"`. Each outer fold always has its own search |
 | `row["id"]`, `row["branch_id"]`, `row["metadata"]` | `row["variant_id"]`, `row["branch_name"]`, and `sample_ids` to join your own columns |
 | `fold_id` `"0"`, `"1"` | `"fold0"`, `"fold1"` |
@@ -202,7 +204,7 @@ to change. No other engine tries it.
 | `FCKPLS(n)`, `FractionalConvFeaturizer` | `StandardScaler()`, `roles.FCKStaticTransformer(kernel_size=15, alphas=[0, 0.5, 1, 1.5, 2], sigmas=[1], sigma=2, mode="constant")`, then `PLSRegression(n)`. Same predictions |
 | `FCKPLS(kernel_type="grunwald")` | No replacement. Its filters of the orders 0.5 and 1.5 had wrong signs |
 | `FCKPLS(backend="jax")` | Remove it: JAX only computed the convolutions |
-| `FlattenPreprocessing()` | Remove it: the views of `feature_augmentation` stand side by side. For a 3-D array, `X.reshape(len(X), -1)` |
+| `FlattenPreprocessing()` | Remove it: a model that reads a table gets the views of `feature_augmentation` side by side. For a 3-D array, `X.reshape(len(X), -1)` |
 | `nicon_set()`, `decon_set()`, `small_set()` and the other functions of `nirs4all.operators.transforms.presets` | Write the list in the recipe: `{"_or_": [roles.SNV(), roles.MSC(), [roles.SNV(), roles.Detrend()]]}`. The lists stay in the tag `1.10.0` of the repository |
 | `copy` in `PyBaselineCorrection` | Remove it: `transform` never changes its input |
 | `reason` in `MetadataFilter`, `CompositeFilter` and `SampleFilter`, and `exclusion_reason` | Remove it. `tag_name` names the flag of a `tag` step, and the warning of a run counts the rows that `exclude` removes |
@@ -329,10 +331,21 @@ another order.
 | `Predictions.save_predictions_to_csv(y_true, y_pred, path)` | `pandas.DataFrame({"y_true": y_true, "y_pred": y_pred}).to_csv(path)` |
 | `Predictions()` with `add_prediction(...)` and `clear()`, for your own rows | `Predictions` reads the results of runs. Keep your own rows in a list, or in a pandas table |
 | `predictions.get_prediction_by_id(id)` | `result.filter(model_name="Ridge", fold_id="final", partition="test")`, with `branch_name` or `variant_id` when several models have this name |
+| `analyzer.get_branches()` | `result.predictions.get_unique_values("branch_name")` |
+| `predictions.get_entry_partitions(row)` | `result.filter(model_name=row["model_name"], fold_id=row["fold_id"])`: one row for each partition |
+| `predictions.get_predictions_by_step(...)`, `get_models_before_step(...)` | `result.filter(...)` and `result.predictions.models()`, with the names of the models |
+| `predictions.to_predict_results()` | `result.predictions.to_dicts()`: each row has `y_pred`, `y_true` and the names of its samples |
 | `predictions.get_best(...)`, or `None` | `next(iter(predictions.top(1, rank_metric="rmse", score_scope="folds", dataset="wheat")), None)` |
 | `predictions.get_partitions()`, `get_folds()` | `predictions.get_unique_values("partition")`, `get_unique_values("fold_id")` |
 | `predictions.slice_after(n)` | `open_workspace(path).predictions(run_id)`: the rows of one run |
 | `predictions.set_repetition_column("lot")` | `repetition="lot"` in the dataset, or `top(3, by_repetition="lot")` for one answer |
+| `predictions.get_configs()` | `predictions.get_unique_values("variant_id")`, or `predictions.models()` with the name and the parameters of each model |
+| `predictions.get_predict_result_by_id(id)` | `result.filter(model_name="Ridge", fold_id="final", partition="test")[0]`: the row has `y_pred`, `y_true` and the names of its samples |
+| `predictions.mutate_entries(...)` | The results of a run do not change. Change a copy: `predictions.to_dataframe()` |
+| The filter `step_idx` of `predictions` | `model_name`, `branch_name` or `variant_id`, which name the model |
+| `predictions.flush()`, `compact()`, `clean_dead_links()`, `store_stats()` | Remove them. A workspace writes each run once, and `open_workspace(path).runs()` lists them |
+| `predictions.remove_dataset("corn")` | `for run in workspace.find_runs("corn"): workspace.remove_run(run["run_id"])` |
+| `PredictionAnalyzer.plot_branch_diagram()` | `chart("pipeline_diagram", result)` |
 | `with predictions:` | Remove it. `with open_workspace(path) as workspace:` closes the files |
 | `save_artifacts=False` kept the scores and the predictions in the workspace | It writes nothing there. `pandas.DataFrame(result.filter()).to_pickle("run.pkl")` keeps the scores and the predictions of a run without its models |
 | A stored model of one source or one branch, by its `chain_id` | `nirs4all.model(workspace, row)` uses the refit of that result row. A run ID alone selects the winner. Use `refit={"top_k": 2}` in `run` to keep the two best pipelines |
@@ -375,7 +388,7 @@ another order.
 | `prediction.metadata["archive_path"]`, `["engine"]`, `["execution_profile"]`, `["archive_fingerprint"]` and the description of the predictor | `prediction.model_name`. Keep the path yourself: `prediction.metadata["archive"] = "model.n4a"` |
 | `prediction.metadata["target_domain"]` | `prediction.metadata["cut_points"]`: the points that cut each target into classes, keyed by target name for several learned cuts. `prediction.scoring_targets(y)` matches DataFrame columns by name |
 | `methods_library_path=` of `run`, `predict` and `load_session` | The variable `N4M_LIBRARY_PATH`, set before Python starts: one library for the training and the predictions |
-| `run(..., source_id=..., native_profile=..., embed_training_record=True)` | Use `nirs4all.command("n4a-produce", options)` with a native record and recipe |
+| `run(..., source_id=..., native_profile=..., embed_training_record=True)` | Remove them. `run(recipe, dataset)` and `result.export("model.n4a")` write the file |
 | `session.status` | `session.is_trained` |
 | `PredictResult(y_pred, metadata, positions, "Ridge")` | Write the names: `PredictResult(y_pred, sample_ids=names, model_name="Ridge")` |
 | `sample_indices` of a `PredictResult`, `to_dataframe(include_indices=True)` | `prediction.to_dataframe().assign(sample_index=positions)`. The rows of a run keep `row["sample_indices"]` |
@@ -387,7 +400,7 @@ another order.
 | `session.history`, `session.workspace_path` | Keep the results in a list. `session.options` has the options |
 | `NIRSPipeline.from_result(result, fold=1)`, `set_params(fold=1)` | Remove `fold`: a run keeps no model of a single fold. `source` takes the row `final` of any model of the run |
 | `NIRSPipeline.is_fitted_` | `sklearn.utils.validation.check_is_fitted(model)` |
-| `NIRSPipeline.model_`, `shap_model` | `joblib.load(result.export_model("model.joblib"))`: the fitted object of the last model. For a `MultimodalRegressor`, `list(model.transformers)` gives its sources in their order |
+| `NIRSPipeline.model_`, `shap_model` | `joblib.load(result.export_model("model.joblib"))`: the fitted object of the last model, without the steps before it. For a `MultimodalRegressor`, `list(model.transformers)` gives its sources in their order |
 | `NIRSPipeline.preprocessing_chain`, `model_step_index` | `result.best["preprocessings"]` and `result.best["steps"]` |
 | `NIRSPipeline.get_transformers()` | The same name. It gives one dictionary for each step, not a pair: `name`, `operator`, `params`, and in `fitted` the fitted object when Python runs the step, else `None` |
 | `NIRSPipeline.transform(X)` | The same name. `nirs4all.transform(model, data, "snv")` also gives the rows after one step, with the names and the wavelengths of the columns, and one table for each branch or each model of a stack |
@@ -440,7 +453,7 @@ another order.
 | `dataset.get_merged_features(...)` | `nirs4all.transform(result, data, step=...)`: the data after a fitted step |
 | `dataset.set_source_path(...)`, `set_content_hash(...)` | Removed. Keep the reference to your files beside the dataset |
 | `nirs4all.api.catalog.procedure_outputs` | `nirs4all.core.procedures.procedure_outputs`, with the same arguments |
-| `TransferPreprocessingSelector` | The step `{"auto_transfer_preproc": {"preprocessing_spec": [roles.SNV(), roles.MSC()]}}`: see {doc}`/reference/nodes/auto_transfer_preproc` |
+| `TransferPreprocessingSelector(preset="balanced")` | The step `{"auto_transfer_preproc": {"preset": "balanced", "preprocessing_spec": [roles.SNV(), roles.MSC()]}}`: see {doc}`/reference/nodes/auto_transfer_preproc` |
 | `as_predict_result` in `calibrate` and `predict_calibrated` | Remove it. `calibrate` gives a dictionary and `predict_calibrated` a prediction with its intervals |
 | `workspace_result_metadata` in `predict` | Remove it, and keep these notes yourself |
 | `result.relation_replay_manifest`, `relation_replay_manifests`, `relation_materialization_manifest` | Removed. Keep the configuration of the sources with the recipe |
@@ -462,12 +475,12 @@ another order.
 | `retrain_preflight(mode)` | Remove it: `retrain` checks before it trains |
 | `DagMLTorchEstimator` | The network as a model of the recipe, with its options in `train_params`: see {doc}`/user_guide/models/deep_learning`. Inside `MultimodalRegressor`, a class with `fit` and `predict` around the network, [as below](#one-torch-network-on-several-sources). A search names its parameters `model__lr` |
 | `N4mRolePipeline(...)` with one kernel, such as `KernelPLS` | The kernel itself: `kernel.fit(X, y)`, then `kernel.predict(new)` |
-| `{"class": "n4m.PLS"}` | `{"class": "n4m.PLSRegression"}`, the same model. The other short names, such as `n4m.SNV` and `n4m.RidgePLS`, stay |
+| The short names `n4m.PLS`, `n4m.SNV`, `n4m.Ridge`… of a recipe | The method, such as `n4m:models.pls.pls_regression`, in every language, or the Python class `n4m.roles.PLSRegression`. `n4m.Ridge` kept the scale of the bands: write `scale_x: false` |
 | `PortableN4MTrainedPipeline.from_json(text)` for a pipeline that R saved as JSON (versions 1 to 7) | Train it again in R or Python and export it as `.n4a`, which every language reads |
 | `open_n4a_source` | `nirs4all.inspect_n4a(path)` lists the members |
 | The member `pipeline.json` of an `.n4a` | `nirs4all.command("n4a-read", {"archive": path, "member": "recipe.json", "directory": "parts"})` |
-| `inspect_n4a(path, include_host_json=True)` | `nirs4all.inspect_n4a(path)["manifest"]`: its `schema` and the list `members`. Core checks the bytes without loading a Python object |
-| The archive reference of a run, with its identifier and SHA-256 | `view = nirs4all.inspect_n4a(path)`, then `view["manifest"]["container_id"]` and `view["receipt"]["container_sha256"]` |
+| `inspect_n4a(path, include_host_json=True)` | `nirs4all.inspect_n4a(path)["readability"]["manifest"]`: its `schema` and the list `members`. Core checks the bytes without loading a Python object |
+| The archive reference of a run, with its identifier and SHA-256 | `view = nirs4all.inspect_n4a(path)`, then `view["readability"]["manifest"]["container_id"]` and `view["readability"]["container_sha256"]` |
 | `explain(..., attribution_space="transformed_features")` | Removed. Row explanations use the columns you give. VIP, selectivity ratios and standardized coefficients use the columns entering the model. `nirs4all.transform(result, data)` gives the rows after the steps |
 | `RtError` | `nirs4all.UnsupportedRecipe` and `ValueError` |
 | `Nirs4AllCalibrationNotImplementedError` | Nothing raises it: `nirs4all.calibrate` takes a model and rows, and an error is a `ValueError` |
@@ -616,8 +629,8 @@ nirs4all.robustness_rows(report).to_csv("report.csv", index=False)
 
 Two severities have another meaning. For `spectral_noise` it is a part of the standard deviation of each spectrum, and
 was an absolute value: divide by that standard deviation. A positive `spectral_shift` moves to higher columns: change
-its sign. `prediction_noise` and `prediction_bias` are removed, because they changed the predictions and not the
-spectra.
+its sign. For `prediction_noise` the severity was an absolute value too, and is a part of the standard deviation of the
+predictions of each target. `prediction_bias` still adds its severity.
 
 ### Synthetic spectra
 
@@ -662,7 +675,7 @@ Import `chart` from `nirs4all`.
 | `evaluator.get_quality_metric_convergence()`, `plot_quality_metric_convergence()` | Removed. Their "raw" values were means over the preprocessed data |
 | The column `rv` of `evaluator.df_` | `cka`: the two were the same number |
 | The column `procrustes` of `evaluator.df_` | It reads the first two components, and no longer all of them |
-| `branch_summary` of a result, `PipelineDiagram` | `chart("branch_summary", result)`, `chart("pipeline_diagram", result)` |
+| `branch_summary` of a result, `PipelineDiagram` | `chart("branch_summary", result)`, `chart("pipeline_diagram", result)`. Before a run: `chart("pipeline_diagram", pipeline=recipe, dataset=data)` |
 | `PipelineDiagram(..., show_metrics=False)` | Remove it: each box of a model has its scores, after its rows and columns |
 | `scope="folds"`, `scope="final"` | `scope="cv"`, `scope="refit"` |
 | A chart without data drew a message | It raises a `ValueError` that names what is missing, such as `no rmse score in val [refit]` |
@@ -671,7 +684,7 @@ Import `chart` from `nirs4all`.
 | `display_partition`, `score_scope`, `display_agg` | `partition`, `scope`, `aggregate` |
 | The matplotlib figure that a method returned | `chart(...).figure()`. `chart(...).save("chart.svg")` needs no matplotlib |
 | The axes `Feature Index` and `y (sorted)` of the spectra | `Features`, and the name of the target (`Class` for classes). In 3D a spectrum stands at the value of its target, not at its rank |
-| `{"y_chart": {"layout": "stacked"}}` | `"y_chart"`. There is one layout. A chart step takes `renderer`, and spectra and targets also take `include_excluded` and `highlight_excluded` |
+| `{"y_chart": {"layout": "stacked"}}` | `"y_chart"`. There is one layout. A chart step takes `renderer`, and spectra and targets also take `include_excluded` and `highlight_excluded`. `exclusion_chart` and `augment_chart` have [options of their own](python_1_6.md#chart-steps) |
 | The HTML, CSV and JSON files beside the picture of a chart step | One picture per chart, PNG by default. `chart(name, result).description` has the numbers, and `.save("chart.svg")` writes another format |
 
 A heatmap shows the metric that ranks, so one call no longer ranks by RMSE and shows R2. It has no Borda ranking and no
@@ -786,13 +799,24 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | `train_y_filter: [6, 3]` gave the targets in this order | They keep the order of the file. Use their names |
 | `folds` in a configuration was refused | The run uses these folds |
 | `skip_rows: 1` for an Excel file, and ignored for a CSV file | `skiprows: 1`, for both |
+| `skip_footer: 1` for an Excel file | `skipfooter: 1`, the name of pandas, for both |
+| Any argument of `pandas.read_csv` in the parameters of a file | `skiprows`, `skipfooter`, `nrows`, `usecols`, `index_col`, `names`, `comment`, `thousands`, `on_bad_lines`, `na_values` and `keep_default_na`, in every language. Another one, such as `sep`, `quotechar` or `dtype`, is refused. `names` needs `has_header` |
+| An empty line below the names of a CSV file was left out | It is a sample without values, as any other empty line, so `na_policy` decides. To leave it out, declare `skiprows: [1]` |
+| An archive with several data files and no `member`: 1.10 took one | Refused, with the names of the files. Name one with `member` |
+| `inf` in a file was read | Refused. Write an empty cell, or the real value |
+| `val_x` gave rows of the partition `test`, or was ignored beside `test_x` | Its rows are the partition `val`, which chooses the model |
+| `aggregate=True` in `DatasetConfigs` or `set_aggregate(True)`, which was stored as `"y"` and changed no score | Refused. Name the metadata column of the samples, as `aggregate="plant"` |
+| `partition` with percentages or stratification, which 1.6 accepted and then trained on all rows | Refused. Put a splitter in the recipe, or declare the rows or a column of each partition |
+| `squeeze_me` for a `.mat` file, and an array of three dimensions in it | Refused. Save one row for each sample |
 | An `.npy` file of 30 × 2 × 3 values gave 30 rows of six columns | One row for each sample: `np.save("x.npy", x.reshape(len(x), -1))` |
 | A MATLAB row vector in `train_x` gave one row for each value | It is one spectrum. Save a column for one value by sample: `savemat("x.mat", {"X": x.reshape(-1, 1)})` |
 | A CSV file with one field more in each row than names was read | Give the first column a title and declare `index_col: 0`, or remove the separator that ends the rows |
 | `fit_influence` in a configuration without `repetitions` gave a warning | Remove it: it never had an effect there |
-| Without `header_unit`, the names of the columns were cm⁻¹ | The unit is unknown. `wavelengths_nm()` and the steps that need wavelengths ask for `header_unit`. `Resampler` and `SpliceCorrection` read the numbers in the names, and say so |
+| Without `header_unit`, the names of the columns were cm⁻¹ | The unit is unknown. `bands("nm")` and the steps that need wavelengths ask for `header_unit`. `Resampler` and `SpliceCorrection` read the numbers in the names, and say so |
 | `aggregate_outlier_threshold` was stored, and the scores used 0.95 | Another threshold than 0.95 is refused |
 | `nirs4all.data.loaders`, `parsers`, `detection`, `schema` and `serialization` | Removed. Use `DatasetConfigs`, or `nirs4all_io` for the specification |
+| Your own file format with `register_loader` and `FileLoader`, and `DataCache` | No replacement. Read the file in Python and give the arrays: `nirs4all.dataset(X, y)`, or a pandas table in `train_x` |
+| The comparison of two configurations of `nirs4all.data.serialization` | Compare `nirs4all_io.to_spec(first)` and `nirs4all_io.to_spec(second)` |
 | `DatasetConfigSchema`, `ConfigValidator`, `ConfigNormalizer`, `normalize_config` | `nirs4all_io.to_spec(config)` gives the full specification, or an error that names the wrong value. `DatasetConfigs(config)` warns about a key without effect. On the command line: `nirs4all dataset-check --input data.yaml` |
 | `dataset.reshape_reps_to_sources(...)`, `reshape_reps_to_preprocessings(...)` | The steps `{"rep_to_sources": {"column": "plant"}}` and `{"rep_to_pp": {"column": "plant"}}` of a recipe: see {doc}`/reference/nodes/repetitions` |
 
@@ -940,6 +964,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | `GroupKFold(2)` with six pairs of spectra and two masked group labels in the array mapping | the run stops | 0.970 | The folds keep the two rows without a group together. The mask hides the original labels |
 | A search with one value of `Ridge.alpha` and the two bands reversed in the `score_data` DataFrame | 1e308 | 0.795 | The search now reads the bands by name. The old trial returned its failure value |
 | Targets read as text, for example with a cell `<LOD` | 11.8 | 32.2 | The model learned the rank of the text. The cell is now a missing target, with a warning |
+| A transformation such as `roles.SNV()` on two sources | joined, then transformed | each source alone | Two instruments have their own scale, as in the versions before 1.10. `{"merge": {"sources": "concat"}}` before the step gives the result of 1.10 |
 | A test file with the same bands in another order | 4.33 | 1.14 | Bands were matched by position, not by name |
 | `Ridge(alpha=0.1)` with CSV band headers `0;1` in training and `1;0` in test | 50.558 | 0.01016 | The header names the bands, even when it counts from zero |
 | The same Ridge with CSV target headers `0;1` in training and `1;0` in test, with 100 between targets | 100 | 0.01016 | Each prediction is scored against the target with the same name |
@@ -950,6 +975,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | `dataset.x({"site": "A"})`, a selector on a metadata column | all the rows | the rows of site A | The selector was ignored |
 | `dataset.x({"sample": [12]})` after adding a copy with values `[31, 30]` to twelve rows | no rows | `[31, 30]` | A selector can name the copy itself. Selecting the original still includes its copies |
 | An empty text among classes | a class | a missing target | |
+| `StandardScaler()` before `MSC` | a score | the run stops | The scaler gives each band a mean of zero, so the mean spectrum that MSC reads is flat: the old slopes were rounding noise. Put the scaler after MSC |
 | `MinMaxScaler()` before `MSC`, when the lowest spectrum becomes flat | 48.3 | the run stops and names the row | A flat spectrum has no slope to correct: the scaler left rounding noise, which MSC enlarged. Put the scaler after MSC. In a run on several datasets, the others go on, with a warning for the one left out |
 | `sources` or `variations` with `train_x` in one entry and `test_x` in another one | paired by position | the run stops | The model was tested on another sensor. Give each entry its files in both partitions |
 | A folder whose metadata has a column `sample_id` with a name for several scans, and a plain `KFold` | 100 % | 93.1 % (balanced accuracy) | The scans of a sample stay in one part of each fold. 1.10 did so only with a declared repetition. Rename the column when it does not name samples |
@@ -965,6 +991,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | Synthetic rows that you add to a dataset, and copies of `sample_augmentation` | in the training score | no prediction | They train, but a training score is that of your own rows |
 | Branches with a random model without a seed, and `random_state=3` for the run | 0.613 | 0.784 | Each fit has its own seed, which comes from that of the run. A branch no longer goes on with the numbers of the branch before it |
 | `feature_augmentation` of SNV, a derivative and a detrend with `"action": "replace"` | 12.51 | 12.63 | The raw spectra stayed beside the three views, and the three actions gave one result. `replace` now drops the earlier views, as its page said. Write `"add"` for the old result |
+| A network after `feature_augmentation` with three views of 10 wavelengths | one line, `(1, 30)` | three channels, `(3, 10)` | As in 1.6: the kernels of the first layer read all the views at one wavelength. Write `"force_layout": "2d"` beside `model` for a flat row. {ref}`The guide <network-input>` has every case |
 | An `n4m` augmenter such as `LinearDrift`, without a seed | 1 random change | 1 for each row | All rows got the same change |
 | `{"exclude": [filter]}` after SNV | 4.51 | 4.81 | The filter judged the spectra before SNV. Place it before SNV for the old result |
 | Branches with a model, `{"merge": "features"}`, then a second model | 0.700 | 0.489 | The second model saw one branch at a time |
@@ -981,7 +1008,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | `retrain(..., mode="full")` of a search over two values of `alpha` | the winner of the first run | the winner on the new rows | The recipe runs again, with its search. For the first winner, give its parameters in a recipe |
 | A class in the test rows that no training row has, with `MultimodalClassifier` | refused | an error in the test score | A warning names the class |
 | Classes predicted by a network | 0, 1, 2 | your labels | Remove your own conversion |
-| `val_x` in the data, without a splitter | ignored | chooses the model | The test rows chose before. They now only measure |
+| `val_x` in the data, without a splitter | test rows, or ignored beside `test_x` | chooses the model | The test rows chose before. They now only measure |
 | `nirs4all.calibrate` on whole-number targets | half width 24.7 | 1.13 | Ranks again. Calibrate again |
 | A classifier with a fitted cut at 11 in `y_processing`, tested on 10 and 12 | `robustness` measured errors on the supplied arrays | accuracy 1 for predictions 0 and 1 | The run and its archive both cut the measurements before scoring |
 | The same classifier in `calibrate` | regression intervals on supplied arrays | class sets from the probabilities | The score for 10 uses the probability of class 0 |
@@ -1006,8 +1033,8 @@ yourself keeps its result, except with `RobustPLS`. The errors come from simulat
 | `roles.LWPLS` | Near samples weigh more | 0.375 → 0.317 | `lambda_in_similarity=0` |
 | `roles.SparsePLSDA` | Linear discriminant | 27 % → 14 % wrong classes | `classifier="indicator"` |
 | `roles.RobustPLS` | Settings of the paper | 0.100 → 0.075 | None: the old result depended on the order of the rows |
-| The recipe name `n4m.RidgePLS` | Bands scaled, `ridge_lambda` 0.1 | – | `scale_x: false`, `ridge_lambda: 1` |
-| The recipe name `n4m.SparseSIMPLS` | Bands scaled | – | The class `pls4all.sklearn.SparseSimplsRegression` |
+| `n4m:models.regularized.ridge_pls` | Bands scaled, `ridge_lambda` 0.1 | – | `scale_x: false`, `ridge_lambda: 1` |
+| `n4m:models.sparse.sparse_simpls` | Bands scaled | – | The class `pls4all.sklearn.SparseSimplsRegression` |
 | `roles.REP` | `vip_threshold=0.5` | 0.40 → 0.18 | `vip_threshold=1` |
 | `roles.BiPLS`, `roles.SwpaPLS` | Up to 10 components | – | `n_components=2` |
 | `roles.YOutlierFilter`, with `"zscore"` or `"mad"` | Threshold 3 or 3.5 | 12 % → 0.1 % of ordinary rows removed | `threshold=1.5` |
@@ -1025,9 +1052,7 @@ as_in_1_10 = roles.AOMPLS(max_components=3, cv=3, op_kinds=(0, 7, 7, 8, 8, 9, 9,
 
 ### Old workspaces
 
-Version 1.11 does not open a workspace of 1.10 (a directory with `store.sqlite`), and there is no converter. A run
-there stops with `nirs4all 1.10 or an earlier version wrote it, and this version cannot read it`. The directory is
-not changed. The shortest way on is to rename it, for example to `workspace-1.10`, and to run the script again.
+This version does not read a workspace of 1.10 (a directory with `store.sqlite`), and there is no converter.
 
 Keep the 1.10 environment to read old scores. With 1.11, work in a new directory or give
 `workspace_path="project"`. The default is still `./workspace`.
@@ -1057,7 +1082,8 @@ A model file from an earlier version is refused, so train again or predict with 
 
 ### Recipes in JSON or YAML
 
-A recipe that names an old class is refused. Write the class of the [table above](#classes-that-moved-to-n4m).
+A recipe that names an old class is refused. Write the class of the [table above](#classes-that-moved-to-n4m), or of
+{doc}`python_1_6`.
 
 A recipe has no version number. If it leaves out a parameter of an `n4m` method, it now gets the
 [new default](#new-default-settings). Write the value in the file to keep the old one.

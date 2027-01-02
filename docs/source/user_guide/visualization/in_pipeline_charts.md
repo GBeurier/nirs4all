@@ -104,6 +104,35 @@ gives them their own colour. `chart_2d` and `y_chart` have these two options. A 
 Write such a chart before a step that changes the columns, because a removed row does not
 go through the next steps.
 
+`exclusion_chart` takes these options:
+
+| Option | Values | Without it |
+|---|---|---|
+| `color_by` | `"status"` (kept or removed), `"y"` (the target; the removed rows are crosses) or `"reason"` (the filter that removed the row) | `"status"` |
+| `n_components` | 2, or 3 for the three planes of the first three principal components | 2 |
+| `partition` | `"train"`, or `"all"` to add the test rows | `"train"` |
+| `title` | The title of the picture | ``Rows removed by `exclude` `` |
+| `show_legend` | `True` or `False` | `True` |
+
+`augment_chart` and `augment_details_chart` take these options:
+
+| Option | Values | Without it |
+|---|---|---|
+| `max_samples` | The largest number of originals, and of copies, in one panel | 50 |
+| `alpha_original`, `alpha_augmented` | The opacity of the lines, from 0 to 1 | 1 |
+
+The lines that `max_samples` keeps are at equal distances in the order of the targets, so a second run shows the same
+ones. The title gives the numbers, such as `50 of 220 copies shown`.
+
+```python
+[
+    {"exclude": roles.YOutlierFilter()},
+    {"exclusion_chart": {"color_by": "y", "partition": "all", "title": "Outliers of the target"}},
+    {"sample_augmentation": {"transformers": [roles.GaussianNoise()], "count": 2}},
+    {"augment_chart": {"max_samples": 20, "alpha_augmented": 0.4}},
+]
+```
+
 A chart never changes a fit, a fold or a score. A chart that cannot be drawn leaves the run as it is, and
 `result.notices` says why: for example, a run with `refit=False` has no final fit to show.
 

@@ -11,7 +11,7 @@ from nirs4all_core import _robustness
 from nirs4all._workspace.records import read_record, save_record
 from nirs4all.hosts import PythonHost
 
-from ._model_rows import model_source, points, rows_of_a_run
+from ._model_rows import external_model, model_source, points, rows_of_a_run
 from .core_run import methods_library
 
 #: The profile of the reports in a workspace.
@@ -45,7 +45,8 @@ def robustness(
             The kinds are ``spectral_noise`` (``severity`` times the standard deviation of each
             spectrum), ``spectral_offset`` (added), ``spectral_slope`` (from ``-severity / 2`` to
             ``severity / 2``), ``spectral_scale`` (times ``1 + severity``) and ``spectral_shift`` (in
-            columns). ``{"operator": {"class": "n4m:augmentation...", "params": {...}}}`` names any
+            columns). ``prediction_noise`` (``severity`` times the standard deviation of the predictions)
+            and ``prediction_bias`` (added) change the predictions alone. ``{"operator": {"class": "n4m:augmentation...", "params": {...}}}`` names any
             other augmentation of Methods.
         mode: ``"clean_frozen"`` keeps the model and its calibration.
             ``"matched_recalibration"`` calibrates again on changed spectra.
@@ -68,6 +69,7 @@ def robustness(
     """
     options = _calibration(calibration)
     rows, chosen, _ = rows_of_a_run(data, selector)
+    model = external_model(model)
     with model_source(model) as source:
         predictor = source if source is not None else lambda batch: points(model, batch)
         again = None if training is None else rows_of_a_run(training)[0]

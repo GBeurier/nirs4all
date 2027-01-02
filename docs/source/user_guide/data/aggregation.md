@@ -305,7 +305,7 @@ the same settings as constructor options.
 
 - `dataset.aggregate` → Optional[str]
 
-  Get the aggregation setting ('y' for target-based, column name, or None).
+  Get the metadata column that names the samples whose predictions are joined, or None.
 
 - `dataset.aggregate_method` → str
 
@@ -325,9 +325,9 @@ the same settings as constructor options.
 
   Name the metadata column whose rows count once in the scores. `dataset.independent_unit_ids` reads it.
 
-- `dataset.set_aggregate(value: Union[str, bool, None])` → None
+- `dataset.set_aggregate(value: str | Literal[False] | None)` → None
 
-  Enable sample-level aggregation. Pass True for y-based aggregation, column name for metadata-based, or None to disable. Normally set automatically from `repetition`.
+  Join the predictions of the rows with the same value in a metadata column. Pass False to refuse the column that `repetition` gives. `True` and `"y"` are refused: two samples can have the same target, so it does not name the samples.
 
 - `dataset.set_aggregate_method(value: Optional[str])` → None
 

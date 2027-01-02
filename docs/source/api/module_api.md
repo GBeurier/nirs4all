@@ -92,7 +92,6 @@ records in a workspace.
 | `framework("pytorch")` | Mark a function that builds a network: see {doc}`/user_guide/models/deep_learning` |
 | `is_gpu_available()`, `is_tensorflow_available()` | What this computer has |
 | `generate(choices)` | Combine lists of parameter values |
-| `run_multimodal(data, pipeline, policies)` | One model of Methods for each target, on several sources |
 | `save_experiment(...)`, `open_experiment(path)` | Keep a result in a folder of its own |
 
 ## Read an archive member

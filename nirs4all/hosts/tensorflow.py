@@ -10,7 +10,7 @@ import numpy as np
 from nirs4all.core.logging import get_logger
 from nirs4all.utils.backend import is_gpu_available
 
-from .networks import Network, NetworkHost, Rows, has_base
+from .networks import Network, NetworkHost, Rows, has_base, read_loss
 
 logger = get_logger(__name__)
 
@@ -29,7 +29,7 @@ class TensorFlowNetwork(Network):
     library = "tensorflow"
     training = frozenset({
         *FIT, *SETTINGS, "patience", "validation_split", "lr", "learning_rate", "compile", "fit", "early_stopping", "cyclic_lr", "cyclic_lr_params",
-        "reduce_lr_on_plateau", "reduce_lr_on_plateau_params", "best_model_memory",
+        "reduce_lr_on_plateau", "reduce_lr_on_plateau_params", "best_model_memory", "custom_callbacks",
     })
 
     @staticmethod
@@ -39,6 +39,12 @@ class TensorFlowNetwork(Network):
     @staticmethod
     def is_trained(model: Any) -> bool:
         return int(getattr(getattr(model, "optimizer", None), "iterations", 0)) > 0
+
+    def _channels_read(self, network: Any) -> int | None:
+        declared = getattr(network, "input_shape", None)  # A network without an `Input` has none before its first rows.
+        if not isinstance(declared, tuple):
+            return None
+        return declared[2] if len(declared) == 3 else 0 if len(declared) == 2 else None
 
     def _train(self, network: Any, rows: Rows, watch: Rows | None) -> Any:
         options = dict(self.options)
@@ -82,6 +88,7 @@ class TensorFlowNetwork(Network):
                 chosen = _sparse_loss(from_logits=True) if _from_logits(loss) else "sparse_categorical_crossentropy"
                 kept.update(loss=chosen, metrics=["accuracy"], weighted_metrics=None)
         settings = {**kept, **named}
+        settings["loss"] = read_loss(settings.get("loss"))
         if rate is not None and isinstance(settings["optimizer"], str):
             settings["optimizer"] = _optimizer(settings["optimizer"], rate)
         return settings
@@ -112,7 +119,7 @@ class TensorFlowNetwork(Network):
         return self.model.get_weights()
 
     def _with_weights(self, network: Any, weights: Any) -> Any:
-        network(np.zeros((1, *self._shape()), dtype=np.float32))  # Makes the layers that wait for the rows.
+        network(self._layout(np.zeros((1, *self.given))))  # Makes the layers that wait for the rows.
         network.set_weights(weights)
         return network
 
@@ -139,12 +146,16 @@ def _optimizer(name: str, rate: float) -> Any:
 
 
 def callbacks(options: dict[str, Any], given: list[Any], verbose: int) -> list[Any]:
-    """The callbacks of a training: those that the user made, an early stop, a changing learning rate, and the best weights at the end."""
+    """The callbacks of a training: an early stop, a changing learning rate, the best weights at the end, then new copies of those of the user."""
     from tensorflow import keras
 
-    made = list(given)
+    made: list[Any] = []
+    own = [read_loss(callback) for callback in [*given, *options.get("custom_callbacks", [])]]
+    for callback in own:
+        if not isinstance(callback, keras.callbacks.Callback):
+            raise ValueError(f"`custom_callbacks` and `callbacks` of `fit` take objects of `keras.callbacks.Callback`, and not {callback!r}.")
     stop = dict(options.get("early_stopping", {}))
-    if (stop or options.get("patience")) and not any(isinstance(callback, keras.callbacks.EarlyStopping) for callback in made):
+    if (stop or options.get("patience")) and not any(isinstance(callback, keras.callbacks.EarlyStopping) for callback in own):
         made.append(keras.callbacks.EarlyStopping(**{"monitor": "val_loss", "patience": options.get("patience", 10), "restore_best_weights": True, "verbose": int(verbose > 0), **stop}))
     if options.get("cyclic_lr"):
         cycle = {"base_lr": 0.001, "max_lr": 0.006, "step_size": 2000, **options.get("cyclic_lr_params", {})}
@@ -162,7 +173,7 @@ def callbacks(options: dict[str, Any], given: list[Any], verbose: int) -> list[A
             "monitor": "val_loss", "factor": 0.5, "patience": 5, "min_lr": 1e-7, "verbose": int(verbose > 0), **options.get("reduce_lr_on_plateau_params", {})}))
     if options.get("best_model_memory", True):
         made.append(_best_weights())
-    return made
+    return [*made, *own]
 
 
 def _best_weights() -> Any:

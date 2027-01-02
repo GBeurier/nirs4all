@@ -75,7 +75,8 @@ Architecture, operators, and contribution guidelines.
 :link-type: doc
 :class-card: sd-bg-light
 
-Old imports, results that change, new default settings and saved work for Python users.
+Old imports, results that change, new default settings and saved work for Python users. Scripts of 1.6 start with
+{doc}`../migration/python_1_6`.
 
 +++
 {bdg-warning}`Migration`
@@ -97,6 +98,7 @@ Old imports, results that change, new default settings and saved work for Python
 ../examples/index
 ../api/modules
 ../migration/python_1_11
+../migration/python_1_6
 ```
 
 ## Quick Start

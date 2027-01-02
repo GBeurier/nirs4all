@@ -121,7 +121,7 @@ A row is an observation, and a column is a feature. Check these points:
 
 ## In a web page
 
-The same JavaScript functions run in a page, with Core and Methods compiled to WebAssembly. A page has no folder: give arrays, or the text of a recipe, and keep the bytes of the `.n4a` file.
+The same JavaScript functions run in a page, with Core and Methods compiled to WebAssembly. A page has no folder: give arrays, or the text of a recipe, and keep the bytes of the `.n4a` file. `predict` reads these bytes. A recipe that takes its model from a file (`.n4a`, `.onnx`) needs Node.js.
 
 <!-- docs-test: page -->
 ```javascript
@@ -139,7 +139,7 @@ const prediction = await predict(bytes, X.slice(0, 2));
 
 ## Your own model
 
-- Python: any object with `fit` and `predict`, as in scikit-learn.
+- Python: any object with `fit` and `predict`, as in scikit-learn, or `controller` for functions. `register_controller` adds the objects of another library: see {doc}`/developer/architecture`.
 - R: `nirs4all_operator("ranger::ranger")` for a function of a package, or `nirs4all_controller(fit = , predict = )` for yours. See the [guide of R](https://github.com/GBeurier/nirs4all/blob/main/r/docs/README.md).
 - Octave and MATLAB: `controller`. See the [page of the package](https://github.com/GBeurier/nirs4all/blob/main/core/bindings/matlab/README.md#your-own-models).
 - JavaScript, in Node.js: `controller`. See the [page of the package](https://github.com/GBeurier/nirs4all/blob/main/core/bindings/wasm/README.md#your-own-models).

@@ -25,18 +25,11 @@ if TYPE_CHECKING:
     from nirs4all_core._generator import expand_recipe, generate_variants, get_keyword_registry
     from nirs4all_core._metrics import diagnostics
     from nirs4all_core._native import UnsupportedRecipe
-    from nirs4all_core._native_multimodal import NativeMultimodal, run_multimodal
     from nirs4all_core._native_pipeline import (
-        bind_training_runtimes,
         command,
         generate,
         native_json,
         operator,
-        prepare_python_runtime,
-        prepare_r_runtime,
-        resolve_python_runtime,
-        resolve_r_runtime,
-        restore_runtimes,
     )
     from nirs4all_core._native_workspace import workspace
     from nirs4all_core._results import open_experiment, save_experiment
@@ -65,6 +58,7 @@ if TYPE_CHECKING:
         robustness_report,
         save_workspace_calibrated_result,
         save_workspace_robustness_report,
+        trained,
     )
     from .api.calibrate import calibrate as calibrate
     from .api.explain import explain as explain
@@ -77,6 +71,7 @@ if TYPE_CHECKING:
     from .data.dataset import (
         dataset,
     )
+    from .hosts.controllers import controller, register_controller
     from .utils import framework, is_gpu_available, is_tensorflow_available
     from .visualization.core_charts import (
         chart,
@@ -84,7 +79,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ExplainResult",
-    "NativeMultimodal",
     "PredictResult",
     "PredictionInterval",
     "Predictions",
@@ -94,7 +88,6 @@ __all__ = [
     "UnsupportedRecipe",
     "Workspace",
     "apply_calibration",
-    "bind_training_runtimes",
     "calibrate",
     "calibrate_predictions",
     "change_spectra",
@@ -132,37 +125,31 @@ __all__ = [
     "pipeline_columns",
     "predict",
     "predict_calibrated",
-    "prepare_python_runtime",
-    "prepare_r_runtime",
-    "resolve_python_runtime",
-    "resolve_r_runtime",
-    "restore_runtimes",
     "results",
+    "register_controller",
     "retrain",
     "robustness",
     "robustness_report",
     "robustness_rows",
     "run",
-    "run_multimodal",
     "save_experiment",
     "save_workspace_calibrated_result",
     "save_workspace_robustness_report",
     "scoring_targets",
     "session",
     "set_active_workspace",
+    "trained",
     "trained_on",
     "training_columns",
     "transform",
     "workspace",
 ]
 _MODULES = {
-    "NativeMultimodal": "nirs4all_core._native_multimodal",
     "Predictions": "nirs4all_core._run_result",
     "RunResult": "nirs4all_core._run_result",
     "UnsupportedRecipe": "nirs4all_core._native",
     "Workspace": "nirs4all_core._workspace",
     "apply_calibration": "nirs4all_core._conformal",
-    "bind_training_runtimes": "nirs4all_core._native_pipeline",
     "calibrate_predictions": "nirs4all_core._conformal",
     "command": "nirs4all_core._native_pipeline",
     "compare_preprocessings": "nirs4all_core._charts",
@@ -177,20 +164,16 @@ _MODULES = {
     "open_experiment": "nirs4all_core._results",
     "open_workspace": "nirs4all_core._workspace",
     "operator": "nirs4all_core._native_pipeline",
-    "prepare_python_runtime": "nirs4all_core._native_pipeline",
-    "prepare_r_runtime": "nirs4all_core._native_pipeline",
-    "resolve_python_runtime": "nirs4all_core._native_pipeline",
-    "resolve_r_runtime": "nirs4all_core._native_pipeline",
-    "restore_runtimes": "nirs4all_core._native_pipeline",
     "robustness_rows": "nirs4all_core._robustness",
-    "run_multimodal": "nirs4all_core._native_multimodal",
     "save_experiment": "nirs4all_core._results",
     "workspace": "nirs4all_core._native_workspace",
     "get_active_workspace": "._workspace",
     "set_active_workspace": "._workspace",
     "chart": ".visualization.core_charts",
+    "controller": ".hosts.controllers",
     "dataset": ".data.dataset",
     "framework": ".utils",
+    "register_controller": ".hosts.controllers",
     "is_gpu_available": ".utils",
     "is_tensorflow_available": ".utils",
 }
@@ -209,18 +192,12 @@ def __dir__() -> list[str]:
     return sorted(set(globals()) | set(__all__))
 
 
-def controller(functions: Any) -> Any:
-    """Make a Python operator host from its members."""
-    from .hosts import PythonHost
-
-    return PythonHost(functions)
-
-
 def load_model(path: Any) -> Any:
-    """Load a trusted model with the Python host used by predict."""
+    """Load a trusted model with the Python host used by predict, or the trained model of another program."""
+    from .api._trained import trained_operator
     from .api.core_model import core_model
 
-    return core_model(path)
+    return trained_operator(path) or core_model(path)
 
 
 def change_spectra(datasets: Any, scenario: dict[str, Any], *, sources: Any = None, methods_library_path: Any = None, cli: Any = None) -> list[dict[str, Any]]:

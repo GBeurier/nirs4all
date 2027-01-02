@@ -96,6 +96,7 @@ The JSON and YAML recipes refer to Python classes. The Python tab creates the sa
 | `IntegerKBinsDiscretizer` | Concentrations become integer bin labels | A class label; original continuous values are lost |
 | `RangeDiscretizer` | Values become declared interval labels | A range/category, not an exact concentration |
 | List under `y_processing` | Several operations in sequence | Invert reversible operations in reverse order |
+| `None`, also as a choice: `{"y_processing": {"_or_": [None, StandardScaler()]}}` | The targets stay as they are | Nothing to invert |
 
 **Expected result:** `X` stays unchanged. Scaling preserves the number of target columns and returned regression predictions regain their units when inversion is supported. Discretization changes the task to classification.
 

@@ -1,5 +1,6 @@
 """The functions of nirs4all: train, predict, explain and calibrate. Core runs all of them."""
 
+from ._trained import trained
 from .archive import inspect_n4a
 from .calibrate import (
     calibrate,
@@ -47,5 +48,6 @@ __all__ = [
     "save_workspace_calibrated_result",
     "save_workspace_robustness_report",
     "session",
+    "trained",
     "transform",
 ]

@@ -10,9 +10,9 @@ nirs4all_export(object, path)
 nirs4all_load_model(path)
 }
 \arguments{
-\item{object}{What \code{\link[=nirs4all_run]{nirs4all_run()}}, \code{\link[=nirs4all_retrain]{nirs4all_retrain()}} or \code{\link[=nirs4all_run_multimodal]{nirs4all_run_multimodal()}} returned, or a session.}
+\item{object}{What \code{\link[=nirs4all_run]{nirs4all_run()}} or \code{\link[=nirs4all_retrain]{nirs4all_retrain()}} returned, or a session.}
 
-\item{path}{A \code{.n4a} file, or a \code{.json} file for the record of a run. A multimodal model has a \code{.json} file.}
+\item{path}{A \code{.n4a} file, or a \code{.json} file for the record of a run.}
 }
 \value{
 \code{nirs4all_export()}: the path. \code{nirs4all_load_model()}: the model.

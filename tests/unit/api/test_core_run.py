@@ -487,6 +487,39 @@ def test_inline_and_file_recipes_reach_core_verbatim(tmp_path, monkeypatch, suff
     assert seen == [text, text]
 
 
+@pytest.mark.parametrize("form", ["json", "yaml"])
+def test_a_long_recipe_on_one_line_is_no_file_name(form):
+    text = json.dumps([{"class": "sklearn.linear_model.Ridge", "name": "ridge" * 1000}])
+    assert nirs4all.run(text if form == "json" else f"pipeline: {text}", (X, Y), save_artifacts=False).best
+
+
+@pytest.mark.parametrize("kind, name, low, high", [(float, "float", 0.1, 1.0), (int, "int", 1, 9)])
+def test_a_search_takes_the_types_of_python(kind, name, low, high):
+    """`(int, 1, 9)` is `("int", 1, 9)`, in `finetune_params` and in `tuning`."""
+    def chosen(alpha, tuning=False):
+        search = {"n_trials": 3, "seed": 2}
+        if tuning:
+            return nirs4all.run([KFold(3), Ridge()], (X, Y), tuning={**search, "space": {"model.alpha": alpha}}, save_artifacts=False).tuning_best_params["model.alpha"]
+        return nirs4all.run([KFold(3), {"model": Ridge(), "finetune_params": {**search, "model_params": {"alpha": alpha}}}], (X, Y), save_artifacts=False).best["best_params"]["alpha"]
+
+    expected = chosen((name, low, high))
+    assert isinstance(expected, kind) and low <= expected <= high
+    for written in ((kind, low, high), [kind, low, high], {"type": kind, "low": low, "high": high}):
+        assert chosen(written) == expected
+    assert chosen((kind, low, high), tuning=True) == chosen((name, low, high), tuning=True)
+
+
+@pytest.mark.parametrize("step", ["nirs4all.operators.transforms.SavitzkyGolay", {"class": "nirs4all.operators.transforms.SavitzkyGolay"}, {"model": "nirs4all.operators.models.sklearn.nipals.PLS"}])
+def test_a_class_that_left_nirs4all_names_the_migration_page(step):
+    with pytest.raises(ValueError, match="nirs4all has no `nirs4all.operators.* earlier version, https://.*/migration/python_1_11.html"):
+        nirs4all.run([step, Ridge()], (X, Y), save_artifacts=False)
+
+
+def test_steps_shared_out_in_two_lists_are_no_recipe():
+    with pytest.raises(nirs4all.UnsupportedRecipe, match=r"each list inside the list is a complete recipe.*`\[scaler, splitter, model\]`"):
+        nirs4all.run([[StandardScaler(), KFold(3)], [Ridge()]], (X, Y), save_artifacts=False)
+
+
 def test_a_run_changes_neither_the_arrays_nor_the_operators_of_the_user():
     """Also with steps that write on their input."""
     spectra, targets = X.copy(), Y.copy()

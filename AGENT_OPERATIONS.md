@@ -80,8 +80,7 @@ Run these commands in `core/`.
 For a catalog change, follow the [catalog test guide](core/tests/parity/catalog/README.md).
 Start with the weighted PLS case in `operands.json`. Reorder the keyed weights
 and expect unchanged predictions. Remove a training weight and expect refusal.
-Exercise the linked runtime with role-state export and cold replay. The
-path-opening portable N4MM session requires the dynamic build.
+Exercise the linked runtime with role-state export and cold replay.
 
 ```sh
 cargo clippy --locked --workspace --all-targets -- -D warnings

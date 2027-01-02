@@ -264,7 +264,8 @@ nirs4all_conformal_metrics <- function(prediction, y_true, sample_ids = NULL, un
 #'   Unnamed rows have numbers within this dataset. Scans of one sample give one calibration score.
 #' @param data Labelled rows that did not train the model.
 #' @param scenarios A list of changes, as `list(kind = "spectral_noise", severity = 0.1, random_state = 1)`. The kinds are `spectral_noise`,
-#'   `spectral_offset`, `spectral_slope`, `spectral_scale` and `spectral_shift`. `list(operator = list(class = "n4m:augmentation...", params = ...))`
+#'   `spectral_offset`, `spectral_slope`, `spectral_scale` and `spectral_shift`, and for the
+#'   predictions alone `prediction_noise` and `prediction_bias`. `list(operator = list(class = "n4m:augmentation...", params = ...))`
 #'   names any other augmentation of Methods.
 #' @param mode `"clean_frozen"` keeps the model and its calibration. `"matched_recalibration"` calibrates again on changed
 #'   spectra. `"structural_refit"` trains the recipe again on `training` after the change.

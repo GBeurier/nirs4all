@@ -32,7 +32,8 @@ Unnamed rows have numbers within this dataset. Scans of one sample give one cali
 \item{data}{Labelled rows that did not train the model.}
 
 \item{scenarios}{A list of changes, as \code{list(kind = "spectral_noise", severity = 0.1, random_state = 1)}. The kinds are \code{spectral_noise},
-\code{spectral_offset}, \code{spectral_slope}, \code{spectral_scale} and \code{spectral_shift}. \code{list(operator = list(class = "n4m:augmentation...", params = ...))}
+\code{spectral_offset}, \code{spectral_slope}, \code{spectral_scale} and \code{spectral_shift}, and for the
+predictions alone \code{prediction_noise} and \code{prediction_bias}. \code{list(operator = list(class = "n4m:augmentation...", params = ...))}
 names any other augmentation of Methods.}
 
 \item{mode}{\code{"clean_frozen"} keeps the model and its calibration. \code{"matched_recalibration"} calibrates again on changed

@@ -146,7 +146,7 @@ The Python tab uses idiomatic objects. JSON and YAML use the equivalent
 | `instance` | Restore internal serialized state | Generated internal artifacts; do not handwrite |
 | `params` | Constructor keyword arguments | `n_components`, `alpha`, window length |
 | `name` | Display label | Recognizable reports and traces |
-| `force_layout` | Requested input representation | Models with specific matrix/tensor requirements |
+| `force_layout` | The array that a network reads | A network with its own order of channels |
 
 `params` configures construction. It is not the place for fitting-only arguments
 such as training epochs; those belong in the model training configuration.
@@ -198,7 +198,8 @@ identical fitted data and settings. The name changes the report label only.
 
 ## Choose a layout deliberately
 
-With 48 observations, three equal-width views and 31 features:
+`force_layout` stands beside `model`, for a network. Every other operator reads a table, which is `2d`, and refuses the
+other values. With 48 observations, three equal-width views and 31 features:
 
 | `force_layout` | Representation | Appropriate consumer |
 |---|---|---|

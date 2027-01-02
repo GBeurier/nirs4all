@@ -101,7 +101,7 @@ class Chart:
                 style = "--" if series["dashed"] else "-"
                 for at, (line, own) in enumerate(zip(lines, color(len(lines)), strict=True)):
                     place = (np.full(len(x), at if name else values[at]), line) if depth else (line,)
-                    artist, = axes.plot(x, *place, style, color=own, linewidth=1.5 if spectral or series["dashed"] else 0.8)
+                    artist, = axes.plot(x, *place, style, color=own, alpha=series.get("opacity"), linewidth=1.5 if spectral or series["dashed"] else 0.8)
                     shown.setdefault(series["names"][at] if series["dashed"] else name, artist)
             elif series["kind"] == "spans":
                 for (left, right), share in zip(series["bounds"], values, strict=True):
@@ -118,7 +118,7 @@ class Chart:
                 low, high = (np.asarray(series[side], dtype=np.float64) for side in ("low", "high"))
                 shown.setdefault(name, axes.fill_between(x, low, high, color=legend[name], alpha=0.25, linewidth=0))
             elif series["kind"] == "points":
-                shown.setdefault(name, axes.scatter(x, series["y"], s=14, color=color(len(x)), alpha=0.7))
+                shown.setdefault(name, axes.scatter(x, series["y"], s=14, color=color(len(x)), alpha=0.7, marker="x" if series.get("crossed") else "o"))
             elif series["kind"] == "bars":
                 if spectral:
                     bars = axes.bar(x, series["height"], series["width"], series["base"], color=colors.to_rgba(0.2 + 0.8 * values), edgecolor="black", linewidth=0.5)
@@ -155,7 +155,7 @@ class Chart:
         if scale and (not spectral or len(figure.axes) == 2):
             figure.colorbar(colors, ax=figure.axes if spectral else axes, label=scale["label"])
         named = {name: artist for name, artist in shown.items() if name is not None}
-        if named and not spectral:
+        if named and not spectral and not self.description.get("hide_legend"):
             axes.legend(named.values(), named.keys(), fontsize="small")
 
 
@@ -209,7 +209,8 @@ def chart(
         name: The name of the chart.
         result: A result of ``nirs4all.run``, or an experiment of a workspace. Of a run on several datasets, give one of
             ``result.per_dataset``.
-        dataset: A ``SpectroDataset`` or a dataset of Core. With a ``result``, the name of the dataset to show.
+        dataset: What ``nirs4all.run`` takes: ``(X, y)``, a file, a dictionary or a dataset. With a ``result``, a text is the name
+            of the dataset to show.
         pipeline: For ``folds``: the recipe, to see the folds of its run on ``dataset`` before a model is fitted.
         random_state: The random state of that run.
         file: Save the chart to this path. Core draws SVG and PNG.
@@ -232,19 +233,17 @@ def chart(
 
     from nirs4all.api.core_run import _as_written, _named_columns, _with_steps, in_text, item_of, methods_library
     from nirs4all.api.results import ExplainResult
-    from nirs4all.data.dataset import SpectroDataset
 
     if isinstance(result, ExplainResult):
         result = result.explanation
 
     if random_state is not None:
         options["random_state"] = random_state
-    preview = pipeline is not None
-    if preview:
+    if isinstance(dataset, DataProvider):
+        dataset = dataset.materialize()
+    if pipeline is not None:
         from nirs4all.hosts import PythonHost
 
-        if isinstance(dataset, DataProvider):
-            dataset = dataset.materialize()
         pipeline = _as_written(pipeline, named=False)
         if isinstance(dataset, MultimodalDataset):
             pipeline = _with_steps(pipeline, lambda steps: _named_columns(steps, [dataset]))
@@ -252,7 +251,8 @@ def chart(
         options["host"] = PythonHost()
         options.setdefault("methods_library_path", methods_library())
     record = isinstance(dataset, Dataset) or isinstance(dataset, dict) and "dataset" in dataset
-    if isinstance(dataset, SpectroDataset) or preview and dataset is not None and not record:
+    name_only = result is not None and isinstance(dataset, str)
+    if dataset is not None and not record and not name_only:
         item = item_of(dataset)
         dataset = {**item, "dataset": in_text(item["dataset"])}
     description = core_chart(

@@ -71,7 +71,7 @@ The JSON and YAML recipes refer to Python classes. The Python tab creates the sa
 | Direct `class` with `params` | Construct one transform in a serialized recipe |
 | `preprocessing` with a transform/list | Explicitly group feature processing |
 | Python transformer object | The same operation for interactive use |
-| `force_layout` | Request 2D/3D layout for an operator that needs it |
+| `force_layout` | `2d` alone: a transform reads a table. The other values are for a network |
 | SNV `axis=1` | Normalize each spectrum independently |
 | SNV `with_mean`, `with_std`, `ddof`, `copy` | Control centering, scaling, variance convention and copying |
 | SG `window_length`, `polyorder`, `deriv`, `delta` | Window, polynomial degree, derivative order and channel spacing |

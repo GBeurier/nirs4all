@@ -142,9 +142,9 @@ pipeline = [
 ]
 ```
 
-### Error: "The pipeline has no model step"
+### The run has no score
 
-Add a model to your pipeline:
+A recipe of transformations alone gives the transformed spectra. Add a model to have predictions and scores:
 
 ```python
 from sklearn.preprocessing import MinMaxScaler
@@ -464,4 +464,5 @@ Open an issue on GitHub with:
 - {doc}`/getting_started/installation` - Installation guide
 - {doc}`/getting_started/quickstart` - Quick start tutorial
 - {doc}`/migration/python_1_11` - Changes of version 1.11
+- {doc}`/migration/python_1_6` - Changes since version 1.6
 - {doc}`/user_guide/troubleshooting/dataset_troubleshooting` - Dataset troubleshooting

@@ -31,6 +31,10 @@
   describe <- function(roles, params = list(), open = FALSE, stateless = FALSE, labels = FALSE) list(
     roles = as.list(roles), capabilities = as.list(c(if (open) "open_params", if (stateless) "stateless", if (labels) "labelled_rows")),
     inputs = .nirs4all_host_inputs(roles, made), columns = made$columns, params = params, library = paste(package, utils::packageVersion(package)))
+  if (operator == .nirs4all_trained_class) return(list(
+    roles = list("transformer", "regressor", "classifier"), capabilities = list("trained", "stateless"),
+    inputs = list(x = "required", y = "optional", sample_weight = "none", groups = "none", metadata = "none"),
+    params = lapply(c("file", "name", "sha256", "object"), function(name) list(name = name, type = "any")), library = R.version.string))
   if (operator %in% .nirs4all_saved) {
     kind <- names(.nirs4all_saved)[.nirs4all_saved == operator]
     roles <- if (kind != "model") kinds[[kind]] else if (is.null(made)) both else roles_of(made$task)
@@ -255,10 +259,14 @@
         list(fields = list(result = picture$format), block = bytes)
       },
       describe = {
-        made <- if (!is.null(call$task$role)) .nirs4all_host_controller(call)
+        made <- if (!is.null(call$task$role) && call$operator != .nirs4all_trained_class) .nirs4all_host_controller(call)
         list(fields = list(operator = .nirs4all_host_describe(call$operator, made)))
       },
       fit = {
+        if (call$operator == .nirs4all_trained_class) {
+          model <- .nirs4all_trained_model(call, x, y, state)
+          return(list(fields = keep(c(list(controller = .nirs4all_trained_controller(model)), model))))
+        }
         found <- .nirs4all_fit(call, .nirs4all_host_controller(call), x, y)
         list(fields = c(keep(found$model), list(seeded = found$seeded)))
       },
@@ -273,10 +281,10 @@
       split = .nirs4all_host_folds(call, x, y),
       mask = .nirs4all_host_mask(call, made, model, x, y),
       # The controller comes from the recipe again, so the state is what the library made.
-      export = list(block = serialize(model[c("classes", "state", "seed")], NULL)),
+      export = list(block = serialize(model[intersect(c("classes", "state", "seed", "own"), names(model))], NULL)),
       load = {
         saved <- unserialize(state)
-        saved$controller <- .nirs4all_host_controller(call)
+        saved$controller <- if (call$operator == .nirs4all_trained_class) .nirs4all_trained_controller(saved) else .nirs4all_host_controller(call)
         list(fields = keep(saved))
       },
       release = {

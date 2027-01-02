@@ -42,4 +42,5 @@ prediction = nirs4all.predict("model.n4a", X_new)
 | The words of a recipe | [Pipeline keywords](../docs/source/reference/pipeline_keywords.md) |
 | How to write a recipe, with examples | [Onboarding](../docs/source/ai_onboarding.md) |
 | A name of version 1.10 | [Migration](../docs/source/migration/python_1_11.md) |
+| A name of version 1.6 | [Migration from 1.6](../docs/source/migration/python_1_6.md) |
 | Commands, tests and checks | [Agent workflow](../docs/AGENT_WORKFLOW.md) |

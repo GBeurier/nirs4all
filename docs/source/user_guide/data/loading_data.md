@@ -160,8 +160,8 @@ models require independent inner folds and are refused on this route.
 | Excel | `.xlsx`, `.xls` | The first sheet, or the one that `sheet_name` names |
 | MATLAB | `.mat` | Name the array with `variable` when the file holds several |
 | NumPy | `.npy`, `.npz` | Name the array with `key` when an `.npz` file holds several |
-| Parquet | `.parquet` | Columnar format, efficient for large data |
-| Compressed | `.csv.gz`, `.csv.bz2`, `.csv.xz`, `.zip`, `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz` | Name the file with `member` when an archive holds several. |
+| Parquet | `.parquet` | Columnar format, efficient for large data. `columns` and `filters` choose what is read. A folder of files, with subfolders such as `site=A`, is one table |
+| Compressed | `.csv.gz`, `.csv.bz2`, `.csv.xz`, `.zip`, `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz` | Name the file with `member` when an archive holds several. `password` opens a protected `.zip` |
 
 The paths in a JSON or YAML configuration are relative to that file. The paths in a Python
 dictionary are relative to the working directory.
@@ -195,6 +195,28 @@ A file that does not fit these settings is refused, and the message says what to
 - `splits consistently on ","`: declare `"delimiter": ","`;
 - `text among the spectra` with a cell such as `5,1`: declare `"decimal_separator": ","`.
   A column of sample names among the spectra gives the same message. Move it to a metadata file.
+
+The exports of instruments often have other lines around the table. These parameters have the names and the effect of
+`pandas.read_csv`:
+
+```python
+"train_x_params": {
+    "skiprows": 2,            # Lines above the table, or a list such as [1] of lines to leave out
+    "skipfooter": 1,          # Lines below it, such as a mean
+    "comment": "#",           # The rest of a line after this character
+    "delimiter": "\\s+",      # A regular expression: here, any number of spaces
+    "thousands": ",",         # 1,234.5
+    "names": ["id", "1000"],  # Names of all the columns, with has_header
+    "has_header": False,
+    "on_bad_lines": "warn",   # Leave out the rows with too many fields, or "skip" without a warning
+}
+```
+
+`on_bad_lines` removes rows. Join the other files by sample name, not by position, when you use it. An empty line
+is a sample without values. `skiprows: [1]` leaves out the one below the column names.
+
+A file in UTF-16 with a byte order mark is read as it is. Without this mark, declare `"encoding": "utf-16-le"` or
+`"utf-16-be"`.
 
 ### Excel Configuration
 

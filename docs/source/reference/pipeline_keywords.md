@@ -218,6 +218,7 @@ Branches receive disjoint subsets of samples.
 ```
 
 **Notes:**
+- Until a merge, the steps after a branch run on each of its lists.
 - Duplication branches are typically followed by `{"merge": "predictions"}` for stacking.
 - Separation branches are typically followed by `{"merge": "concat"}` to reassemble samples.
 - A `by_metadata` model branch without a merge keeps one line of scores per group in `result.predictions`. `result.cv_best_score` and `result.best_score` cover the held-out rows of all groups, as after `{"merge": "concat"}`.
@@ -257,7 +258,7 @@ Combines outputs from preceding branches.
 
 For duplication branches, `"auto"`, `True`, and `{"branch": "auto"}` select feature merging; `"concat"` also collects features in this context. A feature merge needs a downstream model. The indexed `{"features": [0, 1]}` form uses only those branch outputs, in the listed order. `"all"` combines branch features and branch-model predictions for a downstream model.
 
-A `by_source` branch needs a merge just after it: `"concat"` before one model for all sources, `"mean"` when each source ends with its own model, or `"predictions"` before a model that learns from the models of the sources.
+The steps between a `by_source` branch and its merge run on each source. The merge is `"concat"` before one model for all sources, `"mean"` when each source ends with its own model, or `"predictions"` before a model that learns from the models of the sources. Without a merge, each source keeps its own model.
 
 ---
 
@@ -351,6 +352,7 @@ from n4m import roles
 **Notes:**
 - Different from `feature_augmentation` which creates separate preprocessing views.
 - `concat_transform` produces a single 2D matrix with concatenated features.
+- `{"concat_transform": {"name": "block", "operations": [...]}}` is the long form, with a name. An entry of the list can be another `concat_transform`, whose columns take its place.
 
 ---
 

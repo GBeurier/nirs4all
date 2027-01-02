@@ -61,33 +61,6 @@ def test_torch_force_layout_2d_reaches_fit_and_replays(tmp_path) -> None:
 
 @pytest.mark.tensorflow
 @pytest.mark.parity
-def test_tensorflow_custom_callbacks_refused_before_fit(tmp_path, monkeypatch) -> None:
-    """The native path rejects undeclared Python callbacks before fitting."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "-1")
-    pytest.importorskip("tensorflow")
-    from tensorflow.keras.callbacks import Callback
-
-    import nirs4all
-    from nirs4all.operators.models.tensorflow.nicon import customizable_decon
-
-    class Probe(Callback):
-        pass
-
-    rng = np.random.default_rng(2401)
-    x = rng.uniform(0, 1, (8, 64)).astype(np.float32)
-    y = rng.uniform(0, 1, (8, 1)).astype(np.float32)
-    pipeline = [
-        KFold(2),
-        {"model": customizable_decon, "train_params": {
-            "epochs": 1, "batch_size": 4, "custom_callbacks": [Probe()],
-        }},
-    ]
-    with pytest.raises(ValueError, match="Probe` for Core"):
-        nirs4all.run(pipeline, (x, y), workspace_path=tmp_path / "dagml", save_charts=False, verbose=0)
-
-
-@pytest.mark.tensorflow
-@pytest.mark.parity
 def test_the_learning_rate_of_tensorflow_goes_up_and_down(monkeypatch) -> None:
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "-1")
     keras = pytest.importorskip("keras")

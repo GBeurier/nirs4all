@@ -42,7 +42,7 @@ def detect_signal_type(
     """Find what spectra measure from their values, with the detector of `n4m`.
 
     Args:
-        spectra: One row for each sample.
+        spectra: One row for each sample. The missing cells are left out.
         wavelengths: The bands of the columns. They show the water bands, which tell reflectance from transmittance.
         wavelength_unit: "nm" or "cm-1".
         confidence_threshold: The least confidence for a known type. IO defaults to 0.7.
@@ -60,8 +60,8 @@ def _signal(x: np.ndarray, info: dict[str, Any]) -> tuple[SignalType, float, str
     import n4m
     from nirs4all_core._native import dataset_signal_json
 
-    from nirs4all.core.procedures import _matrix
-
+    if x.ndim != 2:
+        raise ValueError("The spectra are a matrix with one row for each sample")
     library = os.environ.get("N4M_LIBRARY_PATH") or str(n4m.library_path())
-    answer = json.loads(dataset_signal_json(json.dumps(info), _matrix(x).astype("<f8", copy=False).tobytes(), library))
+    answer = json.loads(dataset_signal_json(json.dumps(info), np.asarray(x, dtype="<f8").tobytes(), library))
     return SignalType(answer["signal"]), answer["confidence"], answer["reason"]

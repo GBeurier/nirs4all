@@ -114,7 +114,7 @@ pip install nirs4all[keras]
 # With JAX support
 pip install nirs4all[jax]
 
-# With all ML frameworks (CPU versions)
+# With TensorFlow, PyTorch, Keras, JAX, Optuna, ONNX, SHAP and LIME (CPU versions)
 pip install nirs4all[all]
 ```
 

@@ -18,77 +18,31 @@ owner <- function(result) raw(nirs4all_native_json(result))
 
 json_of <- function(path) jsonlite::fromJSON(read_text(path), simplifyVector = FALSE)
 methods <- Sys.getenv("N4M_LIBRARY_PATH", Sys.getenv("N4M_LIB_PATH"))
-digest <- Sys.getenv("N4M_EXPECTED_LIBRARY_SHA256")
 file_in <- function(work, suffix) file.path(work, paste0(host, ".", suffix))
 
 # A JSON null stays a missing cell: unlist() would drop it and shift the row.
 cell <- function(value) if (is.null(value)) NA_real_ else as.numeric(value)
 matrix_of <- function(document) do.call(rbind, lapply(document$x, function(row) vapply(row, cell, 0)))
 
-# A file of an earlier release: each operation answers with JSON text or refuses.
-saved_file <- function(plan, work) {
+# A file that another host wrote: each operation answers with JSON text or refuses.
+saved_file <- function(plan) {
   answers <- vapply(unlist(plan$operations), function(name) tryCatch(
-    paste0("{\"status\":\"ok\",\"value\":", saved_operation(name, plan, work), "}"),
+    paste0("{\"status\":\"ok\",\"value\":", saved_operation(name, plan), "}"),
     error = function(error) to_json(list(status = "refused", message = conditionMessage(error)))), "")
   list(fit = raw(paste0("{", paste0(vapply(unlist(plan$operations), to_json, ""), ":", answers, collapse = ","), "}")),
        replay = raw("null"))
 }
 
-saved_operation <- function(name, plan, work) {
+saved_operation <- function(name, plan) {
   file <- plan$file
-  retrain <- identical(name, "retrain")
-  answer <- function(prediction, model = "null") paste0("{\"model\":", model, ",\"prediction\":", prediction, "}")
-  if (plan$kind %in% c("recipe", "canonical")) {
-    if (identical(name, "open")) return(owner(nirs4all_inspect_n4a(file)))
-    if (identical(plan$kind, "recipe")) {
-      members <- file_in(work, "members")
-      nirs4all_command("n4a-read", list(archive = file, directory = members, artifact = "recipe"))
-      return(portable(json_of(list.files(members, pattern = "^member-", full.names = TRUE)[[1L]]), json_of(plan$data)))
-    }
-    model <- "null"
-    native <- list(methods_library = methods, methods_library_sha256 = digest, expected_archive_sha256 = plan$sha256)
-    if (retrain) {
-      retrained <- file_in(work, "retrained.n4a")
-      model <- owner(nirs4all_command("n4a-retrain", c(native, list(archive = file, input = plan$data, destination = retrained,
-        run_id = "run:retrain", container_id = "retrain"))))
-      native$expected_archive_sha256 <- jsonlite::fromJSON(model)$archive_sha256
-      file <- retrained
-    }
-    return(answer(owner(nirs4all_command("n4a-predict", c(native, list(archive = file, entrypoint = "predict-external", input = plan$query,
-      source_id = "spectra", partition = "test", request_id = "request", run_id = "run:predict")))), model))
-  }
-  if (identical(name, "open")) {
-    if (identical(plan$kind, "host")) return(owner(nirs4all_inspect_n4a(file)))
-    if (identical(plan$kind, "experiment")) return(owner(nirs4all_open_experiment(file)))
-    if (identical(plan$kind, "workspace")) return(stored(file))
-  }
-  if (identical(plan$kind, "roles")) {
-    fitted <- raw(read_text(file))
-    apply_role <- function(...) owner(nirs4all_command("role-apply", list(methods_library = methods), as.character(to_json(list(fitted = fitted, ...), json_verbatim = TRUE))))
-    if (identical(name, "open")) return(paste0('{"envelope":', fitted, ',"loaded":', apply_role(), '}'))
-    if (retrain) {
-      rows <- json_of(plan$data)
-      fitted <- owner(nirs4all_command("role-fit", list(methods_library = methods),
-          list(recipe = json_of(file)$recipe, sample_ids = rows$sample_ids, x = rows$x, labels = rows$y)))
-    }
-    query <- json_of(plan$query)
-    applied <- jsonlite::fromJSON(apply_role(x = query$x), simplifyVector = FALSE)
-    return(to_json(list(sample_ids = query$sample_ids, values = applied$values)))
-  }
-  model <- if (identical(plan$kind, "workspace")) nirs4all_model(nirs4all_open_workspace(file), plan$run_id) else nirs4all_load_model(file)
-  if (identical(name, "open")) return(owner(model))
-  if (retrain) model <- nirs4all_retrain(model, read_text(plan$data))
+  if (identical(name, "open")) return(switch(plan$kind,
+    host = owner(nirs4all_inspect_n4a(file)),
+    experiment = owner(nirs4all_open_experiment(file)),
+    workspace = stored(file),
+    owner(nirs4all_load_model(file))))
   query <- json_of(plan$query)
   rows <- if (is.null(query$x)) read_text(plan$query) else list(X = matrix_of(query), sample_ids = unlist(query$sample_ids))
-  answer(owner(nirs4all_predict(model, rows)), owner(model))
-}
-
-# A holdout recipe goes to its own command of Core, as in the other languages.
-portable <- function(recipe, dataset) {
-  request <- list(schema_version = 1L, definition = recipe)
-  request$profile <- nirs4all_command("portable-pipeline-plan", record = request)$profile
-  request$dataset <- dataset
-  owner(nirs4all_command("portable-pipeline-run", list(methods_library = methods), request))
+  paste0("{\"prediction\":", owner(nirs4all_predict(nirs4all_load_model(file), rows)), "}")
 }
 
 quietly <- function(recipe, dataset, ..., save_artifacts = FALSE) nirs4all_run(recipe, dataset, save_artifacts = save_artifacts, save_charts = FALSE, ...)
@@ -210,7 +164,7 @@ dataset_calls <- function(recipe) {
 }
 
 observe <- function(plan, work) {
-  if (identical(plan$route, "archive")) return(saved_file(plan, work))
+  if (identical(plan$route, "archive")) return(saved_file(plan))
   if (plan$route %in% c("host", "fold-cv")) return(user_run(plan, work))
   if (identical(plan$route, "importance")) {
     recipe <- plan$recipe
@@ -297,11 +251,6 @@ observe <- function(plan, work) {
   operands <- if (!is.null(plan$operands)) json_of(plan$operands)
   query <- if (!is.null(plan$query)) json_of(plan$query)
   none <- raw("null")
-  if (identical(plan$route, "portable")) {
-    recipe <- plan$recipe
-    if (!is.null(plan$recipe_file)) recipe <- nirs4all_command("recipe-read", list(input = plan$recipe_file))
-    return(list(fit = portable(recipe, json_of(plan$data)), replay = none))
-  }
   if (identical(plan$route, "native-robustness")) {
     recipe <- plan$recipe
     calls <- 0L
@@ -382,9 +331,8 @@ observe <- function(plan, work) {
     }
     return(list(fit = owner(runs), replay = none))
   }
-  several <- identical(plan$route, "native-multimodal")
   shared <- "workspace" %in% plan$operations
-  if (!several && !plan$route %in% c("native", "native-stack")) stop("unknown route ", plan$route)
+  if (!identical(plan$route, "native")) stop("unknown route ", plan$route)
   folds <- if (!is.null(plan$folds)) json_of(plan$folds)$folds
   if ("preview" %in% plan$operations) {
     recipe <- as.character(to_json(plan$recipe))
@@ -392,8 +340,7 @@ observe <- function(plan, work) {
     preview <- nirs4all_chart("folds", dataset = data, pipeline = recipe)
     return(list(fit = owner(quietly(recipe, data)), replay = owner(preview)))
   }
-  model <- if (several) nirs4all_run_multimodal(data_text, to_json(plan$recipe$pipeline), plan$recipe$source_policies) else
-    quietly(if (is.null(plan$recipe_file)) as.character(to_json(plan$recipe)) else plan$recipe_file,
+  model <- quietly(if (is.null(plan$recipe_file)) as.character(to_json(plan$recipe)) else plan$recipe_file,
             nirs4all_dataset(data_text, folds = folds, operands = operands),
             save_artifacts = shared, workspace_path = if (shared) file_in(work, "workspace"))
   fit <- owner(model)

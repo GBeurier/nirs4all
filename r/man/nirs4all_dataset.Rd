@@ -52,7 +52,7 @@ each partition. The rows of \code{"val"} choose the variant, in the place of fol
 \item{wavelengths}{The position of each column, or one vector for each source.}
 
 \item{unit}{The unit of \code{wavelengths} or of the names of the columns: \code{"nm"} or \code{"cm-1"}. By default the unit that the
-names write, or \code{"nm"}.}
+names write, and \code{"nm"} for \code{wavelengths}. Names that are bare numbers have no unit.}
 
 \item{task_type}{\code{"regression"} or \code{"classification"}, for a target whose type does not say it.}
 

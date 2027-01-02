@@ -26,7 +26,7 @@
 #' @param n_jobs How many folds train at the same time, and -1 for one per processor. The scores do not depend on it.
 #' @param checkpoint A file that keeps each finished fold. The same call with the same file goes on after a stop.
 #' @param test_data A separate dataset of test rows.
-#' @param prediction_names Names of the unscored outputs of one fixed model, for each dataset.
+#' @param prediction_names Names of the outputs of one fixed model that no target scores, as `"risk"` for a survival model.
 #' @param source_id The name of the one source to read. By default a recipe reads every source.
 #' @param progress A function that receives each finished task as a list: its step in `node_id`, `phase`, `variant_id`, `fold_id`,
 #'   and `folds_done` of `folds_total`. An error of this function stops the run.

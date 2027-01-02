@@ -20,7 +20,7 @@ nirs4all_model <- function(object, row = NULL) {
     model = object$native_json, row = if (length(row)) .nirs4all_json(row))))
 }
 
-# What a user gives as a model: a run, one fit, a multimodal run, a session, several runs or a file.
+# What a user gives as a model: a run, one fit, a session, several runs or a file.
 .nirs4all_as_model <- function(model) {
   if (inherits(model, "nirs4all_session")) {
     if (is.null(model$model)) stop("this session has no model yet: call session$run(dataset)", call. = FALSE)
@@ -28,7 +28,7 @@ nirs4all_model <- function(object, row = NULL) {
   }
   if (is.raw(model)) return(.nirs4all_with_archive(model, nirs4all_load_model))
   if (.nirs4all_is_path(model)) return(nirs4all_load_model(model))
-  if (!inherits(model, c("nirs4all_run", "nirs4all_runs", "nirs4all_fitted", "nirs4all_multimodal")))
+  if (!inherits(model, c("nirs4all_run", "nirs4all_runs", "nirs4all_fitted")))
     stop("the model is the result of nirs4all_run(), a session, or the path of a .n4a file", call. = FALSE)
   model
 }
@@ -47,8 +47,8 @@ nirs4all_model <- function(object, row = NULL) {
 #' Write a model to a file, and read it
 #'
 #' A model with R operators holds R objects. Reading them can run code: open only a file that you trust.
-#' @param object What [nirs4all_run()], [nirs4all_retrain()] or [nirs4all_run_multimodal()] returned, or a session.
-#' @param path A `.n4a` file, or a `.json` file for the record of a run. A multimodal model has a `.json` file.
+#' @param object What [nirs4all_run()] or [nirs4all_retrain()] returned, or a session.
+#' @param path A `.n4a` file, or a `.json` file for the record of a run.
 #' @return `nirs4all_export()`: the path. `nirs4all_load_model()`: the model.
 #' @export
 nirs4all_export <- function(object, path) {
@@ -70,7 +70,6 @@ nirs4all_load_model <- function(path) {
 
 .nirs4all_model_answer <- function(answer, path) {
   if (!is.null(answer$kind) || !is.null(answer$path)) return(.nirs4all_fitted_of(path))
-  if (!is.null(answer$target_models)) return(.nirs4all_multimodal_of(answer))
   .nirs4all_run_of(answer)
 }
 
@@ -93,7 +92,8 @@ nirs4all_load_model <- function(path) {
 .nirs4all_ask <- function(what) list(methods_library = .nirs4all_library(), run_id = .nirs4all_run_id(what))
 
 #' Predict new rows
-#' @param model The result of [nirs4all_run()], a session, or the path of a `.n4a` file.
+#' @param model The result of [nirs4all_run()], a session, or the path of a `.n4a` file. Also a trained model of another program: an
+#'   `.onnx` or `.rds` file, or [nirs4all_trained()].
 #' @param data The new rows: a matrix, `list(X = X, sample_ids = ids, metadata = columns)`, or a dataset as in
 #'   [nirs4all_run()]. Several sources need a dataset, and give it no target. Columns with names are matched to those of
 #'   the training data, in any order. A matrix without column names or a file without a header is read by position.
@@ -101,7 +101,7 @@ nirs4all_load_model <- function(path) {
 #'   without names, a complete set of column numbers in any order also matches by number.
 #'   For a portable neural archive, use a list with `profile = "onnx-neural-regression@1"`,
 #'   `X`, `feature_names` in physical order, `input_representation` and `sample_ids`.
-#'   This requires the Core CLI built with `onnx-runtime` and an absolute `ORT_DYLIB_PATH`.
+#'   This and `.onnx` files need `ORT_DYLIB_PATH`, the absolute path of the library of ONNX Runtime.
 #' @param sample_ids The names of the rows of a matrix. By default those of the metadata column `sample_id`, or else
 #'   `predict:1`, `predict:2`..., and `s0`, `s1`... for a matrix with names of columns.
 #' @return A list with `sample_ids`, `target_names`, the numbers in `raw_values` and the predictions in `y_pred`,
@@ -137,6 +137,8 @@ nirs4all_predict <- function(model, data, sample_ids = NULL) {
     result$target_names <- unlist(result$target_names)
     return(structure(result, class = "nirs4all_prediction"))
   }
+  if (.nirs4all_is_trained_file(model)) model <- nirs4all_trained(model)
+  if (inherits(model, "nirs4all_trained")) return(.nirs4all_predict_trained(model, data, sample_ids))
   model <- .nirs4all_as_model(model)
   rows <- c(list(model = model$native_json), .nirs4all_new_rows(data, sample_ids))
   answer <- .nirs4all_warn(.nirs4all_with_archive(model, function(archive)
@@ -326,24 +328,3 @@ nirs4all_scoring_targets <- function(prediction, values, validity_mask = NULL) {
 #' @return Its format, its members and the parts of its model. No model is loaded.
 #' @export
 nirs4all_inspect_n4a <- function(path) .nirs4all_call("inspect_n4a", list(archive = normalizePath(path, mustWork = TRUE)))
-
-# Several sources in one model ------------------------------------------------------------------
-
-.nirs4all_multimodal_of <- function(answer) structure(list(
-  native_json = attr(answer, "native_json"), config = answer$config,
-  outcomes = lapply(answer$target_models, function(entry) entry$model$training_outcome)), class = "nirs4all_multimodal")
-
-#' Train on several sources with a policy for each of them
-#'
-#' [nirs4all_run()] also reads several sources. This function is for sources that some samples do not have: each policy says how a
-#' source is aligned and what replaces a missing one.
-#' @param data A dataset with several sources, as in [nirs4all_run()].
-#' @param pipeline The recipe: a list with `steps` and `candidates`, or its JSON text.
-#' @param source_policies For each source, `list(source_id =, encoder =, missing_policy =)`. The encoder is `"identity"`, or
-#'   `"ragged_summary"` for series of different lengths. The policy is `"reject"` or `"zero_with_indicator"`.
-#' @return A model for [nirs4all_predict()], [nirs4all_retrain()] and [nirs4all_export()].
-#' @export
-nirs4all_run_multimodal <- function(data, pipeline, source_policies)
-  .nirs4all_multimodal_of(.nirs4all_call("run_multimodal", .nirs4all_ask("multimodal"), .nirs4all_object(
-    dataset = .nirs4all_dataset_text(data), pipeline = .nirs4all_recipe(pipeline),
-    source_policies = .nirs4all_json(unname(source_policies)))))

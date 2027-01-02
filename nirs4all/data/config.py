@@ -111,7 +111,10 @@ class DatasetConfigs:
 
     def get_dataset(self, config: Any, name: str) -> SpectroDataset:
         """Read the dataset of an entry of `configs`."""
-        return self.get_dataset_at(next(index for index, (own, own_name) in enumerate(self.configs) if own is config and own_name == name))
+        for index, (own, own_name) in enumerate(self.configs):
+            if own is config and own_name == name:
+                return self.get_dataset_at(index)
+        raise ValueError(f"`configs` has no entry {name!r} with this configuration. Its names are {[own for _, own in self.configs]}. Read another configuration with DatasetConfigs(config).get_dataset_at(0)")
 
     def get_dataset_at(self, index: int) -> SpectroDataset:
         """Read one dataset, with its settings. The caller can change it."""

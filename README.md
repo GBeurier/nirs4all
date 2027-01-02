@@ -111,7 +111,7 @@ pip install nirs4all[torch]
 # JAX
 pip install nirs4all[jax]
 
-# All frameworks
+# TensorFlow, PyTorch, Keras, JAX, Optuna, ONNX, SHAP and LIME
 pip install nirs4all[all]
 
 # All frameworks with GPU support

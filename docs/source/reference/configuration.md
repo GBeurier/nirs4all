@@ -145,6 +145,17 @@ dataset = DatasetConfigs(
 | `key` | str | the only array | Array name in an `.npz` file. Required when it holds several |
 | `variable` | str | the only array | Variable name in a `.mat` file. Required when it holds several |
 | `member` | str | the only data file | File name in a `.zip`. Required when it holds several |
+| `password` | str | `None` | Password of a `.zip` file with the ZipCrypto protection. AES is refused |
+| `encoding` | str | `"utf-8"` | Encoding of a text file, such as `"cp1252"` or `"utf-16-le"`. A file in UTF-16 with a byte order mark needs nothing |
+| `skiprows` | int or list | `0` | Number of lines above the table, or the positions from 0 of the lines to leave out |
+| `skipfooter` | int | `0` | Number of lines to leave out at the end |
+| `nrows` | int | all | Number of rows to read |
+| `usecols` | list or str | all | Names or positions of the columns. For a worksheet, also letters: `"A:C,E"` |
+| `names` | list | the header | Names of all the columns. Declare `has_header` too |
+| `comment` | str | `None` | Text files: the character that starts a comment |
+| `thousands` | str | `None` | Text files: the mark in `1,234.5` |
+| `on_bad_lines` | str | `"error"` | Text files: `"warn"` or `"skip"` leaves out the rows with too many fields |
+| `columns`, `filters` | list | all | Parquet: the columns, and the rows as `[["site", "==", "A"]]` |
 
 #### Header Unit Options
 

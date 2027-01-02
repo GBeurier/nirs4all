@@ -273,9 +273,25 @@ with `fold_id="final"`. The `train` and `test` rows of the folds hold prediction
 the best variant only. For the other selected variants, they hold only scores.
 
 A `_range_` of component counts works too. With `refit=True`, each model in
-the recipe has a final fit for its best variant.
+the recipe has a refit of its best variant.
 
-Another criterion in `ranking`, and a list of criteria, are refused.
+Two more keys choose how the variants are ranked:
+
+| Key | Value |
+| --- | --- |
+| `ranking` | `"rmsecv"` (default): one score on the predictions of all folds together. `"mean_val"`: the mean of the scores of the folds |
+| `metric` | The metric of this rank, such as `"r2"` or `"mae"`. By default, the metric that selects |
+
+A list gives several criteria. Each one adds its variants, and a variant that two criteria choose is
+fitted once:
+
+```python
+refit=[{"top_k": 2, "ranking": "rmsecv"}, {"top_k": 1, "ranking": "mean_val", "metric": "mae"}]
+```
+
+If the refit of a variant fails, the run keeps its cross-validation and the other refits, and gives a
+warning. When it was the best variant, `predict` and `export` use the next one that has a refit, and a
+warning names it.
 
 ### Refit Parameters
 
@@ -291,7 +307,7 @@ pipeline = [
 `refit_params` merges on top of `train_params`: unspecified keys inherit from
 `train_params`, specified keys override.
 
-With `"warm_start": True` and `"warm_start_fold": "fold1"`, the final fit of a
+With `"warm_start": True` and `"warm_start_fold": "fold1"`, the refit of a
 network, or of a scikit-learn model that descends a gradient, starts from the weights
 of this fold. Name the fold: `fold0`, `fold1`… Other models refuse it.
 

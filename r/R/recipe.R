@@ -22,6 +22,11 @@
     place <- c(model = "model", splitter = "split")[kind]
     return(if (is.na(place) || under == place) step else stats::setNames(list(step), place))
   }
+  if (inherits(value, "nirs4all_trained")) {
+    step <- .nirs4all_write_trained(value)
+    place <- if (is.null(.nirs4all_trained_functions(value)$transform)) "model" else "preprocessing"
+    return(if (under == "") stats::setNames(list(step), place) else step)
+  }
   if (inherits(value, "nirs4all_operator"))
     return(list(class = value$class, params = .nirs4all_params(value$params)))
   if (is.list(value) && is.character(value[["method_id"]]) && is.null(value[["role"]]) && is.null(value[["bases"]]))
@@ -33,7 +38,7 @@
   if (!is.list(value)) return(if (is.object(value)) as.vector(value) else value)
   names <- names(value)
   written <- lapply(seq_along(value), function(i)
-    .nirs4all_write(value[[i]], if (is.null(names) || !names[i] %in% c("model", "new_model", "base", "learner", "split", "renderer")) under else
+    .nirs4all_write(value[[i]], if (!is.null(names) && names[i] %in% c("preprocessing", "y_processing")) "transform" else if (is.null(names) || !names[i] %in% c("model", "new_model", "base", "learner", "split", "renderer")) under else
       if (names[i] %in% c("split", "renderer")) names[i] else "model"))
   if (!is.null(names)) {
     names(written) <- names

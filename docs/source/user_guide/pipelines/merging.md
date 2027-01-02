@@ -21,7 +21,10 @@ the merge learns from predictions of samples that the branch models did not
 see. A `ResidualModel` without a splitter creates two folds of its own.
 
 Several models may follow the merge. Each one is trained and scored on the same
-folds. `run` refuses a second branch after a merge.
+folds. A second branch may follow it too.
+
+To give the next model one column, the mean of the branches, write
+`{"merge": {"predictions": "all", "aggregate": "mean"}}` or `{"merge": "mean"}` before it.
 
 ## Feature Merging
 
@@ -159,6 +162,7 @@ For classifiers, `"proba": True` in an entry gives the class probabilities in pl
 the predicted class. Each model then gives one column for each class, in the sorted
 order of the training labels, also with two classes. `MetaModel(use_proba=True)` gives
 one column with two classes, so the two forms can give slightly different scores.
+For every branch, write it beside the predictions: `{"merge": {"predictions": "all", "proba": True}}`.
 
 Positions follow the order in which the branches are written, also when the
 branches have names.
@@ -221,8 +225,9 @@ A `by_metadata` branch fits the same steps once per value of a metadata column. 
 values in one group, as `{"values": {"north": ["A", "B"], "south": "C"}}`, and `min_samples` leaves
 out the groups with fewer training rows. The rows of a value without a group take no part in the
 run, and a warning counts them.
-`concat` returns one prediction per sample. Write every preprocessing step under
-`steps`: a step before this branch is refused.
+`concat` returns one prediction per sample. A step under `steps` learns from the rows of its group, and a step before
+the branch from the training rows of all the groups. The list can hold several models, `exclude`, `sample_augmentation`
+and other branches: see {doc}`/reference/nodes/branch`.
 
 ```python
 pipeline = [
@@ -248,14 +253,14 @@ See {doc}`multi_source`.
 `run` stops with an error on these options. Earlier versions of this page
 described them:
 
-- `aggregation`, `output_as`, `source_names`, `on_missing` and
-  `on_shape_mismatch` in a feature merge, and feature branches given by name;
-- `top_k` above the number of models of the branch;
+- `aggregation`, `source_names`, `on_shape_mismatch` and another `output_as` than `features` in a feature merge.
+  The branches may give different numbers of columns;
 - `unsafe` in a prediction merge. The predictions given to the meta-model are
   always out-of-fold;
-- a branch inside a branch, or a second branch after a merge;
-- `stack`, `average`, `dict` and `weights` for sources, and the keyword
-  `source_branch`.
+- a branch inside a branch without its own merge. With one, as
+  `[roles.SNV(), {"branch": [...]}, {"merge": "features"}]`, it runs, and so does a second branch after a merge;
+- `average` and `weights` for sources, and the keyword `source_branch`. `stack`, `dict` and a list of sources run.
+  A model that reads a table refuses a `stack`.
 
 ## See Also
 

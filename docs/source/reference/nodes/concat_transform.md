@@ -142,8 +142,8 @@ learned feature constructions.
 |---|---|
 | Transformer | One parallel block |
 | Nested list | Sequential chain forming one parallel block |
-| Nested `concat_transform` | Parallel concatenation inside a block |
-| `FunctionTransformer` of scikit-learn | Pass through incoming features. `run` refuses `null` / Python `None` |
+| Nested `concat_transform` | The columns of its list, in its place |
+| `null` / Python `None` | The incoming features as they are |
 
 Keep 31 raw wavelengths and add three PCA scores **after SNV**:
 

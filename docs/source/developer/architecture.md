@@ -59,8 +59,30 @@ class Center(TransformerMixin, BaseEstimator):
 Core fits it in each fold, on the training rows only. A saved model holds the fitted object, and the program that
 opens the file must be able to import the class.
 
-A new library whose models do not follow scikit-learn needs a host: a class with the three methods of
-`nirs4all.hosts.HostMember`, `owns`, `reference` and `__call__`. Add it to the members of `PythonHost`.
+For a library whose models do not follow scikit-learn, register a controller. It says which objects it
+knows, and returns an estimator that runs in their place:
+
+<!-- docs-test: skip, needs another library -->
+```python
+@nirs4all.register_controller
+class PolynomialController:
+    @staticmethod
+    def matches(operator):
+        return isinstance(operator, mylibrary.Polynomial)
+
+    @staticmethod
+    def make(operator):
+        return PolynomialRegressor(operator.degree)   # It has `fit` and `predict`.
+
+
+nirs4all.run([KFold(3), mylibrary.Polynomial(2)], data)
+```
+
+The last registered controller is asked first. A controller with the three methods of
+`nirs4all.hosts.HostMember`, `owns`, `reference` and `__call__`, answers the calls of Core itself: write
+this form for a library that needs its own files or its own memory.
+
+For one model made of functions, `nirs4all.controller({"fit": ..., "predict": ...})` needs no class.
 
 An algorithm that every language must have belongs to nirs4all-methods, and not to this package.
 

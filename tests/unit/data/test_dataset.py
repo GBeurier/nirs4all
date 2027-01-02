@@ -327,6 +327,28 @@ def test_the_summary_names_the_parts(dataset):
         assert part in text
 
 
+def test_the_summary_describes_spectra_and_targets_with_missing_cells():
+    spectra = np.random.default_rng(0).uniform(-0.1, 2, (30, 50))
+    spectra[3, 4] = spectra[7, 0] = np.nan
+    assert detect_signal_type(spectra)[0] == SignalType.ABSORBANCE
+    data = nirs4all.dataset(spectra, np.r_[np.nan, np.arange(1.5, 30.0)], target_names=["protein"])
+    assert data.signal_type() == SignalType.ABSORBANCE
+    text = str(data)
+    assert f"from {np.nanmin(spectra):.5g} to {np.nanmax(spectra):.5g}, mean {np.nanmean(spectra):.5g}, standard deviation {np.nanstd(spectra):.5g}, missing cells: 2" in text
+    assert "Target protein: from 1.5 to 29.5, mean 15.5, standard deviation 8.3666, missing cells: 1" in text
+    assert "Target y: 3 classes, missing cells: 0" in str(nirs4all.dataset(spectra, ["a", "b", "c"] * 10))
+    spectra[0, 0] = np.inf
+    assert detect_signal_type(spectra)[0] == SignalType.ABSORBANCE
+
+
+def test_preprocessed_spectra_are_recognised():
+    spectra = np.random.default_rng(0).uniform(0.2, 0.9, (30, 50))
+    centred = (spectra - spectra.mean(axis=1, keepdims=True)) / spectra.std(axis=1, keepdims=True)
+    signal, confidence, reason = detect_signal_type(centred)
+    assert (signal, confidence) == (SignalType.PREPROCESSED, 0.9) and "preprocessed" in reason
+    assert nirs4all.dataset(centred).signal_type() == SignalType.PREPROCESSED
+
+
 def test_rows_index_a_numpy_matrix(dataset):
     rows = dataset.rows({"site": lambda name: name == "A"})
     assert isinstance(rows, pd.DataFrame)
@@ -335,6 +357,10 @@ def test_rows_index_a_numpy_matrix(dataset):
     dataset.set_tag("flag", np.arange(6), np.array([True, False] * 3))
     assert dataset.get_tag("flag").dtype == bool
     np.testing.assert_array_equal(dataset.x({"flag": True}), dataset.x()[::2])
+    dataset.remove_tag("flag")
+    assert dataset.tags == []
+    with pytest.raises(ValueError, match="Unknown tag 'flag'"):
+        dataset.remove_tag("flag")
     encoded, _ = dataset.metadata_numeric("site", method="onehot")
     assert encoded.shape == (6, 3) and encoded.dtype == np.float64
 
@@ -375,13 +401,15 @@ def test_named_sources_follow_the_first_order():
     np.testing.assert_array_equal(data.x()[-1], [3, 13])
 
 
-def test_frame_columns_are_bands_and_the_index_is_not_an_id() -> None:
+def test_frame_columns_keep_their_names_and_the_index_is_not_an_id() -> None:
     frame = pd.DataFrame([[1, 11], [2, 12]], columns=[1200, 1300], index=["b", "a"])
     data = nirs4all.dataset(X=frame)
     for given in (frame, (frame, [1, 2]), {"X": frame}, data):
         record = record_of(given)["dataset"]
         assert record["sample_ids"] == ["s0", "s1"]
-        assert record["sources"][0]["axis_coordinates"] == {"feature": [1200, 1300]}
+        # Numbers without a unit are names, as in a file.
+        assert record["sources"][0]["feature_names"] == ["1200", "1300"]
+        assert record["sources"][0]["axis_coordinates"] == {}
     data.add_samples(frame.iloc[:, ::-1])
     np.testing.assert_array_equal(data.x(), np.vstack([frame, frame]))
     assert nirs4all.dataset(X=frame.rename(columns={1200: "fat", 1300: "ash"})).headers(0) == ["fat", "ash"]

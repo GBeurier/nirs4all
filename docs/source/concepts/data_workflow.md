@@ -140,6 +140,7 @@ from its own training rows, and the validation and test rows stay.
 
 **Tags** are marks on rows. They annotate samples without removing them. In a recipe, the step `tag` computes them for the
 branches of a run. `dataset.set_tag(name, ids, values)` puts your own marks on a dataset, for its selectors.
+`dataset.remove_tag(name)` takes them off.
 
 **Use cases:**
 - Mark outliers for analysis (without excluding them)

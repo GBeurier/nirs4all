@@ -15,9 +15,29 @@ from nirs4all_io.rows import prediction_names
 
 from nirs4all.data.inputs import read_dataset
 
+from ._trained import trained_operator
 from .core_model import core_model
 from .core_run import record_of
+from .predict import predict
 from .results import PredictResult
+
+
+class _OnnxFile:
+    """An `.onnx` with the call of an estimator."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = path
+
+    def predict(self, x: np.ndarray) -> PredictResult:
+        """The predictions of Core."""
+        return predict(self.path, x)
+
+
+def external_model(model: Any) -> Any:
+    """The file of a model that another program trained, as an estimator. Another model stays as it is."""
+    if not isinstance(model, (str, Path)):
+        return model
+    return _OnnxFile(model) if Path(model).suffix.lower() == ".onnx" else trained_operator(model) or model
 
 
 @contextmanager

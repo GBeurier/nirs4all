@@ -11,6 +11,7 @@
 \alias{nirs4all_bands}
 \alias{nirs4all_get_tag}
 \alias{nirs4all_set_tag}
+\alias{nirs4all_remove_tag}
 \alias{nirs4all_set_folds}
 \alias{nirs4all_declare}
 \alias{nirs4all_add_metadata}
@@ -47,6 +48,8 @@ nirs4all_bands(data, unit = NULL, src = 1L)
 nirs4all_get_tag(data, name, selector = list())
 
 nirs4all_set_tag(data, name, sample_ids, values)
+
+nirs4all_remove_tag(data, name)
 
 nirs4all_set_folds(data, folds)
 

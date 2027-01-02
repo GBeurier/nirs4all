@@ -172,10 +172,10 @@ def _from_run(result: RunResult, features: list[str], targets: list[str]) -> tup
     from nirs4all.hosts.pytorch import TorchNetwork
 
     fitted, scaler = result._neural_pipeline(features, targets)
-    if type(fitted) is not TorchNetwork or hasattr(fitted, "classes_") or fitted.channels != 1:
+    if type(fitted) is not TorchNetwork or hasattr(fitted, "classes_"):
         raise TypeError("expected a single PyTorch regression network")
-    if not fitted.table and fitted.template is None:
-        raise ValueError("a network factory must use force_layout='2d' for neural export")
+    if fitted.layout != "2d":
+        raise ValueError("neural export needs a network that reads a table: write `force_layout: 2d` beside the model")
     network = fitted.model.cpu().eval()
     if scaler is None:
         return network, torch.float32

@@ -194,8 +194,8 @@ def test_refusals_name_what_to_give(data):
         nirs4all.robustness(model, {"X": X})
     with pytest.raises(ValueError, match="weights"):
         nirs4all.robustness(model, {"X": X, "y": y, "weights": y})
-    with pytest.raises(RuntimeError, match="unknown scenario kind prediction_bias"):
-        nirs4all.robustness(model, (X, y), scenarios=[{"kind": "prediction_bias", "severity": 1.0}])
+    with pytest.raises(RuntimeError, match="unknown scenario kind spectral_blur"):
+        nirs4all.robustness(model, (X, y), scenarios=[{"kind": "spectral_blur", "severity": 1.0}])
 
 
 @pytest.mark.parametrize(("answer", "message"), [

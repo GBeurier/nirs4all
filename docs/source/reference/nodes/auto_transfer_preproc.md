@@ -79,14 +79,29 @@ with tempfile.TemporaryDirectory() as workspace:
 
 ## Options
 
+`{"auto_transfer_preproc": True}` takes every default, and `{"auto_transfer_preproc": "balanced"}` names a preset.
+
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `preprocessing_spec` | a list of usual corrections | The candidates: steps, lists of steps, or a generator such as `{"_or_": [...], "pick": 2}` |
 | `depth`, `keep` | 1, 5 | `depth: 2` also compares chains of two of the `keep` best candidates |
+| `side_by_side` | 1 | From 2, also compares sets of this number of the `keep` best chains, whose columns stand side by side |
+| `preset` | none | Gives `depth`, `keep`, `side_by_side` and `top_k`: `fast` (1, 5, 1, 1), `balanced` (2, 5, 1, 1), `thorough` (2, 5, 2, 1), `full` (2, 10, 2, 10) or `exhaustive` (3, all, 3, 50, with 30 components). An option that you write wins |
 | `top_k` | 3 | The largest number of chains that go to the recipe. The cross-validation compares them. With 1, the best chain runs alone |
 | `merge` | `false` | Give the `top_k` chains side by side to one model, in place of comparing them |
 | `n_components` | 10 | The principal components of the measures |
 | `weights` | `centroid` 0.4, `covariance` 0.3, `spread` 0.2, `evr` 0.1 | The part of each measure in the rank |
+
+The candidates have short names too, such as `"snv"`, and `"snv>d1"` is a chain:
+
+| Name | Step of Methods |
+| --- | --- |
+| `snv`, `rsnv`, `msc`, `emsc`, `area_norm` | `SNV`, `RNV`, `MSC`, `EMSC`, `AreaNormalization` |
+| `detrend`, `d1`, `d2`, `haar` | `Detrend`, `FirstDerivative`, `SecondDerivative`, `Haar` |
+| `savgol`, `savgol_15` | `SavitzkyGolay` of order 3 on 11 or 15 points |
+| `savgol_d1`, `savgol_d2`, `savgol15_d1` | The first or second derivative of `savgol`, and the first of `savgol_15` |
+| `gaussian`, `gaussian2` | The first and the second derivative of `Gaussian(sigma=2)` |
+| `identity` | No step |
 
 No step at all is always one of the candidates. A chain that ranks after it takes the instruments
 further apart and is not used. When no step ranks first, the model reads the raw spectra.
@@ -117,6 +132,7 @@ The measures and the rank of each chain are in the results of the run, under `tr
 - a candidate of your list that fails, or that gives a value that is not finite. A default candidate
   that needs more columns is left out with a warning;
 - a dataset without test rows;
+- an option of version 1.6, such as `run_stage2`. The message gives the new word, and {doc}`/migration/python_1_6` has the table;
 - the step inside a branch or a generator, or after a step that is not a plain transformer.
 
 ## Common mistakes

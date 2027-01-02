@@ -99,7 +99,9 @@ The JSON, YAML and Python examples here require the nirs4all Python library. See
 | `augment_chart` (`augmentation_chart`), `augment_details_chart` | How far are the copies from their originals? | A credible copy does not prove a better model |
 
 A chart shows what the next step receives in the final fit. After an `exclude`, `{"chart_2d": {"include_excluded": true}}`
-also shows the removed rows, and `highlight_excluded` gives them their own colour.
+also shows the removed rows, and `highlight_excluded` gives them their own colour. `exclusion_chart` takes `color_by`,
+`n_components`, `partition`, `title` and `show_legend`. `augment_chart` and `augment_details_chart` take `max_samples`,
+`alpha_original` and `alpha_augmented`.
 {doc}`/user_guide/visualization/in_pipeline_charts` has an example.
 
 **Expected result:** one picture for each chart step in the folder `charts` of the workspace.

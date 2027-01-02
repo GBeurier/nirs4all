@@ -54,7 +54,7 @@ def test_the_estimator_of_scikit_learn_has_its_steps(result):
     np.testing.assert_allclose(model.transform(new), StandardScaler().fit(_snv(X)).transform(_snv(new)), atol=1e-10)
     target, snv, scaler = model.get_transformers()
     assert (target["kind"], snv["name"], scaler["name"]) == ("y_transform", "snv", "StandardScaler")
-    assert snv["fitted"] is None  # Methods runs it.
+    np.testing.assert_allclose(snv["fitted"].transform(new), _snv(new), atol=1e-10)
     np.testing.assert_allclose(scaler["fitted"].mean_, _snv(X).mean(axis=0), atol=1e-10)
     assert isinstance(target["fitted"], MinMaxScaler)
 

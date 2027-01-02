@@ -9,13 +9,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A recipe takes the file of a trained model or transformer as a step, as `{"model": "ridge.joblib"}` or `{"preprocessing": "scaler.joblib"}`, and uses it without training it: joblib, pickle, Keras, PyTorch, ONNX, `.n4a`, `.rds`, and the folders of AutoGluon and of a TensorFlow `SavedModel`. `{"file": "weights.pt", "class": "my_module.MyNetwork", "params": {...}}` reads weights alone. The exported `.n4a` holds the operator.
+- `nirs4all.predict`, `calibrate` and `robustness` take these files and fitted estimators alone.
+- `nirs4all.trained(object)` keeps the training of an object in a recipe. `FrozenEstimator` of scikit-learn does it too.
+- A recipe without a model runs on spectra alone. Each step learns from the training rows and the answer has the rows after each step. Only a model, or a method that reads the targets, needs them.
+- `refit` takes the criteria of its rank, `{"top_k": 2, "ranking": "mean_val", "metric": "mae"}`, or a list of them. A refit that fails leaves the cross-validation and the other refits. When it is the refit of the best pipeline, the next one that has a refit predicts, and a warning names it.
+- `{"merge": "mean"}` before a model does the same as the mapping with `aggregate`.
+- The steps between a branch and its merge, or the end of the recipe, run on every branch: transforms, `y_processing`, `exclude`, `sample_augmentation` and several models, with `finetune_params` or a generator. Only plain models could follow a branch.
+- The list of a group of `by_metadata` holds several models, `exclude`, `sample_augmentation`, `feature_augmentation`, `concat_transform` and other branches, which learn from the rows of the group. A model after the groups, without a merge, gives one model for each group.
+- `{"branch": {"_or_": [...]}}` before a model gives one branch for each choice, with the name of the choice.
+- `None` is a choice of `y_processing` and of the other steps that can be absent, and `y_processing_params` holds the parameters beside the class.
+- An augmenter of `transformers` can have its own scope, `{"transformer": ..., "variation_scope": "batch"}`.
+- `concat_transform` takes a `name`, and another `concat_transform` in its list or in the list of `feature_augmentation`.
+- `proba` beside `"predictions"` in a merge holds for every branch, `"na_policy": "ignore"` leaves the missing values to the operator, and `auto_transfer_preproc` takes `True` or the name of a preset.
+- `auto_transfer_preproc` takes `preset` and `side_by_side`.
+- `auto_transfer_preproc` takes the short names of 1.6 as candidates, such as `"snv"`, `"msc"` and `"snv>d1"`. An option of 1.6 is refused with the new word.
+- `exclusion_chart` takes `color_by`, `n_components`, `title`, `partition` and `show_legend`, and `augment_chart` takes `max_samples`, `alpha_original` and `alpha_augmented`. The title says how many rows of how many are drawn.
+- `custom_callbacks` in `train_params`, or `callbacks` in its `fit`, takes your Keras callbacks. Each fit works on new copies.
+- `force_layout` beside a network takes `2d`, `2d_interleaved`, `3d` and `3d_transpose`, as in 1.6.
+- A search takes the types of Python, as `(int, 1, 4)` and `(float, 0.1, 1.0)`.
+- `chart(name, dataset=...)` takes every dataset that `run` takes, such as `(X, y)`.
+- `structural_mlp` is a model of a recipe, as `{"model": structural_mlp}`.
+- `nirs4all[all]` also installs Optuna, ONNX and LIME.
+- A [page for scripts of 1.6](docs/source/migration/python_1_6.md) lists what to write today. The [command line page](docs/source/reference/cli.md) has a complete example of `nirs4all run`, and a refusal names the exact words to write.
+- A model can follow the mean of the branches: `{"merge": {"predictions": "all", "aggregate": "mean"}}`, then the model.
+- `pipeline_diagram` also draws a recipe before its run, from `pipeline` and `dataset`.
+- `robustness` takes `prediction_noise` and `prediction_bias`, which change the predictions alone.
+- `result.export_model` also writes a model of n4m, and the formats `.keras`, `.pt`, `.n4me`, `.json` (XGBoost) and `.cbm` (CatBoost).
+- `prediction_names` names the outputs of a model that no target scores, as the risk of `roles.PLSCox`, in a recipe of steps. `run.blocks` has the predictions of each fold, and the run predicts, exports its model and trains it again.
+- `register_controller` adds the objects of another library, and `controller` makes a step from functions.
+- The parameters of a file take `skipfooter`, `comment`, `thousands`, `names`, `on_bad_lines`, a list of lines in `skiprows`, a regular expression in `delimiter`, letters such as `"A:C"` in `usecols` of a worksheet, `filters` and a folder of partitions for Parquet, and `password` for a `.zip` file. Text in UTF-16 is read.
+- `dataset.remove_tag(name)` removes a tag.
+- `print(dataset)` shows the range, the mean, the standard deviation and the missing cells of the spectra and the targets.
+- `loss` of a PyTorch, Keras or JAX network can be a function, a class or an object, and a search can compare several.
+
 ### Changed
 
 - IO 0.9 reads the datasets. In a fold file, `sample_id`, `id` or `sample` names samples and `index` counts the rows of the features file. Partition indices count these rows too. Check the earlier runs that read such a file, or that lost a row with a missing value. The [IO changelog](https://github.com/GBeurier/nirs4all-io/blob/main/CHANGELOG.md) lists the other changes.
 - Formats 0.8 opens the vendor files. It corrects the values, axes or units of some packed NetCDF, MATLAB, HDF5, Excel, SPC and ENVI files. Check the runs on them.
 
+- Numeric column names of a pandas table have no unit, as those of a file. They were read in nm, also for wavenumbers. Declare `unit` or `header_unit`.
+
 ### Fixed
 
+- The views of `feature_augmentation` are the channels of a network again, as in 1.6: three views of 10 wavelengths give `(3, 10)` to PyTorch and `(10, 3)` to Keras and JAX. They gave one line of 30 values, which mixed the end of a view with the start of the next one. Train these networks again. The [guide](docs/source/user_guide/models/deep_learning.md) has the input for each recipe.
+- A recipe given as a long JSON or YAML text on one line is read. It stopped with `File name too long`.
+- Recipes with a model beside recipes without one, as `[[scaler, KFold(3)], [Ridge()]]`, are refused with what to write. They stopped with `KeyError: 'results'`.
+- A recipe that names a class of an earlier version names the migration page.
+- `print(dataset)`, `print_summary()` and `signal_type()` work when spectra have missing cells.
+- Spectra after SNV or a derivative are recognised as `preprocessed` again.
+- `set_aggregate` refuses a value that is not the name of a column, such as `True`, which had no effect.
+- `task_type: classification` works in a configuration as in the argument.
+- `get_dataset` and a folder without known files name what they expect.
+- `result.export_model` says when the recipe has steps that the file does not hold. Its predictions on raw spectra were wrong without a message.
+- `retrain` shows the warnings of its run.
 - A Keras classifier compiled with a loss that has `from_logits=True` keeps that option in training, and its predictions are probabilities. Keras 3.16 lost it.
 - XGBoost classifiers accept classes that do not start at 0 or have gaps, such as 1 and 2. They were refused.
 - A `ColumnTransformer` as first step finds its columns by name or wavelength in every named dataset, and not only in a `MultimodalDataset`.
@@ -23,6 +72,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tuning_best_params` gives tuples back as tuples.
 - Python 3.14 can install `nirs4all[onnx]`.
 - The guides no longer promise the `verbose` setting of `finetune_params`, which has no effect. Read the trials in `result.searches`.
+
+### Removed
+
+Each format now has one version, and this release reads its own files only. Train the models again, and keep the earlier installation for the earlier files and workspaces.
+
+- `run_multimodal`. `run` accepts several sources.
+- The short names `n4m.PLS`, `n4m.SNV` and the others in a recipe. Write the class, such as `n4m.roles.PLSRegression`, or the method, such as `n4m:models.pls.pls_regression`.
+- `inspect_n4a` gives the list of members in `["readability"]["manifest"]` for every file.
+- The functions that install Python and R environments, such as `prepare_r_runtime` and `restore_runtimes`. Install the other language yourself and name its program in `NIRS4ALL_HOST_R`.
 
 ## [1.11.1] - 2026-12-31
 

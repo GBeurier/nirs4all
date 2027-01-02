@@ -66,7 +66,7 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
             ``DataProvider`` that makes one. A list gives several datasets.
         name: A name for the recipe, in the results.
         session: A session, whose options apply unless they are given here.
-        prediction_names: Names of the unscored outputs of one fixed model with ``candidates``. Returns the runs in dataset order.
+        prediction_names: Names of the outputs of one fixed model that no target scores, as ``["risk"]`` for a survival model. Returns the runs in dataset order, without scores.
             Use ``save_artifacts=False`` and read each run's ``to_dict()["blocks"]``.
         **options: More options.
 
@@ -78,7 +78,9 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
             - ``random_state``: the seed. By default the one of the recipe, or else one that Core sets.
               ``result.random_state`` has it, and the model file too.
             - ``refit``: train the final model on all the training rows (default: what the recipe says, or True). ``{"top_k": 3}`` makes one for
-              each of the three best variants, and ``False`` none.
+              each of the three best variants, and ``False`` none. ``ranking`` says what ranks them: ``"rmsecv"``, the score over the
+              validation rows of all the folds together (default), or ``"mean_val"``, the mean of the scores of the folds. ``metric`` names
+              another metric than ``selection``. A list has several criteria: the first one gives the best model.
             - ``selection``: the metric of the validation rows that chooses the variant, as ``{"metric": "r2"}``. By default
               ``rmse``, or ``balanced_accuracy`` for classes.
             - ``tuning``: a search of the parameters of named steps, with ``space``, ``metric``, ``n_trials`` and the other
@@ -91,9 +93,9 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
             - ``results_path``: a folder that gets one folder with the scores, the predictions and the model of each run.
 
     Returns:
-        A native recipe of transformations alone with ``candidates=[{}]`` returns the operations in dataset order.
-        Use ``save_artifacts=False`` and read each operation’s ``to_dict()["blocks"][-1]`` for the spectra.
-        A scored run gives the result of Core: ``best``, ``best_score``, ``top(n)``, ``predictions``, ``predict(X)`` and ``export("model.n4a")``.
+        A recipe without a model gives the list of its runs, one for each dataset. ``blocks[0]`` of a run has the spectra after
+        the last step: ``values``, ``sample_ids`` and ``sources``. Such a recipe also runs on ``X`` alone, without ``y``.
+        Every other recipe gives the result of Core: ``best``, ``best_score``, ``top(n)``, ``predictions``, ``predict(X)`` and ``export("model.n4a")``.
 
     Raises:
         UnsupportedRecipe: Core does not run this recipe, this dataset or this option. The text says what to change.

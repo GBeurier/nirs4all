@@ -9,6 +9,7 @@ from typing import Any
 from nirs4all_core._run_result import RunResult
 from nirs4all_io import MultimodalDataset, TensorSource, metadata_columns
 
+from ._trained import predict_trained, trained_operator
 from .core_model import core_model, refuse
 from .core_model import predict as predict_on_core
 from .results import PredictResult
@@ -19,8 +20,9 @@ def predict(model: RunResult | Mapping[str, Any] | str | Path | Any, data: Any, 
 
     Args:
         model: The result of :func:`nirs4all.run`, one of its rows such as ``result.best``, what :func:`nirs4all.retrain` returned,
-            or a ``.n4a`` file. A file with Python operators loads their fitted objects, which can run code: open only a
-            file that you trust.
+            or a ``.n4a`` file. Also a model that another program trained: a fitted estimator, a network of PyTorch or Keras, or
+            its file (``.joblib``, ``.pkl``, ``.h5``, ``.hdf5``, ``.keras``, ``.pt``, ``.pth``, ``.ckpt``, or the folder of AutoGluon or of a
+            TensorFlow SavedModel). Such files and the Python operators of a ``.n4a`` can run code: open only a file that you trust.
         data: The rows: an array, ``{"X": X, "sample_ids": names, "metadata": columns}``, or a dataset as for :func:`nirs4all.run`.
             A model with a branch by metadata needs these columns. Sensors with their own order of the rows are
             ``{"sample_ids": names, "sources": {"source_0": {"sample_ids": own_names, "values": X}}}``, joined by the names.
@@ -40,6 +42,7 @@ def predict(model: RunResult | Mapping[str, Any] | str | Path | Any, data: Any, 
 
     Example:
         >>> nirs4all.predict("model.n4a", X_new).to_dataframe()
+        >>> nirs4all.predict("ridge.joblib", X_new).y_pred
     """
     refuse(options)
     if isinstance(data, Mapping) and isinstance(data.get("profile"), str) and data["profile"].startswith("onnx-neural-regression@"):
@@ -66,9 +69,11 @@ def predict(model: RunResult | Mapping[str, Any] | str | Path | Any, data: Any, 
         return PredictResult(predicted, metadata=result, model_name=result["profile"], raw_values=predicted)
     if isinstance(data, Mapping) and "sample_ids" in data and isinstance(data.get("sources"), Mapping):
         data = _joined_by_name(**data)
+    if (trained := trained_operator(model)) is not None:
+        return predict_trained(trained, data, sample_ids)
     fitted = core_model(model)
     if fitted is None:
-        raise ValueError("`predict` reads the result of `nirs4all.run`, one of its rows, or a `.n4a` file of `result.export`.")
+        raise ValueError("`predict` reads the result of `nirs4all.run`, one of its rows, a `.n4a` file, or a trained model and its file.")
     return predict_on_core(fitted, data, sample_ids)
 
 

@@ -168,9 +168,11 @@ def test_too_little_memory_and_a_wrong_recipe_stop_the_run():
         _run([[FOLDS, {"not_a_key": 3}, A], [FOLDS, A]])
 
 
-def test_a_model_that_fails_only_in_the_final_fit_stops_the_run():
-    with pytest.raises(Exception, match="no final fit"):
-        _run([FOLDS, {"_or_": [{"model": FailsOnAllRows("ok")}, {"model": FailsOnAllRows("ok", alpha=1.0)}]}])
+def test_a_model_that_fails_only_in_the_final_fit_keeps_its_cross_validation():
+    result, texts = _run([FOLDS, {"_or_": [{"model": FailsOnAllRows("ok")}, {"model": FailsOnAllRows("ok", alpha=1.0)}]}])
+    assert any("no final fit" in text for text in texts)
+    assert np.isfinite(result.cv_best_score)
+    assert not [row for row in result.predictions.filter_predictions() if row["fold_id"] == "final"]
 
 
 @LOOPS

@@ -13,7 +13,7 @@ This guide is intentionally narrow. It covers:
 - how to inspect/export results,
 - how to chart them with `chart`.
 
-It does **not** cover SHAP, retraining or the architecture. For names of version 1.10, see {doc}`migration/python_1_11`.
+It does **not** cover SHAP, retraining or the architecture. For names of version 1.10, see {doc}`migration/python_1_11`, and for those of 1.6, {doc}`migration/python_1_6`.
 
 **Version**: 1.11.1 | **Python**: 3.11+ | **License**: AGPL-3.0-or-later (dual; see LICENSE)
 

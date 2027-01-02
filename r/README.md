@@ -24,11 +24,10 @@ To test against Core from the same checkout, run `cargo build --manifest-path co
 
 ## Predict with a shared neural pipeline
 
-Install Core 0.11.3 or a later patch in the 0.11 series with the optional
-`onnx-runtime` feature.
+Install the program of Core, which reads ONNX models.
 
 ```sh
-cargo install nirs4all --version '~0.11.3' --locked --bin nirs4all-core-archive --features onnx-runtime
+cargo install nirs4all --version '~0.12.0' --locked --bin nirs4all-core-archive
 ```
 
 Set `ORT_DYLIB_PATH` to the absolute path of a trusted ONNX Runtime CPU library.

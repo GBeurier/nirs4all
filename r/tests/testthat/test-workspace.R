@@ -164,19 +164,18 @@ test_that("a chart is numbers or a picture", {
   expect_error(nirs4all_chart("no_such_chart", run), "no_such_chart")
 })
 
-test_that("several sources train with a policy for a missing one", {
+test_that("several sources train side by side", {
   skip_without_core()
-  several <- nirs4all_dataset(list(nir = example$X[, 1:3], vis = example$X[, 4:5]), example$y, example$ids)
-  model <- nirs4all_run_multimodal(several, list(steps = list(list(method_id = "models.regularized.ridge", role = "regressor")),
-    candidates = list(list(alpha = 1))), lapply(c("nir", "vis"), function(name) list(source_id = name, encoder = "identity", missing_policy = "reject")))
-  file <- nirs4all_export(model, file.path(place, "several.json"))
-  fresh <- nirs4all_dataset(list(nir = example$new[, 1:3], vis = example$new[, 4:5]), sample_ids = letters[1:7])
+  several <- function(X, ...) nirs4all_dataset(list(nir = X[, 1:3], vis = X[, 4:5]), ...)
+  model <- quiet_run(list(list(model = ridge())), several(example$X, example$y, example$ids))
+  file <- nirs4all_export(model, file.path(place, "several.n4a"))
+  fresh <- several(example$new, sample_ids = letters[1:7])
   found <- nirs4all_predict(nirs4all_load_model(file), fresh)
   expect_identical(found$y_pred, nirs4all_predict(model, fresh)$y_pred)
   expect_identical(found[c("sample_ids", "target_names")], list(sample_ids = letters[1:7], target_names = "y"))
-  # The same ridge on the two sources side by side.
+  # The same ridge on one table.
   expect_equal(found$y_pred, suppressWarnings(nirs4all_predict(quiet_run(list(list(model = ridge())), data), example$new))$y_pred, tolerance = 1e-10)
-  again <- nirs4all_retrain(model, nirs4all_dataset(list(nir = example$X[, 1:3], vis = example$X[, 4:5]), -example$y, example$ids))
+  again <- nirs4all_retrain(model, several(example$X, -example$y, example$ids))
   expect_equal(nirs4all_predict(again, fresh)$y_pred, -found$y_pred, tolerance = 1e-10)
 })
 unlink(place, recursive = TRUE)

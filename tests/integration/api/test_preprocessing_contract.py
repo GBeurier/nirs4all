@@ -118,8 +118,8 @@ def test_a_held_out_specimen_reaches_no_fit_of_a_trial():
     Learned.fits.clear()
     nirs4all.run([GroupKFold(3), Seen(), {"model": Learned(), "finetune_params": search}], data, save_artifacts=False)
     assert Seen.fits == [sorted(int(number) for number in rows[:, 0]) for rows, _ in Learned.fits]
-    # Two trials and the winner, in each of the three folds, then on all the rows.
-    assert [len(rows) for rows in Seen.fits] == [32, 32, 40] * 3 + [48, 48, 60]
+    # Two trials in each of the three folds, the winner of each fold, then the same on all the rows.
+    assert [len(rows) for rows in Seen.fits] == [32, 32] * 3 + [40] * 3 + [48, 48, 60]
     for rows in Seen.fits:
         specimens = {number % 15 for number in rows}
         assert rows == [number for number in range(60) if number % 15 in specimens]

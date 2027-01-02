@@ -259,6 +259,10 @@ preprocessing_layers = [
 ]
 ```
 
+`{"feature_augmentation": preprocessing_layers, "action": "extend"}` gives them to a network, one channel for each
+layer. The layers need the same number of columns: see
+[the input of a network](../models/deep_learning.md#the-input-of-a-network).
+
 ### Minimal 5 Channels
 
 ```python
@@ -275,7 +279,8 @@ minimal_layers = [
 ### Per-Channel Scaling
 
 :::{warning}
-After concatenating multi-layer preprocessing, apply **per-channel** scaling:
+In a recipe, a scaler after `feature_augmentation` scales each channel alone. With your own arrays, apply
+**per-channel** scaling:
 
 ```python
 import numpy as np

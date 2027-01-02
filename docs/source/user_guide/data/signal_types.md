@@ -56,15 +56,16 @@ The detection algorithm uses multiple heuristics:
    - [0, 1] → likely reflectance/transmittance
    - [0, 100] → likely percent reflectance/transmittance
    - [0, 3+] → likely absorbance
-   - Negative values → likely preprocessed
 
 2. **Water Band Direction** (if wavelengths available):
    - Peaks at 1450, 1940, 2500 nm → absorbance
    - Dips at water bands → reflectance/transmittance
 
 3. **Statistical Indicators**:
-   - Mean near 0, std near 1 → preprocessed (SNV)
-   - Symmetric distribution around 0 → preprocessed (derivative)
+   - Mean under 0.1 and standard deviation near 1 → preprocessed (SNV)
+   - Mean under 0.01 and standard deviation over 0.1 → preprocessed (centred)
+
+Missing cells are left out of these values. A derivative with very small values can stay `unknown`.
 
 ## Manual Signal Type Setting
 

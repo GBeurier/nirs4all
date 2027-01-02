@@ -95,9 +95,9 @@ pipeline = [
 
 Each branch trains its own model independently.
 
-## A Model After the Branch
+## The Steps After the Branch
 
-One model step after the branch is fitted on **each branch**:
+Until a merge, each step after the branch runs on **each branch**, as if you had written it at the end of each list:
 
 ```python
 from n4m import roles
@@ -115,8 +115,17 @@ The PLSRegression trains on:
 - Branch 0: SNV→PCA features
 - Branch 1: MSC→Detrend features
 
-The run refits each model on each branch. You can put several models after the
-branch. To export one of them, use `result.export(path, source=row)` with its final row.
+You can put transforms, `y_processing`, `exclude`, `sample_augmentation` and several models there. A model can have
+`finetune_params` or a generator: each branch then has its own search, and a generator compares its choices on all the
+branches. The run refits each model on each branch. To export one of them, use `result.export(path, source=row)` with its
+final row.
+
+A merge ends the branches. In `[branch, PCA(5), {"merge": "features"}, Ridge()]`, each branch has its PCA, and one Ridge
+reads the scores of all of them.
+
+A branch by metadata gives one model for each group:
+`[{"branch": {"by_metadata": "site", "steps": [roles.SNV()]}}, PLSRegression(5)]`. After a branch by tag or by filter,
+write `{"merge": "concat"}` before the next step.
 
 ## What Can Precede a Branch
 
@@ -126,13 +135,12 @@ branch. To export one of them, use `result.export(path, source=row)` with its fi
 
 ## What Can Stand Inside a Branch
 
-- When each branch ends with its own model, a branch accepts `y_processing`, an
-  `_or_` choice of steps and a swept model. Each model keeps its best variant.
-- When the branches share a later model, a branch holds transforms, or a choice of
-  transforms. Put `y_processing` before the branch.
-- A branch has at least one step. For a branch that changes nothing, use
-  `sklearn.preprocessing.FunctionTransformer()`.
-- `run` refuses a branch inside a branch. After a merge, a new branch is accepted.
+- A branch accepts transforms, `y_processing`, an `_or_` choice of steps and models. Each choice is a variant of the
+  recipe.
+- `{"branch": {"_or_": [roles.SNV(), roles.MSC()]}}` makes one branch of each choice.
+- For a branch that changes nothing, write an empty list: `{"raw": [], "snv": [roles.SNV()]}`.
+- A branch can hold another branch, and a second branch can follow the first one: each branch of the second then continues
+  each branch of the first. After a merge, a new branch is accepted.
 
 ## Visualization
 

@@ -136,7 +136,29 @@ repeatable version.
 
 A JAX model accepts these values of `loss`: `mse` (default) or `mae` for a
 regression, and `crossentropy` (default) for a classification. The names of PyTorch
-and Keras for these losses, such as `MSELoss`, work too. Another name is refused. Its initial weights and the order of its rows follow the `random_state` of
+and Keras for these losses, such as `MSELoss`, work too. Another name is refused.
+
+`loss` can also be yours: a function, a class or an object. Each library calls it in its own order.
+
+| Library | Call |
+| --- | --- |
+| PyTorch | `loss(outputs, targets)` |
+| Keras | `loss(targets, outputs)` |
+| JAX | `loss(outputs, targets)` |
+
+<!-- docs-test: skip, part of a step -->
+```python
+def asymmetric(outputs, targets):
+    error = targets - outputs
+    return torch.where(error > 0, 2 * error**2, error**2).mean()
+
+{"model": network, "train_params": {"loss": asymmetric, "epochs": 50}}
+```
+
+For a classification, a PyTorch loss reads the classes as whole numbers from 0. A search can compare
+losses: `"train_params": {"loss": {"_or_": ["MSELoss", asymmetric]}}`. A saved model holds the function.
+
+The initial weights of a JAX model and the order of its rows follow the `random_state` of
 the run. Without one, the run takes a fixed seed and gives it in `result.random_state`.
 
 A PyTorch network given as an object keeps its weights: every fold and the final
@@ -157,8 +179,22 @@ this for a network that has only received weights (`set_weights`,
 
 For TensorFlow, `early_stopping`, `reduce_lr_on_plateau`, `reduce_lr_on_plateau_params`, `cyclic_lr`,
 `cyclic_lr_params` and `best_model_memory` control the training of each fold and of the final model.
-`cyclic_lr` moves the learning rate between `base_lr` and `max_lr` in `step_size` batches. A callback of
-your own code is refused in a recipe.
+`cyclic_lr` moves the learning rate between `base_lr` and `max_lr` in `step_size` batches. `custom_callbacks`
+in `train_params`, or `callbacks` in its `fit`, takes your own Keras callbacks. Each fit gets a new copy of them, in the state that they
+have when you call `run`, so your object does not change. To read what a callback saw, let it write to a file.
+An `EarlyStopping` in this list replaces the default one. Networks of PyTorch and JAX take no callbacks.
+
+```python
+import keras
+
+{
+    "model": nicon,
+    "train_params": {
+        "epochs": 200,
+        "custom_callbacks": [keras.callbacks.EarlyStopping(monitor="val_loss", patience=25, restore_best_weights=True)],
+    },
+}
+```
 
 ### Networks for classes
 
@@ -200,6 +236,47 @@ Customize the architecture:
     }
 }
 ```
+
+(network-input)=
+### The input of a network
+
+A network for spectra reads channels x wavelengths. `input_shape`, the first argument of a factory, has this shape,
+in a search too. The steps before the network make the channels. Here each spectrum has 10 wavelengths:
+
+| Recipe before the network | PyTorch | Keras and JAX |
+| --- | --- | --- |
+| One table | `(1, 10)` | `(10, 1)` |
+| `{"feature_augmentation": [A, B], "action": "extend"}`: the spectra, `A` and `B` | `(3, 10)` | `(10, 3)` |
+| The same, then other steps, which treat each view alone | `(3, 10)` | `(10, 3)` |
+| Two sources, then the same `feature_augmentation` | `(3, 20)` | `(20, 3)` |
+| Two sources, then `{"merge": {"sources": "stack"}}` | `(2, 10)` | `(10, 2)` |
+| Two sources, without a merge or with `{"merge": {"sources": "concat"}}` | `(1, 20)` | `(20, 1)` |
+| `{"concat_transform": [A, B]}` | `(1, 20)` | `(20, 1)` |
+| Two branches, then `{"merge": "features"}` | `(1, 20)` | `(20, 1)` |
+| `feature_augmentation` whose views have 10, 10 and 3 columns | `(1, 23)`, with a warning | `(23, 1)`, with a warning |
+
+So the views of `feature_augmentation` are channels, the sources follow each other along the wavelengths, and a step that joins columns makes one line.
+A network given as an object keeps its own input: one that starts with `Linear` or `Dense` reads a flat row, and one
+whose first convolution has one channel reads one line, with a warning when the recipe has several views.
+
+`force_layout` beside `model` chooses another input. For three views of 10 wavelengths:
+
+| `force_layout` | Input of one sample |
+| --- | --- |
+| `2d` | `(30,)`: one view after the other |
+| `2d_interleaved` | `(30,)`: the three values of the first wavelength, then those of the second |
+| `3d` | `(3, 10)`, as PyTorch reads it |
+| `3d_transpose` | `(10, 3)`, as Keras and JAX read it |
+
+```python
+pipeline = [
+    {"feature_augmentation": [roles.SNV(), roles.FirstDerivative()], "action": "extend"},
+    ShuffleSplit(n_splits=3, random_state=0),
+    {"model": nicon, "train_params": {"epochs": 50}},
+]
+```
+
+A saved network, `retrain` and a prediction keep this input. Other models always read the columns side by side.
 
 ## Available Models
 

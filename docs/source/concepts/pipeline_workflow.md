@@ -102,6 +102,52 @@ before this step: the run then gives scores, and no model.
 - The cross-validation says which variant is better.
 - The final model is the one to use.
 
+## A recipe without a model
+
+Transformations alone are a recipe too: run it to look at the spectra after the steps. It needs no targets,
+unless a step reads them, such as a split by `spxy`.
+
+```python
+import numpy as np
+from n4m import roles
+
+import nirs4all
+
+X = np.random.default_rng(0).normal(size=(12, 30)) + 5
+[run] = nirs4all.run([roles.SNV(), roles.SavitzkyGolay(window_length=5, polyorder=2)], X)
+[block] = run.blocks
+print(block.values.shape, block.sample_ids)
+```
+
+Each step learns from the training rows only. With a test set, `block.held_out` has its rows after the same
+steps. To see the rows after each step of a recipe with a model, use `result.transform(X)`.
+
+## A model without a score
+
+Some models do not predict their targets. A survival model such as `roles.PLSCox` learns from two columns, the time and
+whether the event was seen (1) or not yet (0), and gives one number: the risk, higher when the event should come sooner.
+No metric compares it with the targets, so name the outputs in `prediction_names`:
+
+```python
+import numpy as np
+from n4m import roles
+from sklearn.model_selection import KFold
+
+import nirs4all
+
+rng = np.random.default_rng(0)
+X = rng.normal(size=(40, 30))
+time = np.exp(X[:, 0]) + 0.1
+seen = (rng.random(40) > 0.3).astype(float)
+[run] = nirs4all.run([KFold(3), roles.StandardScale(), roles.PLSCox()], (X, np.c_[time, seen]), prediction_names=["risk"])
+print([block.values.shape for block in run.blocks])
+print(run.predict(X[:3])["y_pred"])
+run.export("risk.n4a")
+```
+
+`blocks` has the risk of the validation rows of each fold, then the one of the final model. The recipe has one model
+with fixed parameters: without a score, nothing can choose between several.
+
 ## 5. The result and the workspace
 
 `run` returns a {doc}`RunResult </user_guide/predictions/analyzing_results>` with one row for each model, variant, branch

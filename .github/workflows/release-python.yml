@@ -64,8 +64,7 @@ jobs:
           CIBW_ARCHS_WINDOWS: "AMD64"
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
           CIBW_TEST_COMMAND: >-
-            python -c "from nirs4all_core import _native, predict_methods_archive_v2_matrix;
-            assert callable(predict_methods_archive_v2_matrix)"
+            python -c "from nirs4all_core import _native, run; assert callable(run)"
         run: |
           python -m pip install --upgrade pip cibuildwheel
           cibuildwheel --output-dir dist bindings/python

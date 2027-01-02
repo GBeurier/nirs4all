@@ -116,7 +116,7 @@ Where:
 | Learns from the training rows | No | Yes (mean and deviation) |
 
 The SNV of nirs4all 1.10 had an option `axis=0`. It has no equal in `n4m`:
-see {doc}`/migration/python_1_11`.
+see {doc}`/migration/python_1_6`.
 
 ## References
 

@@ -7,7 +7,8 @@
 nirs4all_predict(model, data, sample_ids = NULL)
 }
 \arguments{
-\item{model}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, a session, or the path of a \code{.n4a} file.}
+\item{model}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, a session, or the path of a \code{.n4a} file. Also a trained model of another program: an
+\code{.onnx} or \code{.rds} file, or \code{\link[=nirs4all_trained]{nirs4all_trained()}}.}
 
 \item{data}{The new rows: a matrix, \code{list(X = X, sample_ids = ids, metadata = columns)}, or a dataset as in
 \code{\link[=nirs4all_run]{nirs4all_run()}}. Several sources need a dataset, and give it no target. Columns with names are matched to those of
@@ -16,7 +17,7 @@ Default names V1 through Vn match reordered column numbers in the training by nu
 without names, a complete set of column numbers in any order also matches by number.
 For a portable neural archive, use a list with \code{profile = "onnx-neural-regression@1"},
 \code{X}, \code{feature_names} in physical order, \code{input_representation} and \code{sample_ids}.
-This requires the Core CLI built with \code{onnx-runtime} and an absolute \code{ORT_DYLIB_PATH}.}
+This and \code{.onnx} files need \code{ORT_DYLIB_PATH}, the absolute path of the library of ONNX Runtime.}
 
 \item{sample_ids}{The names of the rows of a matrix. By default those of the metadata column \code{sample_id}, or else
 \code{predict:1}, \code{predict:2}..., and \code{s0}, \code{s1}... for a matrix with names of columns.}

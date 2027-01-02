@@ -125,6 +125,11 @@ The command `nirs4all robustness_rows` writes the same table as a page: {doc}`/r
 | `spectral_slope` | A line from `-severity / 2` to `severity / 2`. |
 | `spectral_scale` | A multiplication by `1 + severity`. |
 | `spectral_shift` | A shift in columns, toward the last one. |
+| `prediction_noise` | Random noise on the predictions, as a part of their standard deviation for each target. |
+| `prediction_bias` | A constant that is added to the predictions. |
+
+The last two change the predictions and leave the spectra as they are. They need a model that
+predicts numbers and the mode `clean_frozen`.
 
 A noise seed fixes the draws for the supplied rows in their order. Release 1.10 used
 absolute noise and derived a seed for each scenario. To repeat an old measurement exactly,

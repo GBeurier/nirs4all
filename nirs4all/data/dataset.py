@@ -163,7 +163,8 @@ class SpectroDataset:
             indexes: `partition`, one name or one for each row (default "train"), and `sample`, the ids of the rows.
             wavelengths: The positions of the columns, or a list with those of each source.
             unit: The unit of the wavelengths or of the names of the bands, "nm" or "cm-1", or one for each source. In a list, None marks a
-                source whose columns have names. By default the unit that the names write, or "nm".
+                source whose columns have names. By default the unit that the names write, and "nm" for wavelengths.
+                Names that are bare numbers have no unit.
             feature_names: The names of the columns in place of wavelengths, or a list with those of each source.
         """
         given = dict(indexes or {})
@@ -480,6 +481,10 @@ class SpectroDataset:
         given = nio.metadata_cells(list(values)) if np.ndim(values) else nio.metadata_cells([values])[0]
         self._change("set_tag", name=name, sample=nio.metadata_cells(list(sample_ids)), values=given)
 
+    def remove_tag(self, name: str) -> None:
+        """Remove a tag from every row."""
+        self._change("remove_tag", name=name)
+
     def get_tag(self, name: str, selector: Selector | None = None) -> np.ndarray:
         """The values of a tag on the selected rows."""
         return np.array(self._view.ask("get_tag", {"name": name, "selector": self._selector(selector)}))
@@ -609,8 +614,11 @@ class SpectroDataset:
         lines.append(f"Samples: {self.num_samples} ({parts}; {info['copies']} copies)")
         for source, x in enumerate(self._x):
             unit = f" in {self.header_unit(source)}" if self.header_unit(source) in ("nm", "cm-1") else ""
-            lines.append(f"Source {source}: {x.shape[1]} columns{unit}, {self.signal_type(source).value}")
+            lines.append(f"Source {source}: {x.shape[1]} columns{unit}, {self.signal_type(source).value}, {_values(x)}")
         lines.append(f"Targets: {info['num_targets']}")
+        for number, values in enumerate([] if self._y is None else self._y.T):
+            name = self.target_names[number] if self.target_names else number
+            lines.append(f"Target {name}: " + (_classes(values) if self.is_classification else _values(values)))
         lines.append(f"Metadata: {', '.join(self.metadata_columns) or 'none'}")
         return "\n".join([*lines, *([f"Folds: {[(len(train), len(rows)) for train, rows in self.folds]}"] if self.folds else [])])
 
@@ -626,6 +634,20 @@ class SpectroDataset:
         """Write what the dataset holds."""
         for line in str(self).splitlines():
             logger.info(line)
+
+
+def _values(cells: np.ndarray) -> str:
+    """The range, the mean and the standard deviation of the finite cells, and how many others there are."""
+    finite = cells[np.isfinite(cells)]
+    text = f"from {finite.min():.5g} to {finite.max():.5g}, mean {finite.mean():.5g}, standard deviation {finite.std():.5g}" if finite.size else "no value"
+    missing = np.isnan(cells).sum()
+    infinite = cells.size - finite.size - missing
+    return f"{text}, missing cells: {missing}" + (f", infinite cells: {infinite}" if infinite else "")
+
+
+def _classes(cells: np.ndarray) -> str:
+    missing = np.isnan(cells)
+    return f"{len(np.unique(cells[~missing]))} classes, missing cells: {missing.sum()}"
 
 
 def view(rows: dict[str, Any], matrices: list[np.ndarray]) -> SpectroDataset:
@@ -664,7 +686,8 @@ def dataset(
 ) -> SpectroDataset:
     """Read files or build a dataset from arrays. DataFrame columns name the bands. The index never names samples.
 
-    `unit` is the one of `wavelengths` or of the names of the bands, `nm` or `cm-1`. By default it is the unit that the names write, or `nm`.
+    `unit` is the one of `wavelengths` or of the names of the bands, `nm` or `cm-1`. By default it is the unit that the names write, and `nm` for `wavelengths`.
+    Names that are bare numbers, as in the header of a file, have no unit until you declare it.
     Give one partition name or one per row. Supply metadata as named columns or a table, and transfer inputs in `operands`.
     """
     from .inputs import read_dataset

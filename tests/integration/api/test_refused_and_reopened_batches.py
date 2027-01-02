@@ -68,7 +68,6 @@ def test_a_reopened_batch_keeps_each_prediction_with_its_dataset_and_model(tmp_p
 
 
 @pytest.mark.parametrize("steps,data,error,words", [
-    ([StandardScaler(), KFold(3)], (X, Y), ValueError, "needs exactly one terminal model"),
     (12345, (X, Y), ValueError, "12345, which is no step"),
     ([KFold(3), Ridge()], ("spectra", "targets"), TypeError, "X must be an array"),
 ])

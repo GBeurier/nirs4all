@@ -132,7 +132,7 @@ For `roles.GaussianNoise(sigma=0.01)` in sample mode, noise standard deviation i
 
 Every copy has its own draw. Its seed derives from the seed of the augmenter, the place of the augmenter in the step, the sample and the number of the copy. It does not depend on the order of the rows or on the fold, and two augmenters without a seed never draw the same numbers. `result.random_state` holds the seed of the run and the seed of each step: the same `random_state` in `nirs4all.run` gives the same rows.
 
-`variation_scope: sample` calls each augmenter for one row at a time, with a seed of the row, and `variation_scope: batch` once for all the training rows of the fit. An augmenter with a `variation_scope` of its own, such as `GaussianNoise`, then changes all the rows alike, and each copy has its own draw. Without it, an augmenter that reads several rows, such as `n4m:augmentation.splines.spline_y_perturbations`, and your own Python class get one call, and the others one for each row. The value that an augmenter writes comes before the one of the step, also for your own class: `Shift(variation_scope="sample")`. A value equal to the default of the class counts as not written.
+`variation_scope: sample` calls each augmenter for one row at a time, with a seed of the row, and `variation_scope: batch` once for all the training rows of the fit. An augmenter with a `variation_scope` of its own, such as `GaussianNoise`, then changes all the rows alike, and each copy has its own draw. Without it, an augmenter that reads several rows, such as `n4m:augmentation.splines.spline_y_perturbations`, and your own Python class get one call, and the others one for each row. The value that an augmenter writes comes before the one of the step, also for your own class: `Shift(variation_scope="sample")`. A value equal to the default of the class counts as not written. To give a scope to one augmenter of the list, write `{"transformer": roles.GaussianNoise(sigma=0.01), "variation_scope": "batch"}`.
 
 **Expected result:** more training rows with the same feature width and declared target relationship. Validation/test rows and future prediction counts do not increase. Check physical plausibility in an {doc}`charts` comparison.
 
@@ -149,7 +149,8 @@ fold. Copies of a repeated sample stay with their sample.
 Several augmentation steps can follow each other, with preprocessing steps between them. `exclude` can come before,
 between or after them. The saved model holds the fitted preprocessing, and no augmentation.
 
-After a separation with `by_metadata`, a prediction needs the same metadata column: pass
+In the list of a group of `by_metadata`, the copies come from the rows of this group and train its model only. After such a
+separation, a prediction needs the same metadata column: pass
 `{"X": X_new, "metadata": {"group": group_values}}` to `nirs4all.predict`.
 
 ## Extra rows need an origin relation

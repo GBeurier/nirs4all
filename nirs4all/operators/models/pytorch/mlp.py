@@ -1,22 +1,23 @@
-"""Small width-agnostic Torch factory for the closed CPU regression profile."""
+"""A small PyTorch network that takes spectra of any width."""
 from __future__ import annotations
 
+import math
 from typing import Any
 
+from nirs4all.utils.backend import framework
 
+
+@framework("pytorch")
 def structural_mlp(input_shape: tuple[int, ...], hidden_units: int = 8) -> Any:
-    """Construct a fresh flat-input scalar regressor from existing Torch layers.
+    """Build a network with one hidden layer and one output, for a regression.
 
-    The coordinator supplies the actual selected source width. This factory
-    creates no fitted state and retains no samples, folds, or optimizer state.
+    Args:
+        input_shape: The shape of one row. All its values are inputs of the first layer.
+        hidden_units: The size of the hidden layer, from 1 to 128.
     """
     import torch
 
-    if len(input_shape) != 1 or type(input_shape[0]) is not int or input_shape[0] < 1:
-        raise ValueError("structural_mlp requires a nonempty one-dimensional feature shape")
     if type(hidden_units) is not int or not 1 <= hidden_units <= 128:
-        raise ValueError("structural_mlp hidden_units must be an integer in [1,128]")
-    if (input_shape[0] + 1) * hidden_units + hidden_units + 1 > 1_000_000:
-        raise ValueError("structural_mlp exceeds the signed CPU parameter budget")
-    return torch.nn.Sequential(torch.nn.Flatten(start_dim=1), torch.nn.Linear(input_shape[0], hidden_units, device="cpu", dtype=torch.float32),
-                               torch.nn.ReLU(), torch.nn.Linear(hidden_units, 1, device="cpu", dtype=torch.float32))
+        raise ValueError("structural_mlp: `hidden_units` must be a whole number from 1 to 128")
+    width = math.prod(input_shape)
+    return torch.nn.Sequential(torch.nn.Flatten(), torch.nn.Linear(width, hidden_units), torch.nn.ReLU(), torch.nn.Linear(hidden_units, 1))

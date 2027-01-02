@@ -64,7 +64,7 @@ def run_on_core(
         options: The other options of `nirs4all.run`: `tuning`, `selection`, and `results_path`, a folder that gets one
             folder with the scores, the predictions and the model of each run.
         name: The name of the recipes.
-        prediction_names: Names of the outputs of an unscored model.
+        prediction_names: Names of the outputs of a model that no target scores.
         random_state: The seed of the runs.
         refit: `True`, `False`, or what the final models are, as `{"top_k": 3}`. None: what the recipe says, or `True`.
         charts: Whether the chart steps draw.
@@ -111,6 +111,12 @@ def run_on_core(
             raise ValueError(f"{error}\nOnly a first step can name its columns, and every dataset needs the same columns: use their positions here.") from error
         raise
     if all("blocks" in run._record for run in runs):
+        for run in runs:
+            for warning in run._record["warnings"]:
+                warnings.warn(warning, UserWarning, stacklevel=3)
+            for notice in run._record["notices"]:
+                logger.info(notice)
+            _draw_all(run, workspace if charts else None, visible)
         return runs
     result = RunResult(runs)
     for warning in result.warnings:
@@ -124,17 +130,23 @@ def run_on_core(
     if row.get("rank_score") is not None:
         logger.info(f"The best model in validation is {row['model_name']}: {row['rank_metric']} = {row['rank_score']:.4g}")
     for run in runs:
-        for number, step in enumerate(run._record.get("charts", []), start=1):
-            try:
-                _draw(run, number, step, workspace if charts else None, visible)
-            except Exception as error:  # The run is complete without this picture.
-                warnings.warn(f"The chart `{step['keyword']}` (number {number}) is not drawn: {error}", UserWarning, stacklevel=3)
+        _draw_all(run, workspace if charts else None, visible)
     return result
+
+
+def _draw_all(run: NativePipeline, pictures: Path | None, visible: bool) -> None:
+    """Draw the chart steps of a recipe."""
+    for number, step in enumerate(run._record.get("charts", []), start=1):
+        try:
+            _draw(run, number, step, pictures, visible)
+        except Exception as error:  # The run is complete without this picture.
+            warnings.warn(f"The chart `{step['keyword']}` (number {number}) is not drawn: {error}", UserWarning, stacklevel=4)
 
 
 def _folder(run: NativePipeline) -> str:
     """The identifier of a run as the name of a folder."""
-    return str(run._record["results"]["manifest"]["run_id"]).replace(":", "-")
+    record = run._record
+    return str(record["run_id"] if "blocks" in record else record["results"]["manifest"]["run_id"]).replace(":", "-")
 
 
 def _draw(run: NativePipeline, number: int, step: Mapping[str, Any], pictures: Path | None, visible: bool) -> None:

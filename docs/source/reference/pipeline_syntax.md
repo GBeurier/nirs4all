@@ -171,23 +171,23 @@ pipeline = [
 
 ---
 
-### 5. Object - Transformer Loaded from a File
+### 5. Object - Trained Transformer from a File
 
-**Syntax**: Load the object, then use it as a step. `run` refuses a file path
-such as `"transformer.pkl"`.
+**Syntax**: The path of the file, alone or under `preprocessing` or `y_processing`.
 
 ```python
-import joblib
-
-joblib.dump(StandardScaler(), "transformer.joblib")
-
 pipeline = [
-    joblib.load("transformer.joblib")
+    "scaler.joblib",
+    {"preprocessing": "encoder.onnx"},
+    PLSRegression(10),
 ]
 ```
 
-**Behavior**: The step keeps the parameters of the object. `run` fits it again on
-the training rows of each fold and does not use the state saved in the file.
+**Behavior**: The run uses the operator as it is. No fold and no final training fits it again. See
+[the trained files](#trained-files) for the formats.
+
+To train a loaded object again with its parameters, give the object: `joblib.load("scaler.joblib")`. To keep the training of
+an object in memory, write `nirs4all.trained(scaler)` or `FrozenEstimator(scaler)` of scikit-learn.
 
 ---
 
@@ -331,24 +331,53 @@ pipeline = [
 
 ---
 
-### 5. Model - Loaded from a File
+(trained-files)=
+### 5. Model - Trained Model from a File
 
-**Syntax**: Load the model, then use it as a step. `run` refuses a file path such
-as `"My_awesome_model.pkl"`.
+**Syntax**: The path of the file, under `model` or alone.
 
 ```python
-import joblib
-
-joblib.dump(PLSRegression(n_components=10), "my_model.joblib")
-
 pipeline = [
-    {"model": joblib.load("my_model.joblib")}
+    KFold(5),
+    {"model": "ridge.joblib"},
 ]
 ```
 
-**Behavior**: `run` trains the model again with its parameters. To predict with a
-trained pipeline, or to train it further, see
-{doc}`/user_guide/predictions/making_predictions`.
+**Behavior**: The run uses the model as it is and gives its scores. No fold trains it. If the model saw rows of this dataset before,
+its validation and test scores are too good: the run warns about it.
+
+| File | Needs |
+|---|---|
+| `.joblib`, `.pkl`, `.pickle` | The library of the model |
+| `.h5`, `.hdf5`, `.keras`, the folder of a `SavedModel` | TensorFlow |
+| `.pt`, `.pth`, `.ckpt` | PyTorch |
+| The folder of an AutoGluon `TabularPredictor` | AutoGluon |
+| `.onnx` | ONNX Runtime, as the package `onnxruntime` |
+| `.n4a` | Nothing else: this is a model of nirs4all |
+| `.rds` | R with the package `nirs4all`, and `NIRS4ALL_HOST_R` with the path of its `Rscript` |
+
+Some files hold the weights of a network and not its layers. Say which class or function makes the network, with its parameters:
+
+```python
+{"model": {"file": "weights.pt", "class": "my_module.MyNetwork", "params": {"channels": 8}}}
+```
+
+`framework` names the library when the name of the file does not say it: `{"file": "model.bin", "framework": "joblib"}`.
+
+A trained model also prepares the columns of another one. Under `preprocessing`, it gives its predictions, or its probabilities:
+
+```python
+pipeline = [{"preprocessing": "network.keras"}, KFold(5), Ridge()]
+```
+
+The `.n4a` of `result.export` holds the trained operator, so another machine does not need the first file. `nirs4all.predict("ridge.joblib", X)`,
+`nirs4all.calibrate` and `nirs4all.robustness` take these files alone.
+
+:::{warning}
+Pickle, joblib, PyTorch, Keras and R files can run code when they open. Open only a file that you trust.
+:::
+
+To train the model of a file again with its parameters, give the object: `{"model": joblib.load("ridge.joblib")}`.
 
 ---
 
@@ -689,7 +718,19 @@ from n4m import roles
 
 ```
 
-**Behavior**: Creates one path per branch. Without a `merge`, the steps after `branch` run on every branch.
+**Behavior**: Creates one path per branch. Until a `merge`, the steps after `branch` run on every branch. Each branch
+fits its own copy: here a PCA and a Ridge with its own search, for each of the two branches.
+
+```python
+pipeline = [
+    KFold(n_splits=5),
+    {"branch": [[roles.SNV()], [roles.MSC()]]},
+    PCA(n_components=5),
+    {"model": Ridge(), "finetune_params": {"n_trials": 20, "model_params": {"alpha": ("float_log", 1e-3, 1e2)}}},
+]
+```
+
+A generator gives one branch for each choice: `{"branch": {"_or_": [roles.SNV(), roles.MSC()]}}`.
 
 ---
 
@@ -765,8 +806,8 @@ Different steps for each source need a splitter. Name every source. The sources 
 order. A list under `steps` applies the same steps to each source. `concat` joins
 the prepared sources side by side: shape `(n, sum_of_features)`.
 
-`run` refuses the keyword `source_branch` and the source merges `stack`, `average`,
-`dict` and `weights`. See {doc}`/user_guide/pipelines/multi_source`.
+`stack` gives a network one channel for each source, `dict` keeps the sources apart, and a list keeps the sources that it
+names. `run` refuses the keyword `source_branch` and the options `average` and `weights`. See {doc}`/user_guide/pipelines/multi_source`.
 
 ---
 
@@ -814,7 +855,7 @@ pipeline = [
 ]
 ```
 
-`run` refuses a branch inside a branch and a second branch after a merge.
+A branch can hold another branch with its merge, and a second branch can follow a merge.
 
 ---
 

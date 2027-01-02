@@ -213,7 +213,7 @@ jobs:
         run: |
           python scripts/check_python_wheel.py dist/python/*.whl
           python -m pip install --force-reinstall dist/python/*.whl
-          python -c "from nirs4all_core import _native, predict_methods_archive_v2_matrix; assert callable(predict_methods_archive_v2_matrix)"
+          python -c "from nirs4all_core import _native, run; assert callable(run)"
       - uses: actions/upload-artifact@v7.0.1
         with:
           name: python-${{ matrix.python-version }}

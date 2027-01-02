@@ -1,3 +1,20 @@
+# nirs4all (development version)
+
+- A recipe uses a trained model or transformation without training it: `list(model = "forest.rds")`, `list(preprocessing = "network.onnx")`, or `nirs4all_trained(object)` for an R object. The exported `.n4a` holds it.
+- `nirs4all_predict()` accepts an `.onnx` file, an `.rds` file and `nirs4all_trained()`.
+- A recipe without a model runs on spectra alone. Each step learns from the training rows and the answer has the rows after each step. Only a model, or a method that reads the targets, needs them.
+- `refit` takes the criteria of its rank, `list(top_k = 2, ranking = "mean_val", metric = "mae")`, or a list of them. A refit that fails leaves the cross-validation and the other refits. When it is the refit of the best pipeline, the next one that has a refit predicts, and a warning names it.
+- `prediction_names` names the outputs of a model that no target scores, as the risk of PLS-Cox, in a recipe of steps. The answer has the predictions of each fold, and the run predicts, exports and trains again.
+- `list(merge = "mean")` before a model does the same as the mapping with `aggregate`.
+- `auto_transfer_preproc` takes `preset` and `side_by_side`.
+- A model can follow the mean of the branches: `list(merge = list(predictions = "all", aggregate = "mean"))`, then the model.
+- `nirs4all_remove_tag()` removes a tag of a dataset. The numeric column names of a data frame have no unit, as those of a file: give `unit`.
+- `nirs4all_robustness()` takes `prediction_noise` and `prediction_bias`, which change the predictions alone.
+- The package reads the files and workspaces of its own version only. Train the models again, and keep the earlier installation for the earlier files.
+- `nirs4all_run_multimodal()` is removed. `nirs4all_run()` accepts several sources.
+- The short names `n4m.PLS`, `n4m.SNV` and the others are removed from recipes. Write the method, such as `n4m:models.pls.pls_regression`.
+- The functions that install environments, such as `nirs4all_prepare_python_runtime()` and `nirs4all_restore_runtimes()`, are removed. Install Python yourself and name its program in `NIRS4ALL_HOST_PYTHON`.
+
 # nirs4all 0.12.1
 
 - `nirs4all_predict()` accepts portable neural regression archives with

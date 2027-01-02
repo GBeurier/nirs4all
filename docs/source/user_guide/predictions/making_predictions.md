@@ -22,6 +22,7 @@ print(prediction.values)
 | A row such as `result.best` | The final model of this row: the best variant of each model has one. The result must still be open |
 | `"model.n4a"` | The model of the file, see {doc}`exporting_models` |
 | What `nirs4all.retrain` returned | The new model |
+| `"ridge.joblib"`, `"network.onnx"` or a fitted estimator | This model alone, without a recipe. {ref}`trained-files` lists the formats |
 
 The final model learned from all training rows. `predict` never averages the models of the folds.
 
