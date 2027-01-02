@@ -11,6 +11,7 @@ pub use facets::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod file_host;
 pub mod host;
+pub(crate) mod host_metric;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host_process;
 

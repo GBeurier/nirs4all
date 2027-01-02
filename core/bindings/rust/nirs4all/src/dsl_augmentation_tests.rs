@@ -2,6 +2,7 @@
 //! The scores of shared scenarios come from an independent reference
 //! (`conformance/tools/derive_augmentation_scenarios.py`). These tests check the rows.
 use super::*;
+use crate::test_results::{line_score, numbers};
 
 const NOISE: &str = "n4m:augmentation.noise.gaussian_noise";
 const GAIN: &str = "n4m:augmentation.noise.multiplicative_noise";
@@ -307,24 +308,18 @@ fn consecutive_copies_leave_one_score_for_the_original_rows() {
     if !crate::methods::test_runtime::available() {
         return;
     }
-    let data = crate::run_result::tests::data();
+    let data = crate::run_store::tests::data();
     let record = run(
         json!([gaussian_copy(), gaussian_copy(), {"split": "kfold", "n_splits": 3, "shuffle": true},
         {"model": {"class": PLS, "params": {"n_components": 3}}}]),
         &data,
     )
     .unwrap();
-    let reports = record["training_outcome"]["score_set"]["reports"]
-        .as_array()
-        .unwrap();
-    let mut scores = reports
-        .iter()
-        .filter(|row| row["partition"] == "validation" && row["fold_id"] == "avg");
-    let score = scores.next().unwrap();
-    assert!(scores.next().is_none());
-    assert!(score["metrics"]["rmse"].as_f64().unwrap().is_finite());
+    let score = json!({"what": "score", "score": "cv.rmse"});
+    let score = record.ask(json!([]), score).unwrap().record;
+    assert!(score["value"].as_f64().unwrap().is_finite());
     // Twelve originals minus three test rows. Each training row is held out once.
-    assert_eq!(score["row_count"], 9);
+    assert_eq!(score["count"], 9);
 }
 
 #[test]
@@ -344,21 +339,20 @@ fn copies_keep_each_group_on_one_side_of_the_split() {
             ridge(),
         ]);
         request["pipeline"] = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
-        let record = crate::pipeline_workflow::run(&request, "", &library(), "copies").unwrap();
+        request["keep_predictions"] = json!("all");
+        let record = crate::test_results::run(&request, "", &library(), "copies").unwrap();
         assert!(average(&record).1.is_finite());
-        let rows = record["results"]["predictions"].as_array().unwrap();
-        for fold in ["fold0_agg", "fold1_agg", "fold2_agg"] {
-            let ids = |part: &str| {
-                let mut matches = rows
-                    .iter()
-                    .filter(|r| r["fold_id"] == fold && r["partition"] == part);
-                let row = matches.next().unwrap();
-                assert!(matches.next().is_none());
-                row["sample_ids"].as_array().unwrap()
+        let leaves = record.store().samples.sample.as_ref().unwrap();
+        for fold in ["fold0", "fold1", "fold2"] {
+            let of = |partition: &str| {
+                let line = record.line(json!({"fold": fold, "partition": partition}));
+                let places: Vec<usize> = serde_json::from_value(line["places"].clone()).unwrap();
+                let codes = places.iter().map(|place| leaves.codes[*place]);
+                codes.collect::<BTreeSet<_>>()
             };
-            let (train, val) = (ids("train"), ids("val"));
-            assert!(!val.is_empty() && val.iter().all(|id| !train.contains(id)));
-            assert_eq!(val.len(), 4);
+            let (learned, held) = (of("train"), of("cv"));
+            assert!(!learned.is_empty() && held.is_disjoint(&learned));
+            assert_eq!(held.len(), 4);
         }
     }
 }
@@ -374,18 +368,15 @@ fn a_filter_after_the_copies_scores_only_kept_originals_on_train() {
     let exclude = json!({"exclude": [{"class": "n4m:filters.y_outlier", "params": {"method": "iqr", "threshold": 1.0}}]});
     let split = json!({"split": "kfold", "n_splits": 3, "shuffle": true, "random_state": 42});
     let model = json!({"model": {"class": PLS, "params": {"n_components": 3}}});
-    let record = run(json!([gaussian_copy(), exclude, split, model]), &data).unwrap();
-    let rows = record["results"]["predictions"].as_array().unwrap();
+    let recipe = json!([gaussian_copy(), exclude, split, model]);
+    let record = run_with(recipe, &data, json!({"keep_predictions": "all"})).unwrap();
     // Validation rows of sklearn KFold(3, shuffle=True, random_state=42).split(y).
     let folds = [[0, 8, 9, 10], [1, 2, 5, 11], [3, 4, 6, 7]];
     // NumPy percentiles on each training set give 2*Q3 - Q1 below. The global 31.75 keeps 16.
     let upper = [14.25, 30.75, 75.25];
     for (fold, held) in folds.into_iter().enumerate() {
-        for part in ["train", "val"] {
-            let row = rows
-                .iter()
-                .find(|r| r["fold_id"] == format!("fold{fold}") && r["partition"] == part)
-                .unwrap();
+        for part in ["train", "cv"] {
+            let line = record.line(json!({"fold": format!("fold{fold}"), "partition": part}));
             let expected = y
                 .into_iter()
                 .enumerate()
@@ -398,10 +389,10 @@ fn a_filter_after_the_copies_scores_only_kept_originals_on_train() {
                 })
                 .map(|(_, v)| v as f64)
                 .collect::<Vec<_>>();
-            let mut found = serde_json::from_value::<Vec<f64>>(row["y_true"].clone()).unwrap();
+            let mut found = numbers(&line["measured"]);
             found.sort_by(f64::total_cmp);
             assert_eq!(found, expected);
-            assert_eq!(row["y_pred"].as_array().unwrap().len(), expected.len());
+            assert_eq!(numbers(&line["predicted"]).len(), expected.len());
         }
     }
 }
@@ -551,13 +542,13 @@ fn a_record_is_loaded_and_trained_again_with_the_same_copies() {
     let dsl = json!([{"class": SNV}, all, {"class": SCALE}, copies(json!({"count": 2})), ridge()]);
     let first = run(dsl, &data).unwrap();
     let again = json!({"dataset": data, "pipeline": first["config"]["pipeline"]});
-    let second = crate::pipeline_workflow::run(&again, "spectra", &library(), "again").unwrap();
+    let second = crate::test_results::run(&again, "spectra", &library(), "again").unwrap();
     assert_eq!(predict(&first), predict(&second));
     assert_eq!(made(&first), made(&second));
     // Other targets change the model, not the copies.
     data["dataset"]["y"]["values"][0] = json!(3.0);
     let again = json!({"dataset": data, "pipeline": first["config"]["pipeline"]});
-    let third = crate::pipeline_workflow::run(&again, "spectra", &library(), "again").unwrap();
+    let third = crate::test_results::run(&again, "spectra", &library(), "again").unwrap();
     assert_ne!(predict(&first), predict(&third));
     assert_eq!(made(&first), made(&third));
 }
@@ -890,7 +881,7 @@ fn a_transformer_that_reads_the_target_makes_copies_that_balance() {
 
 #[test]
 fn environmental_copies_leave_the_test_rows_intact() {
-    use crate::run_result::tests::{data, TEST};
+    use crate::run_store::tests::{data, TEST};
     if !crate::methods::test_runtime::available() {
         return;
     }
@@ -937,20 +928,16 @@ fn environmental_copies_leave_the_test_rows_intact() {
         );
         steps.push(json!({"model": {"class": PLS, "params": {"n_components": 5}}}));
         let record = run(json!(steps), &data).unwrap();
-        let rows = record["results"]["predictions"].as_array().unwrap();
-        let row = rows
-            .iter()
-            .find(|r| r["partition"] == "test" && r["fold_id"] == "final")
-            .unwrap();
-        assert_eq!(row["sample_indices"], json!(TEST));
-        assert_eq!(row["sample_ids"], json!(["s2", "s5", "s11"]));
+        let line = record.line(json!({"partition": "test", "fold": "refit"}));
+        assert_eq!(line["places"], json!(TEST));
+        assert_eq!(line["sample_ids"], json!(["s2", "s5", "s11"]));
         assert_eq!(
-            row["y_true"],
+            line["measured"],
             json!(TEST.map(|i| &data["dataset"]["y"]["values"][i]))
         );
-        let predicted = row["y_pred"].as_array().unwrap();
+        let predicted = numbers(&line["predicted"]);
         assert_eq!(predicted.len(), TEST.len());
-        assert!(predicted.iter().all(|v| v.as_f64().unwrap().is_finite()));
+        assert!(predicted.iter().all(|value| value.is_finite()));
     }
 }
 
@@ -972,13 +959,10 @@ fn copies_before_a_fold_file_keep_the_test_rows_in_both_folds_and_their_averages
         "dsl": [gaussian_copy(), {"split": path}, ridge()]});
     let record = run_with(Value::Null, &data, json!({"pipeline": pipeline})).unwrap();
     assert!(average(&record).1.is_finite());
-    let rows = record["results"]["predictions"].as_array().unwrap();
-    for fold in ["fold0", "fold1", "avg", "w_avg"] {
-        let row = rows
-            .iter()
-            .find(|r| r["partition"] == "test" && r["fold_id"] == fold)
-            .unwrap();
-        assert!(row["test_score"].as_f64().unwrap().is_finite());
-        assert_eq!(row["sample_indices"], json!([10, 11]));
+    for fold in ["fold0", "fold1", "average", "weighted_average"] {
+        let line = record.line(json!({"partition": "test", "fold": fold}));
+        let score = line_score(record.store(), &line, "rmse");
+        assert!(score.unwrap().is_finite());
+        assert_eq!(line["places"], json!([10, 11]));
     }
 }

@@ -13,17 +13,17 @@ use nirs4all_io_core::training_record::target_columns;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::n4a::{ArtifactKind, N4aManifest, N4aMember, N4aMemberBytes, N4aMemoryBudget};
-use crate::pipeline_uncertainty::{known_samples, training_samples};
+use crate::n4a::{ArtifactKind, N4aManifest, N4aMember, N4aMemberBytes};
+use crate::n4a_owner_native::attachment;
 use crate::pipeline_workflow::dsl_sources::{given_names, numbers_of_new_rows};
-use crate::pipeline_workflow::{parent_of_plan, samples_of_plan, unnamed_of_plan};
 
 pub(crate) const CALIBRATION_MEMBER: &str = "conformal/calibration.json";
+pub(crate) const CALIBRATION_ARTIFACT: &str = "conformal-calibration";
 
 pub const PREDICTION_CALIBRATION_SCHEMA: &str = "nirs4all.conformal.v1";
 
 /// The member of a prediction that a host gives back with it, as it is.
-const ROW_IDENTITY: &str = "row_identity";
+pub(crate) const ROW_IDENTITY: &str = "row_identity";
 
 /// Which rows were predicted, when their names alone do not say it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -176,7 +176,8 @@ pub struct PredictionCalibration {
     /// One map per target, or a single one for `joint_max` and for classes. Its keys are the
     /// `group_by` values as a JSON list, `[]` without groups.
     pub calibrators: Vec<BTreeMap<String, CalibrationScores>>,
-    /// The samples in the order of the rows, each one once.
+    /// The samples in the order of the rows, each one once. The calibration in the file of a model
+    /// names no sample and no unit, and has the radii without the score of each unit.
     pub sample_ids: Vec<String>,
     pub unit_ids: BTreeSet<String>,
     /// Those of `sample_ids` that nobody gave: they name rows of `dataset` alone.
@@ -462,6 +463,15 @@ pub fn calibrate_predictions(
     rows: &ConformalRows,
     options: &ConformalOptions,
 ) -> Result<PredictionCalibration, String> {
+    let (made, told) = calibrated(rows, options)?;
+    made.signed(told)
+}
+
+/// The calibration, and the other warnings for the user: they can name samples.
+fn calibrated(
+    rows: &ConformalRows,
+    options: &ConformalOptions,
+) -> Result<(PredictionCalibration, Vec<String>), String> {
     let mut options = options.clone();
     if options.group_by.is_empty() {
         options.group_by.extend(rows.groups.keys().cloned());
@@ -532,7 +542,8 @@ pub fn calibrate_predictions(
     }
     let (shared, names) = ids.shared_units();
     if shared > 0 {
-        warnings.push(format!("{shared} units have rows in several groups: {names}. The coverage is promised in each group alone, not for all the rows of such a unit together"));
+        warnings.push(format!("{shared} units have rows in several groups. The coverage is promised in each group alone, not for all the rows of such a unit together"));
+        notices.push(format!("the units with rows in several groups are {names}"));
     }
     // Without a named unit, `training_unit_ids` names nothing that these rows hold.
     let training_units = training_units.filter(|_| options.unit.is_some());
@@ -553,22 +564,26 @@ pub fn calibrate_predictions(
     let sample_ids = sample_ids.cloned().collect::<Vec<_>>();
     let (guarantee, training_overlap) = if known > 0 {
         let count = sample_ids.len();
-        let overlap = format!("{known} of {count} calibration samples were used to train or select this model: {names}");
+        let overlap = format!(
+            "{known} of {count} calibration samples were used to train or select this model"
+        );
+        notices.push(format!(
+            "the calibration samples that the model knows already are {names}"
+        ));
         warnings.push(format!("{overlap}. Its errors on them are too small: the intervals can cover far fewer new samples than requested, and the guarantee is invalidated"));
         ("invalidated", overlap)
     } else if checked {
         ("active", "none".into())
     } else {
-        warnings.push("nobody could check whether the calibration samples trained this model. If they did, the intervals can cover far fewer new samples than requested".into());
+        warnings.push("nobody could check whether the calibration samples trained this model. If they did, the intervals can cover far fewer new samples than requested. To check it, give `training_ids`, the names of the samples that trained the model, or the folder of its run in place of its file".into());
         ("active", "not checked".into())
     };
-    warnings.extend(notices);
     let identity = &rows.row_identity;
     let numbered = sample_ids
         .iter()
         .filter(|name| identity.numbered_rows.contains(*name));
     let numbered = numbered.cloned().collect::<BTreeSet<_>>();
-    let mut made = PredictionCalibration {
+    let made = PredictionCalibration {
         schema: PREDICTION_CALIBRATION_SCHEMA.into(),
         named_classes: !options.classes.is_empty() && !rows.prediction_names.is_empty(),
         options,
@@ -585,8 +600,7 @@ pub fn calibrate_predictions(
         models: BTreeMap::new(),
         fingerprint: String::new(),
     };
-    made.fingerprint = made.digest()?;
-    Ok(made)
+    Ok((made, notices))
 }
 
 /// Identity of each model of a file: a calibration belongs to these models only.
@@ -599,72 +613,29 @@ pub(crate) fn model_identities(manifest: &N4aManifest) -> BTreeMap<String, Strin
 }
 
 /// Calibrate the model of a `.n4a` from its predictions. The manifest and the member
-/// [`CALIBRATION_MEMBER`] are those of a copy of the file that holds both.
+/// [`CALIBRATION_MEMBER`] are those of a copy of the file that holds both. The file names no
+/// calibration sample: the calibration that the caller gets does.
 pub(crate) fn calibrate_container<C: N4aMemberBytes>(
     file: &C,
     rows: &ConformalRows,
-    mut options: ConformalOptions,
-    budget: N4aMemoryBudget,
+    options: &ConformalOptions,
 ) -> Result<(PredictionCalibration, N4aManifest, Vec<u8>), String> {
-    // A file of a host model has no native owner proof: its training samples stay unknown.
-    let snapshot = crate::n4a_owner::owner_snapshot(file, budget).ok();
-    let proofs = snapshot
-        .iter()
-        .flat_map(|s| s.context.owner_proofs.values());
-    for proof in proofs {
-        let (mut samples, mut groups) = (BTreeSet::new(), BTreeSet::new());
-        let mut plan = None;
-        if let Some(package) = proof.predictor_package() {
-            plan = Some(&package.effective_plan);
-            samples.extend(training_samples(package));
-            for entry in package.influences() {
-                groups.extend(entry.group_ids.iter().map(ToString::to_string));
-            }
-        }
-        if let Some(package) = proof.initial_refit_package() {
-            plan = Some(&package.effective_plan);
-            for record in &package.training_relations.records {
-                samples.insert(record.sample_id.to_string());
-                samples.extend(record.origin_sample_id.iter().map(ToString::to_string));
-                groups.extend(record.group_id.iter().map(ToString::to_string));
-            }
-        }
-        let same = rows.row_identity.is_of(plan.and_then(parent_of_plan));
-        let unnamed = plan.and_then(unnamed_of_plan);
-        let named = plan.map(samples_of_plan).unwrap_or_default();
-        let seen = (!samples.is_empty()).then_some(samples);
-        let seen = seen.and_then(|seen| known_samples(seen, unnamed, &named, rows, same));
-        if let Some(seen) = seen {
-            let known = options.training_ids.get_or_insert_with(BTreeSet::new);
-            known.extend(seen);
-        }
-        if !groups.is_empty() {
-            let known = options.training_unit_ids.get_or_insert_with(BTreeSet::new);
-            known.extend(groups);
-        }
-    }
     let mut manifest = file.metadata().manifest().clone();
-    let mut calibration = calibrate_predictions(rows, &options)?;
-    calibration.models = model_identities(&manifest);
-    if calibration.models.is_empty() {
+    let (mut made, told) = calibrated(rows, options)?;
+    made.models = model_identities(&manifest);
+    if made.models.is_empty() {
         return Err("the file holds no model to calibrate".into());
     }
-    calibration.fingerprint = calibration.digest()?;
-    let bytes = serde_json::to_vec(&calibration).map_err(|e| e.to_string())?;
+    let stored = made.clone().without_samples().signed(Vec::new())?;
+    let calibration = made.signed(told)?;
+    let bytes = serde_json::to_vec(&stored).map_err(text)?;
     let sha256 = crate::archive_codec::sha256(&bytes);
-    let artifact = json!({
-        "id": "conformal-calibration", "kind": "attachment", "owner": "nirs4all-core",
-        "content_type": {"id": PREDICTION_CALIBRATION_SCHEMA, "version": 1},
-        "identity": {"owner": "nirs4all-core", "schema": PREDICTION_CALIBRATION_SCHEMA,
-            "schema_version": 1, "fingerprint_profile": "sha256", "fingerprint": sha256},
-        "storage": {"kind": "embedded", "root_member": CALIBRATION_MEMBER,
-            "member_paths": [CALIBRATION_MEMBER]},
-        "requirements": null,
-    });
-    let artifact = serde_json::from_value(artifact).map_err(|e| e.to_string())?;
+    let schema = PREDICTION_CALIBRATION_SCHEMA;
+    let paths = vec![CALIBRATION_MEMBER.into()];
+    let artifact = attachment(CALIBRATION_ARTIFACT, schema, paths, &sha256);
     // Another calibration of the same model takes the place of the one of the file.
     let artifacts = &mut manifest.artifacts;
-    artifacts.retain(|other| other.id != "conformal-calibration");
+    artifacts.retain(|other| other.id != CALIBRATION_ARTIFACT);
     artifacts.push(artifact);
     let members = &mut manifest.members;
     members.retain(|member| member.path != CALIBRATION_MEMBER);
@@ -677,6 +648,27 @@ pub(crate) fn calibrate_container<C: N4aMemberBytes>(
 }
 
 impl PredictionCalibration {
+    /// This calibration with the warnings `told` beside its own, and its fingerprint.
+    fn signed(mut self, told: Vec<String>) -> Result<Self, String> {
+        self.warnings.extend(told);
+        self.fingerprint = self.digest()?;
+        Ok(self)
+    }
+
+    /// What predicts the intervals of new rows, without a name or an error of a calibration
+    /// sample. The groups stay, because each one has its own radii.
+    fn without_samples(mut self) -> Self {
+        self.sample_ids.clear();
+        self.unit_ids.clear();
+        self.numbered_rows.clear();
+        self.dataset = None;
+        let parts = self.calibrators.iter_mut();
+        for part in parts.flat_map(BTreeMap::values_mut) {
+            part.scores.clear();
+        }
+        self
+    }
+
     fn digest(&self) -> Result<String, String> {
         let mut own = self.clone();
         own.fingerprint.clear();
@@ -694,6 +686,16 @@ impl PredictionCalibration {
             return Err("the models of the file changed after their calibration".into());
         }
         Ok(read)
+    }
+
+    /// The calibration of an answer, or the one in the `.n4a` file that a text names.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open(value: Value) -> Result<Self, String> {
+        let Some(path) = value.as_str() else {
+            return Self::from_value(value);
+        };
+        let budget = crate::n4a::N4aMemoryBudget::host_allocator();
+        crate::conformal::load_n4a_calibration(std::path::Path::new(path), budget).map_err(text)
     }
 
     /// Read a calibration that this version wrote.
@@ -717,12 +719,13 @@ impl PredictionCalibration {
 
     /// Intervals or class sets of new rows, and their observed coverage when they hold `truth`.
     ///
-    /// Rows of a calibration unit or of a group without calibration are refused.
+    /// Rows of a calibration unit or of a group without calibration are refused. The calibration
+    /// of a file names no unit, so it says that nobody checked the rows that it scores.
     pub fn apply(&self, rows: &ConformalRows) -> Result<Value, String> {
         self.evaluate(rows, View::Cells)
     }
 
-    fn evaluate(&self, rows: &ConformalRows, view: View) -> Result<Value, String> {
+    pub(crate) fn evaluate(&self, rows: &ConformalRows, view: View) -> Result<Value, String> {
         let options = &self.options;
         if view != View::Cells && !options.classes.is_empty() {
             return Err("this calibration gives sets of classes: use apply_calibration".into());
@@ -752,6 +755,10 @@ impl PredictionCalibration {
             return Err(format!(
                 "{seen} samples or units were used to calibrate: {names}"
             ));
+        }
+        // A new sample seldom has a measured value, and a calibration sample always has one.
+        if self.sample_ids.is_empty() && truth.is_some() {
+            warnings.push("the file of the model does not name its calibration samples, so nobody could check whether these rows are among them. If they are, their coverage says nothing of new samples".into());
         }
         let mut results = Vec::new();
         for (part, columns) in self.calibrators.iter().zip(options.columns(self.width)) {
@@ -851,7 +858,7 @@ impl PredictionCalibration {
 
 #[derive(Clone, Copy, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum View {
+pub(crate) enum View {
     #[default]
     Cells,
     Intervals,

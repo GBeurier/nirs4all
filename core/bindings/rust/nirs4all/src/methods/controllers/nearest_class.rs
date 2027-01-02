@@ -24,7 +24,7 @@ impl NearestClass {
     /// The rows with 0 and 1 for the classes.
     pub(super) fn numbers(self, rows: &NumericView) -> NumericView {
         let mut rows = rows.clone();
-        for value in rows.y.iter_mut().flat_map(|y| &mut y.values) {
+        for value in rows.y.iter_mut().flat_map(|y| y.values.to_mut()) {
             *value = f64::from(*value == self.0[1]);
         }
         rows

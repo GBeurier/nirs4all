@@ -24,6 +24,7 @@ pub(crate) fn execute_ranked_training(
     let runtime = configure_methods_runtime_for_source(methods_library_path)
         .map_err(|error| error.to_string())?;
     let mut controllers = RuntimeControllerRegistry::new();
+    crate::methods::host_metric::register(&mut controllers).map_err(|e| e.to_string())?;
     let operands = training_request
         .campaign
         .data_bindings

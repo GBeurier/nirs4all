@@ -63,7 +63,8 @@ fn real_spectrum_file_trains_archive_reloads_and_fresh_predicts() {
         {"model":{"class":"n4m:models.pls.pls_regression","params":{"n_components":1}}}
     ]});
     let run = run(&request, "", &library, "run:spectrum").unwrap();
-    let archive = nirs4all::n4a_owner_native::recipe_archive(&run, Default::default()).unwrap();
+    let archive =
+        nirs4all::n4a_owner_native::recipe_archive(&run.record, Default::default()).unwrap();
     let model = directory.path().join("model.n4a");
     fs::write(&model, archive.archive_bytes()).unwrap();
     let file =
@@ -118,7 +119,7 @@ fn folds(text: &str, declared: bool) -> Vec<[Value; 2]> {
         "params":{"n_components":1}}}]);
     let library = std::env::var_os("N4M_LIBRARY_PATH").expect("Methods library");
     let run = run(&request, "", &PathBuf::from(library), "run:folds").unwrap();
-    let plan = &run["training_outcome"]["effective_plan"];
+    let plan = &run.record["training_outcome"]["effective_plan"];
     let folds = plan["fold_set"]["folds"].as_array().unwrap().iter();
     let rows =
         |fold: &Value| ["train_sample_ids", "validation_sample_ids"].map(|k| fold[k].clone());

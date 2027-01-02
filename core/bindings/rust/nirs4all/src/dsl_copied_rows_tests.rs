@@ -141,7 +141,7 @@ fn a_notice_counts_the_copies() {
     }
     let notices = |dsl: Value, data: &Value| {
         let record = run(dsl, data).unwrap();
-        record["results"]["manifest"]["run"]["notices"].to_string()
+        record.store().run.notices.join("\n")
     };
     let rule = "A copy trains where its row trains, and no score counts it";
     let told = notices(recipe(), &copied(&[2, 7], 0.1));

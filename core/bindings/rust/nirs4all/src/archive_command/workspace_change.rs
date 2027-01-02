@@ -20,14 +20,21 @@ impl Workspace<'_> {
                 json!({"name": "remove_recipe", "recipe_id": id("recipe-id")?})
             }
             "workspace-export-model" => json!({
-                "name": "export_model", "run_id": id("run-id")?,
+                "name": "export_model", "run": id("run-id")?, "model": text(values, "model")?,
                 "destination": absolute(values, "destination")?,
             }),
             "workspace-import" => {
-                json!({"name": "import_experiment", "artifact": absolute(values, "input")?})
+                json!({"name": "add", "folder": absolute(values, "input")?})
             }
             "workspace-remove-run" => return self.remove_run(id("run-id")?),
-            "workspace-merge" => json!({"name": "merge", "source": absolute(values, "input")?}),
+            "workspace-remove-predictions" => json!({
+                "name": "remove_predictions", "run": id("run-id")?,
+                "models": listed(id("models")?), "dry_run": flag(values, "dry-run")?,
+            }),
+            "workspace-merge" => json!({
+                "name": "merge", "source": absolute(values, "input")?,
+                "dataset": text(values, "dataset")?,
+            }),
             _ => json!({"name": "backup", "destination": absolute(values, "destination")?}),
         };
         Ok(call(self.root, None, operation)?["result"].take())
@@ -42,7 +49,7 @@ impl Workspace<'_> {
         let request = json!({
             "schema": SCHEMA, "expected_revision": self.revision,
             "operation": {
-                "name": "remove_run", "run_id": run_id,
+                "name": "remove_run", "run": run_id,
                 "workspace_id": self.receipt["workspace_id"],
             },
         });
@@ -51,22 +58,30 @@ impl Workspace<'_> {
     }
 }
 
+/// The names of a list with commas.
+fn listed(names: &str) -> Vec<&str> {
+    names.split(',').map(str::trim).collect()
+}
+
+fn flag(values: &Values, key: &str) -> Result<bool> {
+    match text(values, key)? {
+        None | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        Some(_) => Err(format!("--{key} takes `true` or `false`").into()),
+    }
+}
+
 fn save_recipe(values: &Values) -> Result<Value> {
-    let replace = match text(values, "replace")? {
-        None | Some("false") => false,
-        Some("true") => true,
-        Some(_) => return Err("--replace takes `true` or `false`".into()),
-    };
     let mut operation = json!({
         "name": "save_recipe", "recipe_id": text_option(values, "recipe-id")?,
         "from_run": text(values, "from-run")?, "category": text(values, "category")?,
-        "description": text(values, "description")?, "replace": replace,
+        "description": text(values, "description")?, "replace": flag(values, "replace")?,
     });
     if let Some(input) = values.get("input") {
         operation["pipeline"] = document(Path::new(input))?;
     }
     if let Some(tags) = text(values, "tags")? {
-        operation["tags"] = tags.split(',').map(str::trim).collect();
+        operation["tags"] = json!(listed(tags));
     }
     Ok(operation)
 }

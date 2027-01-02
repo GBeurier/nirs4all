@@ -1,7 +1,6 @@
 """Python role objects, NumPy layouts, DataFrames and file round trips."""
 
 import copy
-import hashlib
 import json
 import os
 import re
@@ -15,9 +14,7 @@ ROOT = Path(__file__).resolve().parents[3] / "bindings/rust/nirs4all"
 FIXTURES = ROOT / "tests/parity/fixtures"
 PYTHON_TRAINED = json.loads((FIXTURES / "n4m_roles_v8_python_trained.json").read_text(encoding="utf-8"))
 PYTHON_NAMED = json.loads((FIXTURES / "n4m_roles_v8_python_named.json").read_text(encoding="utf-8"))
-NAMED_REFIT = json.loads((ROOT / "tests/parity/expected/n4m_roles_v8_named_refit_methods139.json").read_text(encoding="utf-8"))
 METHODS = json.loads((FIXTURES / "n4m_role_pipeline_methods.json").read_text(encoding="utf-8"))
-METHODS110 = json.loads((ROOT / "tests/parity/expected/n4m_roles_methods110.json").read_text(encoding="utf-8"))
 METHODS_CASES = {case["name"]: case for case in METHODS["cases"]}
 
 
@@ -101,8 +98,7 @@ class N4mRoleRecipeTests(unittest.TestCase):
         refit = _n4m_roles.N4mRolePipeline.fit_recipe(
             PYTHON_NAMED["envelope"]["recipe"], self.frame(PYTHON_NAMED["x_train"], names), PYTHON_NAMED["y_train"])
         self.assertEqual(refit.feature_names, names)
-        self.assertEqual(hashlib.sha256((FIXTURES / "n4m_roles_v8_python_named.json").read_bytes()).hexdigest(), NAMED_REFIT["input_sha256"])
-        self.assertLessEqual(_max_abs_diff(refit.predict(self.frame(PYTHON_NAMED["x_test"], names)), NAMED_REFIT["predict"]), 1e-9)
+        self.assertLessEqual(_max_abs_diff(refit.predict(self.frame(PYTHON_NAMED["x_test"], names)), PYTHON_NAMED["predict"]), 1e-9)
 
     def test_memory_order_does_not_change_the_result(self) -> None:
         import numpy as np
@@ -110,7 +106,7 @@ class N4mRoleRecipeTests(unittest.TestCase):
         x, y = np.array(METHODS["x_train"]), np.array(METHODS["y2_train"])
         x_test = np.array(METHODS["x_test"])
         recipe = {"pipeline": METHODS_CASES["multi_target_supervised_transformer"]["steps"]}
-        expected = [v for row in METHODS110["multi_target"]["predict"] for v in row]
+        expected = [v for row in METHODS_CASES["multi_target_supervised_transformer"]["predict"] for v in row]
 
         def strided(values):
             wide = np.full((2 * values.shape[0], 3 * values.shape[1]), 9.0)

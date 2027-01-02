@@ -107,7 +107,7 @@ struct Trained {
 fn train(steps: Value, record: &Value) -> Trained {
     let request = json!({"dataset": record, "pipeline": steps});
     let run = nirs4all::pipeline_workflow::run(&request, "spectra", &library(), "run:first");
-    let mut run = run.unwrap();
+    let mut run = run.unwrap().record;
     Trained {
         container: recipe_archive(&run, N4aMemoryBudget::default()).unwrap(),
         outcome: run["training_outcome"].take(),
@@ -124,7 +124,7 @@ fn retrain(
     record: &Value,
     mode: &str,
     new_model: Option<Value>,
-) -> Result<NativeRetrained, String> {
+) -> Result<Again, String> {
     let budget = N4aMemoryBudget::default();
     let new_model = new_model.map(|step| step.to_string());
     let mode = RetrainMode::parse(mode, new_model.as_deref(), budget).map_err(|e| e.to_string())?;
@@ -138,11 +138,23 @@ fn retrain(
             container_id: "again",
             memory_budget: budget,
         };
-        retrain_n4a_native(source, request).map_err(|e| e.to_string())
+        let made = retrain_n4a_native(source, request).map_err(|e| e.to_string())?;
+        Ok(Again {
+            warnings: made.warnings.clone(),
+            has_folds: made.run.is_some(),
+            container: made.file().map_err(|e| e.to_string())?,
+        })
     })
 }
 
-fn transfer(source: &OwnedN4a, record: &Value) -> NativeRetrained {
+/// A model trained again, with its file.
+struct Again {
+    container: OwnedN4a,
+    warnings: Vec<String>,
+    has_folds: bool,
+}
+
+fn transfer(source: &OwnedN4a, record: &Value) -> Again {
     retrain(source, record, "transfer", None).unwrap()
 }
 
@@ -232,7 +244,7 @@ fn a_transfer_keeps_the_scaler_and_fits_the_ridge() {
     assert_eq!(holds(&moved.container), 1);
     assert_eq!(copy_n4a_bytes(&source.container), source_bytes);
     // One fit without folds: no score, nothing to calibrate from.
-    assert!(moved.outcome.is_none() && moved.warnings.is_empty());
+    assert!(!moved.has_folds && moved.warnings.is_empty());
     let entrypoints = &moved.container.manifest().entrypoints;
     assert_eq!(entrypoints.len(), 1);
     assert_eq!(entrypoints[0].id, "predict-external");
@@ -242,10 +254,7 @@ fn a_transfer_keeps_the_scaler_and_fits_the_ridge() {
         let full = retrain(file, &new(), "full", None).unwrap();
         assert_close(&values(&full.container), &anchor(again));
         assert_eq!(holds(&full.container), 0);
-        assert_eq!(
-            full.outcome.is_some(),
-            std::ptr::eq(file, &source.container)
-        );
+        assert_eq!(full.has_folds, std::ptr::eq(file, &source.container));
     }
     // A transfer of the new file still keeps the first scaler.
     let back = transfer(&moved.container, &old());
@@ -429,7 +438,7 @@ fn a_model_of_text_classes_gives_the_names_back() {
     assert_eq!(found, [["orge", "riz", "\u{e9}peautre"]]);
     // The moved model has no folds: a full retrain reads its recipe and new names.
     let again = retrain(&moved, &text(old(), &codes, &names), "full", None).unwrap();
-    assert!(again.outcome.is_none());
+    assert!(!again.has_folds);
     let (found, replay) = answer(&again.container);
     assert_eq!(found, [names]);
     assert_eq!(values_of(&replay), values_of(&expected));

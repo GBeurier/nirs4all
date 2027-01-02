@@ -4,9 +4,7 @@
 #[path = "recipes_tests.rs"]
 mod tests;
 
-use super::{
-    experiment, identifier, insert_entry, known_run, lookup, lookup_optional, publication, Result,
-};
+use super::{identifier, insert_entry, lookup_optional, publication, runs, Result};
 use dag_ml_core::{DslTrainingRecipe, DSL_TRAINING_RECIPE_SCHEMA};
 use rusqlite::{params, Connection, Transaction};
 use serde::Deserialize;
@@ -63,19 +61,6 @@ fn checked(pipeline: Value) -> Result<Value> {
     Err(refused(&"write a list of steps, or a mapping with the list `pipeline`").into())
 }
 
-/// The recipe that a stored run executed.
-fn recipe_of_run(db: &Connection, root: &Path, run_id: &str) -> Result<Value> {
-    let entry = lookup(db, run_id, "run")
-        .map_err(|_| format!("unknown_entry: the workspace has no run `{run_id}`"))?;
-    known_run(&entry)?;
-    let mut results = experiment::native_results(root, &entry)?;
-    let recipe = results.manifest["run"]["recipe"].take();
-    if recipe.is_null() {
-        return Err(format!("missing_recipe: the run `{run_id}` was saved without one").into());
-    }
-    Ok(recipe)
-}
-
 impl Save {
     pub(super) fn publish(
         self,
@@ -86,7 +71,7 @@ impl Save {
         identifier(&self.recipe_id)?;
         let pipeline = match (self.pipeline, &self.from_run) {
             (Some(pipeline), _) => pipeline,
-            (None, Some(run_id)) => recipe_of_run(db, root, run_id)?,
+            (None, Some(run_id)) => runs::recipe(root, db, run_id)?,
             (None, None) => {
                 return Err("give the recipe as `pipeline`, or a run as `from_run`".into())
             }
@@ -128,14 +113,6 @@ impl Save {
 
 /// Free the name of a recipe. Its row leaves a mark, which keeps the revision counting up.
 fn retire(tx: &Transaction<'_>, recipe_id: &str, revision: i64) -> Result<()> {
-    let user =
-        "SELECT id FROM entries WHERE kind='run' AND json_extract(metadata,'$.recipe_id')=?1";
-    if let Some(run) = tx.prepare(user)?.query([recipe_id])?.next()? {
-        let run: String = run.get(0)?;
-        return Err(
-            format!("recipe_in_use: the run `{run}` names the recipe `{recipe_id}`").into(),
-        );
-    }
     tx.execute(
         "UPDATE entries SET revision=?1, id=?2, kind='removed_recipe', metadata=?3 WHERE id=?4",
         params![

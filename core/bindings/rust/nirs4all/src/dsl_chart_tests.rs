@@ -2,18 +2,19 @@
 //! final fit, and changes nothing. The expected numbers are computed here from the dataset.
 use super::*;
 use crate::charts::{Chart, Color, Marks};
+use crate::test_results::{line_score, numbers};
 
 const NOISE: &str = "n4m:augmentation.noise.multiplicative_noise";
 const Y_OUTLIER: &str = "n4m:filters.y_outlier";
 
-fn drawn(steps: Value, data: &Value) -> Value {
+fn drawn(steps: Value, data: &Value) -> Run {
     let record = json!({
         "dataset": data, "charts": true,
         "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps},
     });
     let sources = data["dataset"]["sources"].as_array().unwrap().len();
     let source = if sources == 1 { "spectra" } else { "" };
-    crate::pipeline_workflow::run(&record, source, &library(), "dsl-test").unwrap()
+    crate::test_results::run(&record, source, &library(), "dsl-test").unwrap()
 }
 
 fn charts(run: &Value) -> Vec<Chart> {
@@ -22,8 +23,8 @@ fn charts(run: &Value) -> Vec<Chart> {
     charts.iter().map(read).collect()
 }
 
-fn notices(run: &Value) -> String {
-    run["results"]["manifest"]["run"]["notices"].to_string()
+fn notices(run: &Run) -> String {
+    run.store().run.notices.join("\n")
 }
 
 /// The lines of a panel with this colour, or of every colour, by sample.
@@ -109,17 +110,14 @@ fn model() -> Value {
 }
 
 /// The training did the same with and without the charts.
-fn same_training(drawn: &Value, plain: &Value) {
+fn same_training(drawn: &Run, plain: &Run) {
     assert_eq!(drawn["config"], plain["config"]);
     assert_eq!(oof(drawn), oof(plain));
     let (a, b) = (&drawn["training_outcome"], &plain["training_outcome"]);
     for key in ["score_set", "outcome_fingerprint", "lineage"] {
         assert_eq!(a[key], b[key], "{key}");
     }
-    assert_eq!(
-        drawn["results"]["predictions"],
-        plain["results"]["predictions"]
-    );
+    assert_eq!(drawn.lines(json!({})), plain.lines(json!({})));
     assert_eq!(predict(drawn), predict(plain));
 }
 
@@ -164,8 +162,15 @@ fn a_chart_shows_the_rows_of_the_step_before_it_in_the_final_fit() {
         assert_eq!(chart.panels[0].title, title);
         check(&lines(chart, 0, None), &ids, expected);
     }
-    // The model file and the results have no spectra of a chart.
-    assert!(run_drawn["results"]["manifest"].to_string().len() < 40_000);
+    // The results name the charts, without their spectra.
+    let mut extra = run_drawn.store().run.extra.clone();
+    let spectra = json!({"keyword": "chart_2d", "chart": "spectra", "column": null});
+    let last = json!({"keyword": "chart_3d", "chart": "spectra", "column": null});
+    assert_eq!(
+        extra.remove("charts").unwrap(),
+        json!([spectra, spectra, spectra, last])
+    );
+    assert_eq!(extra, plain.store().run.extra);
 }
 
 #[test]
@@ -327,7 +332,7 @@ fn a_run_says_which_chart_it_does_not_draw() {
             "dataset": data, "charts": true,
             "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps, "refit": refit},
         });
-        crate::pipeline_workflow::run(&record, "", &library(), "dsl-test").unwrap()
+        crate::test_results::run(&record, "", &library(), "dsl-test").unwrap()
     };
     let made = recipe(false, json!(["chart_2d", SNV, "chart_2d", model()]));
     assert_eq!(charts(&made).len(), 1);
@@ -366,16 +371,17 @@ fn a_run_records_the_shape_of_each_step() {
     let branch = json!({"branch": {"flat": [SNV], "wide": [SCALE]}});
     let steps = json!([branch, {"merge": "features"}, model()]);
     let made = run(steps, &data()).unwrap();
-    let shapes = &made["results"]["manifest"]["run"]["shapes"];
+    let shapes = &made.store().run.extra["shapes"];
     let expected = json!({
         "transform:compat.0": [12, 7], "transform:compat.1": [12, 7], "merge:compat.2": [12, 14],
     });
     assert_eq!(shapes, &expected);
 }
 
-fn described(name: &str, result: &Value, dataset: Option<&Value>, options: Value) -> Chart {
-    let request = json!({"chart": name, "result": result, "dataset": dataset, "options": options});
-    crate::charts::describe(&serde_json::from_value(request).unwrap()).unwrap()
+/// A chart of the results of a run.
+fn described(name: &str, run: &Run, options: Value) -> Chart {
+    let asked = json!({"what": "chart", "name": name, "options": options});
+    serde_json::from_value(run.ask(json!([]), asked).unwrap().record).unwrap()
 }
 
 #[test]
@@ -392,12 +398,14 @@ fn a_run_gives_its_diagram_its_branches_and_its_removed_rows() {
     )
     .unwrap();
 
-    let shown = described("exclusion_chart", &made, Some(&data), json!({}));
+    let request = json!({"chart": "exclusion_chart", "dataset": data});
+    let request = serde_json::from_value(request).unwrap();
+    let shown = crate::charts::describe(&request, Some(&made.0.results())).unwrap();
     let title = &shown.panels[0].title;
     assert!(title.starts_with("1 of 12 rows removed"), "{title}");
     assert_eq!(shown.panels[0].series[1].names, [outlier]);
 
-    let shown = described("pipeline_diagram", &made, None, json!({}));
+    let shown = described("pipeline_diagram", &made, json!({}));
     let series = &shown.panels[0].series[0];
     let (Marks::Boxes { texts, links, .. }, Color::Categories(kinds)) =
         (&series.marks, &series.color)
@@ -416,18 +424,10 @@ fn a_run_gives_its_diagram_its_branches_and_its_removed_rows() {
     let (flat, last) = (at("flat: snv"), texts.len() - 1);
     assert_eq!(texts[flat][1], "11 rows × 7 columns");
     assert!(links.contains(&[at("y_outlier"), flat]), "{links:?}");
-    let own = made["results"]["predictions"].as_array().unwrap();
-    let node = &series.names[last];
-    let test = own.iter().find(|row| {
-        row["partition"] == "test" && row["model_id"] == **node && row["fold_id"] == "final"
-    });
-    if let Some(test) = test {
-        let score = format!("{:.4} [test]", test["test_score"].as_f64().unwrap());
-        assert!(texts[last].last().unwrap().contains(&score), "{texts:?}");
-    }
+    let score = format!("rmse {:.4} [cv]", made.score("cv.rmse"));
+    assert_eq!(texts[last].last(), Some(&score));
 
-    let options = json!({"partition": "val", "scope": "cv"});
-    let shown = described("branch_summary", &made, None, options);
+    let shown = described("branch_summary", &made, json!({"folds": true}));
     assert_eq!(
         shown.panels[0].y.categories.as_ref().unwrap(),
         &["flat", "wide"]
@@ -443,30 +443,20 @@ fn a_run_gives_its_diagram_its_branches_and_its_removed_rows() {
     let Color::Values(values) = &shown.panels[0].series[0].color else {
         panic!("coloured by score")
     };
-    let folds = own.iter().filter(|row| {
-        row["partition"] == "val"
-            && ["fold0", "fold1", "fold2"]
-                .map(Value::from)
-                .contains(&row["fold_id"])
-    });
-    let scores = folds
-        .map(|row| row["val_score"].as_f64().unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(scores.len(), 9, "two branches and the model after them");
-    for branch in values.chunks(5) {
-        let [mean, low, high] = [1, 3, 4].map(|column| branch[column].unwrap());
-        assert!(scores.contains(&low) && scores.contains(&high));
-        let middle = 3.0 * mean - low - high;
-        assert!(
-            scores.iter().any(|score| (score - middle).abs() < 1e-9),
-            "{middle}"
-        );
+    for (branch, values) in ["flat", "wide"].into_iter().zip(values.chunks(5)) {
+        let scores = ["fold0", "fold1", "fold2"].map(|fold| {
+            let line = made.line(json!({"branch": [branch], "partition": "cv", "fold": fold}));
+            line_score(made.store(), &line, "rmse").unwrap()
+        });
+        let [mean, low, high] = [1, 3, 4].map(|column| values[column].unwrap());
+        assert!((mean - scores.iter().sum::<f64>() / 3.0).abs() < 1e-12);
+        assert_eq!(low, scores.into_iter().fold(f64::INFINITY, f64::min));
+        assert_eq!(high, scores.into_iter().fold(0.0, f64::max));
     }
 }
 
-/// The run ranks its models by RMSE, and the diagram shows R² when it is asked.
 #[test]
-fn a_diagram_shows_the_groups_of_a_split_and_the_metric_of_the_call() {
+fn a_diagram_shows_the_groups_of_a_split_and_the_scores_of_the_model() {
     if !crate::methods::test_runtime::available() {
         return;
     }
@@ -480,7 +470,7 @@ fn a_diagram_shows_the_groups_of_a_split_and_the_metric_of_the_call() {
     let steps = json!({"A": [SNV, SCALE], "B": [SCALE]});
     let by_site = json!({"branch": {"by_metadata": "site", "steps": steps}});
     let made = run(json!([by_site, {"merge": "features"}, model()]), &data).unwrap();
-    let shown = described("pipeline_diagram", &made, None, json!({"metric": "r2"}));
+    let shown = described("pipeline_diagram", &made, json!({}));
     let Marks::Boxes { texts, links, .. } = &shown.panels[0].series[0].marks else {
         panic!("boxes")
     };
@@ -513,21 +503,16 @@ fn a_diagram_shows_the_groups_of_a_split_and_the_metric_of_the_call() {
     expected.sort_unstable();
     assert_eq!(links, expected);
 
-    let rows = made["results"]["predictions"].as_array().unwrap();
-    let r2 = |partition: &str, fold: &str| {
-        let of = |row: &&Value| row["partition"] == partition && row["fold_id"] == fold;
-        let row = rows.iter().find(of).unwrap();
-        let [truth, predicted] = ["y_true", "y_pred"]
-            .map(|name| serde_json::from_value::<Vec<f64>>(row[name].clone()).unwrap());
-        let mean = truth.iter().sum::<f64>() / truth.len() as f64;
-        let total = truth.iter().map(|y| (y - mean).powi(2)).sum::<f64>();
+    let rmse = |partition: &str, fold: &str| {
+        let line = made.line(json!({"partition": partition, "fold": fold}));
+        let [truth, predicted] = ["measured", "predicted"].map(|name| numbers(&line[name]));
         let pairs = truth.iter().zip(&predicted);
-        1.0 - pairs.map(|(y, p)| (y - p).powi(2)).sum::<f64>() / total
+        (pairs.map(|(y, p)| (y - p).powi(2)).sum::<f64>() / truth.len() as f64).sqrt()
     };
     let expected = format!(
-        "r2 {:.4} [val], {:.4} [test]",
-        r2("val", "avg"),
-        r2("test", "final")
+        "rmse {:.4} [cv], {:.4} [test]",
+        rmse("cv", "folds"),
+        rmse("test", "refit")
     );
     assert_eq!(texts[last].last().unwrap(), &expected);
 }
@@ -954,7 +939,9 @@ fn names_that_are_no_bands_are_drawn_by_their_places() {
     source["feature_names"] = json!(["a", "b", "c", "d", "e", "f", "g"]);
     source["axis_units"] = json!({"wavelength": "nm"});
     let drawn = |data: &Value| {
-        let chart = described("spectra", &Value::Null, Some(data), json!({}));
+        let request = json!({"chart": "spectra", "dataset": data});
+        let request = serde_json::from_value(request).unwrap();
+        let chart = crate::charts::describe(&request, None).unwrap();
         let Marks::Lines { x, .. } = &chart.panels[0].series[0].marks else {
             panic!("no lines");
         };

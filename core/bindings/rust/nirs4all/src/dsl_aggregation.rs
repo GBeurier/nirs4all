@@ -1,6 +1,10 @@
-//! Scores by sample: DAG-ML gives one prediction for the scans of each sample, beside the
+//! Scores by sample: the results give one prediction for the scans of each sample, beside the
 //! scored rows. This module reads which rows are of one sample.
-use dag_ml_results::{AggregationUnits, RowReduction};
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::ask::OUTLIER_LEVEL;
+use dag_ml_core::{FoldSet, SampleId};
+use dag_ml_results::store::{ScanMethod, ScanRule};
 use nirs4all_io_core::public_dataset::metadata_text;
 use serde::Deserialize;
 use serde_json::Value;
@@ -13,9 +17,15 @@ pub(crate) struct Aggregate {
     /// `independent_unit_ids` of the dataset.
     column: Option<String>,
     #[serde(default)]
-    method: RowReduction,
+    method: ScanMethod,
     #[serde(default)]
     exclude_outliers: bool,
+}
+
+/// The scans of a run: the sample of each row, and how its scans give one prediction.
+pub(crate) struct Scans {
+    pub rule: ScanRule,
+    pub sample_of: BTreeMap<String, String>,
 }
 
 /// The sample of a row that names none: nothing says that two such rows are one sample.
@@ -24,26 +34,26 @@ pub(crate) fn alone(id: &str, by: &str) -> String {
 }
 
 /// A warning when some rows name no sample.
-pub(crate) fn unnamed(units: &AggregationUnits) -> Option<String> {
-    let rows = units.unit_by_sample.iter();
+pub(crate) fn unnamed(scans: &Scans) -> Option<String> {
+    let rows = scans.sample_of.iter();
     let count = rows
-        .filter(|(id, unit)| **unit == alone(id, &units.by))
+        .filter(|(id, unit)| **unit == alone(id, &scans.rule.by))
         .count();
     (count > 0).then(|| {
         format!(
             "{count} of {} rows have no value in `{}`: in the scores of the samples, each of these rows is one sample",
-            units.unit_by_sample.len(),
-            units.by
+            scans.sample_of.len(),
+            scans.rule.by
         )
     })
 }
 
 impl Aggregate {
     /// The sample of each row of a dataset record that IO accepted.
-    pub(crate) fn units(self, record: &Value) -> Result<AggregationUnits, String> {
+    pub(crate) fn scans(self, record: &Value) -> Result<Scans, String> {
         let invalid = |reason: String| Err(format!("`aggregate`: {reason}"));
         let raw = &record["dataset"];
-        if raw["task_type"] == "classification" && self.method == RowReduction::Median {
+        if raw["task_type"] == "classification" && self.method == ScanMethod::Median {
             return invalid("classes have no median; write the method `vote` or `mean`".into());
         }
         let (by, cells) = match &self.column {
@@ -77,11 +87,57 @@ impl Aggregate {
             let unit = unit.unwrap_or_else(|| alone(&id, by));
             (id, unit)
         });
-        Ok(AggregationUnits {
-            by: by.into(),
-            unit_by_sample: units.collect(),
-            method: self.method,
-            exclude_outliers: self.exclude_outliers,
+        Ok(Scans {
+            rule: ScanRule {
+                by: by.into(),
+                method: self.method,
+                outlier_level: self.exclude_outliers.then_some(OUTLIER_LEVEL),
+            },
+            sample_of: units.collect(),
         })
+    }
+}
+
+impl Scans {
+    /// What to tell when scans of one sample are on both sides of a split: its score is then too
+    /// good, because the model learned from other scans of the sample.
+    pub(crate) fn notices<'a>(
+        &self,
+        folds: Option<&FoldSet>,
+        tested: impl IntoIterator<Item = &'a SampleId>,
+    ) -> Vec<String> {
+        let units = |ids: &mut dyn Iterator<Item = &SampleId>| -> BTreeSet<&String> {
+            ids.filter_map(|id| self.sample_of.get(id.as_str()))
+                .collect()
+        };
+        let by = &self.rule.by;
+        let mut found = Vec::new();
+        let mut trained = BTreeSet::new();
+        let (mut shared, mut validated) = (BTreeSet::new(), BTreeSet::new());
+        for fold in folds.iter().flat_map(|folds| &folds.folds) {
+            let train = units(&mut fold.train_sample_ids.iter());
+            let validation = units(&mut fold.validation_sample_ids.iter());
+            shared.extend(validation.intersection(&train).copied());
+            validated.extend(validation);
+            trained.extend(train);
+        }
+        if !shared.is_empty() {
+            found.push(format!(
+                "{} of {} units of `{by}` have rows in the training and in the validation rows of a fold, so their validation scores are too good; `group_by` in the split keeps the rows of a unit together",
+                shared.len(),
+                validated.len()
+            ));
+        }
+        // The refit learns from the validation rows too.
+        trained.extend(validated);
+        let tested = units(&mut tested.into_iter());
+        let shared = tested.intersection(&trained).count();
+        if shared > 0 {
+            found.push(format!(
+                "{shared} of {} units of `{by}` have rows in the training and in the test rows, so their test scores are too good",
+                tested.len()
+            ));
+        }
+        found
     }
 }

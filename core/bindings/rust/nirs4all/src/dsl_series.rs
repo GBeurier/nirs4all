@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use dag_ml_core::{take_first_steps, DagMlError};
 use n4m::roles::{manifest_json, run_procedure, FitInputs, ParamValue};
-use n4m::{Context, Matrix, MatrixRef};
+use n4m::{Matrix, MatrixRef};
 use nirs4all_io_core::public_dataset::normalize_dataset;
 use nirs4all_io_core::series::{is_series, write_table, PackedSeries};
 use serde_json::{json, Value};
@@ -21,7 +21,7 @@ const OF_THE_DATA: [&str; 4] = ["offsets", "presence", "time_coordinates", "miss
 /// One row for each series, from the recipe step `step`.
 pub(crate) fn summary(series: &PackedSeries, step: &Value) -> Result<Matrix, String> {
     let refused = |error: n4m::Error| error.to_string();
-    let context = Context::new().map_err(refused)?;
+    let context = crate::n4m_roles::context()?;
     let (method, mut params) = recipe_step(&context, step)?;
     let present = series.present.iter().map(|present| i64::from(*present));
     let mut given = vec![

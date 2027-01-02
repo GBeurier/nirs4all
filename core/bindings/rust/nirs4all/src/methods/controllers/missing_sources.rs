@@ -120,7 +120,7 @@ impl Present {
                 values.push(f64::from(present));
             }
             let x = NumericMatrix {
-                values,
+                values: values.into(),
                 rows: whole.x.rows,
                 cols: width + 1,
             };

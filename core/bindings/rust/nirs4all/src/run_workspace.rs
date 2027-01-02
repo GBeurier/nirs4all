@@ -1,13 +1,14 @@
 //! Keep a run in the workspace that its option `workspace` names: a finished run with its
-//! results and its model, a failed one with its error. `results_path` names a folder that
-//! gets the same experiment, without a catalog.
+//! results and its models, a failed one with its error. `results_path` names a folder that
+//! gets the same files, without a catalog.
 use std::cell::RefCell;
 use std::path::Path;
 
 use dag_ml_core::{HostHpoTerminalTrial, TrialNames};
+use dag_ml_results::store::Trial;
 use serde_json::{json, Value};
 
-use crate::native_workspace::{self, CATALOG, SCHEMA};
+use crate::native_workspace::{self, runs, CATALOG, SCHEMA};
 use crate::pipeline_workflow::dsl_pipeline::{DslFit, ScoredRun};
 use crate::runs::RunError;
 
@@ -40,7 +41,7 @@ pub(crate) fn ensure(root: &Path) -> Result<(), String> {
 
 thread_local! {
     /// The finished trials of the search of the present run.
-    static TRIALS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+    static TRIALS: RefCell<Vec<Trial>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Keep the new ones of the finished trials of a search: a run that fails later still has them.
@@ -49,14 +50,19 @@ pub(crate) fn keep_trials(finished: &[HostHpoTerminalTrial], names: &TrialNames)
     if crate::run_options::workspace().is_none() {
         return;
     }
-    let shown = |trial: &HostHpoTerminalTrial| match trial {
-        Complete { evidence } => json!({"status": "scored", "score": evidence.score,
-            "params": names.written(evidence.params.clone())}),
-        Pruned { evidence } => {
-            json!({"status": "pruned", "params": names.written(evidence.params.clone())})
+    let shown = |trial: &HostHpoTerminalTrial| {
+        let (state, params, score, error) = match trial {
+            Complete { evidence } => ("completed", &evidence.params, Some(evidence.score), None),
+            Pruned { evidence } => ("pruned", &evidence.params, None, None),
+            Failed { params, error, .. } => ("failed", params, None, Some(error.clone())),
+        };
+        Trial {
+            state: state.into(),
+            params: names.written(params.clone()),
+            score,
+            error,
+            ..Trial::default()
         }
-        Failed { params, error, .. } => json!({"status": "failed", "error": error,
-            "params": names.written(params.clone())}),
     };
     TRIALS.with_borrow_mut(|kept| {
         let new = finished.iter().skip(kept.len());
@@ -64,35 +70,45 @@ pub(crate) fn keep_trials(finished: &[HostHpoTerminalTrial], names: &TrialNames)
     });
 }
 
-/// Keep the same files at both destinations before converting the result rows to JSON.
+/// Write the files of a run once, and keep them at each place that the user named. A place that
+/// fails costs neither the result nor the other place.
 fn save(run_id: &str, run: &mut ScoredRun) {
     let root = crate::run_options::workspace();
-    let folder = crate::run_options::results_path().map(|p| p.join(run_id.replace(':', "-")));
+    let folder = crate::run_options::results_path();
     if root.is_none() && folder.is_none() {
         return;
     }
-    let (record, native, proofs) = run;
-    let files = native.encoded_results().map_err(|e| e.to_string());
-    let saved = files.and_then(|files| {
-        crate::results::write_run(
-            record,
-            native,
-            files,
-            proofs.take(),
-            folder.as_deref(),
-            root.as_deref(),
-        )
-    });
-    if let Err(error) = saved {
-        let reason = if folder.is_some() && !error.starts_with("the workspace ") {
-            "the results are not written"
-        } else {
-            "the run is not saved"
-        };
-        if let Some(warnings) = native.manifest["run"]["warnings"].as_array_mut() {
-            warnings.push(json!(format!("{reason}: {error}. This result exists only in the program that made it: export it to keep it")));
-        }
+    let (record, store) = run;
+    let files = crate::run_folder::files(record, store);
+    let (mut kept, mut failed) = (false, Vec::new());
+    let mut note = |place: &str, saved: Result<(), String>| match saved {
+        Ok(()) => kept = true,
+        Err(error) => failed.push(format!("{place}: {error}")),
+    };
+    if let Some(folder) = folder {
+        let folder = folder.join(crate::run_folder::run_name(run_id));
+        let files = files.as_ref().map_err(String::clone);
+        let saved = files.and_then(|files| crate::run_folder::write(&folder, files));
+        note("the results are not written", saved);
     }
+    if let Some(root) = root {
+        let files = files.as_ref().map_err(String::clone);
+        let saved = files.and_then(|files| {
+            runs::save(&root, files)
+                .map_err(|error| format!("the workspace {}: {error}", root.display()))
+        });
+        if saved.is_ok() {
+            let notice = format!("The workspace {} keeps this run.", root.display());
+            store.run.notices.push(notice);
+        }
+        note("the run is not saved", saved);
+    }
+    let only = match kept {
+        true => ". The other place has this run",
+        false => ". This result exists only in the program that made it: export it to keep it",
+    };
+    let failed = failed.into_iter().map(|error| format!("{error}{only}"));
+    store.run.warnings.extend(failed);
 }
 
 /// Call `run`, one recipe on the dataset `dataset_name`. A run that the caller stopped, or that this
@@ -127,7 +143,7 @@ pub(crate) fn kept(
         let mut failed = json!({
             "name": "record_failed_run", "run_id": run_id, "error": error.message,
             "dataset": dataset_name, "recipe": name,
-            "started_at": started, "completed_at": crate::clock::now(), "trials": trials,
+            "started": started, "completed": crate::clock::now(), "trials": trials,
         });
         let fields = failed.as_object_mut().expect("a mapping");
         fields.retain(|_, value| !value.is_null());

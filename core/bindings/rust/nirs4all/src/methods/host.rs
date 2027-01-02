@@ -21,6 +21,7 @@ use dag_ml_core::{
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{json, Value};
 
+use super::host_metric::UserMetric;
 use crate::methods_contracts::{N4mManifestMethod, N4mRole, NativeParam};
 
 /// Kind of the artifacts that hold the bytes of a host model. `plugin` names its operator, and
@@ -101,6 +102,10 @@ pub enum HostAction {
     ReportTrial,
     /// How a trial ended, with its score.
     TellTrial,
+    /// The value of a metric of the user. `x` holds the predicted values and `y` the measured
+    /// ones, a row for each sample and a column for each target. Answers `result`, a number.
+    /// `Describe` with the role `metric` asks first whether the host has it.
+    Score,
 }
 
 /// Where a call comes from.
@@ -435,6 +440,8 @@ pub(crate) struct HostSession {
     pub(crate) run_seed: OnceLock<(u64, bool)>,
     seeds: Mutex<BTreeSet<ReceivedSeed>>,
     trained: TrainedOperators,
+    /// The metrics of the user that the recipe names.
+    metrics: Mutex<Vec<Arc<UserMetric>>>,
 }
 
 /// The operators with the capability `trained` of a stored model, for its training on other rows:
@@ -449,7 +456,18 @@ impl HostSession {
             run_seed: OnceLock::new(),
             seeds: Mutex::default(),
             trained: TrainedOperators::default(),
+            metrics: Mutex::default(),
         })
+    }
+
+    /// The metrics of the recipe that this session runs now.
+    pub(crate) fn keep_metrics(&self, metrics: Vec<Arc<UserMetric>>) {
+        *self.metrics.lock().unwrap_or_else(PoisonError::into_inner) = metrics;
+    }
+
+    pub(crate) fn metrics(&self) -> Vec<Arc<UserMetric>> {
+        let metrics = self.metrics.lock();
+        metrics.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     fn hosts(&self) -> MutexGuard<'_, Vec<Arc<dyn Host>>> {
@@ -457,7 +475,7 @@ impl HostSession {
     }
 
     /// A name without a language belongs to the first host of the call.
-    fn reference(&self, name: &str) -> Option<String> {
+    pub(crate) fn reference(&self, name: &str) -> Option<String> {
         match (language(name), &self.caller) {
             (Some(_), _) => Some(name.into()),
             (None, Some(caller)) => Some(format!("{caller}:{name}")),
@@ -575,6 +593,7 @@ impl HostSession {
             run_seed: OnceLock::new(),
             seeds: Mutex::default(),
             trained: Arc::clone(&self.trained),
+            metrics: Mutex::new(self.metrics()),
         };
         during(Arc::new(part), run)
     }

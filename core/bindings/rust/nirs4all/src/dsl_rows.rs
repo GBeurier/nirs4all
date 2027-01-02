@@ -259,6 +259,9 @@ fn check_same_samples(listed: &DslListedFolds, first: &Value, rows: &Value) -> R
     let unnamed = unnamed.filter_map(Value::as_str).collect::<BTreeSet<_>>();
     let numbers = unnamed_rows(rows);
     let first = &first["folds"];
+    if first["sample_ids"].as_array().is_none_or(Vec::is_empty) {
+        return Err("the listed folds are numbers of rows, and the file of a model does not name the samples that trained it".into());
+    }
     let text = |value: &Value| match value {
         Value::String(text) => text.clone(),
         value => value.to_string(),

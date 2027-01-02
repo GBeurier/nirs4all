@@ -1,13 +1,15 @@
 //! The diagram of a pipeline: the steps, branches, merges and models of the graph that won, with
-//! the rows and columns of the final fit and the scores of the models.
-use std::collections::HashMap;
+//! the rows and columns of the refit and the scores of the models.
+use std::collections::{HashMap, HashSet};
 
-use dag_ml_core::{GraphSpec, NodeKind, NodeSpec};
+use dag_ml_core::{GraphSpec, NodeId, NodeKind, NodeSpec};
+use dag_ml_results::names::ScoreName;
+use dag_ml_results::read::Wanted;
+use dag_ml_results::store::{Basis, Model, Partition, RunStore};
 use serde_json::Value;
 
-use super::predictions::Results;
+use super::of_run::GRAPH;
 use super::*;
-use crate::results_read::node;
 
 fn kind(node: &NodeSpec) -> &'static str {
     match node.kind {
@@ -53,57 +55,73 @@ fn title(node: &NodeSpec) -> String {
     }
 }
 
-/// The validation score of the folds and the test score of the final model of a node.
-fn scores(results: &Results, id: &str, variant: &str, metric: &str) -> Option<String> {
-    let rows = &results.view.predictions;
-    let own = rows
-        .iter()
-        .filter(|row| node(row) == Some(id) && row.variant_id == variant);
-    let own = Vec::from_iter(own);
-    let find = |folds: &[&str], partition: &str| {
-        folds.iter().find_map(|fold| {
-            let own = own
-                .iter()
-                .filter(|row| super::predictions::place_of(row).1 == *fold);
-            own.filter_map(|row| results.score(row, partition, metric))
-                .next()
-        })
+/// The score that ranks the models of a run and the score on the test rows, for one model.
+fn scores(store: &RunStore, model: u32) -> Option<String> {
+    let name = store.selection.as_ref()?.score.parse::<ScoreName>().ok()?;
+    let of = |partition, basis| {
+        let wanted = Wanted {
+            model,
+            partition,
+            scans: store.scans(store.unit()),
+            ..Wanted::default()
+        };
+        store
+            .score(&wanted, basis, &name.metric, None, None)
+            .value
+            .ok()
     };
-    let found = [
-        ("val", find(&["avg", "0"], "val")),
-        ("test", find(&["final"], "test")),
-    ];
-    let found = found
-        .iter()
-        .filter_map(|(part, score)| Some(format!("{:.4} [{part}]", (*score)?)));
+    let mut found = vec![(name.partition, of(name.partition, name.basis))];
+    if name.partition != Partition::Test {
+        found.push((Partition::Test, of(Partition::Test, Basis::Pooled)));
+    }
+    let found = found.into_iter();
+    let found = found.filter_map(|(part, score)| Some(format!("{:.4} [{part}]", score?)));
     let found = found.collect::<Vec<_>>();
-    (!found.is_empty()).then(|| format!("{metric} {}", found.join(", ")))
+    (!found.is_empty()).then(|| format!("{} {}", name.metric, found.join(", ")))
 }
 
-pub(super) fn pipeline(results: &Results, result: &Value, o: &ChartOptions) -> Result<Chart> {
-    let outcome = &result["training_outcome"];
-    let plan = &outcome["effective_plan"];
-    let graph = plan["graph_plan"]["graph"].clone();
-    let graph: GraphSpec = serde_json::from_value(graph)
-        .map_err(|_| "this chart needs the `result` of a run with its pipeline")?;
-    let (metric, facts) = (results.metric(o), &results.view.manifest["run"]);
-    let variant = outcome["selected_variant_id"].as_str().unwrap_or_default();
-    let folds = items(&plan["fold_set"]["folds"]).len();
-    let samples = items(&plan["fold_set"]["sample_ids"]).len();
-    let mut data = vec![facts["dataset"].as_str().unwrap_or("dataset").to_owned()];
-    if let Some(columns) = facts["feature_count"].as_u64() {
-        data.push(format!("{samples} rows × {columns} columns"));
+/// The steps of `model`, with the rows and columns that they gave in the refit.
+pub(super) fn pipeline(store: &RunStore, model: &Model) -> Result<Chart> {
+    let run = &store.run;
+    let graph = run.extra.get(GRAPH).cloned().unwrap_or_default();
+    let mut graph: GraphSpec = serde_json::from_value(graph)
+        .map_err(|_| "this result was saved without its recipe, so it has no diagram")?;
+    // The recipe has the steps of every model. Those before this one make its pipeline.
+    let mut kept = HashSet::from([model.node.clone()]);
+    let mut open = vec![model.node.clone()];
+    while let Some(node) = open.pop() {
+        let read = graph.edges.iter();
+        let read = read.filter(|edge| edge.target.node_id.as_str() == node);
+        for edge in read {
+            let source = edge.source.node_id.to_string();
+            if kept.insert(source.clone()) {
+                open.push(source);
+            }
+        }
     }
-    data.push(format!("{folds} folds"));
+    graph.nodes.retain(|node| kept.contains(node.id.as_str()));
+    let has = |id: &NodeId| kept.contains(id.as_str());
+    graph
+        .edges
+        .retain(|edge| has(&edge.source.node_id) && has(&edge.target.node_id));
+    let mut data = vec![run.dataset.clone()];
+    let samples = store.samples.names.len();
+    data.push(format!("{samples} rows × {} columns", run.n_features));
+    data.push(format!("{} folds", store.folds.len()));
+    let shapes = run.extra.get("shapes").cloned().unwrap_or_default();
+    let of_variant = store.models.iter().zip(0..);
+    let of_variant = of_variant.filter(|(one, _)| one.variant == model.variant);
+    let of_variant = of_variant.map(|(one, at)| (one.node.as_str(), at));
+    let of_variant = of_variant.collect::<HashMap<_, _>>();
     let more = |step: &NodeSpec| {
-        let shape = &facts["shapes"][step.id.as_str()];
+        let shape = &shapes[step.id.as_str()];
         let shape = shape[0].as_u64().zip(shape[1].as_u64());
         let shape = shape.map(|(rows, columns)| format!("{rows} rows × {columns} columns"));
-        let scores = scores(results, step.id.as_str(), variant, &metric);
+        let own = of_variant.get(step.id.as_str());
+        let scores = own.and_then(|model| scores(store, *model));
         shape.into_iter().chain(scores).collect()
     };
-    let title = "The pipeline, with its final fit";
-    Ok(boxes(&graph, title, data, &more))
+    Ok(boxes(&graph, "The pipeline, with its refit", data, &more))
 }
 
 /// The steps of a recipe before its run.

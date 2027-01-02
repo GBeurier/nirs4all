@@ -2,8 +2,9 @@
 //! Members are stored without compression, so owner bytes stay addressable.
 //! The index repeats the catalog view for readers that do not open SQLite.
 use super::{
-    checked_revision, is_digest, list, outside_workspace, parent_directory, publish_file,
-    unsupported, visit_objects, Result, CATALOG,
+    checked_revision, is_digest, list, new_objects, outside_workspace, parent_directory,
+    publish_file, references, regular_file, runs, saved_predictions, unsupported, visit_objects,
+    Result, CATALOG,
 };
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
@@ -100,17 +101,15 @@ fn describe(
     let view = if importing { view } else { view.complete()? };
     if importing {
         for run in &view.runs {
-            if super::known_run(run).is_ok() {
-                super::experiment::admit_snapshot(workspace, &db, run, false)?;
-            }
+            runs::admit(workspace, run)?;
         }
-        for alternate in &view.experiment_variants {
-            super::experiment::admit_snapshot(workspace, &db, alternate, true)?;
+        for saved in &view.predictions {
+            saved_predictions::admit(workspace, saved)?;
         }
     }
     drop(db);
     let mut files = json!({(CATALOG): catalog_sha256});
-    visit_objects(workspace, &view, |path, hash| {
+    visit_objects(workspace, &references(&view)?, |path, hash| {
         visit(path, hash)?;
         files[format!("objects/{hash}")] = json!(hash);
         Ok(())
@@ -151,7 +150,7 @@ pub(super) fn pack(root: &Path, db: Connection, destination: &Path) -> Result<Va
 /// Restore a snapshot as a new workspace. Nothing becomes visible at the
 /// destination before the catalog, index and object inventory all agree.
 pub(super) fn unpack(archive: &Path, destination: &Path) -> Result<()> {
-    crate::results::regular_file(archive)?;
+    regular_file(archive)?;
     let mut input = io::BufReader::new(fs::File::open(archive)?);
     // The ZIP reader tolerates surrounding bytes. Without a comment, the
     // 22-byte end record must close the file.
@@ -174,8 +173,7 @@ pub(super) fn unpack(archive: &Path, destination: &Path) -> Result<()> {
 
     let parent = parent_directory(destination);
     let stage = tempfile::tempdir_in(parent)?;
-    let objects = stage.path().join("objects");
-    fs::create_dir(&objects)?;
+    let objects = new_objects(stage.path())?;
     let mut catalog = String::new();
     let mut extracted = json!({});
     for position in 0..archive.len() {
@@ -445,11 +443,9 @@ mod tests {
             let [path, from, to] = [0, 1, 2].map(|i| rewrite[i].as_str().unwrap());
             let at = position(members, path);
             let member = &mut members[at];
-            // One character for each byte, since a member may be a Parquet file.
-            let text: String = member.1.iter().map(|&byte| char::from(byte)).collect();
+            let text = std::str::from_utf8(&member.1).unwrap();
             assert!(text.contains(from), "{path}");
-            let text = text.replace(from, to);
-            member.1 = text.chars().map(|c| u8::try_from(c).unwrap()).collect();
+            member.1 = text.replace(from, to).into_bytes();
             let hash = digest(&member.1);
             member.0 = format!("objects/{hash}");
             index = index.replace(path.strip_prefix("objects/").unwrap(), &hash);
@@ -489,12 +485,8 @@ mod tests {
     fn with_a_run(folder: &Path) -> Result<Members> {
         let root = folder.join("project");
         call(&root, json!({"name":"create","project_id":"snapshots"}))?;
-        let model =
-            json!({"class": "n4m:models.pls.pls_regression", "params": {"n_components": 1}});
-        let request = json!({"dataset": crate::run_result::tests::data(),
-            "pipeline": [{"model": model}], "workspace": root});
-        let library = std::env::var("NIRS4ALL_METHODS_LIB")?;
-        crate::pipeline_workflow::run(&request, "spectra", library.as_ref(), "run:snapshot")?;
+        let run = runs::tests::store("run:snapshot", "corn", 1, &[0.5]);
+        runs::save(&root, &runs::tests::files(&run, &["model"]))?;
         let listed = call(&root, json!({"name":"list"}))?;
         let run = &listed["result"]["runs"][0];
         call(
@@ -510,9 +502,6 @@ mod tests {
 
     #[test]
     fn shared_cases_are_accepted_or_refused() -> Result<()> {
-        if !crate::methods::test_runtime::available() {
-            return Ok(());
-        }
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/parity/fixtures/workspace_snapshot_v2");
         let temp = tempfile::tempdir()?;
@@ -522,24 +511,14 @@ mod tests {
         let run = &index["catalog"]["runs"][0];
         let record = &index["catalog"]["records"][0];
         let mut cases = fs::read_to_string(fixtures.join("cases.json"))?;
-        for (name, entry) in [
-            ("{experiment}", run),
-            ("{model}", &run["members"]["model.n4a"]),
-            ("{scores}", &run["members"]["results/score_set.json"]),
-            ("{record}", record),
+        for (name, hash) in [
+            ("{run}", &run["members"]["run.json"]),
+            ("{model}", &run["members"]["models/run-snapshot-0.n4a"]),
+            ("{record}", &record["sha256"]),
         ] {
-            cases = cases.replace(name, entry["sha256"].as_str().unwrap());
+            cases = cases.replace(name, hash.as_str().unwrap());
         }
-        let scores = format!(
-            "objects/{}",
-            run["members"]["results/score_set.json"]["sha256"]
-                .as_str()
-                .unwrap()
-        );
-        let (_, scores) = original.iter().find(|(name, _)| *name == scores).unwrap();
-        let scores: Value = serde_json::from_slice(scores)?;
-        let score = scores["reports"][0]["metrics"]["rmse"].to_string();
-        let shared: Value = serde_json::from_str(&cases.replace("{score}", &score))?;
+        let shared: Value = serde_json::from_str(&cases)?;
         for (position, case) in shared["cases"].as_array().unwrap().iter().enumerate() {
             let changed = temp.path().join(format!("{position}.n4w"));
             let restored = temp.path().join(position.to_string());

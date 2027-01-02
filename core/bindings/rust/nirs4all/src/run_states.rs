@@ -8,6 +8,8 @@ use dag_ml_core::{
 };
 use serde_json::{json, Map, Value};
 
+use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
+
 /// The version of a record with `states`.
 pub const RUN_RECORD_VERSION: u32 = 2;
 
@@ -23,7 +25,6 @@ thread_local! {
 
 /// Call `run` for a caller that carries the bytes of states beside its JSON. `given` are those
 /// of the records in its request. The answer has those of the records that `run` made.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn beside<T>(given: Vec<StateBytes>, run: impl FnOnce() -> T) -> (T, StatesBeside) {
     struct Restore(Option<Carried>);
     impl Drop for Restore {
@@ -86,41 +87,23 @@ pub(crate) fn read(record: &Value) -> Result<StatesBeside, String> {
     states.collect()
 }
 
-/// The record with the text of each state, for a file.
-pub(crate) fn complete(mut record: Value) -> Result<Value, String> {
-    if record.get("states").is_some() {
-        let mut texts = Map::new();
-        for (sha256, state) in read(&record)? {
-            texts.insert(sha256, state.to_base64().into());
-        }
-        record["states"] = Value::Object(texts);
-    }
-    if let Some(others) = record.get_mut("other_refits").and_then(Value::as_array_mut) {
-        for other in others {
-            *other = complete(other.take())?;
-        }
-    }
-    Ok(record)
-}
-
-/// The outcome of a record, with its states.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn outcome(record: &Value) -> Result<TrainingOutcome, String> {
-    TrainingOutcome::from_value_beside(&record["training_outcome"], &read(record)?)
+/// The package of a record, with its states. It is all that a prediction needs: only the record
+/// of a run in memory has the outcome of the training too.
+pub(crate) fn package(record: &Value) -> Result<PortablePredictorPackage, String> {
+    PortablePredictorPackage::from_value_beside(&record["package"], &read(record)?)
         .map_err(|error| error.to_string())
 }
 
-/// The outcome and the package of a record, with their states.
-pub(crate) fn trained(
-    record: &Value,
-) -> Result<(TrainingOutcome, PortablePredictorPackage), String> {
-    let states = read(record)?;
-    PortablePredictorPackage::from_record_beside(
-        &record["training_outcome"],
-        &record["package"],
-        &states,
-    )
-    .map_err(|e| e.to_string())
+/// The record of the model of a file.
+pub(crate) fn stored_record(config: Value, package: &PortablePredictorPackage) -> Value {
+    let mut record = without_states(|| {
+        json!({
+            "schema": DSL_PIPELINE_SCHEMA, "schema_version": RUN_RECORD_VERSION,
+            "config": config, "package": package,
+        })
+    });
+    record["states"] = write(package.execution_bundle.states());
+    record
 }
 
 /// The record of a run, without its results.
@@ -160,16 +143,5 @@ mod tests {
         let (found, made) = beside(vec![state], || read(&named));
         assert_eq!(found.unwrap(), states);
         assert!(made.is_empty(), "the caller has the states that it gave");
-    }
-
-    #[test]
-    fn a_file_has_the_text_of_the_states_of_every_model() {
-        let state = StateBytes::from(b"fitted".to_vec());
-        let one = json!({"states": {(state.sha256()): null}});
-        let record = json!({
-            "states": one["states"], "other_refits": [one],
-        });
-        let (written, _) = beside(vec![state], || complete(record));
-        assert_eq!(written.unwrap().to_string().matches("Zml0dGVk").count(), 2);
     }
 }

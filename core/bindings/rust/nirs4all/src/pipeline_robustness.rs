@@ -11,7 +11,7 @@ use nirs4all_io_core::{public_dataset as io, training_record::measured_value};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::conformal::load_n4a_calibration;
+use crate::conformal::CALIBRATION_MEMBER;
 use crate::conformal_rows::{
     calibrate_predictions, label, ConformalOptions, PredictionCalibration, RowIdentity,
 };
@@ -19,11 +19,12 @@ use crate::methods_library::configure_methods_runtime_for_source;
 use crate::n4a::N4aMemoryBudget;
 use crate::n4m_roles::{recipe_step, uses_axis};
 use crate::pipeline_uncertainty::{
-    know_units, known_samples, names, selected, unit_of_scans, Model, Observed, Points,
+    know_units, names, selected, unit_of_scans, Model, ModelAt, Observed, Points,
 };
 use crate::pipeline_workflow::dsl_series::tables;
 use crate::pipeline_workflow::dsl_sources::with_training_bands;
-use crate::pipeline_workflow::{parent_of_plan, retrain, samples_of_plan, unnamed_of_plan};
+use crate::pipeline_workflow::{parent_of_plan, retrain};
+use crate::run_folder::ModelPlace;
 
 const KINDS: &str =
     "spectral_noise, spectral_offset, spectral_slope, spectral_scale, spectral_shift, prediction_noise or prediction_bias";
@@ -505,7 +506,7 @@ fn scores(target: &str, mut request: Value) -> Result<Value, String> {
 }
 
 #[derive(Deserialize)]
-struct ModelRobustness {
+pub(crate) struct ModelRobustness {
     callback: Option<Callback>,
     model: Option<Value>,
     #[serde(flatten)]
@@ -519,21 +520,33 @@ struct ModelRobustness {
 }
 
 /// Read the model of a run on the rows of a labelled dataset, as they are and after each
-/// scenario. With `archive`, a `.n4a` file holds the model, and its calibration if any.
+/// scenario. With `archive`, a `.n4a` file or a folder of results holds the model, and the file its
+/// calibration if any.
 pub fn robustness(
     request: &str,
-    archive: Option<&Path>,
+    archive: Option<ModelPlace>,
+    library: &Path,
+    run_id: &str,
+    budget: N4aMemoryBudget,
+) -> Result<Value, String> {
+    let request = serde_json::from_str(request).map_err(text)?;
+    model_robustness(request, archive.into(), library, run_id, budget)
+}
+
+/// See [`robustness`].
+pub(crate) fn model_robustness(
+    mut request: ModelRobustness,
+    at: ModelAt,
     library: &Path,
     run_id: &str,
     budget: N4aMemoryBudget,
 ) -> Result<Value, String> {
     let _runtime = configure_methods_runtime_for_source(library).map_err(text)?;
-    let mut request: ModelRobustness = serde_json::from_str(request).map_err(text)?;
     let audit = std::mem::take(&mut request.audit);
     let mut audit: Audit = serde_json::from_value(audit.into()).map_err(text)?;
     audit.check(&mut request.scenarios)?;
     if let Some(callback) = request.callback {
-        if archive.is_some() || request.model.is_some() {
+        if !matches!(at, ModelAt::Request) || request.model.is_some() {
             return Err("give a callback or a model".into());
         }
         if request.training.is_some()
@@ -547,14 +560,14 @@ pub fn robustness(
         }
         return audit.callback(callback, request.scenarios, request.sources.as_deref());
     }
-    let (mut opened, stored) = Model::open(request.model, archive, library, run_id, budget)?;
-    if let Some(path) = archive.filter(|_| {
-        stored
+    let (mut opened, file) = Model::open(request.model, at, library, run_id, budget)?;
+    if let Some(file) = file.filter(|file| {
+        file.member(CALIBRATION_MEMBER).is_some()
             && audit.mode == Mode::CleanFrozen
             && audit.calibration.is_none()
             && audit.calibrated.is_none()
     }) {
-        audit.calibrated = Some(json!(load_n4a_calibration(path, budget)?));
+        audit.calibrated = Some(json!(PredictionCalibration::of_file(&*file)?));
     }
     let refit = audit.mode == Mode::StructuralRefit;
     if refit != request.training.is_some() {
@@ -562,14 +575,12 @@ pub fn robustness(
     }
     // `fitted`: the dataset that fitted the model.
     let known = |pipeline: &Model, rows: &Predicted, fitted: Option<&Value>| {
-        let trained = pipeline.training();
         let names = rows.0.every_name(&rows.1);
         let same = rows.0.row_identity.is_of(fitted);
-        let unnamed = unnamed_of_plan(pipeline.plan());
         let numbers = &rows.0.row_identity.numbered_rows;
-        let samples = samples_of_plan(pipeline.plan());
-        let named = (names.as_slice(), numbers);
-        let known = known_samples(trained, unnamed, &samples, &named, same).into_iter();
+        let known = pipeline
+            .known(&(names.as_slice(), numbers), same)
+            .into_iter();
         let given = rows.0.named_training(audit.training_ids.as_ref());
         known.chain(given).reduce(|mut all, more| {
             all.extend(more);
@@ -626,9 +637,8 @@ pub fn robustness(
         let changed = scenario.apply(&datasets, request.sources.as_deref())?;
         let mut refitted = match refit {
             true => {
-                let Model::Run(model, _) = &opened else {
-                    return Err("structural_refit needs the model of a run".into());
-                };
+                let model = opened.record();
+                let model = model.ok_or("structural_refit needs the model of a run")?;
                 let rows = &changed[datasets.len() - 1];
                 let run = format!("{run_id}:refit:{at}");
                 let mut input = json!({"model": model, "dataset": rows});
@@ -636,7 +646,7 @@ pub fn robustness(
                     input["operands"] = operands.clone();
                 }
                 let model = retrain(input, library, &run)?;
-                Some(Model::run(model, library, &run)?)
+                Some(Model::run(model.record, library, &run)?)
             }
             false => None,
         };
@@ -960,6 +970,10 @@ mod tests {
         }
     }
 
+    fn place(path: &Path) -> ModelPlace<'_> {
+        ModelPlace { path, id: None }
+    }
+
     #[test]
     fn a_file_keeps_the_calibration_of_the_selected_model() {
         if !crate::methods::test_runtime::available() {
@@ -989,13 +1003,13 @@ mod tests {
             let calibrated = dir.path().join("calibrated.n4a");
             let request = json!({"dataset":rows(""),"pipeline":recipe});
             let run = crate::pipeline_workflow::run(&request, "spectra", library, "train").unwrap();
-            let archive = crate::n4a_owner_native::recipe_archive(&run, budget).unwrap();
+            let archive = crate::n4a_owner_native::recipe_archive(&run.record, budget).unwrap();
             std::fs::write(&model, archive.archive_bytes()).unwrap();
             let request = json!({"dataset":rows("cal."),"options":{"coverages":[0.8],
                 "multi_target_policy":"marginal","small_sample_policy":"error"}});
             calibrate(
                 &request.to_string(),
-                Some(&model),
+                Some(place(&model)),
                 Some(&calibrated),
                 library,
                 "calibrate",
@@ -1006,7 +1020,7 @@ mod tests {
             let request = json!({"dataset":query});
             let prediction = calibrate(
                 &request.to_string(),
-                Some(&calibrated),
+                Some(place(&calibrated)),
                 None,
                 library,
                 "predict",
@@ -1016,7 +1030,7 @@ mod tests {
             let request =
                 json!({"dataset":query,"mode":"clean_frozen","scenarios":[scenario]}).to_string();
             let report =
-                |path: &Path| robustness(&request, Some(path), library, "report", budget).unwrap();
+                |path| robustness(&request, Some(place(path)), library, "report", budget).unwrap();
             assert!(report(&model)["reference"].get("conformal").is_none());
             let found = report(&calibrated);
             let reference = &found["reference"];

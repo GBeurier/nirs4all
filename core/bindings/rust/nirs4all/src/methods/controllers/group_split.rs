@@ -119,7 +119,7 @@ mod tests {
         let matrix = |cols: usize, values: &[f64]| NumericMatrix {
             rows: values.len() / cols,
             cols,
-            values: values.to_vec(),
+            values: values.to_vec().into(),
         };
         let ids = (0..6).map(|row| SampleId::new(format!("s{row}")).unwrap());
         // Groups of three, two and one rows, which are not in a sequence.

@@ -9,7 +9,8 @@ use serde_json::{json, Value};
 
 use super::{read_rows, runtime_for_series, FittedPipeline};
 use crate::methods::{ReadColumns, ShownSteps, StepRows};
-use crate::run_result::{described, RANDOM_STATE};
+use crate::run_models::described;
+use crate::run_store::RANDOM_STATE;
 
 /// The answer of [`transform`].
 pub const STEP_ROWS_SCHEMA: &str = "nirs4all.step-rows.v1";
@@ -40,7 +41,7 @@ impl<'a> StoredSteps<'a> {
     fn step(&self, node: &NodeSpec) -> Option<Value> {
         let seeds = self.metadata.get(RANDOM_STATE).map(|state| &state["steps"]);
         let seed = seeds.map_or(&Value::Null, |seeds| &seeds[node.id.as_str()]);
-        let mut step = described(node, seed)?;
+        let mut step = json!(described(node, seed)?);
         step["node"] = json!(node.id);
         step["kind"] = json!(node.kind);
         step["branch"] = json!(dag_ml_core::branch_name(&node.metadata));
@@ -56,7 +57,7 @@ impl<'a> StoredSteps<'a> {
             let models = self.graph.nodes.iter();
             return Ok(models.filter(|node| node.kind == NodeKind::Model).collect());
         };
-        let name = |node: &NodeSpec| Some(described(node, &Value::Null)?["name"].take());
+        let name = |node: &NodeSpec| Some(described(node, &Value::Null)?.name);
         let steps = self.graph.nodes.iter();
         let steps = steps.filter(|node| {
             !matches!(node.kind, NodeKind::Model | NodeKind::YTransform) && name(node).is_some()
@@ -65,12 +66,14 @@ impl<'a> StoredSteps<'a> {
         if let Some(one) = steps.iter().find(|node| node.id.as_str() == asked) {
             return Ok(vec![one]);
         }
-        let own = steps.iter().filter(|node| name(node) == Some(json!(asked)));
+        let own = steps
+            .iter()
+            .filter(|node| name(node).as_deref() == Some(asked));
         let own = own.copied().collect::<Vec<_>>();
         let known = |steps: &[&NodeSpec]| {
             let texts = steps.iter().map(|node| {
                 let name = name(node).unwrap_or_default();
-                format!("`{}` ({})", name.as_str().unwrap_or_default(), node.id)
+                format!("`{}` ({})", name, node.id)
             });
             texts.collect::<Vec<_>>().join(", ")
         };
@@ -131,8 +134,7 @@ impl<'a> StoredSteps<'a> {
             let rows = shown.predicted(&node.id, !predicts)?;
             let mut table = table(rows, order);
             table["node"] = json!(node.id);
-            table["name"] =
-                described(node, &Value::Null).map_or(Value::Null, |own| own["name"].clone());
+            table["name"] = json!(described(node, &Value::Null).map(|own| own.name));
             table["branch"] = json!(dag_ml_core::branch_name(&node.metadata));
             Some(table)
         });
@@ -223,7 +225,7 @@ fn stored(model: &Value) -> Result<(GraphSpec, BTreeMap<String, Value>), String>
 }
 
 /// The steps of the record of a run: see [`StoredSteps::describe`].
-pub(crate) fn pipeline_steps(model: &Value) -> Result<Vec<Value>, String> {
+pub(crate) fn steps_of(model: &Value) -> Result<Vec<Value>, String> {
     let (graph, metadata) = stored(model)?;
     let steps = StoredSteps {
         graph: &graph,

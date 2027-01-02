@@ -17,13 +17,13 @@ fn measured() -> Value {
     data
 }
 
-fn trained(steps: &Value, data: &Value) -> Value {
+fn trained(steps: &Value, data: &Value) -> Run {
     let record = json!({
         "dataset": data,
         "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps},
     });
     let run = with_toys(&[&toy("toy")], || {
-        crate::pipeline_workflow::run(&record, "", &library(), "archive-sources")
+        crate::test_results::run(&record, "", &library(), "archive-sources")
     });
     run.unwrap_or_else(|error| panic!("{steps}: {error}"))
 }
@@ -368,7 +368,7 @@ fn swapped(data: &Value) -> Value {
 }
 
 #[test]
-fn a_workspace_predicts_a_dataset_of_several_sources() {
+fn a_folder_of_results_predicts_a_dataset_of_several_sources() {
     let data = measured();
     for (steps, data) in [
         (json!([CENTER, {"model": LINE}]), data),
@@ -376,19 +376,24 @@ fn a_workspace_predicts_a_dataset_of_several_sources() {
     ] {
         let record = trained(&steps, &data);
         let folder = tempfile::tempdir().unwrap();
-        let call = saved(&record, folder.path());
-        let host = toy("toy");
-        let ask = json!({"name": "predict_matrix", "run_id": "archive-sources", "dataset": data});
-        let answer = with_toys(&[&host], || call(ask)).unwrap();
+        let place = folder.path().join("run");
+        crate::run_folder::save(&record.0, &place).unwrap();
+        let model = OpenModel::open(&place, None).unwrap();
+        let ask = |rows: Value| {
+            let answer = with_toys(&[&toy("toy")], || {
+                model.predict(rows, None, &library(), "run:folder")
+            });
+            answer.map(|answer| answer["outputs"][0]["predictions"][0].clone())
+        };
+        let answer = ask(json!({"dataset": data})).unwrap();
         let expected = in_the_run(&record);
         let ids = answer["sample_ids"].as_array().unwrap();
         assert_eq!(ids.len(), 12);
-        for (id, row) in ids.iter().zip(answer["y_pred"].as_array().unwrap()) {
+        for (id, row) in ids.iter().zip(answer["values"].as_array().unwrap()) {
             assert_eq!(json!(expected[id.as_str().unwrap()]), *row);
         }
-        let ask = json!({"name": "predict_matrix", "run_id": "archive-sources",
-            "x": [[1., 2., 3., 4., 5., 6.]], "sample_ids": ["q"]});
-        let error = call(ask).unwrap_err();
+        let rows = json!({"x": [[1., 2., 3., 4., 5., 6.]], "sample_ids": ["q"]});
+        let error = ask(rows).unwrap_err().to_string();
         assert!(error.contains("give "), "{error}");
     }
 }
@@ -441,7 +446,7 @@ fn a_matrix_with_the_columns_of_all_the_sources_predicts() {
             };
             let of_run = |rows: &Value| {
                 let mut ask = rows.clone();
-                ask["model"] = record.clone();
+                ask["model"] = (*record).clone();
                 with_toys(&[&host], || {
                     crate::pipeline_workflow::predict(&ask, &library(), "archive-replay")
                 })
@@ -627,7 +632,7 @@ fn a_model_of_a_host_takes_its_sources_apart() {
         "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"model": FUSION}]},
     });
     let run = with_toys(&[&host], || {
-        crate::pipeline_workflow::run(&record, "", &library(), "fusion")
+        crate::test_results::run(&record, "", &library(), "fusion")
     })
     .unwrap();
     for action in ["fit", "predict"] {
@@ -662,7 +667,7 @@ fn numbers_only_steps_refuse_images_and_words() {
             "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps},
         });
         let run = with_toys(&[&toy("toy")], || {
-            crate::pipeline_workflow::run(&record, "", &library(), "forms")
+            crate::test_results::run(&record, "", &library(), "forms")
         });
         let error = run.unwrap_err().to_string();
         assert!(error.contains(text), "{error}");

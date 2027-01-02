@@ -4,7 +4,7 @@ use super::*;
 use crate::{methods::controllers::estimator::NativeInputs, N4mRolePipeline};
 use n4m::{
     roles::{self, FitInput, InputRequirement},
-    Context, MatrixRef,
+    MatrixRef,
 };
 
 #[derive(Deserialize)]
@@ -186,7 +186,7 @@ fn fit(r: Fit, select: bool) -> Result<Value> {
         if method.roles & roles::ROLE_SELECTOR == 0 {
             return Err("Expected a selector".into());
         }
-        let ctx = Context::new()?;
+        let ctx = crate::n4m_roles::context()?;
         let params = crate::n4m_roles::n4m_params(
             &ctx,
             method,
@@ -267,7 +267,7 @@ pub(super) fn run(command: &str, text: &str) -> Result<Value> {
         return Ok(result);
     };
     let x = matrix(&rows)?;
-    let ctx = Context::new()?;
+    let ctx = crate::n4m_roles::context()?;
     if r.probabilities {
         result["probabilities"] = matrix_rows(pipeline.predict_proba(&ctx, view(&x)?, names)?);
     }

@@ -372,24 +372,23 @@ pub(crate) fn names_of_new_rows(rows: &Value, count: usize) -> Value {
 /// The numbers of a matrix that JSON gives as a list of rows. `null` is a missing value.
 pub(crate) fn read_matrix(rows: &Value) -> Result<NumericMatrix, String> {
     let rows = rows.as_array().ok_or("the matrix is a list of rows")?;
-    let mut x = NumericMatrix {
-        values: Vec::new(),
-        rows: rows.len(),
-        cols: 0,
-    };
+    let (mut values, mut cols) = (Vec::new(), 0);
     for row in rows {
         let row = Vec::<Option<f64>>::deserialize(row).map_err(|e| e.to_string())?;
-        if x.values.is_empty() {
-            x.cols = row.len();
-            x.values.reserve_exact(x.rows * x.cols);
+        if values.is_empty() {
+            cols = row.len();
+            values.reserve_exact(rows.len() * cols);
         }
-        if row.len() != x.cols || x.cols == 0 {
+        if row.len() != cols || cols == 0 {
             return Err("the rows of the matrix need the same columns, and at least one".into());
         }
-        x.values
-            .extend(row.into_iter().map(|cell| cell.unwrap_or(f64::NAN)));
+        values.extend(row.into_iter().map(|cell| cell.unwrap_or(f64::NAN)));
     }
-    Ok(x)
+    Ok(NumericMatrix {
+        values: values.into(),
+        rows: rows.len(),
+        cols,
+    })
 }
 
 /// Whether two JSON values are the same. `1` and `1.0` are one number.
@@ -737,7 +736,7 @@ fn joined_matrix(
         }
     }
     let x = NumericMatrix {
-        values,
+        values: values.into(),
         cols,
         rows: x.rows,
     };

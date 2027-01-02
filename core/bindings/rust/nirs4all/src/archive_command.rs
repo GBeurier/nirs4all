@@ -29,6 +29,8 @@ pub(crate) mod models;
 mod onnx_neural;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod project;
+#[cfg(not(target_arch = "wasm32"))]
+mod results;
 mod roles;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -44,6 +46,7 @@ fn options(
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(allowed) = project::options(&command)
         .or_else(|| models::options(&command))
+        .or_else(|| results::options(&command))
         .or_else(|| datasets::options(&command))
     {
         return named_values(command, allowed, args);
@@ -64,10 +67,6 @@ fn options(
             "methods-library",
             "destination",
         ],
-        "open_experiment" => &["input", "output"],
-        "load_model" => &["input", "archive", "output"],
-        "results" => &["input", "output"],
-        "save_experiment" => &["input", "destination", "archive", "output"],
         "publish-directory" => &["input", "destination", "output"],
         "workspace-capabilities" => &["output"],
         "numerical-procedure-run"
@@ -91,18 +90,19 @@ fn options(
         "robustness" => &[
             "input",
             "archive",
+            "model",
             "methods-library",
             "run-id",
             "output",
             "memory-budget-bytes",
         ],
-        "training_columns" | "scoring_targets" | "prediction-names" | "explanation-summary" => {
-            &["input", "output"]
-        }
+        "training_columns" => &["input", "archive", "model", "output"],
+        "scoring_targets" | "prediction-names" | "explanation-summary" => &["input", "output"],
         "robustness_report" | "change_spectra" => &["input", "methods-library", "output"],
         "calibrate" => &[
             "input",
             "archive",
+            "model",
             "destination",
             "methods-library",
             "run-id",
@@ -117,28 +117,6 @@ fn options(
             "output",
             "memory-budget-bytes",
         ],
-        "export" => &["input", "output", "destination"],
-        "run" => &[
-            "input",
-            "output",
-            "source-id",
-            "methods-library",
-            "run-id",
-            "progress",
-            "trials",
-            "stop",
-        ],
-        "retrain" => &[
-            "input",
-            "output",
-            "source-id",
-            "methods-library",
-            "run-id",
-            "archive",
-            "destination",
-        ],
-        "explain" => &["input", "archive", "output", "methods-library", "run-id"],
-        "trained_on" => &["input", "output"],
         "pipeline_columns" => &["input", "output", "source-id", "methods-library"],
         "transfer-choice" => &["input", "output", "methods-library"],
         // Canonical V1 `.n4a` operations. None of them accepts a recipe on
@@ -264,10 +242,6 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn is_json(path: &Path) -> bool {
-    path.extension().is_some_and(|suffix| suffix == "json")
-}
-
 /// The file of an exported model: `model_v1.2` is `model_v1.2.n4a`. The suffix of another
 /// format is refused, as the file would not hold what its name says.
 fn model_file(path: &Path) -> Result<PathBuf> {
@@ -350,6 +324,10 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
     if models::options(command).is_some() {
         return models::execute(command, values);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if results::options(command).is_some() {
+        return results::execute(command, values);
     }
     #[cfg(all(not(target_arch = "wasm32"), feature = "onnx-linear"))]
     if onnx_neural::supports(command) {
@@ -505,7 +483,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     if command == "calibrate" {
         let result = crate::pipeline_uncertainty::calibrate(
             &read_json_transport(Path::new(required(values, "input")?))?,
-            values.get("archive").map(Path::new),
+            models::place(values)?,
             values.get("destination").map(Path::new),
             Path::new(required(values, "methods-library")?),
             text_option(values, "run-id")?,
@@ -525,20 +503,17 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             "explanation-summary" => crate::pipeline_workflow::explanation_summary(&input)?,
             "scoring_targets" => dsl_cut_target::scoring_targets(&input)?,
             _ => {
-                if let Some(path) = input["trained"].as_str() {
-                    if let Some(model) = models::load(Path::new(path), true)? {
-                        input["model"] = model;
-                    } else {
-                        let (mut item, warnings) =
-                            crate::dataset_read::read_dataset(json!({"input":path}))?;
-                        for warning in warnings {
-                            eprintln!("{warning}");
-                        }
-                        input["trained"] = item["dataset"].take();
+                if values.contains_key("archive") {
+                    let columns = models::open(values)?.training_columns(input)?;
+                    return emit_json(values, &columns);
+                } else if let Some(path) = input["trained"].as_str() {
+                    // The data of a training, in place of its model.
+                    let read = crate::dataset_read::read_dataset(json!({"input": path}))?;
+                    let (mut item, warnings) = read;
+                    for warning in warnings {
+                        eprintln!("{warning}");
                     }
-                }
-                if let Some(model) = input.get_mut("model") {
-                    crate::read_run::select_run(model)?;
+                    input["trained"] = item["dataset"].take();
                 }
                 dsl_sources::training_columns(&input)?
             }
@@ -555,7 +530,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             "robustness_report" => robustness_report(&input, library)?,
             "change_spectra" => change_spectra(&input, library)?,
             _ => {
-                let archive = values.get("archive").map(Path::new);
+                let archive = models::place(values)?;
                 let budget = memory_budget(values)?;
                 robustness(
                     &input,
@@ -567,16 +542,6 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             }
         };
         return emit_json(values, &result);
-    }
-    if command == "save_experiment" && Path::new(required(values, "input")?).is_dir() {
-        let experiment = crate::results::save_experiment_results(
-            Path::new(required(values, "input")?),
-            Path::new(required(values, "destination")?),
-            values.get("archive").map(Path::new),
-            None,
-        )
-        .map_err(|error| format!("experiment publication refused: {error}"))?;
-        return emit_json(values, &serde_json::to_value(experiment.native)?);
     }
     if matches!(command, "chart" | "compare_preprocessings") {
         let library = values.get("methods-library").map(Path::new);
@@ -590,7 +555,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         }
         let format = values.get("format").map(|_| text_option(values, "format"));
         if let Some(path) = values.get("destination") {
-            let (kind, bytes) = crate::charts::chart_output(&input, "auto")?;
+            let (kind, bytes) = crate::charts::chart_output(&input, None, "auto")?;
             let path = Path::new(path).with_extension(kind);
             write_new(&path, &bytes)?;
             return emit_json(values, &json!(path));
@@ -602,149 +567,17 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             None => Ok(std::io::stdout().write_all(&chart)?),
         };
     }
-    if command == "open_experiment" {
-        let experiment =
-            crate::results::open_experiment_results(Path::new(required(values, "input")?))
-                .map_err(|error| format!("experiment validation refused: {error}"))?;
-        return emit_json(values, &serde_json::to_value(experiment.native)?);
-    }
-    if command == "results" {
-        let input = read_json_transport(Path::new(required(values, "input")?))?;
-        let input: Value = serde_json::from_str(&input)?;
-        let rows = crate::read_run::results(input)?;
-        return emit_json(values, &json!({"rows": rows}));
-    }
-    if let ("load_model", Some(path)) = (command, values.get("archive")) {
-        if values.contains_key("input") {
-            return Err("load_model reads --input or --archive, not both".into());
-        }
-        return emit_json(values, &models::load(Path::new(path), false)?.unwrap());
-    }
-    if matches!(
-        command,
-        "run"
-            | "retrain"
-            | "export"
-            | "save_experiment"
-            | "pipeline_columns"
-            | "load_model"
-            | "trained_on"
-            | "explain"
-    ) {
-        if command == "run" && !values.contains_key("run-id") {
-            return Err("missing --run-id, a name for this run, such as `--run-id first`".into());
-        }
-        let text = read_json_transport(Path::new(required(values, "input")?))?;
-        let mut record: Value = serde_json::from_str(&text)
-            .map_err(|error| format!("--input of `{command}` is a JSON file: {error}"))?;
-        if matches!(command, "run" | "retrain" | "pipeline_columns") {
-            read_named_dataset(&mut record, false)?;
-        }
-        if matches!(command, "export" | "save_experiment") {
-            crate::read_run::select_run(&mut record)?;
-        } else if let Some(model) = record.get_mut("model") {
-            crate::read_run::select_run(model)?;
-        }
-        if command == "retrain"
-            && !crate::n4a_owner_native::retrains_run(values.contains_key("archive"), &record)
-        {
-            return models::fit(values, record);
-        }
-        let result = match command {
-            "retrain" => crate::pipeline_workflow::retrain(
-                record,
-                Path::new(required(values, "methods-library")?),
-                text_option(values, "run-id")?,
-            )?,
-            "run" => {
-                let source = match values.contains_key("source-id") {
-                    true => text_option(values, "source-id")?,
-                    false => "",
-                };
-                let library = Path::new(required(values, "methods-library")?);
-                let run_id = text_option(values, "run-id")?;
-                let run = || crate::pipeline_workflow::run(&record, source, library, run_id);
-                match follower(values)? {
-                    Some(follower) => crate::runs::watch(follower, run)?,
-                    None => run()?,
-                }
-            }
-            "pipeline_columns" => {
-                let source = match values.contains_key("source-id") {
-                    true => text_option(values, "source-id")?,
-                    false => "",
-                };
-                let library = Path::new(required(values, "methods-library")?);
-                crate::pipeline_workflow::pipeline_columns(&record, source, library)?
-            }
-            "save_experiment" => {
-                let destination = Path::new(required(values, "destination")?);
-                let saved = crate::results::save_run(&record, destination)?;
-                json!({"path": saved.path, "run_id": saved.run_id})
-            }
-            "export" if !is_json(Path::new(required(values, "destination")?)) => {
-                let path = model_file(Path::new(required(values, "destination")?))?;
-                let budget = N4aMemoryBudget::host_allocator();
-                let archive = crate::n4a_owner_native::recipe_archive(&record, budget)?;
-                crate::results::publish_archive(&archive, &path)?;
-                json!({"path": path, "archive_sha256": archive.receipt().container_sha256})
-            }
-            "load_model" => models::record(record)?,
-            "export" => {
-                let record = models::record(record)?;
-                let path = Path::new(required(values, "destination")?);
-                let parent = path
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .unwrap_or_else(|| Path::new("."));
-                let mut file = tempfile::NamedTempFile::new_in(parent)?;
-                let record = crate::run_states::complete(record)?;
-                serde_json::to_writer(file.as_file_mut(), &record)?;
-                file.as_file_mut().sync_all()?;
-                file.persist(path)?;
-                json!({"path":path})
-            }
-            "explain" => {
-                let mut request = record;
-                if let Some(path) = values.get("archive") {
-                    if request.get("model").is_some() {
-                        return Err("give the model as --archive or in the input, not both".into());
-                    }
-                    let model = models::load(Path::new(path), false)?.unwrap();
-                    let fields = request.as_object_mut();
-                    let fields = fields.ok_or("the input of explain is an object")?;
-                    fields.insert("model".into(), model);
-                }
-                crate::pipeline_workflow::explain(
-                    &request,
-                    Path::new(required(values, "methods-library")?),
-                    text_option(values, "run-id")?,
-                )?
-            }
-            "trained_on" => {
-                json!({"trained_on": crate::pipeline_workflow::trained_on(&record)?})
-            }
-            _ => unreachable!(),
+    if command == "pipeline_columns" {
+        let mut record: Value =
+            serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
+        read_named_dataset(&mut record, false)?;
+        let source = match values.contains_key("source-id") {
+            true => text_option(values, "source-id")?,
+            false => "",
         };
-        if matches!(command, "run" | "retrain") {
-            // The hosts show the error stream of a command that worked.
-            let runs = result["runs"].as_array().into_iter().flatten();
-            let warnings = runs
-                .chain([&result])
-                .flat_map(|model| {
-                    let results = &model["results"]["manifest"]["run"];
-                    [&model["training_outcome"]["warnings"], &results["warnings"]]
-                })
-                .chain([&result["warnings"]])
-                .filter_map(Value::as_array)
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect::<std::collections::BTreeSet<_>>();
-            for warning in warnings {
-                eprintln!("{warning}");
-            }
-        }
-        return emit_json(values, &result);
+        let library = Path::new(required(values, "methods-library")?);
+        let columns = crate::pipeline_workflow::pipeline_columns(&record, source, library)?;
+        return emit_json(values, &columns);
     }
     if command == "dataset-normalize" {
         let input = read_json_transport(Path::new(required(values, "input")?))?;

@@ -656,7 +656,14 @@ pub(super) fn join_rows<'a>(inputs: &'a [Arc<FeatureSet>]) -> Result<Option<Feat
             return Err(error("has rows that its input does not hold".into()));
         }
         let rows = all.sample_ids.len();
-        let rows = with_features(all, NumericMatrix { values, rows, cols });
+        let rows = with_features(
+            all,
+            NumericMatrix {
+                values: values.into(),
+                rows,
+                cols,
+            },
+        );
         rows.validate("feature join output", false)?;
         Ok(Some(rows))
     };

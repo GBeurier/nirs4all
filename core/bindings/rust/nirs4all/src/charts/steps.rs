@@ -3,8 +3,9 @@
 use dag_ml_core::runtime::{FitObservation, LineageRecord};
 use dag_ml_core::{
     step_text, CombinedFilters, DslChartOptions, DslChartPlace, DslChartStep, FoldSet, NodeId,
-    NodeKind, NodeSpec, Phase, VariantId,
+    NodeKind, NodeSpec, Phase, TrainingOutcome, VariantId,
 };
+use dag_ml_results::store::RunStore;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -12,7 +13,7 @@ use super::data::{Block, Change, Table};
 use super::*;
 use crate::methods::{ShownSteps, StepRows};
 use crate::pipeline_workflow::dsl_rows::EXCLUDED_ROWS;
-use crate::run_result::described;
+use crate::run_models::described;
 
 /// What a run reads: the dataset as the user gave it, the one after its repetitions are joined,
 /// and the training rows that an `exclude` step on the metadata removed before the folds.
@@ -48,7 +49,7 @@ impl Rows {
         dag_ml_core::NumericMatrix {
             rows: rows.len(),
             cols: values.len() / rows.len().max(1),
-            values,
+            values: values.into(),
         }
     }
 }
@@ -277,7 +278,7 @@ impl StepCharts<'_> {
                 let name = |node: &NodeSpec| {
                     let transforms = node.kind != NodeKind::Augmentation;
                     let step = transforms.then(|| described(node, &json!(0)))??;
-                    Some(step["name"].as_str()?.into())
+                    Some(step.name)
                 };
                 let before = step_text(graph, own, &BTreeSet::new(), &name);
                 let steps = [Some(before), name(own)].into_iter().flatten();
@@ -424,21 +425,25 @@ fn without(mut table: Table, excluded: &BTreeMap<String, String>, marks: bool) -
     table
 }
 
-/// The rows that the `exclude` steps of a stored run removed, on the spectra of its dataset.
-pub(super) fn exclusion(dataset: &Value, result: &Value) -> Result<Chart> {
-    // Only these parts: a record can come without the bytes of its states.
-    let outcome = &result["training_outcome"];
-    let lineage = Vec::<LineageRecord>::deserialize(&outcome["lineage"])
-        .map_err(|_| "this chart needs the `result` of a run beside its `dataset`")?;
-    let selected = outcome["selected_variant_id"].as_str();
-    let own = lineage.iter().filter(|record| {
+/// The rows that the `exclude` steps removed in the refit, and before the folds.
+pub(crate) fn removed_rows(outcome: &TrainingOutcome) -> BTreeSet<String> {
+    let selected = &outcome.selected_variant_id;
+    let own = outcome.lineage.iter().filter(|record| {
         let variant = record.variant_id.as_ref();
-        record.phase == Phase::Refit && variant.is_none_or(|own| Some(own.as_str()) == selected)
+        record.phase == Phase::Refit && variant.is_none_or(|own| own == selected)
     });
     let mut removed = changes(own, None).remove("").unwrap_or_default().removed;
-    let metadata = &outcome["effective_plan"]["campaign"]["metadata"];
-    let before = metadata.get(EXCLUDED_ROWS).and_then(Value::as_object);
+    let before = outcome.effective_plan.campaign.metadata.get(EXCLUDED_ROWS);
+    let before = before.and_then(Value::as_object);
     removed.extend(before.into_iter().flatten().map(|(id, _)| id.clone()));
+    removed
+}
+
+/// The rows that a run removed, on the spectra of its dataset.
+pub(super) fn exclusion(dataset: &Value, store: &RunStore) -> Result<Chart> {
+    let removed = store.run.extra.get(super::of_run::REMOVED_ROWS);
+    let removed = removed.and_then(|rows| BTreeSet::<String>::deserialize(rows).ok());
+    let removed = removed.unwrap_or_default();
     if removed.is_empty() {
         return Err("no `exclude` step of this run removed a row".into());
     }

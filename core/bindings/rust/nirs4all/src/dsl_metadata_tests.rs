@@ -1,5 +1,7 @@
 //! Branches by a metadata column: the chain of a row is the one of its group.
 use super::*;
+use dag_ml_results::read::Wanted;
+use dag_ml_results::store::{Partition, Predictor};
 
 /// The rows do not show the groups in the order of the names.
 pub(super) const SITES: [&str; 12] = [
@@ -136,7 +138,7 @@ fn each_chain_learns_from_the_rows_of_its_group() {
 
     let retrained = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
     let retrained =
-        crate::pipeline_workflow::run(&retrained, "spectra", &library(), "dsl-retrain").unwrap();
+        crate::test_results::run(&retrained, "spectra", &library(), "dsl-retrain").unwrap();
     assert_eq!(oof(&retrained), oof(&record));
 }
 
@@ -186,10 +188,11 @@ fn a_test_row_goes_to_its_group() {
     let snv = json!({"class": SNV});
     let record = run(by_site(json!([snv])), &data).unwrap();
     let plain = run(json!([snv, ridge()]), &data).unwrap();
-    let test = |record: &Value| {
-        let rows = record["results"]["predictions"].as_array().unwrap().iter();
-        let rows = rows.filter(|row| row["partition"] == "test");
-        rows.map(|row| row["y_pred"].clone()).collect::<Vec<_>>()
+    let test = |run: &Run| {
+        let lines = run.lines(json!({"partition": "test"})).into_iter();
+        lines
+            .map(|line| [line["fold"].clone(), line["predicted"].clone()])
+            .collect::<Vec<_>>()
     };
     assert_eq!(test(&record), test(&plain));
     assert!(!test(&record).is_empty());
@@ -203,9 +206,16 @@ fn a_test_row_goes_to_its_group() {
         id.as_str().unwrap()
     );
     assert!(told.contains(&expected), "{told}");
-    let left = &record["results"]["manifest"]["run"]["test_rows_without_prediction"];
-    let reason = "of the `site` `C`, which no training row has";
-    assert_eq!(*left, json!([{"sample_id": id, "reason": reason}]));
+    let id = id.as_str().unwrap().to_string();
+    let reason = "of the `site` `C`, which no training row has".to_string();
+    let asked = Wanted {
+        partition: Partition::Test,
+        predictor: Some(Predictor::Refit),
+        ..Wanted::default()
+    };
+    let rows = record.store().rows(&asked).unwrap();
+    assert_eq!(rows.places, [0, 10]);
+    assert_eq!(rows.unpredicted, [(id, reason)]);
 }
 
 /// The rows without a value, and those of a group without a branch, take no part in the
@@ -518,15 +528,13 @@ fn one_model_for_each_group_is_the_model_of_the_rows_of_the_group() {
                 assert!((asked[&row] - value).abs() < 1e-9, "{site} {row}");
             }
         }
-        // The rows of the result name the group as the data do.
-        let rows = |request| crate::results(&record["results"], &request).unwrap();
+        // The models of the result name the group as the data do.
         for site in ["A 1", "B", "Lot é"] {
-            let filters = json!({"branch_name": site, "fold_id": "avg"});
-            let found = rows(json!({"name": "query", "filters": filters}));
-            assert!(
-                found.len() == 2 && found[0]["branch_name"] == site,
-                "{site}"
-            );
+            let own = record.line(json!({"group": site, "partition": "cv", "fold": "folds"}));
+            assert_eq!(own["branch"], json!([site]));
+            let rows = residual::everything().into_iter();
+            let rows = rows.filter(|row| group(*row) == site).collect::<Vec<_>>();
+            assert_eq!(own["places"], json!(rows));
         }
         // One model alone answers when the new rows have one group.
         for row in &new[..3] {
@@ -534,8 +542,7 @@ fn one_model_for_each_group_is_the_model_of_the_rows_of_the_group() {
         }
         let request = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
         let retrained =
-            crate::pipeline_workflow::run(&request, "spectra", &library(), "groups-retrain")
-                .unwrap();
+            crate::test_results::run(&request, "spectra", &library(), "groups-retrain").unwrap();
         assert_eq!(joined_oof(&retrained), oof);
         assert_eq!(warnings(&record), Vec::<String>::new());
 
@@ -545,22 +552,13 @@ fn one_model_for_each_group_is_the_model_of_the_rows_of_the_group() {
         let gaps = ids.zip(y.as_array().unwrap());
         let gaps = gaps.map(|(id, y)| (oof[id.as_str().unwrap()] - y.as_f64().unwrap()).powi(2));
         let rmse = (gaps.sum::<f64>() / residual::ROWS as f64).sqrt();
-        let reports = record["training_outcome"]["score_set"]["reports"].as_array();
-        let average = reports.unwrap().iter().find(|report| {
-            report["producer_node"]
-                .as_str()
-                .unwrap()
-                .starts_with("merge:")
-                && report["partition"] == "validation"
-                && report["fold_id"] == "avg"
-        });
-        let score = average.unwrap()["metrics"]["rmse"].as_f64().unwrap();
+        let score = record.score("cv.rmse");
         assert!((score - rmse).abs() < 1e-9, "{score} {rmse}");
     }
 }
 
 /// The same steps with the target `y`, trained on the rows of one group alone.
-fn alone(steps: &[Value], site: &str, y: &dyn Fn(usize) -> f64) -> Value {
+fn alone(steps: &[Value], site: &str, y: &dyn Fn(usize) -> f64) -> Run {
     let rows = residual::everything().into_iter();
     let rows = rows.filter(|row| group(*row) == site).collect::<Vec<_>>();
     let y = rows.iter().map(|row| y(*row)).collect::<Vec<_>>();
@@ -730,25 +728,21 @@ fn group_models_keep_the_rows_of_their_site_without_a_merge() {
         &data,
     )
     .unwrap();
-    let rows = crate::results(
-        &record["results"],
-        &json!({"name": "query", "arrays": true}),
-    )
-    .unwrap();
     let mut groups = BTreeSet::new();
-    for row in rows.iter().filter(|row| {
-        row["partition"] == "val" && row["fold_id"].as_str().unwrap().starts_with("fold")
-    }) {
-        if let Some(site) = row["branch_name"].as_str() {
-            groups.insert(site);
-            let samples = row["sample_indices"].as_array().unwrap();
-            assert!(!samples.is_empty());
-            for sample in samples {
-                assert_eq!(site, group(sample.as_u64().unwrap() as usize));
+    for fold in ["fold0", "fold1"] {
+        for line in record.lines(json!({"partition": "cv", "fold": fold})) {
+            let Some(site) = line["group"].as_str() else {
+                continue;
+            };
+            let places = line["places"].as_array().unwrap();
+            assert!(!places.is_empty());
+            for place in places {
+                assert_eq!(site, group(place.as_u64().unwrap() as usize));
             }
+            groups.insert(site.to_string());
         }
     }
-    assert_eq!(groups, BTreeSet::from(["A 1", "B", "Lot é"]));
+    assert_eq!(groups, ["A 1", "B", "Lot é"].map(String::from).into());
 }
 
 /// A step on the target comes before the branch, so it learns from the training rows of
@@ -775,8 +769,8 @@ fn the_models_of_the_groups_share_the_scale_of_the_target() {
         &data,
     )
     .unwrap();
-    let mut rows = record["results"]["predictions"].as_array().unwrap().iter();
-    assert!(rows.any(|row| row["model_name"] == "ridge by site"));
+    let mut models = record.store().models.iter();
+    assert!(models.any(|model| model.name == "ridge by site"));
     let new = (100..106).collect::<Vec<_>>();
     let asked = ask_groups(&record, &new);
     for site in ["A 1", "B", "Lot é"] {
@@ -804,7 +798,8 @@ fn a_group_that_no_fold_can_predict_has_a_final_model() {
     for i in [2, 5, 8, 11] {
         absent[i] = "C";
     }
-    let record = run(group_models(&[json!({"class": SCALE})]), &sites(absent)).unwrap();
+    let data = sites(absent);
+    let record = run(group_models(&[json!({"class": SCALE})]), &data).unwrap();
     let told = warnings(&record);
     let told = told
         .iter()
@@ -812,25 +807,33 @@ fn a_group_that_no_fold_can_predict_has_a_final_model() {
     assert!(told.unwrap().starts_with(
         "4 training rows cannot be predicted in cross-validation, of the `site` `C`: "
     ));
-    assert_eq!(record["results"]["manifest"]["run"]["unpredicted_rows"], 4);
-    let rows = record["results"]["predictions"].as_array().unwrap();
-    let of = |partition: &str, fold: &str, branch: Value| {
-        let mut found = rows.iter().filter(|row| {
-            row["partition"] == partition
-                && row["fold_id"] == fold
-                && record["results"]["manifest"]["run"]["models"][row["score_links"]
-                    [if partition == "val" { "val" } else { "train" }]["report"]["producer_node"]
-                    .as_str()
-                    .unwrap()]["branch"]
-                    == branch
-        });
-        found
-            .next()
-            .map(|row| row["sample_indices"].as_array().unwrap().len())
+    let store = record.store();
+    let join = store.models.iter().position(|model| model.group.is_none());
+    let asked = Wanted {
+        model: join.unwrap() as u32,
+        partition: Partition::Cv,
+        ..Wanted::default()
     };
-    assert_eq!(of("val", "avg", Value::Null), Some(8));
-    assert_eq!(of("val", "avg", json!("C")), None);
-    assert_eq!(of("train", "final", json!("C")), Some(4));
+    let rows = store.rows(&asked).unwrap();
+    assert_eq!(rows.places, [0, 1, 3, 4, 6, 7, 9, 10]);
+    let missing = rows.unpredicted.iter().map(|(id, _)| id.clone());
+    assert_eq!(missing.collect::<Vec<_>>(), [2, 5, 8, 11].map(row));
+    let gaps = rows
+        .places
+        .iter()
+        .zip(rows.predicted.iter())
+        .map(|(at, predicted)| {
+            let y = &data["dataset"]["y"]["values"][*at as usize];
+            (predicted[0] - y.as_f64().unwrap()).powi(2)
+        });
+    let rmse = (gaps.sum::<f64>() / 8.0).sqrt();
+    assert!((record.score("cv.rmse") - rmse).abs() < 1e-12);
+
+    assert!(record
+        .lines(json!({"group": "C", "partition": "cv"}))
+        .is_empty());
+    let last = record.line(json!({"group": "C", "partition": "train", "fold": "refit"}));
+    assert_eq!(last["places"], json!([2, 5, 8, 11]));
 }
 
 /// Neither a filter nor a new row can ask a model of another group.

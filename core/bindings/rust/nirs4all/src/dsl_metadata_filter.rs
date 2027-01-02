@@ -77,7 +77,7 @@ fn removed(
     let no_columns = NumericMatrix {
         rows: rows.len(),
         cols: 0,
-        values: Vec::new(),
+        values: Vec::new().into(),
     };
     let asked = || HostRows {
         x: Some(&no_columns),

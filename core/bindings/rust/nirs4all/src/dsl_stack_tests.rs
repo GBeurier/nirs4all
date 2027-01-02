@@ -1,6 +1,8 @@
 //! A stack against the same stack written by hand with NumPy and scikit-learn: each fold
 //! learns its final model from predictions of rows that the branch models did not see.
 use super::*;
+use crate::test_results::{line_score, numbers};
+use dag_ml_results::store::Metric;
 
 type Named = BTreeMap<String, f64>;
 
@@ -89,14 +91,16 @@ fn assert_rows(left: &[f64], right: &[f64]) {
 }
 
 /// No model of a regression has a metric of classes, the first models of a stack included.
-fn only_quantities(record: &Value) {
-    let reports = record["results"]["score_set"]["reports"].as_array();
-    for report in reports.unwrap() {
-        let names = report["metrics"].as_object().unwrap().keys();
-        let names = names.filter(|name| !name.contains(':'));
-        let names = names.cloned().collect::<BTreeSet<_>>();
-        assert_eq!(names, ["mae", "mse", "r2", "rmse"].map(String::from).into());
+fn only_quantities(run: &Run) {
+    let store = run.store();
+    let mut scored = BTreeSet::new();
+    for score in &store.scores {
+        let metric = &score.metric;
+        let is_quantity = matches!(metric, Metric::Native(kind) if kind.is_regression());
+        assert!(is_quantity, "{metric:?}");
+        scored.insert(score.key.model);
     }
+    assert_eq!(scored.len(), store.models.len());
 }
 
 /// The values of scikit-learn alone. A final model that learns from rows which its
@@ -133,16 +137,12 @@ fn a_stack_gives_the_values_of_scikit_learn() {
         assert_eq!(rows.len(), 36);
         assert_near(error(&rows, &data), score);
         only_quantities(&record);
-        let tests = crate::results(
-            &record["results"],
-            &json!({"name": "query", "filters": {"partition": "test"}, "arrays": true}),
-        )
-        .unwrap();
+        let tests = record.lines(json!({"partition": "test"}));
         assert!(!tests.is_empty());
-        for row in tests {
-            let predictions = row["y_pred"].as_array().unwrap();
+        for line in tests {
+            let predictions = numbers(&line["predicted"]);
             assert_eq!(predictions.len(), 4);
-            assert!(predictions.iter().all(|v| v.as_f64().unwrap().is_finite()));
+            assert!(predictions.into_iter().all(f64::is_finite));
         }
         // Export, load, predict.
         assert_rows(&new_rows(&record, &data), &test);
@@ -230,19 +230,19 @@ fn an_average_gives_the_values_of_scikit_learn() {
     let spelled = json!({"predictions": "all", "aggregate": "mean"});
     for dsl in [average(json!("mean")), average(spelled), on_target] {
         let record = run(dsl, &data).unwrap();
-        let mut named = record["results"]["predictions"].as_array().unwrap().iter();
-        assert!(named.any(|row| row["model_name"] == "mean of 2 pls_regression"));
+        let mut models = record.store().models.iter();
+        assert!(models.any(|model| model.name == "mean of 2 pls_regression"));
         let rows = held_out(&record);
         assert_eq!(rows.len(), 36);
         assert_near(error(&rows, &data), 0.876060831528);
         assert_rows(&new_rows(&record, &data), &expected);
         let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
         let again =
-            crate::pipeline_workflow::run(&again, "spectra", &library(), "mean-retrain").unwrap();
+            crate::test_results::run(&again, "spectra", &library(), "mean-retrain").unwrap();
         assert_eq!(held_out(&again), rows);
         assert_eq!(new_rows(&again, &data), new_rows(&record, &data));
         // The file needs the fitted model of each branch.
-        let mut cut = record;
+        let mut cut = (*record).clone();
         let states = &mut cut["package"]["execution_bundle"]["refit_artifacts"];
         states.as_array_mut().unwrap().pop();
         let cut = crate::native_pipeline_contract::read_pipeline(&cut.to_string());
@@ -278,8 +278,7 @@ fn a_stack_is_trained_again_on_the_same_and_on_other_rows() {
     let data = spectra();
     let record = run(stack(pls(2)), &data).unwrap();
     let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
-    let again =
-        crate::pipeline_workflow::run(&again, "spectra", &library(), "stack-retrain").unwrap();
+    let again = crate::test_results::run(&again, "spectra", &library(), "stack-retrain").unwrap();
     assert_eq!(held_out(&again), held_out(&record));
     assert_eq!(new_rows(&again, &data), new_rows(&record, &data));
 
@@ -309,8 +308,7 @@ fn a_stack_is_trained_again_on_the_same_and_on_other_rows() {
     pick(&mut some["origin_ids"]);
     some["fold_ids"] = json!(vec![Value::Null; 24]);
     let other = json!({"dataset": some, "pipeline": record["config"]["pipeline"]});
-    let other =
-        crate::pipeline_workflow::run(&other, "spectra", &library(), "stack-other").unwrap();
+    let other = crate::test_results::run(&other, "spectra", &library(), "stack-other").unwrap();
     assert_near(error(&held_out(&other), &some), 0.215986115270);
     let expected = [1.060395284, 0.213963709, 0.308507314, 0.930348085];
     assert_rows(&new_rows(&other, &data), &expected);
@@ -528,13 +526,9 @@ fn stacks_side_by_side_have_their_own_inner_folds() {
     };
     let predicted = |dsl: Value, name: &str| {
         let record = run(dsl, &data).unwrap();
-        let filters = json!({"model_name": name, "partition": "val", "fold_id": "avg"});
-        let rows = crate::results(
-            &record["results"],
-            &json!({"name": "query", "filters": filters, "arrays": true}),
-        );
-        let values = rows.unwrap()[0]["y_pred"].clone();
-        assert_eq!(values.as_array().unwrap().len(), 36);
+        let line = record.line(json!({"name": name, "partition": "cv", "fold": "folds"}));
+        let values = numbers(&line["predicted"]);
+        assert_eq!(values.len(), 36);
         values
     };
     let kfold = |n: u32| json!({"kind": "kfold", "n_splits": n});
@@ -572,7 +566,7 @@ fn a_mean_reads_every_model_of_its_branches() {
         json!([filter, msc, pls(3)]),
     ];
     let alone = alone.map(|dsl| run(dsl, &data).unwrap());
-    let oof = alone.each_ref().map(held_out);
+    let oof = alone.each_ref().map(|run| held_out(run));
     let kept = held_out(&run(json!([msc, pls(3)]), &data).unwrap());
     assert!((error(&kept, &data) - error(&oof[2], &data)).abs() > 1e-4);
     let expected = |id: &String| oof.iter().map(|rows| rows[id]).sum::<f64>() / 3.0;
@@ -630,7 +624,7 @@ fn a_choice_in_a_branch_makes_one_stack_for_each_value() {
 
 /// The values of `conformance/tools/derive_stack_scenarios.py`, computed without this code:
 /// the held-out rows and the new rows of the model with the best score.
-fn assert_anchor(name: &str, dsl: Value, data: &str, query: &str) -> Value {
+fn assert_anchor(name: &str, dsl: Value, data: &str, query: &str) -> Run {
     let read = |path: String| -> Value {
         let path = format!("../../../conformance/scenarios/{path}.json");
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
@@ -882,9 +876,10 @@ fn each_final_model_of_a_recipe_has_its_rank() {
     let record = assert_anchor(name, dsl, "native_spectra_40x28", QUERY);
     let variants = &record["training_outcome"]["effective_plan"]["variants"];
     assert_eq!(variants.as_array().unwrap().len(), 2);
-    let rows = record["results"]["predictions"].as_array().unwrap().iter();
-    let scored = rows.filter(|row| row["fold_id"] == "avg" && row["partition"] == "val");
-    let scored = scored.map(|row| row["model_name"].as_str().unwrap());
+    let store = record.store();
+    let scored = store.models.iter().zip(0..);
+    let scored = scored.filter(|(_, at)| score_of(store, *at, "cv.rmse").is_ok());
+    let scored = scored.map(|(model, _)| model.name.as_str());
     let scored = scored.collect::<BTreeSet<_>>();
     assert!(
         scored.contains("middle") && scored.contains("ridge"),
@@ -1084,22 +1079,13 @@ fn a_merge_keeps_the_best_classifier_by_a_metric_of_its_probabilities() {
                 {"branch": 0, "select": "best", "metric": metric, "aggregate": "proba_mean"},
                 {"branch": 1, "aggregate": "proba_mean"}]}}, classifier(LOGISTIC, 1)]);
         let record = run(steps, &data).unwrap();
-        let rows = crate::results(
-            &record["results"],
-            &json!({"name": "query", "filters": {"partition": "val"}}),
-        )
-        .unwrap();
-        assert!(rows.iter().any(|r| r["fold_id"] == "avg"
-            && r["branch_name"].is_null()
-            && r["val_score"].as_f64().unwrap().is_finite()));
+        let score = |line: &Value| line_score(record.store(), line, key).unwrap();
+        assert!(record.score(&format!("cv.{key}")).is_finite());
         for fold in ["fold0", "fold1", "fold2"] {
-            let base = rows
-                .iter()
-                .filter(|r| r["fold_id"] == fold && !r["branch_name"].is_null());
-            assert_eq!(base.clone().count(), 4);
-            for row in base {
-                assert!(row["scores"]["val"][key].as_f64().unwrap().is_finite());
-            }
+            let mut base = record.lines(json!({"partition": "cv", "fold": fold}));
+            base.retain(|line| line["branch"] != json!([]));
+            assert_eq!(base.len(), 4);
+            assert!(base.iter().all(|line| score(line).is_finite()));
         }
     }
 }
@@ -1225,21 +1211,19 @@ fn a_stack_of_classifiers_gives_the_values_of_scikit_learn() {
         assert_eq!(new.1.len(), 4);
         assert_rows(&new.1[0], &first);
         let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
-        let again = crate::pipeline_workflow::run(&again, "spectra", &library(), "classes-retrain")
-            .unwrap();
+        let again =
+            crate::test_results::run(&again, "spectra", &library(), "classes-retrain").unwrap();
         assert_eq!(held_out(&again), held_out(&record));
         assert_eq!(new_classes(&again, data), new);
     }
-    // PLS-LDA has labels only. It can end a stack, and it cannot be a branch model.
+    // PLS-LDA gives its probabilities: it can be a branch model and the last one.
     let last = class_stack(classifier(QDA, 1), classifier(LDA, 2));
     let record = run(last, &three).unwrap();
     let names_of = held_out(&record);
     assert_eq!(names_of.len(), 36);
     assert_eq!(new_classes(&record, &three).0, names);
     let dsl = class_stack(classifier(LDA, 1), classifier(LOGISTIC, 2));
-    let error = run(dsl, &three).unwrap_err();
-    let text = "`models.classification.pls_lda` gives no class probabilities; a stack or a mean of classifiers needs them";
-    assert!(error.contains(text), "{error}");
+    assert_eq!(held_out(&run(dsl, &three).unwrap()).len(), 36);
 }
 
 /// Discriminant models read the classes in any order. The new names sort the other way.
@@ -1392,8 +1376,7 @@ fn a_stack_in_a_branch_gives_the_values_of_the_hand_version() {
     assert_rows(&new.1[0], &[0.009963877, 0.990036123]);
     assert_rows(&new.1[3], &[0.011469481, 0.988530519]);
     let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
-    let again =
-        crate::pipeline_workflow::run(&again, "spectra", &library(), "nested-retrain").unwrap();
+    let again = crate::test_results::run(&again, "spectra", &library(), "nested-retrain").unwrap();
     assert_eq!(new_classes(&again, &data), new);
     // Three rows of a class are enough for one level and too few for two.
     let few = few_low_rows(3);
@@ -1429,10 +1412,11 @@ fn a_choice_of_stacks_keeps_the_models_in_order() {
         let record = run(steps.clone(), &data).unwrap();
         let variants = &record["training_outcome"]["effective_plan"]["variants"];
         assert_eq!(variants.as_array().unwrap().len(), 2);
-        let rows = record["results"]["predictions"].as_array().unwrap().iter();
-        let avg = rows.filter(|r| r["fold_id"] == "avg" && r["partition"] == "val");
-        avg.map(|r| (r["model_name"].clone(), r["val_score"].as_f64().unwrap()))
-            .collect::<Vec<_>>()
+        let store = record.store();
+        let models = store.models.iter().zip(0..);
+        let scored =
+            models.map(|(model, at)| (model.name.clone(), score_of(store, at, "cv.rmse").unwrap()));
+        scored.collect::<Vec<_>>()
     };
     let expected = scores(steps);
     assert_eq!(expected[2].0, "light");

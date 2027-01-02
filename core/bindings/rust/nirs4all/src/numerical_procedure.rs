@@ -283,7 +283,7 @@ fn execute(
     width: usize,
 ) -> Result<Value> {
     use NumericalOperation::*;
-    let ctx = Context::new().map_err(owner)?;
+    let ctx = crate::n4m_roles::context().map_err(owner)?;
     let load =
         |fitted: &Value| crate::N4mRolePipeline::from_json(&fitted.to_string()).map_err(owner);
     let outputs = match operation {

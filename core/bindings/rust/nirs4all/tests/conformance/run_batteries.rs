@@ -11,12 +11,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use dag_ml_results::read::Wanted;
+use dag_ml_results::store::{Partition, Places, Predictor};
 use n4m::roles::{method_info, run_procedure, Estimator, FitInputs, ParamType, ParamValue, Params};
 use n4m::{Context, Matrix};
-use nirs4all::pipeline_workflow::{predict, run};
+use nirs4all::model_contents::Contents;
+use nirs4all::open_model::OpenModel;
+use nirs4all::open_results::OpenResults;
+use nirs4all::pipeline_workflow::run;
+use nirs4all::run_output::RunOutput;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Map, Value};
-use support::{command, read, typed, Result};
+use support::{read, typed, Result};
 
 mod support;
 
@@ -401,28 +407,17 @@ impl Case<'_> {
         let (folds, oof, test) = expected.ok_or("no reference")?;
         let (found_folds, found) = reported(&model)?;
         compare(&found, &oof, limit)?;
-        if found_folds.is_some_and(|found| found != folds) {
+        if found_folds != folds {
             return Err("the folds differ from the direct folds".into());
         }
         *stage = "export";
         let folder = tempfile::tempdir()?;
-        let file = |name: &str| folder.path().join(name);
-        if !survival {
-            let flags = json!({"destination": file("model.json")});
-            command("export", &model, &flags)?;
-        }
-        std::fs::write(file("recipe.json"), recipe.to_string())?;
-        let mut flags = json!({"archive": file("model.n4a"), "recipe": file("recipe.json"),
-            "source-id": "spectra", "run-id": RUN, "container-id": "container:battery",
-            "methods-library": library, "methods-library-sha256": library_sha256()?,
-            "embed-training-record": "false"});
-        if survival {
-            flags["prediction-names"] = json!(r#"["risk"]"#);
-        }
-        let archive = &command("n4a-produce", &record, &flags)?["archive_sha256"];
+        let results = OpenResults::of_run(model, Default::default());
+        let file = folder.path().join("model.n4a");
+        results.model(None)?.export(&file, &Contents::default())?;
         let query = self.data.record(self.item, false)?;
-        let saved = json!({"query": query, "test": test, "limit": limit, "archive": archive});
-        std::fs::write(file("saved.json"), saved.to_string())?;
+        let saved = json!({"query": query, "test": test, "limit": limit, "matrix": !survival});
+        std::fs::write(folder.path().join("saved.json"), saved.to_string())?;
         *stage = "replay";
         let mut process = std::process::Command::new(std::env::current_exe()?);
         let done = process.arg(folder.path()).arg("--replay").output()?;
@@ -431,11 +426,6 @@ impl Case<'_> {
         }
         Ok(true)
     }
-}
-
-fn library_sha256() -> Result<String> {
-    let attested = nirs4all::methods_runtime_attestation()?;
-    Ok(attested.runtime.library_sha256)
 }
 
 /// The message holds the status and the detail that Methods declares.
@@ -453,15 +443,29 @@ fn by_id(block: &Value) -> Result<ById> {
 }
 
 /// What the pipeline reports: folds and out-of-fold predictions, by sample ID.
-fn reported(model: &Value) -> Result<(Option<Folds>, ById)> {
-    let mut oof = ById::new();
-    for block in items(&model["blocks"]).filter(|block| !block["fold_id"].is_null()) {
-        oof.extend(by_id(block)?);
+fn reported(model: &RunOutput) -> Result<(Folds, ById)> {
+    let outcome = &model.record["training_outcome"];
+    if outcome.is_null() {
+        // A model without a score has its predictions in the results alone.
+        let store = &model.stores[0];
+        let named = |rows: &Places| {
+            let names = rows.iter().map(|&row| &store.samples.names[row as usize]);
+            names.cloned().collect::<BTreeSet<_>>()
+        };
+        let folds = store.folds.iter();
+        let folds = folds.map(|fold| [named(&fold.learned), named(&fold.predicted)]);
+        let wanted = Wanted {
+            partition: Partition::Cv,
+            predictor: Some(Predictor::Average),
+            ..Wanted::default()
+        };
+        let rows = store.rows(&wanted).map_err(|missing| missing.to_string())?;
+        let values = (&rows.predicted).into_iter().map(<[f64]>::to_vec);
+        return Ok((
+            folds.collect(),
+            rows.names.iter().cloned().zip(values).collect(),
+        ));
     }
-    if !oof.is_empty() {
-        return Ok((None, oof));
-    }
-    let outcome = &model["training_outcome"];
     let mut averages = items(&outcome["oof_averages"]).map(|entry| &entry["predictions"]);
     let average = averages.find(|b| b["partition"] == "validation" && b["fold_id"] == "avg");
     let folds = items(&outcome["effective_plan"]["fold_set"]["folds"]);
@@ -470,7 +474,7 @@ fn reported(model: &Value) -> Result<(Option<Folds>, ById)> {
         Ok([typed(train)?, typed(validation)?])
     });
     let folds = folds.collect::<Result<_>>()?;
-    Ok((Some(folds), by_id(average.ok_or("no average")?)?))
+    Ok((folds, by_id(average.ok_or("no average")?)?))
 }
 
 /// The same sample IDs with equal values, in every bit or within the declared tolerance.
@@ -491,24 +495,26 @@ fn compare(actual: &ById, expected: &ById, limit: &Value) -> Result<()> {
     Err(format!("{} rows differ: {id}: {a:?} != {b:?}", differ.len()).into())
 }
 
-/// In a new process: predict the test rows of a case from its saved files only.
+/// In a new process: predict the test rows of a case from its saved file only, as a dataset and as
+/// a matrix.
 fn replay(folder: &Path, library: &Path) -> Result<()> {
     let saved = read(&folder.join("saved.json"))?;
     let (query, test) = (&saved["query"], typed(&saved["test"])?);
-    let check = |block: &Value| compare(&by_id(block)?, &test, &saved["limit"]);
-    let package = folder.join("model.json");
-    if package.is_file() {
-        let model = command("load_model", &read(&package)?, &json!({}))?;
+    let model = OpenModel::open(&folder.join("model.n4a"), None)?;
+    let check = |rows: Value| -> Result<()> {
+        let answer = model.predict(rows, None, library, RUN)?;
+        compare(
+            &by_id(&answer["outputs"][0]["predictions"][0])?,
+            &test,
+            &saved["limit"],
+        )
+    };
+    check(json!({ "dataset": query }))?;
+    if saved["matrix"] == true {
         let x = &query["dataset"]["sources"][0]["array"]["values"];
-        let request = json!({"model": model, "sample_ids": query["origin_ids"], "x": x});
-        let reply = predict(&request, library, RUN)?;
-        check(&reply["outputs"][0]["predictions"][0])?;
+        check(json!({"sample_ids": query["origin_ids"], "x": x}))?;
     }
-    let flags = json!({"archive": folder.join("model.n4a"), "source-id": "spectra",
-        "expected-archive-sha256": saved["archive"], "entrypoint": "predict-external",
-        "partition": "predict", "request-id": "predict:battery", "run-id": RUN,
-        "methods-library": library, "methods-library-sha256": library_sha256()?});
-    check(&command("n4a-predict", query, &flags)?)
+    Ok(())
 }
 
 /// Methods names a missing required input or parameter.

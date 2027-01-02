@@ -1,8 +1,9 @@
 //! Copy the entries of another workspace into this one.
 use super::{
-    catalog_layout, copy_verified, list, publication, records, visit_objects, Result, CATALOG,
+    copy_verified, failed_runs, list, objects_of, open_catalog, publication, records, runs,
+    visit_objects, Pins, Result,
 };
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -30,24 +31,45 @@ fn entries(db: &Connection) -> Result<Vec<Entry>> {
         });
     }
     entries.retain(|entry| !MARKS.contains(&entry.kind.as_str()));
-    // The run of a complementary experiment comes before it, also at one revision.
-    entries.sort_by_key(|entry| (entry.revision, entry.kind == "experiment_variant"));
     Ok(entries)
 }
 
+/// What an entry says, without what its own workspace makes of it.
+fn shared(entry: &Value) -> Value {
+    let fields = entry.as_object().into_iter().flatten();
+    let fields = fields.filter(|(name, _)| !["project", "revised"].contains(&name.as_str()));
+    let fields = fields.map(|(name, value)| (name.clone(), value.clone()));
+    Value::Object(fields.collect())
+}
+
 impl Entry {
-    /// The entries that this one describes or cites.
+    /// Whether another workspace has the same entry as `metadata`.
+    fn is(&self, metadata: &Value) -> bool {
+        match self.kind.as_str() {
+            "removed_run" => true,
+            // One of the two can have fewer predictions.
+            runs::KIND => self.metadata["sha256"] == metadata["sha256"],
+            _ => shared(&self.metadata) == shared(metadata),
+        }
+    }
+
+    /// Whether this was made on one of these datasets. What names none goes with all of them.
+    fn is_on(&self, datasets: &[String]) -> bool {
+        match self.kind.as_str() {
+            runs::KIND | failed_runs::KIND | "prediction" => {
+                let own = &self.metadata["dataset"];
+                own.is_null() || datasets.iter().any(|name| own == name)
+            }
+            "removed_run" => false,
+            _ => true,
+        }
+    }
+
+    /// The entries that this one cites.
     fn needs(&self) -> Result<Vec<String>> {
         let text = |value: &Value| value.as_str().map(String::from);
-        let entry = &self.metadata;
         let mut needs = Vec::new();
-        match self.kind.as_str() {
-            "experiment_variant" => needs.extend(text(&entry["run_id"])),
-            "run" => needs.extend(text(&entry["dataset_id"])),
-            "prediction" => needs.extend(text(&entry["experiment_output"]["run_id"])),
-            _ => {}
-        }
-        for cited in entry["references"].as_array().into_iter().flatten() {
+        for cited in self.metadata["references"].as_array().into_iter().flatten() {
             match (text(&cited["profile"]), text(&cited["record_id"])) {
                 (Some(profile), Some(id)) => needs.push(records::key(&profile, &id)?),
                 _ => needs.extend(text(&cited["run_id"]).or(text(&cited["dataset_id"]))),
@@ -66,10 +88,7 @@ impl Entry {
             )
             .optional()?;
         if let Some((kind, metadata)) = stored {
-            if kind == self.kind
-                && (kind == "removed_run"
-                    || serde_json::from_str::<Value>(&metadata)? == self.metadata)
-            {
+            if kind == self.kind && self.is(&serde_json::from_str(&metadata)?) {
                 return Ok(Ok(false));
             }
             return Ok(Err(match kind.as_str() {
@@ -85,32 +104,43 @@ impl Entry {
     }
 }
 
-/// Copy what this workspace does not have. An entry with a name that is already taken stays
-/// out, with everything that cites it, and the receipt names it.
+/// Copy what this workspace does not have, or what it does not have on these datasets. An entry with
+/// a name that is already taken stays out, with everything that cites it, and the receipt names it.
 pub(super) fn merge(
     db: &mut Connection,
     root: &Path,
     source: &Path,
+    datasets: Option<&[String]>,
     expected: Option<i64>,
 ) -> Result<(i64, Value)> {
     if source.canonicalize()? == root.canonicalize()? {
         return Err("the two folders are the same workspace".into());
     }
-    let catalog = source.join(CATALOG);
-    let other = Connection::open_with_flags(catalog, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    catalog_layout(&other)?;
-    other.execute_batch("BEGIN")?;
-    let view = list(&other)?.complete()?;
-    let entries = entries(&other)?;
-    drop(other);
+    let other = open_catalog(source, false, &Pins::default())?;
+    list(&other.db)?.complete()?;
+    let mut entries = entries(&other.db)?;
+    let mut names = BTreeSet::new();
+    if let Some(datasets) = datasets {
+        entries.retain(|entry| {
+            let kept = entry.is_on(datasets);
+            if !kept {
+                names.insert(entry.id.clone());
+            }
+            kept
+        });
+    }
+    let mut hashes = BTreeSet::new();
+    for entry in entries.iter().filter(|entry| entry.kind != "removed_run") {
+        hashes.extend(objects_of(&entry.metadata)?);
+    }
     let objects = root.join("objects");
-    visit_objects(source, &view, |path, hash| {
+    visit_objects(source, &hashes, |path, hash| {
         copy_verified(path, &objects.join(hash), hash, true)
     })?;
+    drop(other);
     let (tx, first) = publication(db, root, expected)?;
     let mut copied = Map::new();
     let mut left_out = Vec::new();
-    let mut names = BTreeSet::new();
     // One revision of the source stays one revision here.
     let (mut revision, mut group) = (first - 1, None);
     for mut entry in entries {
@@ -134,6 +164,9 @@ pub(super) fn merge(
         }
         if entry.kind == "removed_run" {
             entry.metadata["removed_revision"] = revision.into();
+        } else if let Some(fields) = entry.metadata.as_object_mut() {
+            // A revision of the other workspace.
+            fields.remove("revised");
         }
         tx.execute(
             "INSERT INTO entries(revision,id,kind,metadata) VALUES(?1,?2,?3,?4)",

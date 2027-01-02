@@ -176,7 +176,7 @@ fn a_unit_in_two_groups_has_a_score_in_each() {
     assert_eq!(radii(r#"["y"]"#), finite(20.0));
     let warning = calibration["warnings"][0].as_str().unwrap();
     assert!(
-        warning.starts_with("3 units have rows in several groups: a, b, c."),
+        warning.starts_with("3 units have rows in several groups."),
         "{warning}"
     );
 
@@ -244,8 +244,7 @@ fn rows_that_trained_the_model_invalidate_the_guarantee() {
     assert_eq!(calibration["guarantee"], "invalidated");
     let warning = calibration["warnings"][0].as_str().unwrap();
     assert!(
-        warning
-            .starts_with("1 of 3 calibration samples were used to train or select this model: c."),
+        warning.starts_with("1 of 3 calibration samples were used to train or select this model."),
         "{warning}"
     );
     assert!(calibration["options"].get("training_ids").is_none());
@@ -554,20 +553,29 @@ fn a_file_keeps_the_calibration_with_its_model() {
     ]}});
     let run =
         nirs4all::pipeline_workflow::run(&request, "spectra", &library, "run:rust:rows").unwrap();
-    let model = nirs4all::n4a_owner_native::recipe_archive(&run, Default::default()).unwrap();
+    let model =
+        nirs4all::n4a_owner_native::recipe_archive(&run.record, Default::default()).unwrap();
     std::fs::write(path("model.n4a"), model.archive_bytes()).unwrap();
-    let keep = |rows: Value, source: &str, target: &str| {
+    let keep_with = |rows: Value, options: Value, source: &str, target: &str| {
         let calibration = calibrate_n4a_predictions(
             &path(source),
             &serde_json::from_value(rows).unwrap(),
-            serde_json::from_value(options(json!([0.5]))).unwrap(),
+            serde_json::from_value(options).unwrap(),
             &path(target),
             Default::default(),
         )?;
         Ok::<_, String>(json!(calibration))
     };
+    let keep = |rows, source, target| keep_with(rows, options(json!([0.5])), source, target);
+    // The file of a model does not name the samples of its training, nor those of a calibration.
+    let mut unknown = options(json!([0.5]));
+    unknown.as_object_mut().unwrap().remove("training_ids");
+    let unknown = keep_with(scans(), unknown, "model.n4a", "unknown.n4a").unwrap();
+    assert_eq!(unknown["training_overlap"], "not checked");
     let calibration = keep(scans(), "model.n4a", "calibrated.n4a").unwrap();
     assert_eq!(calibration["training_overlap"], "none");
+    let stored = load_n4a_calibration(&path("calibrated.n4a"), Default::default()).unwrap();
+    assert!(stored.sample_ids.is_empty() && stored.unit_ids.is_empty());
     let new = json!({"sample_ids": ["d"], "predictions": [[0.0]]});
     let read = |file: &str| {
         load_n4a_calibration(&path(file), Default::default())?
@@ -587,12 +595,13 @@ fn a_file_keeps_the_calibration_with_its_model() {
     assert_eq!(read_again, apply(&second, new.clone()).unwrap());
     assert_eq!(read_again["results"][0]["cells"][0][0]["upper"], 4.0);
 
-    // The file names its own training samples: the caller does not need to give them.
+    // The caller who knows the samples of the training gives them.
     let known = with(
         scans(),
         json!({"sample_ids": ["s3", "s3", "b", "b", "c", "c"]}),
     );
-    let known = keep(known, "model.n4a", "known.n4a").unwrap();
+    let trained = with(options(json!([0.5])), json!({"training_ids": ["s3", "s4"]}));
+    let known = keep_with(known, trained, "model.n4a", "known.n4a").unwrap();
     assert_eq!(known["guarantee"], "invalidated");
     assert_eq!(read("known.n4a").unwrap()["guarantee"], "invalidated");
 

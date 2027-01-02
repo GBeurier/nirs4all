@@ -8,6 +8,7 @@ use crate::methods::host::{
     with_hosts, FewerComponents, Host, HostAction, HostAnswer, HostCall, HostError, HostOperator,
 };
 use dag_ml_core::runtime::NumericMatrix;
+use dag_ml_results::store::{Partition, RowRole, Search};
 
 #[path = "recipe_archive_tests.rs"]
 mod archive;
@@ -105,6 +106,8 @@ fn operator(name: &str) -> Option<Value> {
                 "capabilities": ["open_params", "reads_views", "watched_training"], "inputs": {"y": "required"},
             }))
         }
+        // A metric has no place in a graph, so no role of a step.
+        "lab.Worst" => return Some(json!({"roles": [], "params": []})),
         "lib.Halves" => ("splitter", json!([]), json!({"x": "none", "y": "optional"})),
         _ => return None,
     };
@@ -417,6 +420,20 @@ impl Host for Toy {
                 answer.result = Some(json!(self.prunes && stops));
             }
             HostAction::TellTrial => {}
+            // The largest error, which costs more when the prediction is too high.
+            HostAction::Score => {
+                let (truth, made) = (call.rows.y.unwrap(), call.rows.x.unwrap());
+                let high = call
+                    .params
+                    .get("high")
+                    .map_or(1.0, |high| high.as_f64().unwrap());
+                let errors = made.values.iter().zip(truth.values.iter());
+                let costs = errors.map(|(made, truth)| match made > truth {
+                    true => (made - truth) * high,
+                    false => truth - made,
+                });
+                answer.result = Some(json!(costs.fold(0.0, f64::max)));
+            }
             HostAction::Release => {
                 let freed = self.models.lock().unwrap().remove(&call.handle.unwrap());
                 assert!(freed.is_some(), "a handle is released once");
@@ -437,7 +454,7 @@ fn with_toys<T>(toys: &[&Arc<Toy>], run: impl FnOnce() -> T) -> T {
     answer
 }
 
-fn hosted(toy: &Arc<Toy>, dsl: Value, data: &Value, extra: Value) -> Result<Value, String> {
+fn hosted(toy: &Arc<Toy>, dsl: Value, data: &Value, extra: Value) -> Result<Run, String> {
     with_toys(&[toy], || run_with(dsl, data, extra))
 }
 
@@ -457,6 +474,12 @@ fn calls(toy: &Toy, action: &str) -> Vec<Value> {
     let calls = toy.calls.lock().unwrap();
     let kept = calls.iter().filter(|call| call["action"] == action);
     kept.cloned().collect()
+}
+
+/// The search of the final model.
+fn last_search(run: &Run) -> &Search {
+    let mut searches = run.store().searches.iter();
+    searches.find(|one| one.fold.is_none()).unwrap()
 }
 
 fn close(left: &Value, right: &Value) {
@@ -608,7 +631,7 @@ fn a_host_transform_makes_copies() {
     // The same two seeds in each fold.
     assert_eq!(seeds.len(), 2);
     later(&[&toy], &record).unwrap();
-    assert!(record["results"].is_object());
+    assert!(record.score("cv.rmse").is_finite());
 }
 
 /// The scope that the operator of a host writes is before the one of its step.
@@ -641,11 +664,12 @@ fn a_host_augmenter_keeps_its_own_scope() {
 /// The square root of two test rows does not exist. The run ends without them.
 #[test]
 fn a_run_ends_without_the_test_rows_that_a_step_cannot_compute() {
-    use crate::run_result::tests::{numbers, run as scored, stored, TEST};
+    use crate::run_store::tests::{run as scored, TEST};
+    use crate::test_results::{line_score, numbers};
     let toy = toy("toy");
     let dsl = json!(["toy:lib.Root", {"model": {"_or_": [ridge(), {"class": LINE}]}}]);
     let run = |data: &Value| with_toys(&[&toy], || scored(dsl.clone(), data));
-    let mut data = crate::run_result::tests::data();
+    let mut data = crate::run_store::tests::data();
     for row in 0..12 {
         for cell in 0..7 {
             let cell = &mut data["dataset"]["sources"][0]["array"]["values"][row][cell];
@@ -659,28 +683,34 @@ fn a_run_ends_without_the_test_rows_that_a_step_cannot_compute() {
         }
         run(&data)
     };
-    let tests = |record: &Value| {
-        let rows = record["results"]["predictions"].as_array().unwrap().iter();
-        let rows = rows.filter(|row| row["partition"] == "test");
-        rows.cloned().collect::<Vec<_>>()
-    };
+    let tests = |record: &Run| record.lines(json!({"partition": "test"}));
     let names = |record: &Value| {
-        let left = &record["results"]["manifest"]["run"]["test_rows_without_prediction"];
-        let left = left.as_array().unwrap().iter();
-        left.map(|row| row["sample_id"].clone()).collect::<Vec<_>>()
+        let left = &record["training_outcome"]["test_rows_without_prediction"];
+        Vec::from_iter(left.as_object().unwrap().keys().cloned())
     };
     let (whole, some) = (without(&[]), without(&[5, 11]));
     assert_eq!(names(&some), ["s11", "s5"]);
+    let tested = some.store().evaluations.iter();
+    let tested = tested.filter(|one| one.partition == Partition::Test);
+    for one in tested {
+        let lost = Vec::from_iter(one.unpredicted.iter().map(|(row, _)| *row));
+        assert_eq!(lost, [5, 11]);
+        assert!(one.unpredicted.iter().all(|(_, why)| !why.is_empty()));
+    }
     let (every, rows) = (tests(&whole), tests(&some));
     // Three folds and two averages of each model, and the final one.
     assert_eq!((every.len(), rows.len()), (11, 11));
-    for (all, some) in every.iter().zip(&rows) {
-        assert_eq!(some["fold_id"], all["fold_id"]);
-        assert_eq!(some["sample_indices"], json!([2]));
-        let own = numbers(&some["y_pred"])[0];
-        assert_eq!(numbers(&all["y_pred"])[0], own);
-        let error = (numbers(&some["y_true"])[0] - own).abs();
-        assert!((some["test_score"].as_f64().unwrap() - error).abs() < 1e-12);
+    for (all, line) in every.iter().zip(&rows) {
+        assert_eq!(
+            (&line["model"], &line["fold"]),
+            (&all["model"], &all["fold"])
+        );
+        assert_eq!(line["places"], json!([2]));
+        let own = numbers(&line["predicted"])[0];
+        assert_eq!(numbers(&all["predicted"])[0], own);
+        let error = (numbers(&line["measured"])[0] - own).abs();
+        let score = line_score(some.store(), line, "rmse").unwrap();
+        assert!((score - error).abs() < 1e-12);
     }
     let said = warnings(&some).join("\n");
     assert!(
@@ -688,11 +718,13 @@ fn a_run_ends_without_the_test_rows_that_a_step_cannot_compute() {
         "{said}"
     );
     assert!(said.contains("s11 (`"), "{said}");
-    stored(&some["results"]);
     // No test row is left, and the model is the same.
     let none = without(&TEST);
     assert!(tests(&none).is_empty());
     assert_eq!(names(&none).len(), 3);
+    assert!(TEST
+        .iter()
+        .all(|row| none.store().samples.role[*row] == RowRole::Test));
     let value = later(&[&toy], &none).unwrap();
     assert_eq!(value, later(&[&toy], &whole).unwrap());
     // A training row has no such way out.
@@ -707,7 +739,7 @@ fn a_run_ends_without_the_test_rows_that_a_step_cannot_compute() {
 fn a_search_continues_when_a_step_cannot_compute_a_test_row() {
     let toy = toy("toy");
     let folder = tempfile::tempdir().unwrap();
-    let mut data = crate::run_result::tests::data();
+    let mut data = crate::run_store::tests::data();
     let rows = data["dataset"]["sources"][0]["array"]["values"].as_array_mut();
     for (index, row) in rows.unwrap().iter_mut().enumerate() {
         for cell in row.as_array_mut().unwrap() {
@@ -725,7 +757,7 @@ fn a_search_continues_when_a_step_cannot_compute_a_test_row() {
             "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "tuning": tuning,
                 "dsl": ["toy:lib.Root", {"model": ridge()}]}});
         with_toys(&[&toy], || {
-            crate::pipeline_workflow::run(&record, "spectra", &library(), "search-test")
+            crate::test_results::run(&record, "spectra", &library(), "search-test")
         })
     };
     let whole = search(4, "whole").unwrap();
@@ -739,8 +771,8 @@ fn a_search_continues_when_a_step_cannot_compute_a_test_row() {
     };
     assert_eq!(trials(&whole).len(), 4);
     assert_eq!(trials(&resumed), trials(&whole));
-    let left = &resumed["results"]["manifest"]["run"]["test_rows_without_prediction"];
-    assert_eq!(left[0]["sample_id"], "s5");
+    let left = &resumed["training_outcome"]["test_rows_without_prediction"];
+    assert!(left.as_object().unwrap().keys().eq(["s5"]));
 }
 
 #[test]
@@ -805,7 +837,7 @@ fn fold_chart_previews_a_metadata_filter_without_fitting_the_model() {
     let steps = json!([exclude, {"split":"kfold", "n_splits":3}, {"model":LINE}]);
     let preview = json!({"chart":"folds", "dataset":data, "options":{"pipeline":steps}});
     let chart = with_toys(&[&toy], || {
-        crate::charts::describe(&serde_json::from_value(preview).unwrap())
+        crate::charts::describe(&serde_json::from_value(preview).unwrap(), None)
     })
     .unwrap();
     assert!(!calls(&toy, "fit")
@@ -849,10 +881,9 @@ fn a_metadata_filter_removes_its_rows_before_the_folds() {
         data
     };
     let site = |name: &str| json!({"class": "toy:lib.Site", "params": {"drop": name}});
-    let tested = |record: &Value| {
-        let rows = record["results"]["predictions"].as_array().unwrap().iter();
-        let rows = rows.filter(|row| row["partition"] == "test");
-        rows.map(|row| row["y_pred"].clone()).collect::<Vec<_>>()
+    let tested = |record: &Run| {
+        let lines = record.lines(json!({"partition": "test"})).into_iter();
+        Vec::from_iter(lines.map(|line| line["predicted"].clone()))
     };
     let bins = json!({"y_processing": {"class": "n4m:preprocessing.resampling.kbins_discretizer",
         "params": {"n_bins": 2}}});
@@ -1137,7 +1168,7 @@ fn a_host_receives_only_the_columns_that_all_the_rows_of_a_call_were_given() {
         let tuning = json!({"sampler": "grid", "space": {"line.slope": [0.5, 1.0]}});
         let record = json!({"dataset": own, "score_data": more,
             "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "tuning": tuning, "dsl": steps}});
-        let run = || crate::pipeline_workflow::run(&record, "spectra", &library(), "columns");
+        let run = || crate::test_results::run(&record, "spectra", &library(), "columns");
         with_toys(&[&toy], run).unwrap();
         let fits = calls(&toy, "fit");
         assert!(!fits.is_empty());
@@ -1255,8 +1286,7 @@ fn the_task_of_the_dataset_gives_the_role_of_a_network() {
     let recipe = json!([{"model": "lib.Net", "finetune_params":
         {"sampler": "grid", "model_params": {"slope": [0.5, 1.0]}}}]);
     let record = hosted(&toy("toy"), recipe, &data, json!({})).unwrap();
-    let last = &record["results"]["manifest"]["run"]["searches"][3];
-    assert_eq!(last["params"], json!({"slope": 1.0}));
+    assert_eq!(json!(last_search(&record).params), json!({"slope": 1.0}));
 
     data["dataset"]["task_type"] = json!("classification");
     data["dataset"]["y"] = json!({"dtype": "int64", "shape": [12],
@@ -1303,8 +1333,8 @@ fn a_network_receives_the_rows_that_watch_its_training() {
         assert_eq!(sides.len(), groups.len(), "a group is on one side");
         drawn.insert(sides);
     }
-    let run_facts = &record.unwrap()["results"]["manifest"]["run"];
-    for seed in run_facts["random_state"]["fits"].as_array().unwrap() {
+    let random_state = record.unwrap().store().run.random_state.clone();
+    for seed in random_state["fits"].as_array().unwrap() {
         assert_eq!(seed["received"], json!(["validation_split"]));
     }
     let again = run(json!({"validation_split": 0.25})).1;
@@ -1350,11 +1380,12 @@ fn a_run_without_a_seed_is_repeated_and_says_the_seed() {
     );
     let named = "each fit of `toy:lib.Noise` received a seed made from it";
     assert!(notice.contains(named), "{notice}");
-    let told = &first["results"]["manifest"]["run"];
-    assert_eq!(told["warnings"], json!([]));
-    assert_eq!(told["notices"][0], first["training_outcome"]["warnings"][0]);
+    let told = &first.store().run;
+    assert!(told.warnings.is_empty());
+    let warning = &first["training_outcome"]["warnings"][0];
+    assert_eq!(json!(told.notices[0]), *warning);
     // The results give the seed of every fit.
-    let fits = &first["results"]["manifest"]["run"]["random_state"]["fits"];
+    let fits = &told.random_state["fits"];
     let mut stored = Vec::new();
     for fit in fits.as_array().unwrap() {
         stored.push(fit["seed"].as_u64().unwrap());
@@ -1498,8 +1529,7 @@ fn a_network_receives_the_verbose_of_its_training_and_whole_steps_of_epochs() {
     let epochs = fits.iter().map(|call| call["params"]["epochs"].as_i64());
     let epochs = epochs.collect::<Option<BTreeSet<_>>>().unwrap();
     assert!(epochs.len() > 1 && epochs.iter().all(|n| [5, 10, 15, 20].contains(n)));
-    let last = &record["results"]["manifest"]["run"]["searches"][3];
-    let chosen = last["params"].as_object().unwrap().keys();
+    let chosen = last_search(&record).params.keys();
     assert_eq!(chosen.collect::<Vec<_>>(), ["epochs", "slope"]);
 
     let host = toy("toy");
@@ -1538,24 +1568,20 @@ fn a_host_optimiser_proposes_the_trials_that_core_scores() {
         "model_params": {"slope": [0.5, 1.0, 1.5]}}}]);
     let host = toy("python");
     let record = hosted(&host, recipe.clone(), &data, json!({})).unwrap();
-    let searches = &record["results"]["manifest"]["run"]["searches"];
-    assert_eq!(searches.as_array().unwrap().len(), 4);
-    let last = &searches[3];
+    let folds = record.store().searches.iter().map(|one| one.fold);
+    assert_eq!(Vec::from_iter(folds), [Some(0), Some(1), Some(2), None]);
+    let last = last_search(&record);
     assert_eq!(
-        (&last["engine"], &last["seed"]),
+        (&last.optimizer["engine"], &last.optimizer["seed"]),
         (&json!("optuna"), &json!(11))
     );
-    for (trial, slope) in last["trials"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .zip([1.5, 1.0, 0.5])
-    {
-        assert_eq!(trial["params"], json!({"slope": slope}));
-        assert_eq!(trial["status"], "scored");
+    assert_eq!(last.trials.len(), 3);
+    for (trial, slope) in last.trials.iter().zip([1.5, 1.0, 0.5]) {
+        assert_eq!(json!(trial.params), json!({"slope": slope}));
+        assert_eq!(trial.state, "completed");
     }
     // The line of least squares is the best one on held-out rows too.
-    assert_eq!(last["params"], json!({"slope": 1.0}));
+    assert_eq!(json!(last.params), json!({"slope": 1.0}));
     let plain = hosted(&toy("python"), line(1.0), &data, json!({})).unwrap();
     assert_eq!(later(&[&host], &record), later(&[&host], &plain));
     let opened = calls(&host, "open_study");
@@ -1568,15 +1594,16 @@ fn a_host_optimiser_proposes_the_trials_that_core_scores() {
     );
     let told = calls(&host, "tell_trial");
     let best = told.last().unwrap();
-    assert_eq!(best["params"]["score"], last["trials"][2]["score"]);
+    assert_eq!(best["params"]["score"].as_f64(), last.trials[2].score);
 
     // A study can stop a trial, which then has no score and never wins.
     let mut pruned = recipe.clone();
     pruned[0]["finetune_params"]["pruner"] = json!("median");
     let record = hosted(&toy("python"), pruned, &data, json!({})).unwrap();
-    let last = &record["results"]["manifest"]["run"]["searches"][3];
-    assert_eq!(last["trials"][1]["status"], "pruned");
-    assert_eq!(last["params"], json!({"slope": 0.5}));
+    let last = last_search(&record);
+    let stopped = &last.trials[1];
+    assert_eq!((stopped.state.as_str(), stopped.score), ("pruned", None));
+    assert_eq!(json!(last.params), json!({"slope": 0.5}));
 
     // Another language has no study.
     let error = hosted(&toy("toy"), recipe, &data, json!({})).unwrap_err();
@@ -1599,10 +1626,10 @@ fn a_grid_searches_the_parameters_of_a_host_model() {
     assert!(error.contains("slpoe"), "{error}");
     assert!(calls(&host, "fit").is_empty());
     let record = hosted(&host, recipe, &data, json!({})).unwrap();
-    let last = &record["results"]["manifest"]["run"]["searches"][3];
-    assert_eq!(last["params"], json!({"slope": 1.0}));
+    let last = last_search(&record);
+    assert_eq!(json!(last.params), json!({"slope": 1.0}));
     assert_eq!(
-        (&last["sampler"], &last["grid_points"]),
+        (&last.optimizer["sampler"], &last.optimizer["grid_points"]),
         (&json!("grid"), &json!(2))
     );
     // The final model has the parameters of `refit_params`.
@@ -1679,10 +1706,11 @@ fn the_model_of_the_only_fold_is_the_final_model() {
         let host = toy("toy");
         let record = hosted(&host, steps.clone(), &data, folds(scope)).unwrap();
         let fits = calls(&host, "fit").len();
-        let found = record["results"]["manifest"]["run"]["final_model_of_fold"].clone();
+        let found = record.store().run.extra.get("final_model_of_fold");
+        let found = found.map(|found| found["fold_id"].clone());
         (
             fits,
-            found["fold_id"].clone(),
+            found.unwrap_or_default(),
             later(&[&host], &record).unwrap(),
             record,
         )
@@ -1705,6 +1733,8 @@ fn the_model_of_the_only_fold_is_the_final_model() {
             .collect::<Vec<_>>()
     };
     assert_eq!(of(&one.3), of(&two.3));
+    let [alone, chosen] = [&one.3, &two.3].map(|run| run.score("validation.rmse"));
+    assert_eq!(alone, chosen);
 
     let copies = json!({"sample_augmentation": {"transformers": ["toy:lib.Shift"], "count": 1}});
     let copied = run(&json!([copies, {"model": LINE}]), "holdout_train");
@@ -1749,7 +1779,7 @@ fn a_host_step_reads_each_source_alone() {
     let steps = json!([{"class": CENTER}, {"class": SNV}, {"model": ridge()}]);
     let record =
         json!({"dataset": two, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}});
-    let fit = || crate::pipeline_workflow::run(&record, "", &library(), "host-sources");
+    let fit = || crate::test_results::run(&record, "", &library(), "host-sources");
     let record = with_toys(&[&host], fit).unwrap();
     let widths = calls(&host, "fit").into_iter();
     let mut widths = widths
@@ -1852,7 +1882,7 @@ fn a_merge_stacks_or_chooses_the_sources() {
         let record = json!({"dataset": two,
             "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}});
         with_toys(&[&host], || {
-            crate::pipeline_workflow::run(&record, "", &library(), "host-merge")
+            crate::test_results::run(&record, "", &library(), "host-merge")
         })
     };
     let even = two_sources(0..3, 3..6);
@@ -1873,7 +1903,7 @@ fn a_merge_stacks_or_chooses_the_sources() {
     let split =
         json!({"dataset": even, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}});
     with_toys(&[&host], || {
-        crate::pipeline_workflow::run(&split, "", &library(), "host-merge")
+        crate::test_results::run(&split, "", &library(), "host-merge")
     })
     .unwrap();
     assert_eq!(read(calls(&host, "fit")), array);
@@ -1942,7 +1972,7 @@ fn a_network_receives_the_widths_of_the_views_of_each_source() {
         dsl.push(json!({"model": "toy:lib.Net"}));
         let record = json!({"dataset": data,
             "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl}});
-        let run = || crate::pipeline_workflow::run(&record, "", &library(), "host-views");
+        let run = || crate::test_results::run(&record, "", &library(), "host-views");
         let record = with_toys(&[&host], run).unwrap();
         let fits = calls(&host, "fit").into_iter();
         let fits = Vec::from_iter(fits.filter(|call| call["operator"] == "lib.Net"));
@@ -2018,7 +2048,7 @@ fn a_source_that_nothing_reads_can_be_absent() {
         let pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
         let record = json!({"dataset": data, "pipeline": pipeline});
         with_toys(&[&host], || {
-            crate::pipeline_workflow::run(&record, "", &library(), "host-unread")
+            crate::test_results::run(&record, "", &library(), "host-unread")
         })
     };
     let reads = |names: Value| json!({"class": "toy:lib.Fusion", "params": {"reads": names}});
@@ -2101,4 +2131,73 @@ fn a_source_that_nothing_reads_can_be_absent() {
             "{steps}: {error}"
         );
     }
+}
+
+#[test]
+fn a_metric_of_the_user_chooses_the_model_and_scores_it() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let toy = toy("python");
+    let metric = json!({"class": "lab.Worst", "name": "cost", "params": {"high": 3.0}});
+    let selection = json!({"metric": metric, "direction": "minimize"});
+    let run = hosted(
+        &toy,
+        crate::run_store::tests::ridges(),
+        &data(),
+        json!({"selection": selection}),
+    )
+    .unwrap();
+    let results = crate::open_results::OpenResults::of_run(
+        run.0.clone(),
+        dag_ml_core::StatesBeside::default(),
+    );
+    let ask = |question: Value| {
+        let question = serde_json::from_value(question).unwrap();
+        with_toys(&[&toy], || results.ask(&question))
+    };
+    let models = ask(json!({"ask": {"what": "table", "columns": ["id", "cv.cost", "chosen"]}}));
+    let models = models.unwrap();
+    let cells = |name| crate::native_workspace::runs::tests::cells(&models, name);
+    let costs = cells("cv.cost");
+    let costs = costs
+        .iter()
+        .map(|cost| cost.as_f64().unwrap())
+        .collect::<Vec<_>>();
+    assert!(costs.len() > 1);
+    for (id, cost) in cells("id").iter().zip(&costs) {
+        let select = json!([{"op": "get", "models": [id]}]);
+        let rows =
+            ask(json!({"select": select, "ask": {"what": "predictions", "partition": "cv"}}));
+        let rows = rows.unwrap();
+        let cells = |name| crate::native_workspace::runs::tests::cells(&rows, name);
+        let errors = cells("predicted").into_iter().zip(cells("measured"));
+        let errors = errors.map(|(made, truth)| made.as_f64().unwrap() - truth.as_f64().unwrap());
+        let worst = errors.map(|error| if error > 0.0 { 3.0 * error } else { -error });
+        assert!((worst.fold(0.0, f64::max) - cost).abs() < 1e-9);
+    }
+    let least = costs.iter().copied().fold(f64::INFINITY, f64::min);
+    let chosen = cells("chosen")
+        .iter()
+        .position(|own| own == &json!(true))
+        .unwrap();
+    assert_eq!(costs[chosen], least);
+
+    // After the run: the same metric, then another one, on any partition.
+    let score = |metric: Value, partition: Value| {
+        let ask_score = json!({"what": "score", "metric": metric, "partition": partition});
+        ask(json!({"ask": ask_score})).unwrap().record["value"]
+            .as_f64()
+            .unwrap()
+    };
+    assert_eq!(score(metric, Value::Null), least);
+    let plain = json!("lab.Worst");
+    let folds = score(plain.clone(), json!("cv_mean"));
+    assert!(folds <= score(plain.clone(), json!("cv")));
+    let of_rows =
+        json!({"predictions": {"partition": "train"}, "ask": {"what": "score", "metric": plain}});
+    let of_rows = ask(of_rows).unwrap().record["value"].as_f64().unwrap();
+    assert_eq!(of_rows, score(plain, json!("train")));
+    let absent = ask(json!({"ask": {"what": "score", "metric": "lab.Absent"}})).unwrap_err();
+    assert!(absent.contains("lab.Absent"), "{absent}");
 }

@@ -292,7 +292,7 @@ fn execute(
         "retrain" => {
             let made = retrain_request(archive.as_ref(), &input, library, run).map_err(text)?;
             let answer = json!({"warnings": made.warnings}).to_string();
-            return Ok((answer, Some(made.container.into_archive_bytes())));
+            return Ok((answer, Some(made.file().map_err(text)?.into_archive_bytes())));
         }
         "calibrate" | "robustness" => {
             if let Some(archive) = archive {
@@ -351,7 +351,7 @@ fn calibrated(
     options: ConformalOptions,
     budget: N4aMemoryBudget,
 ) -> Result<Made, String> {
-    let (calibration, manifest, bytes) = calibrate_container(archive, rows, options, budget)?;
+    let (calibration, manifest, bytes) = calibrate_container(archive, rows, &options)?;
     let member = N4aMemberInput {
         path: conformal::CALIBRATION_MEMBER,
         bytes: &bytes,

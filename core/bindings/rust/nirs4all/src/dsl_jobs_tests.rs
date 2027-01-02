@@ -3,12 +3,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::runs::{watch, RunEvent, RunWatcher};
+use dag_ml_results::store::{Partition, RunStore};
 
-/// What a run computed, without its dates and the time that it took.
-/// The notice of a run that goes on from its file is its only difference.
 const ATTEMPT: &str = "an earlier attempt computed";
 
-fn computed(record: &Value) -> Value {
+/// What a run computed, its model and its results, without its dates and the time that it took.
+/// The notice of a run that goes on from its file is its only difference.
+fn computed(run: &Run) -> (Value, Vec<RunStore>) {
     fn timeless(value: &mut Value) {
         match value {
             Value::Object(fields) => {
@@ -23,9 +24,22 @@ fn computed(record: &Value) -> Value {
             _ => {}
         }
     }
-    let mut record = record.clone();
+    let mut record = run.0.record.clone();
     timeless(&mut record);
-    record
+    let stores = run.0.stores.iter().map(|store| {
+        let mut store = RunStore::clone(store);
+        (store.run.started, store.run.completed) = (None, None);
+        store.run.timings = Default::default();
+        store.run.notices.retain(|text| !text.contains(ATTEMPT));
+        store.run.extra.values_mut().for_each(timeless);
+        store.fits.iter_mut().for_each(|fit| fit.seconds = None);
+        for search in &mut store.searches {
+            search.optimizer.values_mut().for_each(timeless);
+            search.trials.iter_mut().for_each(|one| one.seconds = None);
+        }
+        store
+    });
+    (record, stores.collect())
 }
 
 /// Run with the hosts of `toy`; `stop_at` stops the run after this number of tasks. The
@@ -34,7 +48,7 @@ fn watched(toy: &Arc<Toy>, record: &Value, stop_at: usize) -> Watched {
     watched_run(toy, stop_at, "jobs", record)
 }
 
-type Watched = (Result<Value, crate::runs::RunError>, usize);
+type Watched = (Result<Run, crate::runs::RunError>, usize);
 
 fn watched_run(toy: &Arc<Toy>, stop_at: usize, run_id: &str, record: &Value) -> Watched {
     let told = Arc::new(AtomicUsize::new(0));
@@ -51,7 +65,7 @@ fn watched_run(toy: &Arc<Toy>, stop_at: usize, run_id: &str, record: &Value) -> 
     };
     let run = || {
         watch(watcher, || {
-            crate::pipeline_workflow::run(record, "spectra", &library(), run_id)
+            crate::test_results::run(record, "spectra", &library(), run_id)
         })
     };
     let answer = with_toys(&[toy], run);
@@ -64,7 +78,7 @@ fn watched_run(toy: &Arc<Toy>, stop_at: usize, run_id: &str, record: &Value) -> 
 
 fn record(dsl: &Value, data: &Value, extra: Value) -> Value {
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl});
-    let mut record = json!({"dataset": data, "pipeline": recipe});
+    let mut record = json!({"dataset": data, "pipeline": recipe, "keep_predictions": "all"});
     let fields = extra.as_object().unwrap().clone();
     record.as_object_mut().unwrap().extend(fields);
     record
@@ -115,7 +129,7 @@ fn the_workers_change_no_number() {
     let data = data();
     for (name, dsl) in recipes() {
         let plain = with_toys(&[&toy("toy")], || {
-            crate::pipeline_workflow::run(
+            crate::test_results::run(
                 &record(&dsl, &data, json!({})),
                 "spectra",
                 &library(),
@@ -175,9 +189,9 @@ fn a_finished_run_only_refits_from_its_file() {
     let record = record(&dsl, &data, json!({"checkpoint": file}));
     let fits = |toy: &Arc<Toy>| {
         let run = watched(toy, &record, usize::MAX).0.unwrap();
-        let notices = &run["results"]["manifest"]["run"]["notices"];
+        let notices = run.store().run.notices.join("\n");
         let taken = format!("{ATTEMPT} 3 folds of this run, read from the checkpoint");
-        let told = notices.to_string().contains(&taken);
+        let told = notices.contains(&taken);
         (calls(toy, "fit").len(), told)
     };
     assert_eq!(fits(&toy("toy")), (8, false));
@@ -256,7 +270,7 @@ fn several_runs_share_one_file() {
 #[test]
 fn the_facts_beside_the_scores_come_from_the_file_too() {
     let folder = tempfile::tempdir().unwrap();
-    let mut data = crate::run_result::tests::data();
+    let mut data = crate::run_store::tests::data();
     for row in 0..12 {
         for cell in 0..7 {
             let cell = &mut data["dataset"]["sources"][0]["array"]["values"][row][cell];
@@ -267,9 +281,17 @@ fn the_facts_beside_the_scores_come_from_the_file_too() {
     let dsl = json!(["toy:lib.Root", {"_or_": [ridge(), {"class": "toy:lib.Noise"}]}]);
     let (plain, tasks) = watched(&toy("toy"), &record(&dsl, &data, json!({})), usize::MAX);
     let plain = plain.unwrap();
-    let run = &plain["results"]["manifest"]["run"];
-    assert_eq!(run["test_rows_without_prediction"][0]["sample_id"], "s5");
-    assert!(!run["random_state"]["fits"].as_array().unwrap().is_empty());
+    let store = plain.store();
+    let tested = store.evaluations.iter();
+    let tested = tested.filter(|one| one.partition == Partition::Test);
+    let lost = tested.map(|one| Vec::from_iter(one.unpredicted.iter().map(|(row, _)| *row)));
+    let lost = lost.collect::<Vec<_>>();
+    assert!(
+        !lost.is_empty() && lost.iter().all(|rows| *rows == [5]),
+        "{lost:?}"
+    );
+    let fits = store.run.random_state["fits"].as_array();
+    assert!(!fits.unwrap().is_empty());
     for stop_at in [tasks / 2, tasks - 1] {
         let file = folder.path().join(format!("{stop_at}.jsonl"));
         let record = record(&dsl, &data, json!({"checkpoint": file, "n_jobs": 3}));
@@ -320,6 +342,6 @@ fn a_stopped_search_goes_on_from_its_two_files() {
     }
     let run = watched(&toy("toy"), &asked, usize::MAX).0.unwrap();
     assert_eq!(oof(&run), oof(&plain));
-    let score = |run: &Value| run["results"]["score_set"]["reports"].clone();
-    assert_eq!(computed(&score(&run)), computed(&score(&plain)));
+    assert!(!run.store().scores.is_empty());
+    assert_eq!(run.store().scores, plain.store().scores);
 }

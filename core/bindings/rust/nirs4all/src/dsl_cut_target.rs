@@ -145,7 +145,7 @@ fn learn(
     let x = NumericMatrix {
         rows: training.len(),
         cols: 1,
-        values: training.to_vec(),
+        values: training.to_vec().into(),
     };
     let rows = || HostRows {
         x: Some(&x),

@@ -250,7 +250,7 @@ pub(super) fn read(record: &Value, by: Option<&str>, chart: &str) -> Result<Tabl
 }
 
 /// Order of names with numbers: `pls 2` before `pls 10`.
-pub(super) fn natural(name: &str) -> Vec<(String, u64)> {
+pub(crate) fn natural(name: &str) -> Vec<(String, u64)> {
     let mut key = vec![(String::new(), 0_u64)];
     for letter in name.to_lowercase().chars() {
         let last = key.last_mut().unwrap();
@@ -264,6 +264,26 @@ pub(super) fn natural(name: &str) -> Vec<(String, u64)> {
 }
 
 impl Samples {
+    pub fn of_run(
+        ids: Vec<String>,
+        values: Vec<f64>,
+        classes: Vec<String>,
+        partitions: Vec<String>,
+        label: String,
+    ) -> Self {
+        Self {
+            ids,
+            values,
+            classes,
+            partitions,
+            label,
+            fold_ids: Vec::new(),
+            removed: BTreeMap::new(),
+            copies: BTreeMap::new(),
+            changes: BTreeMap::new(),
+        }
+    }
+
     /// From the smallest target to the largest one, then the rows without a target. A row of no
     /// partition is in no chart.
     fn sort(&self, mut rows: Vec<usize>) -> Vec<usize> {

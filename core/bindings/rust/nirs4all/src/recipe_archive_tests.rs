@@ -2,8 +2,17 @@
 //! and of a host.
 use super::*;
 use crate::methods::FacetMethodsReplayOutcome;
+use crate::model_contents::Contents;
 use crate::n4a::{N4aMemoryBudget, OwnedN4a};
 use crate::n4a_owner_native::*;
+use crate::native_workspace::runs::tests::cells;
+use crate::open_model::OpenModel;
+use crate::open_results::OpenResults;
+use crate::run_output::RunOutput;
+use crate::test_results::{numbers, Run};
+use dag_ml_core::StatesBeside;
+use dag_ml_results::store::ModelRole;
+use dag_ml_results::table::Answer;
 
 #[path = "recipe_archive_bands_tests.rs"]
 mod bands;
@@ -76,21 +85,41 @@ fn by_the_record(record: &Value, data: &Value) -> Rows {
 
 /// The predictions of the refitted model for its training rows, as the run gives them. A
 /// stack and a residual model take there the out-of-fold predictions of their first models.
-fn in_the_run(record: &Value) -> Rows {
-    let rows = record["results"]["predictions"].as_array().unwrap();
-    let row = rows
-        .iter()
-        .find(|row| row["fold_id"] == "final" && row["partition"] == "train")
-        .unwrap();
-    let ids: Vec<String> = serde_json::from_value(row["sample_ids"].clone()).unwrap();
-    let values: Vec<f64> = serde_json::from_value(row["y_pred"].clone()).unwrap();
-    let width = values.len() / ids.len();
-    ids.into_iter()
-        .zip(values.chunks(width).map(<[f64]>::to_vec))
-        .collect()
+fn in_the_run(run: &Run) -> Rows {
+    let store = run.store();
+    let chosen = store.selection.as_ref().and_then(|own| own.effective);
+    let model = &store.models[chosen.unwrap_or_default() as usize];
+    let line = run.line(json!({"model": model.id, "partition": "train", "fold": "refit"}));
+    let ids: Vec<String> = serde_json::from_value(line["sample_ids"].clone()).unwrap();
+    let values = line["predicted"].as_array().unwrap().iter();
+    let values = values.map(|value| match value {
+        Value::Array(_) => numbers(value),
+        value => vec![value.as_f64().unwrap()],
+    });
+    ids.into_iter().zip(values).collect()
 }
 
-fn again(archive: &OwnedN4a, data: &Value, mode: RetrainMode) -> Result<NativeRetrained, String> {
+/// A model trained again, with its file.
+struct Again {
+    container: OwnedN4a,
+    source_id: String,
+    warnings: Vec<String>,
+    /// The results of a full training.
+    run: Option<RunOutput>,
+}
+
+impl Again {
+    fn of(made: NativeRetrained) -> Result<Self, NativeActionError> {
+        Ok(Self {
+            source_id: made.source_id.clone(),
+            warnings: made.warnings.clone(),
+            run: made.run.clone(),
+            container: made.file()?,
+        })
+    }
+}
+
+fn again(archive: &OwnedN4a, data: &Value, mode: RetrainMode) -> Result<Again, String> {
     runtime(|runtime| {
         let request = NativeRetrainRequest {
             random_state: None,
@@ -101,7 +130,8 @@ fn again(archive: &OwnedN4a, data: &Value, mode: RetrainMode) -> Result<NativeRe
             container_id: "again",
             memory_budget: N4aMemoryBudget::default(),
         };
-        retrain_n4a_native(archive, request).map_err(|error| error.to_string())
+        let made = retrain_n4a_native(archive, request).and_then(Again::of);
+        made.map_err(|error| error.to_string())
     })
 }
 
@@ -312,7 +342,7 @@ fn a_transfer_keeps_the_states_before_the_model() {
         let mode = RetrainMode::Transfer { new_model };
         let made = with_toys(&[&host], || again(&archive, &new, mode));
         let made = made.unwrap_or_else(|error| panic!("{steps}: {error}"));
-        assert!(made.outcome.is_none());
+        assert!(made.run.is_none());
         let ((before, model), (after, fitted)) = (states(&archive), states(&made.container));
         assert!(!before.is_empty() && before == after, "{steps}");
         assert_ne!(model, fitted, "{steps}");
@@ -353,7 +383,7 @@ fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
             with_toys(&[&host], || again(archive, data, mode)).unwrap()
         };
         let transfer = retrain(&archive, &new, RetrainMode::Transfer { new_model: None });
-        assert!(transfer.outcome.is_none());
+        assert!(transfer.run.is_none());
         retrain(&transfer.container, &new, RetrainMode::Full);
         let other = retrain(&archive, &new, RetrainMode::Full)
             .warnings
@@ -386,22 +416,20 @@ fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
             let run = run(steps.clone(), first).unwrap();
             let again = |rows: &Value| {
                 let made = crate::retrain(
-                    json!({"model": &run, "dataset": rows}),
+                    json!({"model": &*run, "dataset": rows}),
                     &library(),
                     "folds-again",
                 )
                 .unwrap();
-                made["training_outcome"]["warnings"].to_string()
+                made.record["training_outcome"]["warnings"].to_string()
             };
-            let told = [
-                again(second),
-                retrain(&sealed(&run), second, RetrainMode::Full)
-                    .warnings
-                    .join(" "),
-            ];
-            for told in told {
-                assert!(told.contains("the dataset has other samples"), "{told}");
-            }
+            let told = again(second);
+            assert!(told.contains("the dataset has other samples"), "{told}");
+            let told = retrain(&sealed(&run), second, RetrainMode::Full).warnings;
+            assert!(
+                told.join(" ").contains("does not name the samples"),
+                "{told:?}"
+            );
             assert!(!again(first).contains("These folds belong"));
         }
         // The same samples in another order of the rows, and one known name among others.
@@ -424,12 +452,12 @@ fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
         }
         for (rows, reason) in [(&one, "other samples than"), (&turned, "in another order")] {
             let made = crate::retrain(
-                json!({"model": &first, "dataset": rows}),
+                json!({"model": &*first, "dataset": rows}),
                 &library(),
                 "folds-again",
             )
             .unwrap();
-            let told = made["training_outcome"]["warnings"].to_string();
+            let told = made.record["training_outcome"]["warnings"].to_string();
             assert!(told.contains(reason), "{told}");
         }
         let same = retrain(&archive, &old, RetrainMode::Full)
@@ -447,7 +475,7 @@ fn a_training_again_takes_another_seed() {
     let seeded = |seed: Option<u64>| {
         let record = json!({"dataset": data, "random_state": seed,
             "pipeline": [split, {"model": ridge()}]});
-        crate::pipeline_workflow::run(&record, "", &library(), "archive-seed").unwrap()
+        crate::test_results::run(&record, "", &library(), "archive-seed").unwrap()
     };
     let (first, other) = (seeded(None), seeded(Some(3)));
     let scores = |run: &Value| run["training_outcome"]["score_set"]["reports"].clone();
@@ -455,11 +483,11 @@ fn a_training_again_takes_another_seed() {
     let seed = json!(3);
     let again = |seed: Option<&Value>| {
         let made = retrain(
-            json!({"model": first, "dataset": data, "random_state": seed}),
+            json!({"model": &*first, "dataset": data, "random_state": seed}),
             &library(),
             "seed-again",
         );
-        scores(&made.unwrap())
+        scores(&made.unwrap().record)
     };
     assert_eq!(again(None), scores(&first));
     assert_eq!(again(Some(&seed)), scores(&other));
@@ -469,13 +497,13 @@ fn a_training_again_takes_another_seed() {
     let trained = |archive: &OwnedN4a, mode| {
         let source = ModelSource::Archive(archive);
         let made = retrain_model(source, &bytes, mode, Some(3), &library(), "run:seed");
-        made.map_err(|error| error.to_string())
+        made.and_then(Again::of).map_err(|error| error.to_string())
     };
     let made = trained(&archive, RetrainMode::Full).unwrap();
-    let outcome = serde_json::to_value(made.outcome.unwrap()).unwrap();
-    assert_eq!(outcome["score_set"]["reports"], scores(&other));
+    assert_eq!(scores(&made.run.unwrap().record), scores(&other));
+    let file = recipe_record(&made.container).unwrap();
     assert_eq!(
-        scores(&recipe_record(&made.container).unwrap()),
+        file["package"]["execution_bundle"]["scores"]["reports"],
         scores(&other)
     );
     let transfer = RetrainMode::Transfer { new_model: None };
@@ -483,7 +511,8 @@ fn a_training_again_takes_another_seed() {
     assert!(refused.contains("the seed of a full training"), "{refused}");
 }
 
-/// A fold lists numbers of rows, so it counts for the same samples only, in the run and in its file.
+/// A fold lists numbers of rows, so it counts for the same samples only. The file of a model names
+/// no sample: the rows of another dataset get folds of their own, and a warning says it.
 #[test]
 fn listed_folds_are_kept_for_the_same_samples_only() {
     let old = data();
@@ -507,7 +536,7 @@ fn listed_folds_are_kept_for_the_same_samples_only() {
     let told = |first: &Value, second: &Value| {
         let run = run(steps.clone(), first).unwrap();
         let made = retrain(
-            json!({"model": &run, "dataset": second}),
+            json!({"model": &*run, "dataset": second}),
             &library(),
             "folds-again",
         )
@@ -516,12 +545,14 @@ fn listed_folds_are_kept_for_the_same_samples_only() {
             .unwrap()
             .warnings
             .join(" ");
-        let run = made["training_outcome"]["warnings"].to_string();
+        // The dataset is known by its digest: with the same one, the folds are the same.
+        let changed = first != second;
         assert_eq!(
-            run.contains("These folds belong"),
-            file.contains("These folds belong")
+            file.contains("does not name the samples"),
+            changed,
+            "{file}"
         );
-        run
+        made.record["training_outcome"]["warnings"].to_string()
     };
     let named = called(&old, &|row| format!("lot {row}"));
     assert!(!told(&named, &named).contains("These folds belong"));
@@ -581,8 +612,8 @@ fn a_model_outside_its_run_is_trained_again_and_predicts_as_the_run() {
         with_toys(&[&host], || {
             retrain_model(source, &bytes, mode, None, &library(), "run:transfer")
         })
+        .and_then(NativeRetrained::file)
         .unwrap_or_else(|error| panic!("{error}"))
-        .container
     };
     let archive = sealed(&record);
     assert_eq!(ModelFile::of(archive.manifest()), Some(ModelFile::Run));
@@ -686,15 +717,14 @@ fn without_the_host_the_archive_can_be_read_and_names_what_it_needs() {
     let (_, bytes) = crate::n4a::write_n4a_update(&archive, manifest, vec![], budget).unwrap();
     let web = crate::n4a::open_n4a_bytes(&bytes, budget).unwrap();
     let stored = crate::n4a_owner_portable::read_stored_training(&web, budget).unwrap();
-    assert_eq!(
-        serde_json::to_value(&stored.fit.scored().unwrap().0.score_set).unwrap(),
-        record["results"]["score_set"]
-    );
-    // The record comes back, with the recipe.
+    let scores = &stored.fit.scored().unwrap().execution_bundle.scores;
+    assert_eq!(json!(scores), record["training_outcome"]["score_set"]);
+    // The record comes back with the recipe, and without the outcome of the training.
     let opened = recipe_record(&archive).unwrap();
-    for part in ["schema", "config", "package", "training_outcome"] {
+    for part in ["schema", "config", "states"] {
         assert_eq!(opened[part], record[part]);
     }
+    assert!(opened.get("training_outcome").is_none());
     assert_eq!(
         later(&[&toy("toy")], &opened),
         later(&[&toy("toy")], &record)
@@ -756,91 +786,6 @@ fn another_schema_or_a_changed_member_is_refused() {
     assert!(error.contains(text), "{error}");
 }
 
-#[test]
-fn a_second_save_replaces_the_experiment_and_no_other_folder() {
-    let run = |run_id: &str| {
-        let request = json!({"dataset": data(), "pipeline":
-            {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [SNV, LINE]}});
-        with_toys(&[&toy("toy")], || {
-            crate::pipeline_workflow::run(&request, "spectra", &library(), run_id)
-        })
-        .unwrap()
-    };
-    let folder = tempfile::tempdir().unwrap();
-    let place = folder.path().join("experiment");
-    let save = |record: &Value, place: &std::path::Path| crate::results::save_run(record, place);
-    let first = run("first");
-    crate::n4a::WRITES.set(0);
-    save(&first, &place).unwrap();
-    assert_eq!(crate::n4a::WRITES.get(), 1);
-    let record = run("second");
-    let saved = save(&record, &place).unwrap();
-    assert!(saved.model_archive.unwrap().is_file());
-    let index = std::fs::read_to_string(place.join("experiment.json")).unwrap();
-    assert!(index.contains("second"), "{index}");
-    let other = folder.path().join("photos");
-    std::fs::create_dir(&other).unwrap();
-    std::fs::write(other.join("a.txt"), "a").unwrap();
-    assert!(save(&record, &other).is_err());
-    assert!(other.join("a.txt").is_file());
-}
-
-/// A workspace in `folder` with this run.
-fn saved(record: &Value, folder: &Path) -> impl Fn(Value) -> Result<Value, String> {
-    let artifact = folder.join("experiment");
-    crate::results::save_run(record, &artifact).unwrap();
-    let root = folder.join("workspace");
-    let library = library();
-    let call = move |operation: Value| {
-        let request = json!({"schema": "nirs4all.native-workspace.v1", "operation": operation});
-        crate::native_workspace::execute(&root, &request.to_string(), Some(&library))
-            .map(|receipt| receipt["result"].clone())
-            .map_err(|error| error.to_string())
-    };
-    call(json!({"name": "create", "project_id": "runs"})).unwrap();
-    call(json!({"name": "import_experiment", "artifact": artifact})).unwrap();
-    call
-}
-
-#[test]
-fn a_saved_run_predicts_from_the_workspace() {
-    let data = data();
-    let record = hosted(&toy("toy"), json!([SNV, LINE]), &data, json!({})).unwrap();
-    let folder = tempfile::tempdir().unwrap();
-    let call = saved(&record, folder.path());
-    let values = &data["dataset"]["sources"][0]["array"]["values"];
-    let ask = json!({"name": "predict_matrix", "run_id": "dsl-test", "x": values,
-        "sample_ids": data["dataset"]["sample_ids"]});
-    let conflict = json!({"name": "predict_matrix", "run_id": "dsl-test", "dataset": data,
-        "sample_ids": data["dataset"]["sample_ids"]});
-    assert!(call(conflict)
-        .unwrap_err()
-        .contains("give `dataset`, or `x`"));
-    // The scores need no host.
-    let view = call(json!({"name": "query", "run_id": "dsl-test", "arrays": false})).unwrap();
-    assert_eq!(view["score_set"], record["results"]["score_set"]);
-    let error = call(ask.clone()).unwrap_err();
-    assert!(error.contains("needs a `toy` host"), "{error}");
-    let host = toy("toy");
-    let answer = with_toys(&[&host], || call(ask.clone())).unwrap();
-    let mut without_names = ask;
-    without_names["sample_ids"].take();
-    let unnamed = with_toys(&[&host], || call(without_names)).unwrap();
-    assert_eq!(unnamed["y_pred"], answer["y_pred"]);
-    assert_eq!(unnamed["sample_ids"][1], "predict:2");
-    assert_eq!(unnamed["row_identity"]["numbered_rows"][0], "predict:1");
-    assert_eq!(answer["row_identity"]["numbered_rows"], json!([]));
-    let expected = in_the_run(&record);
-    for (id, row) in answer["sample_ids"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .zip(answer["y_pred"].as_array().unwrap())
-    {
-        assert_eq!(json!(expected[id.as_str().unwrap()]), *row);
-    }
-}
-
 /// A base model of a stack answers alone from its file, as its steps do in a recipe of their own.
 /// The file keeps the complete recipe, and new rows train the complete recipe again.
 #[test]
@@ -854,35 +799,21 @@ fn a_base_model_of_a_stack_answers_from_its_file() {
     let last = json!({"model": ridge()});
     let steps =
         json!([scale_y, {"branch": [[SNV, pls], [SCALE, last]]}, {"merge": "predictions"}, last]);
-    let record = run(steps, &data).unwrap();
-    let results = &record["results"]["manifest"];
-    let models = results["run"]["models"].as_object().unwrap();
-    let bases = models
-        .iter()
-        .filter(|(_, model)| model["feeds_model"] == true);
-    let bases = Vec::from_iter(bases.map(|(id, _)| id));
-    assert_eq!(bases.len(), 2, "{bases:?}");
-    let folder = tempfile::tempdir().unwrap();
-    let call = saved(&record, folder.path());
-    for (i, (id, alone)) in bases
+    let run_of = run(steps, &data).unwrap();
+    let results = OpenResults::of_run(run_of.0.clone(), StatesBeside::new());
+    let models = run_of.store().models.iter();
+    let bases = Vec::from_iter(models.filter(|model| model.role == ModelRole::Input));
+    assert_eq!(bases.len(), 2);
+    for (base, alone) in bases
         .iter()
         .zip([json!([scale_y, SNV, pls]), json!([scale_y, SCALE, last])])
-        .enumerate()
     {
-        let row = json!({"run_id": results["run_id"], "model_id": id,
-            "variant_id": record["training_outcome"]["selected_variant_id"]});
-        let base = crate::read_run::final_model(&record, Some(&row)).unwrap();
         let expected = in_the_run(&run(alone, &data).unwrap());
-        series::close(&by_the_record(&base, &data), &expected);
-        let path = folder.path().join(format!("{i}.n4a"));
-        call(
-            json!({"name":"export_model","run_id":results["run_id"],"row":row,"destination":path}),
-        )
-        .unwrap();
-        let bytes = std::fs::read(path).unwrap();
-        let archive = crate::n4a::open_owned_n4a_bytes(bytes.into(), Default::default()).unwrap();
+        let record = run_of.0.model(Some(&base.id)).unwrap();
+        series::close(&by_the_record(&record, &data), &expected);
+        assert_eq!(record["config"], run_of["config"]);
+        let archive = results.model(Some(&base.id)).unwrap().file().unwrap();
         series::close(&replayed(&archive, &data).unwrap().0, &expected);
-        assert_eq!(base["config"], record["config"]);
         let again_all = again(&archive, &data, RetrainMode::Full).unwrap();
         series::close(&replayed(&again_all.container, &data).unwrap().0, &expected);
         let transfer = RetrainMode::Transfer { new_model: None };
@@ -904,14 +835,14 @@ fn a_search_with_score_rows_trains_again_on_the_folds_of_new_rows() {
             "score_sample_ids": rows});
         let request = json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1",
             "dsl": [SCALE, ridge()], "tuning": tuning}});
-        crate::pipeline_workflow::run(&request, "spectra", &library(), "dsl-test").unwrap()
+        crate::test_results::run(&request, "spectra", &library(), "dsl-test").unwrap()
     };
     let archive = sealed(&run(&whole, json!(scored)));
     let made = again(&archive, &folded, RetrainMode::Full).unwrap();
     assert!(
         made.warnings
             .iter()
-            .any(|warning| warning.contains("4 rows that scored the trials")),
+            .any(|warning| warning.contains("the 4 samples that scored the trials")),
         "{:?}",
         made.warnings
     );
@@ -927,7 +858,7 @@ fn a_search_with_score_rows_trains_again_on_the_folds_of_new_rows() {
         "calibration_sample_ids": ids[3..6]});
     let request = json!({"dataset": whole, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1",
         "dsl": [SCALE, ridge()], "tuning": tuning}});
-    let run = crate::pipeline_workflow::run(&request, "spectra", &library(), "dsl-test").unwrap();
+    let run = crate::test_results::run(&request, "spectra", &library(), "dsl-test").unwrap();
     let error = again(&sealed(&run), &folded, RetrainMode::Full).err();
     let error = format!("{error:?}");
     assert!(error.contains("with the mode `transfer`"), "{error}");
@@ -991,7 +922,7 @@ fn the_rows_of_a_matrix_have_the_names_that_io_reads() {
             rows["metadata"] = metadata;
         }
         let mut asked = rows.clone();
-        asked["model"] = record.clone();
+        asked["model"] = (*record).clone();
         let shown = transform_rows(&archive, rows.clone(), &library(), "run:rows").unwrap();
         assert_eq!(shown["tables"][0]["sample_ids"], *names);
         let unnamed = if names == &numbers {
@@ -1010,59 +941,10 @@ fn the_rows_of_a_matrix_have_the_names_that_io_reads() {
     }
 }
 
+/// Each model that the run refitted predicts the same from memory, from the folder of the run and
+/// from its own file: a stack, its bases, the models of groups, a single model.
 #[test]
-fn a_workspace_row_exports_its_own_refit() {
-    if !crate::methods::test_runtime::available() {
-        return;
-    }
-    let data = data();
-    let steps = |alpha: Value| {
-        let mut model = ridge();
-        model["params"]["alpha"] = alpha;
-        json!([{"model": model}])
-    };
-    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "refit": {"top_k": 2},
-        "dsl": steps(json!({"_or_": [0.1, 1000., 10.]}))});
-    let record = run_with(Value::Null, &data, json!({"pipeline": recipe})).unwrap();
-    let folder = tempfile::tempdir().unwrap();
-    let call = saved(&record, folder.path());
-    let view = call(json!({"name":"query","run_id":"dsl-test"})).unwrap();
-    let rows = crate::results(&view, &json!({"name":"top"})).unwrap();
-    assert_eq!(rows.len(), 3);
-    for (i, row) in rows.iter().enumerate() {
-        let path = folder.path().join("models").join(format!("{i}.n4a"));
-        if i == 1 {
-            // An export takes the place of an older file.
-            std::fs::write(&path, "older").unwrap();
-        }
-        let answer =
-            call(json!({"name":"export_model","run_id":"dsl-test","row":row,"destination":path}));
-        if i == 2 {
-            assert!(answer.unwrap_err().contains("top_k"));
-            assert!(!path.exists());
-            continue;
-        }
-        answer.unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        let archive = crate::n4a::open_owned_n4a_bytes(bytes.into(), Default::default()).unwrap();
-        let direct = run(steps(row["params"]["alpha"].clone()), &data).unwrap();
-        series::close(&replayed(&archive, &data).unwrap().0, &in_the_run(&direct));
-        if i == 0 {
-            // Without a row the winner is written, here in the place of its own file.
-            call(json!({"name":"export_model","run_id":"dsl-test","destination":path})).unwrap();
-            let bytes = std::fs::read(&path).unwrap();
-            let archive =
-                crate::n4a::open_owned_n4a_bytes(bytes.into(), Default::default()).unwrap();
-            series::close(&replayed(&archive, &data).unwrap().0, &in_the_run(&direct));
-        }
-    }
-}
-
-#[test]
-fn a_result_row_selects_the_same_refit_in_every_copy_of_the_run() {
-    use crate::archive_command::models::load;
-    use crate::read_run::{final_model, read_run};
-
+fn a_model_predicts_the_same_in_every_copy_of_the_run() {
     if !crate::methods::test_runtime::available() {
         return;
     }
@@ -1074,195 +956,187 @@ fn a_result_row_selects_the_same_refit_in_every_copy_of_the_run() {
     let recipe = json!({"schema":"dag-ml.pipeline-dsl.v1", "refit":{"top_k":3},
         "dsl":[{"_or_":[stack,groups,[one(1.)],[one(1e8)]]}]});
     let run = run_with(Value::Null, &data, json!({"pipeline":recipe})).unwrap();
-    assert_eq!(run["other_refits"].as_array().unwrap().len(), 2);
     let folder = tempfile::tempdir().unwrap();
-    let call = saved(&run, folder.path());
-    let place = folder.path().join("experiment");
-    let experiment = load(&place, false).unwrap().unwrap();
-    let file = load(&place.join("model.n4a"), false).unwrap().unwrap();
-    assert!(file.get("results").is_none());
-    assert_eq!(by_the_record(&file, &data), by_the_record(&run, &data));
-    let workspace = |row: &Value, name: &str| {
-        let path = folder.path().join(name);
-        call(json!({"name":"export_model","run_id":"dsl-test","row":row,"destination":path}))?;
-        Ok::<_, String>(load(&path, false).unwrap().unwrap())
+    let place = folder.path().join("run");
+    crate::run_folder::save(&run.0, &place).unwrap();
+    let in_memory = OpenResults::of_run(run.0.clone(), StatesBeside::new());
+    let in_folder = OpenResults::open(&place).unwrap();
+    let rows = json!({"sample_ids": data["dataset"]["sample_ids"],
+        "x": data["dataset"]["sources"][0]["array"]["values"], "metadata": data["dataset"]["metadata"]});
+    let predicted = |model: &OpenModel| {
+        let answer = model.predict(rows.clone(), None, &library(), "run:copy");
+        answer.unwrap()["outputs"][0]["predictions"][0]["values"].take()
     };
-    let mut rows = read_run(
-        &run,
-        &json!({"name":"query", "filters":{"partition":"val","fold_id":"avg"}}),
-    )
-    .unwrap();
-    let missing = rows.remove(
-        rows.iter()
-            .position(|row| row["params"]["alpha"] == 1e8)
-            .unwrap(),
-    );
-    assert_eq!(rows.len(), 7); // Two bases and a stack, two groups and their join, one ridge.
-    let bits = |model: &Value| {
-        by_the_record(model, &data)
-            .into_values()
-            .flatten()
-            .map(f64::to_bits)
-            .collect::<Vec<_>>()
-    };
-    for (i, row) in rows.iter().enumerate() {
-        let expected = final_model(&run, Some(row)).unwrap();
-        let values = bits(&expected);
-        for selected in [
-            final_model(&experiment, Some(row)).unwrap(),
-            final_model(&file, Some(row)).unwrap(),
-            workspace(row, &format!("{i}.n4a")).unwrap(),
-        ] {
-            assert_eq!(bits(&selected), values);
-            assert_eq!(
-                crate::read_run::model_name(&selected),
-                crate::read_run::model_name(&expected)
-            );
-        }
+    let mut refitted = 0;
+    for model in &run.store().models {
+        let id = Some(model.id.as_str());
+        let Ok(first) = in_memory.model(id) else {
+            // The run refits its three best recipes, and the heavy ridge is the last one.
+            assert_eq!(model.params["alpha"], 1e8);
+            let refused = in_folder.model(id).err().unwrap();
+            assert!(refused.contains("top_k"), "{refused}");
+            continue;
+        };
+        refitted += 1;
+        let expected = predicted(&first);
+        assert_eq!(predicted(&in_folder.model(id).unwrap()), expected);
+        let file = folder.path().join(format!("{}.n4a", model.id));
+        first.export(&file, &Contents::default()).unwrap();
+        assert_eq!(predicted(&OpenModel::open(&file, None).unwrap()), expected);
     }
-    let mut foreign = rows[0].clone();
-    foreign["run_id"] = json!("another");
-    let folds = read_run(&run, &json!({"name":"top","scope":"folds"})).unwrap();
-    for (row, reason) in [
-        (&foreign, "no final model"),
-        (&missing, "top_k"),
-        (&folds[0], "single fold"),
+    assert!(refitted >= 5, "{refitted}");
+}
+
+/// The method, the entry and the value of each line of the choices.
+fn entries_of(answer: &Answer) -> Vec<(String, String, Value)> {
+    let [methods, entries, values] = ["method", "entry", "value"].map(|name| cells(answer, name));
+    let text = |cell: &Value| cell.as_str().unwrap().to_owned();
+    let lines = methods.iter().zip(&entries).zip(values);
+    let lines = lines.map(|((method, entry), value)| {
+        // A list stands in its cell as text.
+        let read = value
+            .as_str()
+            .and_then(|text| serde_json::from_str(text).ok());
+        (text(method), text(entry), read.unwrap_or(value))
+    });
+    lines.collect()
+}
+
+/// The number of components, or the operators, that a fitted method chose by itself: the results
+/// of the run, of its folder and of the file of its model have them.
+#[test]
+fn the_choices_of_a_fitted_method_are_in_the_results() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let what = json!({"what": "choices"});
+    let choices = |steps: Value| {
+        let run = run(steps, &data()).unwrap();
+        let found = run.ask(json!([]), what.clone()).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let place = folder.path().join("run");
+        crate::run_folder::save(&run.0, &place).unwrap();
+        let question = serde_json::from_value(json!({"ask": what})).unwrap();
+        let in_folder = OpenResults::open(&place).unwrap().ask(&question).unwrap();
+        assert_eq!(in_folder.tables, found.tables);
+        let model = OpenResults::of_run(run.0.clone(), StatesBeside::new());
+        let file = folder.path().join("model.n4a");
+        let contents = Contents::try_from(json!("results")).unwrap();
+        model.model(None).unwrap().export(&file, &contents).unwrap();
+        let file = OpenResults::of_file(std::fs::read(&file).unwrap(), "model.n4a");
+        let in_file = file.unwrap().ask(&question).unwrap();
+        assert_eq!(in_file.tables, found.tables);
+        found
+    };
+    for none in [
+        json!([SNV, {"model": ridge()}]),
+        json!(["n4m:aom_pop.aom_preprocessing", ridge()]),
     ] {
-        let refusal = final_model(&run, Some(row)).unwrap_err();
-        assert!(refusal.contains(reason), "{refusal}");
-        for other in [&experiment, &file] {
-            assert_eq!(final_model(other, Some(row)).unwrap_err(), refusal);
-        }
-        assert_eq!(workspace(row, "refused.n4a").unwrap_err(), refusal);
+        assert_eq!(choices(none).tables[0].rows, 0);
     }
-}
-
-#[test]
-fn final_choices_of_vsn() {
-    if !crate::methods::test_runtime::available() {
-        return;
-    }
-    let record = run(json!(["n4m:preprocessing.scatter.vsn", ridge()]), &data()).unwrap();
-    let rows = crate::read_run::read_run(&record, &json!({"name":"choices"})).unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["method_id"], "preprocessing.scatter.vsn");
-    let entries = rows[0]["entries"].as_object().unwrap();
-    assert_eq!(entries.len(), 3);
-    for key in ["n_parameters", "tolerance", "correction"] {
-        assert!(entries.contains_key(key));
-    }
-}
-
-#[test]
-fn no_final_choices_for_aom_preprocessing() {
-    if !crate::methods::test_runtime::available() {
-        return;
-    }
-    let record = run(json!(["n4m:aom_pop.aom_preprocessing", ridge()]), &data()).unwrap();
-    let rows = crate::read_run::read_run(&record, &json!({"name":"choices"})).unwrap();
-    assert!(rows.is_empty());
-}
-
-#[test]
-fn final_choices_survive_the_file_experiment_and_workspace() {
-    if !crate::methods::test_runtime::available() {
-        return;
-    }
-    use crate::archive_command::models::load;
-    use crate::read_run::read_run;
-
-    let model = json!({"class":"n4m:aom_pop.aom_pls", "params":{
-        "max_components":1,"cv":3,"op_kinds":[0,9],"param_offsets":[0,0,3],"op_params":[5.,2.,1.]
-    }});
-    let record = run(json!([{"model":model}]), &data()).unwrap();
-    let request = json!({"name":"choices"});
-    let rows = read_run(&record, &request).unwrap();
-    assert_eq!(rows.len(), 1);
-    let row = &rows[0];
-    assert_eq!(row["run_id"], "dsl-test");
-    assert_eq!(row["method_id"], "aom_pop.aom_pls");
+    let vsn = entries_of(&choices(json!(["n4m:preprocessing.scatter.vsn", ridge()])));
+    let entries = vsn.iter().map(|(method, entry, _)| {
+        assert_eq!(method, "preprocessing.scatter.vsn");
+        entry.as_str()
+    });
     assert_eq!(
-        row["node_id"],
-        record["package"]["output_bindings"][0]["node_id"]
+        entries.collect::<BTreeSet<_>>(),
+        BTreeSet::from(["n_parameters", "tolerance", "correction"])
     );
-    assert_eq!(
-        row["variant_id"],
-        record["training_outcome"]["selected_variant_id"]
-    );
-    assert_eq!(
-        row["entries"]["operator_names"],
-        json!(["identity", "SG d1 w5 p2"])
-    );
-    assert!(row["entries"].get("coefficients").is_none());
-    assert!(row["entries"].get("predictions").is_none());
-    let folder = tempfile::tempdir().unwrap();
-    let call = saved(&record, folder.path());
-    let place = folder.path().join("experiment");
-    for path in [place.join("model.n4a"), place] {
-        let opened = load(&path, false).unwrap().unwrap();
-        assert_eq!(read_run(&opened, &request).unwrap(), rows);
-    }
-    let view = call(json!({"name": "query", "run_id": "dsl-test", "arrays": false})).unwrap();
-    assert_eq!(crate::results(&view, &request).unwrap(), rows);
+    let pls = json!({"class": "n4m:aom_pop.aom_pls", "params": {"max_components": 1, "cv": 3,
+        "op_kinds": [0, 9], "param_offsets": [0, 0, 3], "op_params": [5.0, 2.0, 1.0]}});
+    let pls = choices(json!([{"model": pls}]));
+    // All of them are of the only model.
+    assert!(cells(&pls, "model").iter().all(Value::is_string));
+    let pls = entries_of(&pls);
+    assert!(pls.iter().all(|(method, ..)| method == "aom_pop.aom_pls"));
+    let entry = |name: &str| {
+        let mut all = pls.iter();
+        all.find(|(_, entry, _)| entry == name)
+            .map(|(.., value)| value)
+    };
+    let names = json!(["identity", "SG d1 w5 p2"]);
+    assert_eq!(entry("operator_names"), Some(&names));
+    assert_eq!((entry("coefficients"), entry("predictions")), (None, None));
 }
 
+/// Each refitted model has its own choices, and those of the steps before it.
 #[test]
-fn final_choices_of_each_rank_and_the_only_holdout() {
+fn each_refit_and_the_model_of_a_holdout_have_their_choices() {
     if !crate::methods::test_runtime::available() {
         return;
     }
-    use crate::read_run::read_run;
+    let what = json!({"what": "choices"});
+    let selector = json!({"class": "n4m:selection.variable_select", "params": {"top_k": 4}});
+    let chained = |cv: Value| {
+        let params = json!({"cv": cv, "op_kinds": [0, 7], "param_offsets": [0, 0, 1],
+            "op_params": [1.0]});
+        json!([selector, {"model": {"class": "n4m:aom_pop.ridge_global", "params": params}}])
+    };
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "refit": {"top_k": 2},
+        "dsl": chained(json!({"_or_": [2, 3]}))});
+    let ranked = run_with(Value::Null, &data(), json!({"pipeline": recipe})).unwrap();
+    let refits = &ranked.store().selection.as_ref().unwrap().refits;
+    assert_eq!(refits.len(), 2);
+    for refit in refits {
+        let id = &ranked.store().models[refit.model as usize].id;
+        let select = json!([{"op": "get", "models": [id]}]);
+        let own = entries_of(&ranked.ask(select, what.clone()).unwrap());
+        let length = |name: &str| {
+            let mut all = own.iter();
+            let found = all.find(|(_, entry, _)| entry == name);
+            found.and_then(|(.., value)| value.as_array().map(Vec::len))
+        };
+        assert_eq!(length("selected_indices"), Some(4), "{own:?}");
+        assert!(length("chain_names").is_some() && length("candidate_scores").is_some());
+        assert!(own.iter().all(|(_, entry, _)| entry != "fold_ids"));
+    }
 
     let mut data = data();
-    let request = json!({"name":"choices"});
-    let ordinary = run(json!([SNV, {"model":ridge()}]), &data).unwrap();
-    assert!(read_run(&ordinary, &request).unwrap().is_empty());
-    assert!(ordinary["training_outcome"]["diagnostics"]
-        .get("choices")
-        .is_none());
-    assert!(ordinary["results"]["manifest"]["run"]
-        .get("choices")
-        .is_none());
-
-    let selector = json!({"class":"n4m:selection.variable_select","params":{"top_k":4}});
-    let mut model = json!({"class":"n4m:aom_pop.ridge_global", "params":{
-        "cv":3, "op_kinds":[0,7], "param_offsets":[0,0,1], "op_params":[1.]
-    }});
-    let steps = json!([selector, {"model":model}]);
-    model["params"]["cv"] = json!({"_or_":[2,3]});
-    let pipeline = json!({"schema":"dag-ml.pipeline-dsl.v1", "refit":{"top_k":2},
-        "dsl":[selector, {"model":model}]});
-    let ranked = run_with(Value::Null, &data, json!({"pipeline":pipeline})).unwrap();
-    let rows = read_run(&ranked, &request).unwrap();
-    assert_eq!(rows.len(), 4, "{rows:?}");
-    assert_eq!(rows, crate::results(&ranked["results"], &request).unwrap());
-    for model in [&ranked, &ranked["other_refits"][0]] {
-        let variant = &model["training_outcome"]["selected_variant_id"];
-        let own = rows.iter().filter(|row| row["variant_id"] == *variant);
-        assert!(own.clone().any(|r| r["entries"]["selected_indices"]
-            .as_array()
-            .is_some_and(|indices| indices.len() == 4)));
-        assert!(own.clone().any(|r| r["entries"]["chain_names"].is_array()
-            && r["entries"]["candidate_scores"].is_array()));
-        assert!(own.clone().all(|r| r["entries"].get("fold_ids").is_none()));
-    }
-
     data["fold_ids"] = json!(vec![Value::Null; 12]);
     let ids = data["dataset"]["sample_ids"].as_array().unwrap();
-    let fold = json!({"fold_id": "fold0", "train_sample_ids": &ids[4..], "validation_sample_ids": &ids[..4]});
-    let held = run_with(
-        steps,
-        &data,
-        json!({"folds":[fold], "refit_scope":"holdout_train"}),
-    )
-    .unwrap();
+    let fold = json!({"fold_id": "fold0", "train_sample_ids": ids[4..],
+        "validation_sample_ids": ids[..4]});
+    let held = json!({"folds": [fold], "refit_scope": "holdout_train"});
+    let held = run_with(chained(json!(3)), &data, held).unwrap();
+    let diagnostics = &held["training_outcome"]["diagnostics"];
+    assert_eq!(diagnostics["final_model_of_fold"]["fold_id"], "fold0");
+    let found = entries_of(&held.ask(json!([]), what).unwrap());
+    let methods = found.iter().map(|(method, ..)| method.as_str());
     assert_eq!(
-        held["training_outcome"]["diagnostics"]["final_model_of_fold"]["fold_id"],
-        "fold0"
+        methods.collect::<BTreeSet<_>>(),
+        BTreeSet::from(["selection.variable_select", "aom_pop.ridge_global"])
     );
-    let rows = read_run(&held, &request).unwrap();
-    assert_eq!(rows.len(), 2);
-    assert!(rows
+    let mut chains = found
         .iter()
-        .any(|r| r["entries"]["selected_chain_id"].is_number()));
+        .filter(|(_, entry, _)| entry == "selected_chain_id");
+    assert!(chains.next().unwrap().2.is_number());
+}
+
+#[test]
+fn a_second_save_replaces_the_run_and_no_other_folder() {
+    let request = json!({"dataset": data(), "pipeline":
+        {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [SNV, LINE]}});
+    let run = |run_id: &str| {
+        let run = || crate::pipeline_workflow::run(&request, "spectra", &library(), run_id);
+        with_toys(&[&toy("toy")], run).unwrap()
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let place = folder.path().join("run");
+    let (first, second) = (run("first"), run("second"));
+    for made in [&first, &second] {
+        crate::run_folder::save(made, &place).unwrap();
+        let saved = crate::run_folder::open(&place).unwrap();
+        let (saved, made) = (&saved.stores[0], &made.stores[0]);
+        assert_eq!((&saved.run, &saved.scores), (&made.run, &made.scores));
+        let files = std::fs::read_dir(place.join("models")).unwrap();
+        let files = files.map(|file| file.unwrap().path());
+        let model = crate::run_folder::model_file(&made.models[0].id);
+        assert_eq!(files.collect::<Vec<_>>(), [place.join(model)]);
+    }
+    let other = folder.path().join("photos");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("a.txt"), "a").unwrap();
+    assert!(crate::run_folder::save(&second, &other).is_err());
+    assert!(other.join("a.txt").is_file());
 }

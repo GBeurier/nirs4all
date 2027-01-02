@@ -201,7 +201,7 @@ fn table(
     let x = NumericMatrix {
         rows: values.len(),
         cols: values.first().map_or(0, Vec::len),
-        values: values.concat(),
+        values: values.concat().into(),
     };
     x.validate("predictions of the branch models")?;
     Ok(Some(with_features(rows, x)))
@@ -271,7 +271,7 @@ mod tests {
             x: NumericMatrix {
                 rows: 3,
                 cols: 1,
-                values: vec![9.0; 3],
+                values: vec![9.0; 3].into(),
             },
             y: None,
             y_validity_masks: None,
@@ -282,7 +282,7 @@ mod tests {
             (StackingDelivery::Outer, Some(&rows)),
             &BTreeSet::new(),
         );
-        read.unwrap().unwrap().x.values
+        read.unwrap().unwrap().x.values.to_vec()
     }
 
     #[test]

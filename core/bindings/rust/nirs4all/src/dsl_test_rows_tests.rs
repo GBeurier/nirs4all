@@ -1,6 +1,7 @@
 //! Rows that have no target.
 use super::*;
-use crate::run_result::tests::{data, numbers, ridges, run, stored, TEST};
+use crate::run_store::tests::{data, ridges, run, TEST};
+use crate::test_results::{line_score, numbers};
 
 /// The dataset without the target of these rows.
 fn without_target(rows: &[usize]) -> Value {
@@ -31,11 +32,14 @@ fn without_target_in(mut data: Value, rows: &[usize]) -> Value {
     data
 }
 
-fn test_rows(record: &Value) -> Vec<Value> {
-    let rows = record["results"]["predictions"].as_array().unwrap().iter();
-    rows.filter(|row| row["partition"] == "test")
-        .cloned()
-        .collect()
+fn tested(run: &Run) -> Vec<Value> {
+    run.lines(json!({"partition": "test"}))
+}
+
+/// What each fit and each mean of the folds gives for the test rows.
+fn predicted(run: &Run) -> Vec<Value> {
+    let lines = tested(run).into_iter();
+    lines.map(|line| line["predicted"].clone()).collect()
 }
 
 #[test]
@@ -44,30 +48,35 @@ fn a_test_row_without_a_target_is_predicted_and_not_scored() {
         return;
     }
     let (all, some) = (run(ridges(), &data()), run(ridges(), &without_target(&[5])));
-    let (all, some_rows) = (test_rows(&all), test_rows(&some));
-    assert_eq!(all.len(), some_rows.len());
-    assert!(!all.is_empty());
-    for (all, some) in all.iter().zip(&some_rows) {
-        assert_eq!(all["fold_id"], some["fold_id"]);
-        assert_eq!(some["sample_indices"], json!(TEST));
-        assert_eq!(some["y_true_mask"], json!([true, false, true]));
-        if some["fold_id"] != "w_avg" {
-            assert_eq!(some["y_pred"], all["y_pred"]);
+    let (whole, lines) = (tested(&all), tested(&some));
+    // Both variants: three folds and their two means. The chosen one has its refit too.
+    assert_eq!((whole.len(), lines.len()), (11, 11));
+    for (all, line) in whole.iter().zip(&lines) {
+        assert_eq!(
+            (&all["model"], &all["fold"]),
+            (&line["model"], &line["fold"])
+        );
+        assert_eq!(line["places"], json!(TEST));
+        let measured = numbers(&all["measured"]);
+        assert_eq!(line["measured"], json!([measured[0], null, measured[2]]));
+        if line["fold"] != "weighted_average" {
+            assert_eq!(line["predicted"], all["predicted"]);
         }
-        let (truth, predicted) = (numbers(&all["y_true"]), numbers(&some["y_pred"]));
-        let score = [0, 2].map(|row| (truth[row] - predicted[row]).powi(2));
+        let predicted = numbers(&line["predicted"]);
+        let score = [0, 2].map(|row| (measured[row] - predicted[row]).powi(2));
         let score = (score.iter().sum::<f64>() / 2.0).sqrt();
-        assert!((some["test_score"].as_f64().unwrap() - score).abs() < 1e-12);
+        let found = line_score(some.store(), line, "rmse").unwrap();
+        assert!((found - score).abs() < 1e-12, "{found} {score}");
     }
-    let warnings = some["results"]["manifest"]["run"]["warnings"].to_string();
+    let warnings = some.store().run.warnings.join("\n");
     assert!(
         warnings.contains("1 of 3 test rows have a target without a value"),
         "{warnings}"
     );
-    stored(&some["results"]);
 }
 
-/// A target without a value in the test rows has no score there, and the other one has its own.
+/// A target without a value in the test rows has no score there, so neither have both together.
+/// The other one has its own.
 #[test]
 fn a_target_that_no_test_row_has_leaves_the_score_of_the_other() {
     if !crate::methods::test_runtime::available() {
@@ -80,17 +89,41 @@ fn a_target_that_no_test_row_has_leaves_the_score_of_the_other() {
     data["dataset"]["y"] = json!({"dtype": "float64", "shape": [12, 2], "values": y});
     let known = (0..12).map(|row| json!([true, !TEST.contains(&row)]));
     let mask = json!({"dtype": "bool", "shape": [12, 2], "values": known.collect::<Vec<_>>()});
-    let both = test_rows(&run(ridges(), &data));
+    let both = run(ridges(), &data);
     data["dataset"]["target_mask"] = mask;
-    let record = run(ridges(), &data);
-    let one = test_rows(&record);
-    assert_eq!(one.len(), both.len());
-    for (one, both) in one.iter().zip(&both) {
+    let one = run(ridges(), &data);
+    assert_eq!(tested(&one).len(), tested(&both).len());
+    let score = |run: &Run, model: u32, target: Option<usize>, name: &str| {
+        let mut select = vec![json!({"op": "get", "models": [model]})];
+        if let Some(target) = target {
+            let target = &run.store().samples.targets[target].name;
+            select.push(json!({"op": "score_on", "target": target}));
+        }
+        let what = json!({"what": "score", "score": name});
+        run.ask(json!(select), what).unwrap().record
+    };
+    let chosen = one.store().selection.as_ref().unwrap().chosen.unwrap();
+    let means = ["test_mean", "test_average", "test_weighted_average"];
+    let means = means.map(|name| [(0, name), (1, name)]);
+    for (model, partition) in means.into_iter().flatten().chain([(chosen, "test")]) {
+        let name = format!("{partition}.rmse");
         // The two targets are equal, so the mean of both scores is the score of one.
-        let [one, both] = [one, both].map(|row| row["test_score"].as_f64().unwrap());
-        assert!((one - both).abs() < 1e-12, "{one} {both}");
+        let expected = score(&both, model, None, &name)["value"].as_f64().unwrap();
+        let found = score(&one, model, Some(0), &name)["value"]
+            .as_f64()
+            .unwrap();
+        assert!(
+            (found - expected).abs() < 1e-12,
+            "{name}: {found} {expected}"
+        );
+        for target in [None, Some(1)] {
+            let none = score(&one, model, target, &name);
+            assert!(
+                none["value"].is_null() && none["reason"].is_string(),
+                "{none}"
+            );
+        }
     }
-    stored(&record["results"]);
 }
 
 /// Two classes, which the first feature separates.
@@ -111,24 +144,18 @@ fn a_test_row_without_a_class_is_predicted_and_not_scored() {
         return;
     }
     let model = json!([{"model": {"class": "n4m:models.classification.pls_lda"}}]);
-    let record = run(model.clone(), &classes(&[]));
-    let reports = record["results"]["score_set"]["reports"]
-        .as_array()
-        .unwrap();
-    assert!(reports
-        .iter()
-        .any(|r| r["metrics"]["balanced_accuracy"].is_number()));
-    let whole = test_rows(&record);
+    let whole = run(model.clone(), &classes(&[]));
+    assert!(whole.score("cv.balanced_accuracy").is_finite());
+    let refit = |run: &Run| run.line(json!({"partition": "test", "fold": "refit"}));
     for hidden in [vec![5], TEST.to_vec()] {
         let record = run(model.clone(), &classes(&hidden));
-        let rows = test_rows(&record);
-        let last = rows.iter().find(|row| row["fold_id"] == "final").unwrap();
-        let all = whole.iter().find(|row| row["fold_id"] == "final").unwrap();
-        assert_eq!(last["y_pred"], all["y_pred"]);
-        let seen = TEST.map(|row| !hidden.contains(&row));
-        assert_eq!(last["y_true_mask"], json!(seen));
-        assert_eq!(last["test_score"].is_null(), hidden.len() == 3);
-        stored(&record["results"]);
+        let last = refit(&record);
+        assert_eq!(last["predicted"], refit(&whole)["predicted"]);
+        let unmeasured = last["measured"].as_array().unwrap().iter();
+        let unmeasured = unmeasured.map(Value::is_null).collect::<Vec<_>>();
+        assert_eq!(unmeasured, TEST.map(|row| hidden.contains(&row)));
+        let score = line_score(record.store(), &last, "accuracy");
+        assert_eq!(score.is_err(), hidden.len() == 3, "{score:?}");
     }
 }
 
@@ -141,17 +168,23 @@ fn test_rows_without_any_target_are_predicted_without_a_score() {
         run(ridges(), &data()),
         run(ridges(), &without_target(&TEST)),
     );
-    let (all, rows) = (test_rows(&all), test_rows(&none));
-    // The three folds of both variants and the final model. Averages weigh and score the folds,
-    // so there are none.
-    assert_eq!(rows.len(), 7);
-    let name = |row: &Value| (row["variant_id"].clone(), row["fold_id"].clone());
-    for row in &rows {
-        let all = all.iter().find(|all| name(all) == name(row)).unwrap();
-        assert_eq!(row["y_pred"], all["y_pred"]);
-        assert_eq!(row["test_score"], Value::Null);
+    let fits = |run: &Run| {
+        let mut lines = tested(run);
+        lines.retain(|line| line["fold"] != "weighted_average");
+        lines
+    };
+    let (whole, lines) = (fits(&all), fits(&none));
+    // The three folds of both variants, their mean, and the final model.
+    assert_eq!((whole.len(), lines.len()), (9, 9));
+    for (all, line) in whole.iter().zip(&lines) {
+        assert_eq!(
+            (&all["model"], &all["fold"]),
+            (&line["model"], &line["fold"])
+        );
+        assert_eq!(line["predicted"], all["predicted"]);
+        assert_eq!(line["measured"], json!([null, null, null]));
+        assert!(line_score(none.store(), line, "rmse").is_err());
     }
-    stored(&none["results"]);
 }
 
 #[test]
@@ -170,7 +203,7 @@ fn a_file_without_a_target_says_how_to_name_it() {
     record["pipeline"] = json!({"schema":"dag-ml.pipeline-dsl.v1","dsl":[
         {"split":"kfold","n_splits":5},{"model":{"class":RIDGE}}
     ]});
-    let error = crate::pipeline_workflow::run(&record, "", &library(), "run:unnamed")
+    let error = crate::test_results::run(&record, "", &library(), "run:unnamed")
         .unwrap_err()
         .to_string();
     assert!(error.contains("target_column"), "{error}");
@@ -189,7 +222,7 @@ fn a_training_row_without_a_target_is_in_no_fold_of_a_splitter() {
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
     let fit = |data: &Value| {
         let record = json!({"dataset": data, "pipeline": recipe});
-        crate::pipeline_workflow::run(&record, "spectra", library.as_ref(), "run:unmeasured")
+        crate::test_results::run(&record, "spectra", library.as_ref(), "run:unmeasured")
     };
     let mut fewer = data();
     fewer["dataset"]["partitions"]["dtype"] = json!("<U7");
@@ -201,11 +234,8 @@ fn a_training_row_without_a_target_is_in_no_fold_of_a_splitter() {
         some["training_outcome"]["oof_averages"],
         expected["training_outcome"]["oof_averages"]
     );
-    let values = |record: &Value| {
-        let rows = test_rows(record);
-        Vec::from_iter(rows.iter().map(|row| numbers(&row["y_pred"])))
-    };
-    assert_eq!(values(&some), values(&expected));
+    assert!(!predicted(&some).is_empty());
+    assert_eq!(predicted(&some), predicted(&expected));
     let told = some["training_outcome"]["warnings"].to_string();
     let text = "2 of 9 training rows take no part in the run: 2 without a target";
     assert!(told.contains(text), "{told}");
@@ -233,15 +263,10 @@ fn successive_models_share_the_measured_rows_of_a_fold_file() {
     ]);
     let data = without_target_in(dense_training_record(), &[3, 10]);
     let result = super::run(steps, &data).unwrap();
-    let rows = result["results"]["predictions"].as_array().unwrap().iter();
-    let averages = rows.filter(|r| r["partition"] == "val" && r["fold_id"] == "avg");
-    let held = averages.map(|r| {
-        let mut ids: Vec<usize> = serde_json::from_value(r["sample_indices"].clone()).unwrap();
-        ids.sort_unstable();
-        ids
-    });
-    let measured = vec![0, 1, 2, 4, 5, 6, 7, 8, 9, 11];
-    assert_eq!(held.collect::<Vec<_>>(), [measured.clone(), measured]);
+    let held = result.lines(json!({"partition": "cv", "fold": "folds"}));
+    let held = held.iter().map(|line| &line["places"]);
+    let measured = json!([0, 1, 2, 4, 5, 6, 7, 8, 9, 11]);
+    assert_eq!(held.collect::<Vec<_>>(), [&measured, &measured]);
 }
 
 /// A model of two targets learns from the rows that have both. The run equals the one without the
@@ -263,7 +288,7 @@ fn a_training_row_with_one_of_two_targets_takes_no_part() {
     let fit = |data: &Value| {
         let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": ridges()});
         let record = json!({"dataset": data, "pipeline": recipe});
-        crate::pipeline_workflow::run(&record, "spectra", library.as_ref(), "run:partial").unwrap()
+        crate::test_results::run(&record, "spectra", library.as_ref(), "run:partial").unwrap()
     };
     let some = fit(&data);
     let told = some["training_outcome"]["warnings"].to_string();
@@ -279,12 +304,8 @@ fn a_training_row_with_one_of_two_targets_takes_no_part() {
             fewer["training_outcome"][field]
         );
     }
-    let values = |record: &Value| {
-        let rows = test_rows(record);
-        Vec::from_iter(rows.iter().map(|row| numbers(&row["y_pred"])))
-    };
-    assert!(!values(&some).is_empty());
-    assert_eq!(values(&some), values(&fewer));
+    assert!(!predicted(&some).is_empty());
+    assert_eq!(predicted(&some), predicted(&fewer));
 }
 
 /// No model can predict a class that it never saw, and the test score says nothing of it.

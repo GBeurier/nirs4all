@@ -1,4 +1,13 @@
 //! Numbers of the chart descriptions, against values computed by hand or with NumPy 2.4.6.
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use dag_ml_core::{Matrix, MetricObjective};
+use dag_ml_results::store::{
+    Evaluation, Fit, Fold, Kept, Model, Output, Partition, Predicted, Predictor, RowRole,
+    RunHeader, RunStore, Samples, Selection, Target, Task,
+};
+use nirs4all::ask::{ask_json, Results};
 use nirs4all::charts::{chart_json, describe, Chart, Color, Marks};
 use serde_json::{json, Value};
 
@@ -9,36 +18,136 @@ fn methods() -> nirs4all::MethodsRuntime {
 }
 
 fn chart(request: Value) -> Chart {
-    describe(&serde_json::from_value(request).unwrap()).unwrap()
+    describe(&serde_json::from_value(request).unwrap(), None).unwrap()
 }
 
 fn refusal(request: Value) -> String {
-    describe(&serde_json::from_value(request).unwrap()).unwrap_err()
+    describe(&serde_json::from_value(request).unwrap(), None).unwrap_err()
 }
 
-/// One stored row of the Python SDK, with the scores [train, val, test] of its model.
-fn row(
-    model: &str,
-    partition: &str,
-    fold: &str,
-    scores: [Option<f64>; 3],
-    y: [&[f64]; 2],
-) -> Value {
-    json!({
-        "dataset": "corn", "config_name": "c", "variant_id": format!("v-{model}"), "model_name": model,
-        "partition": partition, "fold_id": fold, "refit_context": "",
-        "sample_indices": (0..y[0].len()).collect::<Vec<_>>(), "sample_ids": null,
-        "y_true": y[0], "y_pred": y[1], "y_proba": [],
-        "y_true_shape": [y[0].len()], "y_pred_shape": [y[1].len()], "y_proba_shape": [],
-        "weights": [], "arrays_present": true,
-        "train_score": scores[0], "val_score": scores[1], "test_score": scores[2],
-        "scores": {"val": {"r2": 0.5}}, "metric": "rmse", "task_type": "regression", "target_width": 1,
-        "target_names": ["y"],
-    })
+/// A run on `dataset`, with the score that chose its models. Each of the `folds` predicts its rows,
+/// and the rows of no fold are the test rows.
+fn run(dataset: &str, score: &str, measured: &[f64], folds: &[&[u32]]) -> RunStore {
+    let count = measured.len() as u32;
+    let held = folds.concat();
+    let fold = |(at, rows): (usize, &&[u32])| Fold {
+        name: format!("fold{at}"),
+        learned: held
+            .iter()
+            .copied()
+            .filter(|row| !rows.contains(row))
+            .collect(),
+        predicted: rows.iter().copied().collect(),
+        ..Fold::default()
+    };
+    let role = |row| match held.contains(&row) {
+        true => RowRole::Train,
+        false => RowRole::Test,
+    };
+    RunStore {
+        run: RunHeader {
+            id: format!("run-{dataset}"),
+            dataset: dataset.into(),
+            dataset_id: dataset.into(),
+            ..RunHeader::default()
+        },
+        samples: Samples {
+            names: (0..count).map(|row| format!("s{row}")).collect(),
+            role: (0..count).map(role).collect(),
+            targets: vec![Target {
+                name: "protein".into(),
+                ..Target::default()
+            }],
+            measured: Matrix::new(measured.to_vec(), measured.len()).unwrap(),
+            ..Samples::default()
+        },
+        folds: folds.iter().enumerate().map(fold).collect(),
+        selection: Some(Selection {
+            score: score.into(),
+            objective: Some(match score.ends_with("accuracy") {
+                true => MetricObjective::Maximize,
+                false => MetricObjective::Minimize,
+            }),
+            ..Selection::default()
+        }),
+        ..RunStore::default()
+    }
 }
 
-fn experiment(rows: Vec<Value>) -> Value {
-    json!({"manifest": {}, "score_set": {"reports": []}, "predictions": rows})
+/// The measured values of this run are the numbers of these classes.
+fn classes(mut run: RunStore, names: &[&str]) -> RunStore {
+    run.run.task = Task::Classification;
+    run.samples.targets[0].classes = Some(names.iter().map(ToString::to_string).collect());
+    run
+}
+
+/// A model with its prediction of each row. It does not predict a row that is not a number.
+fn add<'a>(run: &'a mut RunStore, name: &str, predicted: &[f64]) -> &'a mut Model {
+    let model = run.models.len() as u32;
+    let role = |row: &u32| run.samples.role[*row as usize];
+    let rows = 0..predicted.len() as u32;
+    let test = rows.filter(|row| role(row) == RowRole::Test).collect();
+    let mut parts = vec![(Partition::Test, None, test)];
+    for (at, fold) in (0..).zip(&run.folds) {
+        parts.push((Partition::Cv, Some(at), fold.predicted.to_vec()));
+    }
+    for (partition, fold, mut rows) in parts {
+        rows.retain(|row| !predicted[*row as usize].is_nan());
+        if rows.is_empty() {
+            continue;
+        }
+        let values = rows.iter().map(|row| predicted[*row as usize]).collect();
+        run.fits.push(Fit {
+            model,
+            fold,
+            n_learned: 1,
+            ..Fit::default()
+        });
+        run.evaluations.push(Evaluation {
+            model,
+            partition,
+            predictor: fold.map_or(Predictor::Refit, Predictor::Fold),
+            predicted: Kept::Here(Arc::new(Predicted {
+                values: Matrix::new(values, rows.len()).unwrap(),
+                ..Predicted::default()
+            })),
+            rows: rows.into(),
+            ..Evaluation::default()
+        });
+    }
+    run.models.push(Model {
+        id: format!("{}-{model}", run.run.id),
+        recipe_id: format!("recipe {model}"),
+        name: name.into(),
+        outputs: vec![Output {
+            name: None,
+            targets: vec![0],
+        }],
+        ..Model::default()
+    });
+    run.models.last_mut().unwrap()
+}
+
+fn results(runs: impl IntoIterator<Item = RunStore>) -> Results {
+    let stores = runs.into_iter().map(|mut run| {
+        run.seal();
+        Arc::new(run)
+    });
+    Results {
+        stores: stores.collect(),
+        call: None,
+    }
+}
+
+fn asked(results: &Results, select: Value, name: &str, options: Value) -> Result<Chart, String> {
+    let ask = json!({"what": "chart", "name": name, "options": options});
+    let answer = ask_json(results, &json!({"select": select, "ask": ask}).to_string())?;
+    Ok(serde_json::from_value(answer.record).unwrap())
+}
+
+/// A chart of all the models.
+fn drawn(results: &Results, name: &str, options: Value) -> Chart {
+    asked(results, json!([]), name, options).unwrap()
 }
 
 fn points(chart: &Chart, panel: usize) -> Vec<(&str, Vec<f64>, Vec<f64>)> {
@@ -79,45 +188,36 @@ fn close(actual: &[f64], expected: &[f64]) {
 }
 
 #[test]
-fn models_are_ranked_by_validation_and_residuals_are_predicted_minus_true() {
-    let truth: &[f64] = &[1.0, 2.0, 4.0];
-    let mut rows = Vec::new();
-    // `a` is the best on validation, `b` on test. The second fold of `a` is worse than its first.
-    for (model, fold, val, test) in [
-        ("a", "1", 0.4, 0.8),
-        ("b", "0", 0.3, 0.1),
-        ("a", "0", 0.2, 0.9),
-    ] {
-        for (partition, predicted) in [("val", &[1.5, 2.0, 3.0]), ("test", &[2.0, 2.0, 2.0])] {
-            let scores = [None, Some(val), Some(test)];
-            rows.push(row(model, partition, fold, scores, [truth, predicted]));
-        }
-    }
-    rows.push(row(
-        "a",
-        "val",
-        "avg",
-        [None, Some(0.01), None],
-        [truth, truth],
-    ));
-    let top = chart(json!({"chart": "top_models", "result": experiment(rows.clone())}));
+fn models_are_ranked_by_cross_validation_and_residuals_are_predicted_minus_measured() {
+    let measured: &[f64] = &[1.0, 2.0, 4.0];
+    let near: &[f64] = &[1.5, 2.0, 3.0];
+    let far: &[f64] = &[2.0; 3];
+    let two = || {
+        let mut run = run("corn", "cv.rmse", &measured.repeat(2), &[&[0, 1, 2]]);
+        // `a` is the best in the folds, `b` on the test rows.
+        add(&mut run, "b", &[far, near].concat());
+        add(&mut run, "a", &[near, far].concat());
+        run
+    };
+    let both = results([two()]);
+    let top = drawn(&both, "top_models", json!({"n": 5}));
     assert_eq!(
         (top.schema.as_str(), top.columns, top.panels.len()),
         ("nirs4all.chart.v1", 2, 4)
     );
+    // The roots of 1.25 / 3 and of 5 / 3.
     assert_eq!(
-        top.panels[0].title,
-        "a | rmse 0.2000 [val] | rmse 0.9000 [test]"
-    );
-    assert_eq!(
-        top.panels[2].title,
-        "b | rmse 0.3000 [val] | rmse 0.1000 [test]"
+        titles(&top),
+        [
+            "a | cv.rmse 0.6455 | test.rmse 1.2910",
+            "b | cv.rmse 1.2910 | test.rmse 0.6455"
+        ]
     );
     assert_eq!(
         points(&top, 0),
         [
-            ("validation", truth.to_vec(), vec![1.5, 2.0, 3.0]),
-            ("test", truth.to_vec(), vec![2.0; 3])
+            ("cv", measured.to_vec(), near.to_vec()),
+            ("test", measured.to_vec(), far.to_vec())
         ]
     );
     assert_eq!(points(&top, 1)[0].2, [0.5, 0.0, -1.0]);
@@ -127,144 +227,108 @@ fn models_are_ranked_by_validation_and_residuals_are_predicted_minus_true() {
     };
     assert_eq!(x, &[1.0, 4.0]);
 
-    let residuals = chart(json!({"chart": "residuals", "result": experiment(rows.clone())}));
+    let residuals = drawn(&both, "residuals", json!({}));
     assert_eq!(
         (residuals.panels.len(), points(&residuals, 0)),
         (1, points(&top, 1))
     );
-    let observed = chart(
-        json!({"chart": "observed_predicted", "result": experiment(rows.clone()),
-        "options": {"model": "B"}}),
-    );
-    assert!(observed.panels[0].title.starts_with("b | "));
-    let average = chart(
-        json!({"chart": "top_models", "result": experiment(rows.clone()),
-        "options": {"scope": "average"}}),
-    );
-    assert_eq!(average.panels[0].title, "a | rmse 0.0100 [val]");
+    let only = json!([{"op": "filter", "where": {"name": "b"}}]);
+    let one = asked(&both, only, "measured_predicted", json!({})).unwrap();
+    assert!(one.panels[0].title.starts_with("b | "));
 
     // A hidden target is no point.
-    rows[4]["y_true_mask"] = json!([true, false, true]);
-    let hidden = chart(json!({"chart": "residuals", "result": experiment(rows.clone())}));
+    let mut hidden = two();
+    hidden.samples.mask = Some([true, false, true, true, true, true].into());
+    let hidden = drawn(&results([hidden]), "residuals", json!({}));
     assert_eq!(points(&hidden, 0)[0].2, [0.5, -1.0]);
-    let request =
-        json!({"chart": "residuals", "result": experiment(rows), "options": {"metric": "bias"}});
-    assert!(refusal(request).contains("gives no order"));
+    let refused = asked(&both, json!([]), "residuals", json!({"by": "cv.bias"}));
+    assert!(refused.unwrap_err().contains("has no best value"));
 }
 
-/// Models of the same name: two variants of a sweep, then two branches of one variant.
+/// Models of the same name: two variants of a sweep, then two chains of steps.
 #[test]
-fn every_variant_and_branch_of_a_model_name_is_shown() {
-    let truth: &[f64] = &[1.0, 2.0];
-    let model = |variant: &str, node: &str, predicted: &[f64], score: f64| {
-        let mut row = row(
-            "pls",
-            "val",
-            "avg",
-            [None, Some(score), None],
-            [truth, predicted],
-        );
-        let report = json!({"producer_node": node, "producer_port": null, "variant_id": variant,
-            "partition": "validation", "fold_id": "avg", "level": "sample"});
-        row["variant_id"] = json!(variant);
-        row["config_name"] = json!(variant);
-        row["score_links"] = json!({"val": {"report": report, "purpose": "model_selection"}});
-        row["metric"] = json!("mae");
-        row
-    };
-    let titles = |rows: Vec<Value>| {
-        let mut result = experiment(rows);
-        result["manifest"] = json!({"score_links": "dag-ml.score-links.v1", "run": {"metric": "mae",
-            "models": {"a": {"name": "pls", "steps": [{"name": "SNV"}, {"name": "Detrend"}]},
-                       "b": {"name": "pls", "steps": []}}}});
-        let options = json!({"x": "steps", "y": "variant"});
-        let map = chart(json!({"chart": "score_heatmap", "result": result, "options": options}));
-        let top = chart(json!({"chart": "top_models", "result": result}));
-        let titles = top.panels.iter().step_by(2).map(|panel| &panel.title);
+fn every_variant_and_chain_of_a_model_name_is_shown() {
+    let shown = |change: fn(&mut Model, &mut Model)| {
+        let mut run = run("corn", "cv.mae", &[1.0, 2.0], &[&[0, 1]]);
+        for predicted in [[1.5, 2.5], [1.25, 2.25]] {
+            add(&mut run, "pls", &predicted).preprocessings = "SNV > Detrend".into();
+        }
+        let [first, second] = &mut run.models[..] else {
+            panic!("two models")
+        };
+        change(first, second);
+        let results = results([run]);
+        let options = json!({"x": "preprocessings", "y": "id"});
+        let map = drawn(&results, "score_heatmap", options);
+        let top = drawn(&results, "top_models", json!({"n": 5}));
+        let titles = titles(&top).into_iter().map(str::to_owned);
         (
-            titles.cloned().collect::<Vec<_>>(),
+            titles.collect::<Vec<_>>(),
             map.panels[0].x.categories.clone().unwrap(),
         )
     };
-    let sweep = titles(vec![
-        model("v1", "a", &[1.5, 2.5], 0.5),
-        model("v2", "a", &[1.25, 2.25], 0.25),
-    ]);
-    let expected = ["pls [v2] | mae 0.2500 [val]", "pls [v1] | mae 0.5000 [val]"];
-    assert_eq!(sweep.0, expected);
-    assert_eq!(sweep.1, ["SNV > Detrend"]);
-    let branches = titles(vec![
-        model("v1", "a", &[1.5, 2.5], 0.5),
-        model("v1", "b", &[1.25, 2.25], 0.25),
-    ]);
+    let (names, steps) = shown(|first, second| {
+        first.choices = BTreeMap::from([("n_components".into(), json!(1))]);
+        second.choices = BTreeMap::from([("n_components".into(), json!(2))]);
+    });
     let expected = [
-        "pls [none] | mae 0.2500 [val]",
-        "pls [SNV > Detrend] | mae 0.5000 [val]",
+        "pls [n_components=2] | cv.mae 0.2500",
+        "pls [n_components=1] | cv.mae 0.5000",
     ];
-    assert_eq!(branches.0, expected);
-    assert_eq!(branches.1, ["none", "SNV > Detrend"]);
+    assert_eq!(names, expected);
+    assert_eq!(steps, ["SNV > Detrend"]);
+    let (names, steps) = shown(|_, second| second.preprocessings.clear());
+    let expected = [
+        "pls [none] | cv.mae 0.2500",
+        "pls [SNV > Detrend] | cv.mae 0.5000",
+    ];
+    assert_eq!(names, expected);
+    assert_eq!(steps, ["none", "SNV > Detrend"]);
 }
 
 #[test]
-fn confusion_matrix_counts_true_rows_and_predicted_columns() {
-    let mut class = row(
-        "c",
-        "test",
-        "final",
-        [None; 3],
-        [&[0., 0., 0., 2., 2.], &[0., 2., 2., 2., 0.]],
-    );
-    class["task_type"] = json!("classification");
-    let matrix =
-        chart(json!({"chart": "confusion_matrix", "result": experiment(vec![class.clone()])}));
+fn confusion_matrix_counts_measured_rows_and_predicted_columns() {
+    let run = run("corn", "test.accuracy", &[0., 0., 0., 2., 2.], &[]);
+    let mut run = classes(run, &["low", "medium", "high"]);
+    add(&mut run, "c", &[0., 2., 2., 2., 0.]);
+    let matrix = drawn(&results([run]), "confusion_matrix", json!({}));
     let [x, y] = [&matrix.panels[0].x, &matrix.panels[0].y];
+    // No row is `medium`, and nobody predicts it.
     assert_eq!(
         (x.categories.clone().unwrap(), y.reversed),
-        (vec!["0".to_owned(), "2".into()], true)
+        (vec!["low".to_owned(), "high".into()], true)
     );
     assert_eq!(cells(&matrix), [1.0, 2.0, 1.0, 1.0].map(Some));
     let Marks::Cells { texts } = &matrix.panels[0].series[0].marks else {
         panic!("cells")
     };
     assert_eq!(texts, &[["1", "2"], ["1", "1"]]);
-
-    // Probabilities of two classes count as class 1 above one half.
-    class["y_true"] = json!([0., 0., 1., 1., 1.]);
-    class["y_pred"] = json!([0.2, 0.5, 0.51, 0.9, 0.1]);
-    let matrix = chart(json!({"chart": "confusion_matrix", "result": experiment(vec![class])}));
-    assert_eq!(cells(&matrix), [2.0, 0.0, 1.0, 2.0].map(Some));
 }
 
 #[test]
-fn heatmap_joins_the_scores_of_a_cell_and_puts_the_best_last() {
+fn heatmap_joins_the_scores_of_a_cell_and_gives_the_best_colour_to_the_best() {
     let _runtime = methods();
-    let scores = [
-        ("pls 10", "0", 10.0),
-        ("pls 10", "1", 20.0),
-        ("PLS 10", "2", 100.0),
-        ("pls 2", "0", 7.0),
-    ];
-    let mut rows: Vec<Value> = scores
-        .iter()
-        .map(|(model, fold, score)| {
-            row(
-                model,
-                "test",
-                fold,
-                [None, Some(1.0), Some(*score)],
-                [&[], &[]],
-            )
-        })
-        .collect();
-    let result = experiment(rows.clone());
-    for (aggregate, expected) in [
+    let mut tested = run("corn", "test.rmse", &[0.0], &[]);
+    for (model, error) in [
+        ("pls 10", 10.0),
+        ("pls 10", 20.0),
+        ("pls 10", 100.0),
+        ("pls 2", 7.0),
+    ] {
+        add(&mut tested, model, &[error]);
+    }
+    let tested = results([tested]);
+    for (cell, expected) in [
         ("best", 10.0),
         ("worst", 100.0),
         ("mean", 130.0 / 3.0),
         ("median", 20.0),
     ] {
-        let options = json!({"x": "dataset", "aggregate": aggregate});
-        let map = chart(json!({"chart": "score_heatmap", "result": result, "options": options}));
+        let map = drawn(
+            &tested,
+            "score_heatmap",
+            json!({"x": "dataset", "cell": cell}),
+        );
         assert_eq!(
             map.panels[0].y.categories.as_ref().unwrap(),
             &["pls 2", "pls 10"]
@@ -277,33 +341,18 @@ fn heatmap_joins_the_scores_of_a_cell_and_puts_the_best_last() {
             "a small rmse has the best colour"
         );
     }
-    let folds = chart(json!({"chart": "score_heatmap", "result": result}));
-    assert_eq!(
-        cells(&folds),
-        [Some(7.0), None, None, Some(10.0), Some(20.0), Some(100.0)]
-    );
 
-    // The refit has priority. Averages and aggregated folds stay out of the folds.
-    for (fold, score) in [("avg", 1.0), ("final", 3.0), ("final_agg", 4.0)] {
-        rows.push(row(
-            "pls 2",
-            "test",
-            fold,
-            [None, None, Some(score)],
-            [&[], &[]],
-        ));
-    }
-    let shown = |options: Value| {
-        let request = json!({"chart": "score_heatmap", "result": experiment(rows.clone()), "options": options});
-        cells(&chart(request)).into_iter().flatten().count()
-    };
+    let mut folds = run("corn", "cv.rmse", &[0.0; 3], &[&[0], &[1], &[2]]);
+    add(&mut folds, "pls 10", &[10.0, 20.0, 100.0]);
+    add(&mut folds, "pls 2", &[7.0, f64::NAN, f64::NAN]);
+    let map = drawn(&results([folds]), "score_heatmap", json!({}));
     assert_eq!(
-        [
-            shown(json!({})),
-            shown(json!({"scope": "cv"})),
-            shown(json!({"scope": "all"}))
-        ],
-        [1, 4, 5]
+        map.panels[0].x.categories.as_ref().unwrap(),
+        &["fold0", "fold1", "fold2"]
+    );
+    assert_eq!(
+        cells(&map),
+        [Some(7.0), None, None, Some(10.0), Some(20.0), Some(100.0)]
     );
 }
 
@@ -313,24 +362,13 @@ fn distribution_follows_numpy_and_leaves_outliers_out_of_the_axis() {
     let scores = [0.31, 0.35, 0.36, 0.38, 0.40, 0.41, 0.45, 0.52, 3.0];
     // Methods joins edges below 1e-8, so small scores need their own check.
     for unit in [1.0, 2f64.powi(-40)] {
-        let rows = scores.iter().enumerate().map(|(fold, score)| {
-            row(
-                "a",
-                "test",
-                &fold.to_string(),
-                [None, Some(1.0), Some(score * unit)],
-                [&[], &[]],
-            )
-        });
-        let histogram = chart(
-            json!({"chart": "score_distribution", "result": experiment(rows.collect()),
-            "options": {"bins": 4}}),
-        );
-        assert!(
-            histogram.title.ends_with("1 outliers not shown"),
-            "{}",
-            histogram.title
-        );
+        let mut tested = run("corn", "test.rmse", &[0.0], &[]);
+        for score in scores {
+            add(&mut tested, "a", &[score * unit]);
+        }
+        let histogram = drawn(&results([tested]), "score_distribution", json!({"bins": 4}));
+        let title = &histogram.panels[0].title;
+        assert!(title.ends_with("1 far scores not shown"), "{title}");
         let (x, height) = bars(&histogram, 0).remove(0);
         assert_eq!(height, [3.0, 3.0, 1.0, 1.0]);
         close(
@@ -350,7 +388,8 @@ fn distribution_follows_numpy_and_leaves_outliers_out_of_the_axis() {
                 _ => panic!("a line"),
             })
             .collect();
-        close(&lines, &[0.6866666666666666, 0.4]);
+        // The mean, 0.6867, is with the far score outside the axis.
+        close(&lines, &[0.4]);
     }
 }
 
@@ -476,9 +515,11 @@ fn folds_and_targets_count_each_sample_once() {
     );
 
     // The folds of a run replace those of the dataset. One fold, then train against test, 12 bins.
-    let run = json!({"training_outcome": {"effective_plan": {"fold_set": {"folds": [
-        {"fold_id": "f", "train_sample_ids": ["s1", "s2"], "validation_sample_ids": ["s3"]}]}}}});
-    let targets = chart(json!({"chart": "targets", "dataset": regression(), "result": run}));
+    let mut of_run = run("corn", "cv.rmse", &[0.0; 4], &[&[3]]);
+    of_run.folds[0].learned = [1, 2].into();
+    let request = json!({"chart": "targets", "dataset": regression()});
+    let request = serde_json::from_value(request).unwrap();
+    let targets = describe(&request, Some(&results([of_run]))).unwrap();
     assert_eq!(targets.panels.len(), 2);
     let fold = bars(&targets, 0);
     let samples = [0, 1].map(|side: usize| fold[side].1.iter().sum::<f64>());
@@ -528,7 +569,9 @@ fn a_description_draws_the_same_svg_after_its_json() {
     let png = chart_json(&json, "png").unwrap();
     assert_eq!(png[..8], *b"\x89PNG\r\n\x1a\n");
     assert!(chart_json(&json, "pdf").is_err());
-    assert!(refusal(json!({"chart": "pie"})).contains("unknown chart"));
+    assert!(
+        refusal(json!({"chart": "pie"})).contains("no dataset and no recipe has the chart `pie`")
+    );
 }
 
 /// The lines, and the low and high sides of the bands, in the order of a panel.
@@ -579,16 +622,17 @@ fn spectral_distribution_shows_each_fold_and_the_test_rows() {
 #[test]
 fn candlestick_gives_the_range_quartiles_and_mean_of_each_model() {
     let _runtime = methods();
-    let mut rows = Vec::new();
-    for (model, scores) in [("a", &[1.0, 2.0, 3.0, 4.0, 10.0][..]), ("b", &[5.0])] {
-        for (fold, score) in scores.iter().enumerate() {
-            let scores = [None, Some(*score), Some(0.0)];
-            rows.push(row(model, "val", &fold.to_string(), scores, [&[], &[]]));
-        }
-    }
-    let options = json!({"partition": "val", "scope": "cv"});
-    let request = json!({"chart": "candlestick", "result": experiment(rows), "options": options});
-    let shown = chart(request.clone());
+    let mut folds = run(
+        "corn",
+        "cv.rmse",
+        &[0.0; 5],
+        &[&[0], &[1], &[2], &[3], &[4]],
+    );
+    add(&mut folds, "a", &[1.0, 2.0, 3.0, 4.0, 10.0]);
+    let empty = f64::NAN;
+    add(&mut folds, "b", &[5.0, empty, empty, empty, empty]);
+    let folds = results([folds]);
+    let shown = drawn(&folds, "candlestick", json!({"folds": true}));
     let names = shown.panels[0].x.categories.as_ref().unwrap();
     assert_eq!(names, &["a (n=5)", "b (n=1)"]);
     let mut lines = Vec::new();
@@ -602,17 +646,25 @@ fn candlestick_gives_the_range_quartiles_and_mean_of_each_model() {
             _ => panic!("lines and bars"),
         }
     }
-    assert_eq!(lines, [[1.0, 10.0], [5.0; 2], [4.0; 2], [5.0; 2]]);
-    let mut other = request;
-    other["options"]["x"] = "branch".into();
-    assert!(refusal(other).contains("no `branch`"));
+    // The ranges of the models, then the median and the mean of each one.
+    let expected = [
+        [1.0, 10.0],
+        [5.0; 2],
+        [3.0; 2],
+        [4.0; 2],
+        [5.0; 2],
+        [5.0; 2],
+    ];
+    assert_eq!(lines, expected);
+    let other = asked(&folds, json!([]), "candlestick", json!({"x": "size"}));
+    assert!(other.unwrap_err().contains("no field `size`"));
 }
 
 #[test]
 fn a_chart_that_needs_a_run_says_so() {
-    let ask = |name: &str| refusal(json!({"chart": name, "dataset": regression(), "result": {}}));
+    let ask = |name: &str| refusal(json!({"chart": name, "dataset": regression()}));
     assert!(ask("augment_chart").contains("write the step `augment_chart` in the recipe"));
-    assert!(ask("exclusion_chart").contains("needs the `result` of a run"));
+    assert!(ask("exclusion_chart").contains("needs the result of a run"));
 }
 
 /// Rows of two waves, with a small wave of their own.
@@ -756,123 +808,81 @@ fn titles(chart: &Chart) -> Vec<&str> {
     titles
 }
 
-/// `a` has the best validation scores and `b` the best test scores, in their folds and as final
-/// models.
+/// `a` is the best in the folds and `b` on the test rows. An error of 1, 2 or 3 on one of the
+/// values 1, 2, 3 gives the R² 0.5, -1 and -3.5.
 #[test]
-fn the_rank_partition_chooses_between_models_and_a_missing_rank_score_excludes_none() {
-    let truth: &[f64] = &[1.0, 2.0, 4.0];
-    let mut rows = Vec::new();
-    for (model, val, test) in [("b", -3.5, 0.9), ("a", 0.8, 0.2)] {
-        for (partition, fold) in [("val", "0"), ("test", "0"), ("test", "final")] {
-            let mut row = row(
-                model,
-                partition,
-                fold,
-                [None, Some(9.0), None],
-                [truth, truth],
-            );
-            row["scores"] = json!({"val": {"r2": val, "mse": 1.5e-6}, "test": {"r2": test}});
-            rows.push(row);
-        }
-    }
-    let shown = |options: Value| {
-        chart(
-            json!({"chart": "top_models", "result": experiment(rows.clone()), "options": options}),
-        )
-    };
-    for scope in ["cv", "refit"] {
-        let top = shown(json!({"metric": "r2", "k": 1, "scope": scope}));
-        assert_eq!(
-            titles(&top),
-            ["a | r2 0.8000 [val] | r2 0.2000 [test]"],
-            "{scope}"
-        );
-        let top = shown(json!({"metric": "r2", "k": 1, "scope": scope, "rank_partition": "test"}));
-        assert_eq!(
-            titles(&top),
-            ["b | r2 -3.5000 [val] | r2 0.9000 [test]"],
-            "{scope}"
-        );
-    }
-    // The heatmap keeps a negative R² and a small error as they are, beside the metric of the run.
+fn the_chart_chooses_its_models_by_the_asked_score() {
     let _runtime = methods();
-    for (metric, expected) in [("r2", [-3.5, 0.8]), ("mse", [1.5e-6; 2])] {
-        let options = json!({"metric": metric, "scope": "cv", "partition": "val"});
-        let request = json!({"chart": "score_heatmap", "result": experiment(rows.clone()), "options": options});
-        let mut values: Vec<f64> = cells(&chart(request)).into_iter().flatten().collect();
-        values.sort_by(f64::total_cmp);
-        assert_eq!(values, expected);
-    }
-}
-
-/// Without a metric in the options and in the run, the task of the rows gives it.
-#[test]
-fn each_chart_shows_the_models_of_its_task_with_the_metric_of_the_task() {
-    let mut rows = Vec::new();
-    for (model, task) in [
-        ("ridge", "regression"),
-        ("logistic", "multiclass_classification"),
+    let measured = [1.0, 2.0, 3.0];
+    let folds: &[&[u32]] = &[&[0, 1, 2]];
+    let mut two = run("corn", "cv.rmse", &measured.repeat(2), folds);
+    add(&mut two, "b", &[4.0, 2.0, 3.0, 2.0, 2.0, 3.0]);
+    add(&mut two, "a", &[2.0, 2.0, 3.0, 3.0, 2.0, 3.0]);
+    let two = results([two]);
+    let scores = ["cv.r2", "test.r2"];
+    for (by, expected) in [
+        ("cv.r2", "a | cv.r2 0.5000 | test.r2 -1.0000"),
+        ("test.r2", "b | cv.r2 -3.5000 | test.r2 0.5000"),
     ] {
-        let mut row = row(model, "val", "0", [None; 3], [&[0.0, 1.0], &[0.0, 1.0]]);
-        row["task_type"] = task.into();
-        row["metric"] = "".into();
-        row["scores"] = json!({"val": {"rmse": 0.25, "balanced_accuracy": 0.75}});
-        rows.push(row);
+        let options = json!({"by": by, "n": 1, "score": scores});
+        assert_eq!(titles(&drawn(&two, "top_models", options)), [expected]);
     }
-    let shown = |name: &str, rows: &[Value]| {
-        titles(&chart(
-            json!({"chart": name, "result": experiment(rows.to_vec())}),
-        ))
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
+
+    // The heatmap keeps a negative R² and a small error as they are.
+    let values = |results: &Results, score: &str| {
+        let options = json!({"score": score, "x": "dataset"});
+        let map = drawn(results, "score_heatmap", options);
+        cells(&map).into_iter().flatten().collect::<Vec<_>>()
     };
-    assert_eq!(shown("top_models", &rows), ["ridge | rmse 0.2500 [val]"]);
-    assert_eq!(
-        shown("confusion_matrix", &rows),
-        ["logistic | rmse 0.2500 [val] | 0"]
-    );
-    let own = &rows[1..];
-    assert_eq!(
-        shown("confusion_matrix", own),
-        ["logistic | balanced_accuracy 0.7500 [val] | 0"]
-    );
+    close(&values(&two, "cv.r2"), &[0.5, -3.5]);
+    let small = 2f64.powi(-10);
+    let mut near = run("corn", "cv.rmse", &measured, folds);
+    add(&mut near, "c", &measured.map(|value| value + small));
+    assert_eq!(values(&results([near]), "cv.mse"), [small * small]);
 }
 
-/// The nodes of two runs have the same names, and each run knows the names of its own classes.
+/// Without a choice in the run, the task gives the metric.
+#[test]
+fn each_chart_has_the_metric_of_its_task_and_refuses_the_other_task() {
+    let folds: &[&[u32]] = &[&[0, 1, 2, 3]];
+    let mut measured = run("corn", "cv.rmse", &[0.0, 1.0, 2.0, 3.0], folds);
+    add(&mut measured, "ridge", &[0.25, 1.25, 2.25, 3.25]);
+    // One of the two rows of the second class is right.
+    let named = run("soil", "cv.accuracy", &[0.0, 0.0, 1.0, 1.0], folds);
+    let mut named = classes(named, &["clay", "sand"]);
+    add(&mut named, "logistic", &[0.0, 0.0, 1.0, 0.0]);
+    (measured.selection, named.selection) = (None, None);
+    let [measured, named] = [measured, named].map(|run| results([run]));
+    let top = drawn(&measured, "top_models", json!({}));
+    assert_eq!(titles(&top), ["ridge | cv.rmse 0.2500"]);
+    let matrix = drawn(&named, "confusion_matrix", json!({}));
+    let expected = ["logistic | cv.balanced_accuracy 0.7500 [cv]"];
+    assert_eq!(titles(&matrix), expected);
+    let refused = |results, name| asked(results, json!([]), name, json!({})).unwrap_err();
+    assert!(refused(&named, "top_models").contains("use the chart confusion_matrix"));
+    assert!(refused(&measured, "confusion_matrix").contains("use the chart measured_predicted"));
+}
+
+/// Each run knows the names of its own classes.
 #[test]
 fn a_chart_of_several_runs_shows_the_models_of_all_of_them() {
-    let run = |dataset: &str, score: f64, classes: [&str; 2]| {
-        let mut row = row(
-            "m",
-            "val",
-            "avg",
-            [None, Some(score), None],
-            [&[0.0, 1.0], &[0.0, 1.0]],
-        );
-        let report = json!({"producer_node": "model:0", "producer_port": null, "variant_id": "v-m",
-            "partition": "validation", "fold_id": "avg", "level": "sample"});
-        row["dataset"] = dataset.into();
-        row["task_type"] = "classification".into();
-        row["score_links"] = json!({"val": {"report": report, "purpose": "model_selection"}});
-        let mut result = experiment(vec![row]);
-        result["manifest"] = json!({"score_links": "dag-ml.score-links.v1",
-            "run": {"metric": "rmse", "models": {"model:0": {"name": "m", "steps": [{"name": dataset}]}}},
-            "classification_axes": [{"schema_version": 1, "producer_node": "model:0",
-                "producer_port": null, "variant_id": "v-m", "label_type": "string",
-                "class_labels": [0, 1], "label_names": classes, "ensemble": "mean_probability"}]});
-        json!({"results": result})
+    let of = |dataset: &str, names: [&str; 2], predicted: [f64; 5]| {
+        let measured = [0.0, 0.0, 0.0, 1.0, 1.0];
+        let run = run(dataset, "cv.accuracy", &measured, &[&[0, 1, 2, 3, 4]]);
+        let mut run = classes(run, &names);
+        add(&mut run, "m", &predicted).preprocessings = format!("steps of {dataset}");
+        run
     };
-    let both = json!([
-        run("soil", 0.3, ["clay", "sand"]),
-        run("corn", 0.2, ["low", "high"])
+    let both = results([
+        of("soil", ["clay", "sand"], [0.0, 1.0, 1.0, 1.0, 1.0]),
+        of("corn", ["low", "high"], [0.0, 0.0, 0.0, 1.0, 0.0]),
     ]);
-    let shown = chart(json!({"chart": "confusion_matrix", "result": both}));
+    let shown = drawn(&both, "confusion_matrix", json!({}));
     assert_eq!(
         titles(&shown),
         [
-            "m [corn] | rmse 0.2000 [val]",
-            "m [soil] | rmse 0.3000 [val]"
+            "m [soil] | cv.accuracy 0.6000 [cv]",
+            "m [corn] | cv.accuracy 0.8000 [cv]"
         ]
     );
     let classes = shown
@@ -881,51 +891,35 @@ fn a_chart_of_several_runs_shows_the_models_of_all_of_them() {
         .map(|panel| panel.x.categories.clone().unwrap());
     assert_eq!(
         classes.collect::<Vec<_>>(),
-        [["low", "high"], ["clay", "sand"]]
+        [["clay", "sand"], ["low", "high"]]
     );
 
-    let _runtime = methods();
-    let options = json!({"x": "steps", "y": "dataset"});
-    let map = chart(json!({"chart": "score_heatmap", "result": both, "options": options}));
-    assert_eq!(cells(&map), [Some(0.2), None, None, Some(0.3)]);
-    let options = json!({"dataset": "Soil"});
-    let shown = chart(json!({"chart": "confusion_matrix", "result": both, "options": options}));
-    assert_eq!(titles(&shown), ["m | rmse 0.3000 [val]"]);
+    let options = json!({"x": "preprocessings", "y": "dataset"});
+    let map = drawn(&both, "score_heatmap", options);
+    assert_eq!(cells(&map), [Some(0.8), None, None, Some(0.6)]);
+    let only = json!([{"op": "filter", "where": {"dataset": "soil"}}]);
+    let shown = asked(&both, only, "confusion_matrix", json!({})).unwrap();
+    assert_eq!(titles(&shown), ["m | cv.accuracy 0.6000 [cv]"]);
 }
 
-/// Three folds score 1, 2 and 3 in one branch: their sample deviation is 1. One final score has
-/// no deviation.
+/// Three folds score 1, 2 and 3 in one branch: their sample deviation is 1. One test score has no
+/// deviation.
 #[test]
 fn a_branch_has_the_sample_deviation_of_its_folds() {
     let _runtime = methods();
-    let row = |branch: &str, fold: &str, score: f64| {
-        let mut row = row(
-            branch,
-            "val",
-            fold,
-            [None, Some(score), Some(score)],
-            [&[], &[]],
-        );
-        let report = json!({"producer_node": branch, "producer_port": null, "partition": "validation",
-            "variant_id": format!("v-{branch}"), "fold_id": fold, "level": "sample"});
-        row["partition"] = if fold == "final" { "test" } else { "val" }.into();
-        row["score_links"] = json!({"val": {"report": report, "purpose": "model_selection"}});
-        row
-    };
-    let folds = [("0", 1.0), ("1", 2.0), ("2", 3.0)].map(|(fold, score)| row("snv", fold, score));
-    let lines = |rows: Vec<Value>, scope: &str| {
-        let mut result = experiment(rows);
-        result["manifest"] = json!({"score_links": "dag-ml.score-links.v1",
-            "run": {"metric": "rmse", "models": {"snv": {"name": "m", "branch": "snv"}}}});
-        let options = json!({"scope": scope});
-        let shown = chart(json!({"chart": "branch_summary", "result": result, "options": options}));
+    let mut run = run("corn", "cv.rmse", &[0.0; 4], &[&[0], &[1], &[2]]);
+    add(&mut run, "m", &[1.0, 2.0, 3.0, 4.0]).branch = vec!["snv".into()];
+    let results = results([run]);
+    let lines = |options: Value| {
+        let shown = drawn(&results, "branch_summary", options);
+        assert_eq!(shown.panels[0].y.categories.as_ref().unwrap(), &["snv"]);
         let Marks::Cells { texts } = shown.panels[0].series[0].marks.clone() else {
             panic!("a table")
         };
         texts
     };
     let expected = [["3", "2.0000", "1.0000", "1.0000", "3.0000"]];
-    assert_eq!(lines(folds.to_vec(), "cv"), expected);
-    let last = lines(vec![row("snv", "final", 4.0)], "refit");
-    assert_eq!(last, [["1", "4.0000", "", "4.0000", "4.0000"]]);
+    assert_eq!(lines(json!({"folds": true})), expected);
+    let expected = [["1", "4.0000", "", "4.0000", "4.0000"]];
+    assert_eq!(lines(json!({"score": "test.rmse"})), expected);
 }

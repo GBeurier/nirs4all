@@ -172,13 +172,13 @@ fn operator_clock<T>(call: impl FnOnce() -> T) -> T {
     value
 }
 
-/// The name of the record of a task. An identifier holds 128 bytes, so a longer name, as in
-/// the inner folds of inner folds, is its digest.
 /// `values` as `rows` rows of the same width.
-fn row_matrix(values: Vec<f64>, rows: usize) -> Matrix {
-    Matrix::new(values, rows).expect("as many values for each row")
+fn row_matrix(values: impl Into<dag_ml_core::Numbers>, rows: usize) -> Matrix {
+    Matrix::from_numbers(values.into(), rows).expect("as many values for each row")
 }
 
+/// The name of the record of a task. An identifier holds 128 bytes, so a longer name, as in
+/// the inner folds of inner folds, is its digest.
 fn lineage_id(task: &NodeTask) -> Result<LineageId> {
     let variant = task.variant_id.as_ref().map_or("base", |id| id.as_str());
     let fold = task.fold_id.as_ref().map_or("full", |id| id.as_str());
@@ -1357,7 +1357,7 @@ pub(crate) fn union_rows(first: &NumericView, second: &NumericView) -> NumericVi
         .collect::<Vec<_>>();
     let second = keep_rows(second, &extra);
     let join = |left: &NumericMatrix, right: &NumericMatrix| NumericMatrix {
-        values: [left.values.as_slice(), right.values.as_slice()].concat(),
+        values: [&left.values[..], &right.values[..]].concat().into(),
         rows: left.rows + right.rows,
         cols: left.cols,
     };
@@ -1394,7 +1394,7 @@ fn matrix(values: &NumericMatrix) -> Result<MatrixRef<'_>> {
 
 fn owned(matrix: n4m::Matrix) -> NumericMatrix {
     NumericMatrix {
-        values: matrix.data,
+        values: matrix.data.into(),
         rows: matrix.rows,
         cols: matrix.cols,
     }
@@ -2500,7 +2500,7 @@ impl MethodsEstimatorController {
                         origins: (0..originals).collect(),
                     }],
                 };
-                let (mut values, mut targets) = (Vec::new(), Vec::new());
+                let (mut values, mut targets) = (Vec::new(), Vec::<f64>::new());
                 let mut mixing = mixes.then(Vec::new);
                 // Each source is changed alone, with the same draws. A mix takes whole rows.
                 let sources = self.shared.sources_apart(node_id, features, mixes)?;
@@ -2584,7 +2584,7 @@ impl MethodsEstimatorController {
                                     })
                             })
                             .collect::<Result<Vec<_>>>()?;
-                        targets.extend(y.values);
+                        targets.extend(&y.values);
                         mixing.extend(parents);
                     }
                 }
@@ -2595,11 +2595,15 @@ impl MethodsEstimatorController {
                     let origins = runs.iter().flat_map(|run| run.origins.iter().copied());
                     let rows = (0..fit.x.rows).chain(origins).collect::<Vec<_>>();
                     let mut appended = pick_rows(fit, &rows);
-                    appended.x.values.truncate(fit.x.values.len());
-                    appended.x.values.extend(values);
+                    let mut cells = appended.x.values.into_vec();
+                    cells.truncate(fit.x.values.len());
+                    cells.extend(values);
+                    appended.x.values = cells.into();
                     if let (true, Some(y)) = (mixes, &mut appended.y) {
-                        y.values.truncate(y.values.len() - targets.len());
-                        y.values.extend(targets);
+                        let mut cells = std::mem::take(&mut y.values).into_vec();
+                        cells.truncate(cells.len() - targets.len());
+                        cells.extend(targets);
+                        y.values = cells.into();
                     }
                     let origins = appended.sample_ids.split_off(fit.x.rows);
                     let generated = dag_ml_core::runtime::generated_sample_ids(
@@ -2639,7 +2643,14 @@ impl MethodsEstimatorController {
                     appended
                 } else {
                     let (rows, cols) = (fit.x.rows, fit.x.cols);
-                    with_features(fit, NumericMatrix { values, rows, cols })
+                    with_features(
+                        fit,
+                        NumericMatrix {
+                            values: values.into(),
+                            rows,
+                            cols,
+                        },
+                    )
                 };
                 augmented.validate("augmentation output", false)?;
                 Arc::new(FeatureSet {
@@ -2936,7 +2947,7 @@ impl MethodsEstimatorController {
             }
             let mut predicted = target.original_unit(context, predicted)?;
             if let Some(classes) = method.nearest_class {
-                let values = predicted.values.iter_mut();
+                let values = predicted.values.to_mut().iter_mut();
                 values.for_each(|value| *value = classes.class(*value));
             }
             Ok(row_matrix(predicted.values, predicted.rows))
@@ -3646,7 +3657,7 @@ mod tests {
                     y_validity_masks: None,
                     sample_ids: vec![SampleId::new("a").unwrap()],
                     x: NumericMatrix {
-                        values: vec![1.0],
+                        values: vec![1.0].into(),
                         rows: 1,
                         cols: 1,
                     },
@@ -3947,7 +3958,7 @@ mod tests {
                             cols: self.predict[0].1.len(),
                         },
                         y: self.predict_y.as_ref().map(|y| NumericMatrix {
-                            values: y.clone(),
+                            values: y.clone().into(),
                             rows: y.len(),
                             cols: 1,
                         }),
@@ -4662,7 +4673,7 @@ mod tests {
                 Some(&params),
                 &FitInputs::new(
                     matrix(&NumericMatrix {
-                        values: raw_x.concat(),
+                        values: raw_x.concat().into(),
                         rows: raw_x.len(),
                         cols: raw_x[0].len(),
                     })
@@ -5375,7 +5386,7 @@ mod tests {
                 .map(|id| self.x[row_index(id)].clone())
                 .collect::<Vec<_>>();
             let x = NumericMatrix {
-                values: rows.concat(),
+                values: rows.concat().into(),
                 rows: rows.len(),
                 cols: rows[0].len(),
             };
@@ -7078,12 +7089,12 @@ mod mask_contract_tests {
             x: NumericMatrix {
                 rows: 3,
                 cols: 1,
-                values: vec![10., 20., 30.],
+                values: vec![10., 20., 30.].into(),
             },
             y: Some(NumericMatrix {
                 rows: 3,
                 cols: 2,
-                values: vec![1., 11., 2., 0., 0., 13.],
+                values: vec![1., 11., 2., 0., 0., 13.].into(),
             }),
             target_names: vec!["protein".into(), "moisture".into()],
             y_validity_masks: Some(vec![vec![true, true], vec![true, false], vec![false, true]]),
@@ -7207,7 +7218,7 @@ fn join_feature_datasets(branches: &[&NumericView]) -> Result<NumericView> {
         NumericMatrix {
             rows: first.x.rows,
             cols,
-            values,
+            values: values.into(),
         },
     ))
 }
@@ -7501,12 +7512,12 @@ mod feature_join_alignment_tests {
             x: NumericMatrix {
                 rows: 2,
                 cols: 1,
-                values: vec![1., 2.],
+                values: vec![1., 2.].into(),
             },
             y: Some(NumericMatrix {
                 rows: 2,
                 cols: 1,
-                values: vec![4., 5.],
+                values: vec![4., 5.].into(),
             }),
             target_names: vec!["y".into()],
             y_validity_masks: Some(vec![vec![true], vec![false]]),
@@ -7521,7 +7532,7 @@ mod feature_join_alignment_tests {
         other.y_validity_masks = Some(vec![vec![true], vec![true]]);
         assert!(join_feature_datasets(&[&data, &other]).is_err());
         other = data.clone();
-        other.y.as_mut().unwrap().values[0] = 9.;
+        other.y.as_mut().unwrap().values.to_mut()[0] = 9.;
         assert!(join_feature_datasets(&[&data, &other]).is_err());
         let joined = join_feature_datasets(&[&data, &data]).unwrap();
         assert_eq!(joined.sample_ids, data.sample_ids);

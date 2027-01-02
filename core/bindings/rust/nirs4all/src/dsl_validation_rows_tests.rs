@@ -1,5 +1,6 @@
 //! Datasets that keep rows for the validation or declare folds, and which rows then validate.
 use super::*;
+use dag_ml_results::store::{Column, RowRole};
 
 const TRAIN: [usize; 8] = [0, 2, 3, 5, 6, 8, 9, 11];
 const HELD: [usize; 2] = [1, 7];
@@ -83,13 +84,13 @@ fn learned(record: &Value) -> BTreeSet<String> {
 }
 
 /// The same folds, numbers and models.
-fn same(left: &Value, right: &Value) {
+fn same(left: &Run, right: &Run) {
     assert_eq!(oof(left), oof(right));
     assert_eq!(selected(left), selected(right));
     assert_eq!(predict(left), predict(right));
     assert_eq!(learned(left), learned(right));
-    let scores = |record: &Value| record["results"]["score_set"]["reports"].clone();
-    assert_eq!(scores(left), scores(right));
+    assert!(!left.store().scores.is_empty());
+    assert_eq!(left.store().scores, right.store().scores);
 }
 
 #[test]
@@ -112,18 +113,20 @@ fn a_splitter_wins_over_the_folds_and_the_validation_rows_of_the_dataset() {
     // The results number the rows of the dataset, with those that the run leaves out.
     let mut labelled = given;
     labelled["dataset"]["metadata"] = json!({"place": (0..12).collect::<Vec<_>>()});
-    let results = &run(split_ridge(), &labelled).unwrap()["results"];
-    for row in results["predictions"].as_array().unwrap() {
-        let rows = row["sample_indices"].as_array().unwrap().iter();
-        let rows = Vec::from_iter(rows.map(|row| row.as_u64().unwrap() as usize));
+    let all = json!({"keep_predictions": "all"});
+    let numbered = run_with(split_ridge(), &labelled, all).unwrap();
+    for line in numbered.lines(json!({})) {
+        let rows: Vec<usize> = serde_json::from_value(line["places"].clone()).unwrap();
         let named = rows.iter().map(|row| json!(name(*row)));
-        assert_eq!(row["sample_ids"], named.collect::<Value>());
-        assert_eq!(row["partition"] == "test", rows == TEST);
+        assert_eq!(line["sample_ids"], named.collect::<Value>());
+        assert_eq!(line["partition"] == "test", rows == TEST);
     }
-    let places = &results["manifest"]["run"]["samples"]["metadata"]["place"];
-    for (row, place) in places.as_array().unwrap().iter().enumerate() {
-        let read = !HELD.contains(&row);
-        assert_eq!(*place, json!(read.then_some(row)));
+    let samples = &numbered.store().samples;
+    let read = |row: usize| (!HELD.contains(&row)).then_some(row as i64);
+    let places = Column::Integer((0..12).map(read).collect());
+    assert_eq!(samples.metadata, [("place".to_string(), places)]);
+    for (row, role) in samples.role.iter().enumerate() {
+        assert_eq!(*role == RowRole::Unused, HELD.contains(&row), "{row}");
     }
     // Without test rows, they are the test rows.
     let found = run(split_ridge(), &with_folds(mixed(Some("val"), None))).unwrap();
@@ -131,10 +134,10 @@ fn a_splitter_wins_over_the_folds_and_the_validation_rows_of_the_dataset() {
     same(&found, &plain);
     let tested = "The 2 rows that the dataset keeps for the validation (partition `val`) are the test rows of the run: the splitter of the recipe makes the validation, and the dataset has no test rows.";
     assert_eq!(said(&found), [tested, folds]);
-    let chart =
-        json!({"chart": "folds", "dataset": mixed(Some("val"), None), "result": found}).to_string();
-    let chart = crate::charts::chart_json(&chart, "description").unwrap();
-    assert!(String::from_utf8(chart).unwrap().contains("Test (2)"));
+    let chart = json!({"chart": "folds", "dataset": mixed(Some("val"), None)});
+    let chart = serde_json::from_value(chart).unwrap();
+    let chart = crate::charts::describe(&chart, Some(&found.0.results())).unwrap();
+    assert!(json!(chart).to_string().contains("Test (2)"));
     // The folds of a request say the same as those of the record.
     let listed = json!({"folds": [
         {"fold_id": "a", "train_sample_ids": [name(0), name(2)], "validation_sample_ids": [name(3)]},
@@ -192,27 +195,22 @@ fn a_transfer_does_not_learn_from_the_validation_rows() {
     let transfer = |data: Value| {
         let mode = RetrainMode::Transfer { new_model: None };
         let (model, data) = (ModelSource::Run(&made), bytes(&data));
-        retrain_model(model, &data, mode, None, &library(), "run:transfer").unwrap()
+        let made = retrain_model(model, &data, mode, None, &library(), "run:transfer").unwrap();
+        (made.warnings.clone(), made.file().unwrap())
     };
-    let predicted = |model: &crate::n4a_owner_native::NativeRetrained| {
+    let predicted = |model: &crate::n4a::OwnedN4a| {
         let rows = bytes(&dataset(&[(0, "predict"), (5, "predict")]));
-        let answer = predict_model(
-            &model.container,
-            &rows,
-            "predict",
-            &library(),
-            "run:predict",
-        );
+        let answer = predict_model(model, &rows, "predict", &library(), "run:predict");
         let answer = answer.unwrap().answer_json().unwrap();
         answer["outputs"][0]["predictions"][0]["values"].clone()
     };
-    let found = transfer(mixed(Some("val"), Some("test")));
+    let (warnings, found) = transfer(mixed(Some("val"), Some("test")));
     let known =
         "the model learns from 8 of 10 training rows, as the final model of a run with these folds";
-    assert!(found.warnings.contains(&known.to_string()));
-    let plain = transfer(mixed(None, Some("test")));
+    assert!(warnings.contains(&known.to_string()));
+    let (_, plain) = transfer(mixed(None, Some("test")));
     assert_eq!(predicted(&found), predicted(&plain));
-    let all = transfer(mixed(Some("train"), Some("test")));
+    let (_, all) = transfer(mixed(Some("train"), Some("test")));
     assert_ne!(predicted(&found), predicted(&all));
 }
 
@@ -229,12 +227,16 @@ fn each_recipe_of_a_run_reads_the_validation_of_the_dataset_apart() {
         "datasets": [{"dataset": data}],
         "pipelines": recipes.iter().map(recipe).collect::<Vec<_>>(),
     });
-    let together =
-        crate::pipeline_workflow::run(&request, "spectra", &library(), "dsl-test").unwrap();
-    for (found, dsl) in together["runs"].as_array().unwrap().iter().zip(recipes) {
+    let together = crate::test_results::run(&request, "spectra", &library(), "dsl-test").unwrap();
+    let crate::run_output::RunOutput { record, stores } = &together.0;
+    let records = record["runs"].as_array().unwrap();
+    assert_eq!((records.len(), stores.len()), (2, 2));
+    for ((record, store), dsl) in records.iter().zip(stores).zip(recipes) {
+        let (record, stores) = (record.clone(), vec![store.clone()]);
+        let found = Run(crate::run_output::RunOutput { record, stores });
         let alone = run(dsl, &data).unwrap();
-        same(found, &alone);
-        assert_eq!(said(found), said(&alone));
+        same(&found, &alone);
+        assert_eq!(said(&found), said(&alone));
     }
 }
 
@@ -251,15 +253,12 @@ fn a_model_and_its_file_know_the_dataset_that_trained_them() {
         let made = run(dsl, &data).unwrap();
         let archive = crate::n4a_owner_native::recipe_archive(&made, Default::default()).unwrap();
         let read = crate::n4a_owner_native::recipe_record(&archive).unwrap();
-        for model in [&made, &read] {
+        for model in [&*made, &read] {
             for (given, expected) in [(&data, true), (&other, false)] {
-                let asked = json!({"model": model, "dataset": given});
-                assert_eq!(trained_on(&asked), Ok(expected));
+                assert_eq!(trained_on(model, given), Ok(expected));
             }
         }
     }
-    let error = trained_on(&json!({"model": {}, "dataset": data})).unwrap_err();
-    assert!(error.contains("the record of a run"), "{error}");
 }
 
 /// Names that mean the same sample in every dataset.
@@ -302,7 +301,7 @@ fn the_rows_that_validate_one_candidate_are_new_to_its_model() {
         );
         let told = made.unwrap()["training_overlap"].to_string();
         assert!(told.contains(overlap), "{told}");
-        // The same rows with the file of the model.
+        // The file of the model does not name the samples of its training.
         let rows = ConformalRows {
             sample_ids: held.to_vec(),
             predictions: vec![vec![0.0]; 2],
@@ -310,12 +309,12 @@ fn the_rows_that_validate_one_candidate_are_new_to_its_model() {
             ..Default::default()
         };
         let options: ConformalOptions = serde_json::from_value(options.clone()).unwrap();
-        let (made, ..) = calibrate_container(&archive, &rows, options, budget()).unwrap();
-        assert!(
-            made.training_overlap.contains(overlap),
-            "{}",
-            made.training_overlap
-        );
+        let (made, _, file) = calibrate_container(&archive, &rows, &options).unwrap();
+        assert_eq!(made.training_overlap, "not checked");
+        // The caller knows the samples of its calibration, and the file does not name them.
+        assert_eq!(made.sample_ids, held);
+        let file = String::from_utf8(file).unwrap();
+        assert!(!file.contains(&held[0]), "{file}");
     }
 }
 
@@ -323,24 +322,6 @@ fn the_rows_that_validate_one_candidate_are_new_to_its_model() {
 fn unnamed(mut data: Value) -> Value {
     data["numbered_rows"] = json!(true);
     data
-}
-
-/// Without the list of unnamed rows, only a shared name proves that the model has seen a sample.
-#[test]
-fn a_model_without_the_mark_never_says_that_it_has_not_seen_the_rows() {
-    use crate::pipeline_uncertainty::known_samples;
-    let set = |names: &[&str]| BTreeSet::from_iter(names.iter().map(ToString::to_string));
-    let trained = || set(&["s0", "s1"]);
-    let ask = |unnamed, names: &[&str], numbers: &[&str], same| {
-        let names = names.iter().map(ToString::to_string).collect::<Vec<_>>();
-        let rows = (names.as_slice(), &set(numbers));
-        known_samples(trained(), unnamed, &BTreeMap::new(), &rows, same)
-    };
-    assert_eq!(ask(None, &["s1", "s2"], &[], false), Some(trained()));
-    assert_eq!(ask(None, &["lot3"], &[], false), None);
-    assert_eq!(ask(None, &["s0", "s1"], &["s0", "s1"], false), None);
-    assert_eq!(ask(None, &["s0"], &["s0"], true), Some(trained()));
-    assert_eq!(ask(Some(set(&[])), &["lot3"], &[], false), Some(trained()));
 }
 
 /// The scans of a leaf have its name and none of their own. The model keeps this name, and new rows
@@ -361,7 +342,7 @@ fn the_samples_of_scans_are_compared_with_those_of_the_training() {
         data["dataset"]["y"]["values"][0] = json!(first as f64 + 0.5);
         data
     };
-    let model = crate::pipeline_workflow::run(
+    let model = crate::test_results::run(
         &json!({"dataset": scans(0), "pipeline": [ridge()], "repetition": "leaf"}),
         "spectra",
         &library(),
@@ -461,13 +442,11 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
         let made = calibrate(&asked, None, None, &library(), "calibration", budget());
         let told = made.unwrap()["training_overlap"].to_string();
         assert!(told.contains(overlap), "{told}");
-        // The file of the model answers as the run.
         let read: ModelCalibration = serde_json::from_str(&asked).unwrap();
-        let mut opened = Model::run(model.clone(), &library(), "file").unwrap();
-        let (seen, mut options) = read.calibrate(&mut opened, "file").unwrap();
-        options.training_ids = None;
+        let mut opened = Model::run(Value::clone(model), &library(), "file").unwrap();
+        let (seen, options) = read.calibrate(&mut opened, "file").unwrap();
         let archive = crate::n4a_owner_native::recipe_archive(model, Default::default()).unwrap();
-        let (made, ..) = calibrate_container(&archive, &seen, options, budget()).unwrap();
+        let (made, ..) = calibrate_container(&archive, &seen, &options).unwrap();
         assert!(
             made.training_overlap.contains(overlap),
             "{}",
@@ -490,7 +469,7 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
         for rows in [&asked_rows, &third, &unnamed(third.clone())] {
             let mut asked = json!({"dataset": rows});
             let of_file = predict_rows(&archive, &asked, &library(), "run:file").unwrap();
-            asked["model"] = model.clone();
+            asked["model"] = Value::clone(model);
             let of_run = crate::pipeline_workflow::predict(&asked, &library(), "run").unwrap();
             for answer in [of_file, of_run] {
                 let block = &answer["outputs"][0]["predictions"][0];
@@ -614,7 +593,8 @@ fn the_first_of_two_splitters_chooses_the_test_rows() {
             });
         let expected = dataset(&rows.collect::<Vec<_>>());
         let preview = json!({"chart":"folds", "dataset":dataset(&every), "options":{"pipeline":with_first(place)}});
-        let chart = crate::charts::describe(&serde_json::from_value(preview).unwrap()).unwrap();
+        let chart =
+            crate::charts::describe(&serde_json::from_value(preview).unwrap(), None).unwrap();
         let found = run(with_first(place), &dataset(&every)).unwrap();
         assert_eq!(chart.folds, shown_folds(&found));
         let test = chart.panels[0].series.last().unwrap();
@@ -624,7 +604,7 @@ fn the_first_of_two_splitters_chooses_the_test_rows() {
         assert!(oof(&found)
             .iter()
             .all(|rows| rows.keys().all(|id| !held.contains(id))));
-        let told = found["results"].to_string();
+        let told = found.store().run.notices.join("\n");
         assert!(
             told.contains("3 of the 12 training rows are the test rows"),
             "{told}"
@@ -699,17 +679,20 @@ fn the_rows_left_out_of_a_record_keep_their_numbers_and_empty_groups_make_a_bloc
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": split_ridge()});
     let numbers = (0..count).map(|row| 2 * row + 1).collect::<Vec<_>>();
     let record = json!({"dataset": data, "pipeline": recipe, "row_numbers": numbers});
-    let found = crate::pipeline_workflow::run(&record, "", &library(), "numbered-test").unwrap();
+    let found = crate::test_results::run(&record, "", &library(), "numbered-test").unwrap();
     let told = said(&found);
     let told = told
         .iter()
         .filter(|text| text.contains("have no label in 'groups'"));
     assert_eq!(told.count(), 1);
     let names = data["dataset"]["sample_ids"].as_array().unwrap();
-    for row in found["results"]["predictions"].as_array().unwrap() {
-        let rows = row["sample_indices"].as_array().unwrap().iter();
-        let named = rows.map(|row| names[(row.as_u64().unwrap() as usize - 1) / 2].clone());
-        assert_eq!(row["sample_ids"], named.collect::<Value>());
+    let lines = found.lines(json!({}));
+    assert!(!lines.is_empty());
+    for line in lines {
+        let rows: Vec<usize> = serde_json::from_value(line["places"].clone()).unwrap();
+        assert!(rows.iter().all(|row| row % 2 == 1), "{rows:?}");
+        let named = rows.iter().map(|row| names[(row - 1) / 2].clone());
+        assert_eq!(line["sample_ids"], named.collect::<Value>());
     }
 }
 
@@ -836,7 +819,7 @@ fn transformations_show_held_rows_and_bands_after_fitting_on_train() {
         "{}",
         made["notices"]
     );
-    assert!(made.get("results").is_none());
+    assert!(made.0.stores.is_empty());
     let block = made["blocks"].as_array().unwrap().last().unwrap();
     assert_eq!(block["sample_ids"].as_array().unwrap().len(), TRAIN.len());
     let held = &block["held_out"];
@@ -869,11 +852,11 @@ fn fold_chart_previews_repeated_and_grouped_rows() {
     let pipeline = json!([split, {"model":{"class":RIDGE}}]);
     let preview =
         json!({"chart":"folds", "dataset":item, "options":{"pipeline":pipeline,"random_state":7}});
-    let chart = crate::charts::describe(&serde_json::from_value(preview).unwrap()).unwrap();
+    let chart = crate::charts::describe(&serde_json::from_value(preview).unwrap(), None).unwrap();
     let mut request = item;
     request["pipeline"] = pipeline;
     request["random_state"] = json!(7);
-    let trained = crate::pipeline_workflow::run(&request, "", &library(), "compare").unwrap();
+    let trained = crate::test_results::run(&request, "", &library(), "compare").unwrap();
     assert_eq!(chart.folds, shown_folds(&trained));
     assert_eq!(chart.folds.as_array().unwrap().len(), 6);
 }
@@ -887,7 +870,7 @@ fn fold_chart_previews_fixed_native_steps() {
     let pipeline = json!([{"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}}},
                           {"model": {"class": RIDGE}}]);
     let preview = json!({"chart":"folds", "dataset":data, "options":{"pipeline":pipeline}});
-    let chart = crate::charts::describe(&serde_json::from_value(preview).unwrap()).unwrap();
+    let chart = crate::charts::describe(&serde_json::from_value(preview).unwrap(), None).unwrap();
     let trained = run(pipeline, &data).unwrap();
     assert_eq!(chart.folds, shown_folds(&trained));
 }

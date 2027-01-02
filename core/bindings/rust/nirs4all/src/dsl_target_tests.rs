@@ -229,7 +229,7 @@ fn a_stored_model_never_predicts_without_the_states_of_its_target() {
         );
     }
 
-    let retrained = crate::pipeline_workflow::run(
+    let retrained = crate::test_results::run(
         &json!({"dataset": data, "pipeline": record["config"]["pipeline"]}),
         "spectra",
         &library(),
@@ -419,8 +419,7 @@ fn points_learned_from_the_training_rows_give_the_run_of_the_written_points() {
         assert_eq!(oof(&record), oof(&expected));
         assert_eq!(predict_rows(&record, &NEW), predict_rows(&expected, &NEW));
         assert_eq!(record["config"]["pipeline"]["dsl"], steps);
-        let notices = &record["results"]["manifest"]["run"]["notices"];
-        let told = notices.as_array().unwrap().iter().filter_map(Value::as_str);
+        let told = record.store().run.notices.iter();
         let told = told.filter(|text| text.contains("learned the points of its cut"));
         let [told] = told.collect::<Vec<_>>().try_into().unwrap();
         let points = told.rsplit(": ").next().unwrap().split(", ");

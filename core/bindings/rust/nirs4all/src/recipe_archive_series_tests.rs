@@ -80,17 +80,12 @@ fn with(made: fn(&Value, &[usize]) -> Value, alone: bool) -> Value {
     data
 }
 
-fn trained(steps: &Value, data: &Value) -> Result<Value, String> {
+fn trained(steps: &Value, data: &Value) -> Result<Run, String> {
     let record = json!({
         "dataset": data,
         "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps},
     });
-    Ok(crate::pipeline_workflow::run(
-        &record,
-        "",
-        &library(),
-        "series",
-    )?)
+    Ok(crate::test_results::run(&record, "", &library(), "series")?)
 }
 
 fn asked(record: &Value, data: &Value) -> Result<Value, String> {

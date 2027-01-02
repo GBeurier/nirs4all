@@ -1,6 +1,6 @@
 //! The rows after the steps of a stored model, against values computed here from their formula.
 use super::*;
-use crate::pipeline_workflow::pipeline_steps::pipeline_steps;
+use crate::pipeline_workflow::pipeline_steps::steps_of;
 use crate::pipeline_workflow::transform;
 
 type Table = Vec<Vec<f64>>;
@@ -101,7 +101,7 @@ fn new_rows_go_through_the_fitted_steps() {
     let after = ask(&record, &new, json!("snv")).unwrap();
     same(&after[0]["values"], &snv(&new));
 
-    let described = pipeline_steps(&record).unwrap();
+    let described = steps_of(&record).unwrap();
     let names = described.iter().map(|step| (&step["name"], &step["kind"]));
     let on_rows = json!("transform");
     assert_eq!(
@@ -177,7 +177,7 @@ fn each_source_keeps_its_place_and_its_name() {
     let dsl = json!([{"class": SNV}, model()]);
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl});
     let request = json!({"dataset": data, "pipeline": recipe});
-    let record = crate::pipeline_workflow::run(&request, "", &library(), "step-sources").unwrap();
+    let record = crate::test_results::run(&request, "", &library(), "step-sources").unwrap();
     let mut rows = data.clone();
     rows["dataset"]["partitions"]["values"] = json!(vec!["predict"; 12]);
     rows["dataset"]["partitions"]["dtype"] = json!("<U7");

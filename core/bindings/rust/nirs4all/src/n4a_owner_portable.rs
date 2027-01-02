@@ -18,8 +18,8 @@ use dag_ml_core::{
     numeric_predict_feature_content_fingerprint, ArtifactLoadMode, ExecutionPlan,
     ExternalDataPlanEnvelope, InitialFullRefitPackage, NodeId, NumericMatrix, NumericView, Phase,
     PortablePredictorPackage, PredictCohortConstructionRequest, PredictCohortRole,
-    RefitArtifactRecord, SampleId, SampleRelationSet, Shared, StateBytes, TrainingOutcome,
-    TrainingReplayRequest, TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
+    RefitArtifactRecord, SampleId, SampleRelationSet, Shared, StateBytes, TrainingReplayRequest,
+    TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
 };
 use nirs4all_io_core::{canonical_json::parse_json_value, public_dataset as io};
 use nirs4all_io_dagml::{methods_pls_predict_cohort, DatasetPackage, PackageProvider};
@@ -29,7 +29,7 @@ use crate::archive_codec::sha256;
 use crate::n4a::*;
 use crate::n4a_owner::{inspect_n4a_semantics, owner_snapshot, OwnerContentInspection};
 use crate::n4a_physical::{scan_json_charged, try_copy, Ledger};
-use crate::native_pipeline_contract::validate_parts;
+use crate::native_pipeline_contract::validate_package;
 
 // File-relative path: this helper follows the module into every crate mounting it.
 #[path = "io_package_provider.rs"]
@@ -340,44 +340,18 @@ fn resolve_owner_references(
     Ok(())
 }
 
-/// The training outcome that a declared `EvidenceFor` link gives to the model. No other
-/// content is searched for it.
-fn training_evidence<'a>(
-    graph: &ArtifactFacetGraph,
-    context: &'a FacetValidationContext<'_>,
-    root_id: &str,
-) -> ActionResult<&'a ValidatedOwnerArtifact> {
-    let links = graph.links.iter().filter(|link| {
-        link.owner == "dag-ml"
-            && link.relation == ArtifactFacetRelation::EvidenceFor
-            && link.target_artifact == root_id
-    });
-    let sources: BTreeSet<_> = links.map(|link| &link.source_artifact).collect();
-    let [evidence] = Vec::from_iter(sources)[..] else {
-        return Err(unsupported("a model has one training outcome"));
-    };
-    let evidence = context.owner_proofs.get(evidence);
-    evidence
-        .filter(|proof| proof.training_outcome().is_some())
-        .ok_or_else(|| mismatch("the training outcome of the model is absent"))
-}
-
 /// Closed native profile shared by actions and the read-only training view:
 /// the complete recipe/parameter/graph/owner-state contract, portable-only
 /// artifact loading and native controller families. All checks are static and
 /// precede any MethodsRuntime loading.
 fn validate_closed_native_profile(
-    package: &dag_ml_core::PortablePredictorPackage,
-    outcome: &dag_ml_core::TrainingOutcome,
+    package: &PortablePredictorPackage,
     recipe: &StoredRecipe,
     source_id: &str,
 ) -> ActionResult<()> {
-    validate_parts(
-        &recipe.record(package, outcome, source_id),
-        outcome,
-        package,
-    )
-    .map_err(|detail| mismatch(format!("canonical recipe contract: {detail}")))?;
+    let config = recipe.config(&package.template.campaign, source_id);
+    validate_package(&config, package)
+        .map_err(|detail| mismatch(format!("canonical recipe contract: {detail}")))?;
     if package
         .artifact_bindings
         .iter()
@@ -476,34 +450,24 @@ impl StoredTraining {
 }
 
 pub(crate) enum StoredFit {
-    Scored {
-        outcome: Box<ValidatedOwnerArtifact>,
-        package: Box<ValidatedOwnerArtifact>,
-    },
+    /// The refitted winner of a run with folds.
+    Scored(Box<PortablePredictorPackage>),
     /// A fit on every row, without folds.
     Unscored(Box<InitialFullRefitPackage>),
 }
 
 impl StoredFit {
-    /// The outcome and the package of a fit with folds.
-    pub(crate) fn scored(&self) -> ActionResult<(&TrainingOutcome, &PortablePredictorPackage)> {
+    /// The package of a fit with folds.
+    pub(crate) fn scored(&self) -> ActionResult<&PortablePredictorPackage> {
         match self {
-            Self::Scored { outcome, package } => Ok((
-                outcome.training_outcome().expect("checked at reading"),
-                package.predictor_package().expect("checked at reading"),
-            )),
+            Self::Scored(package) => Ok(package),
             Self::Unscored(_) => Err(unsupported("this model was fitted without folds")),
         }
     }
 
     pub(crate) fn plan(&self) -> &ExecutionPlan {
         match self {
-            Self::Scored { outcome, .. } => {
-                &outcome
-                    .training_outcome()
-                    .expect("checked at reading")
-                    .effective_plan
-            }
+            Self::Scored(package) => &package.effective_plan,
             Self::Unscored(package) => &package.effective_plan,
         }
     }
@@ -511,9 +475,8 @@ impl StoredFit {
     /// The state of every fitted step, without the models of the folds.
     pub(crate) fn states(&self) -> Vec<(&RefitArtifactRecord, &StateBytes)> {
         let (records, states): (Vec<_>, _) = match self {
-            Self::Scored { outcome, .. } => {
-                let outcome = outcome.training_outcome().expect("checked at reading");
-                let bundle = &outcome.execution_bundle;
+            Self::Scored(package) => {
+                let bundle = &package.execution_bundle;
                 let records = bundle.refit_artifacts.iter();
                 (records.collect(), &bundle.raw_artifact_payloads)
             }
@@ -529,17 +492,19 @@ impl StoredFit {
         states.collect()
     }
 
+    /// What names the training that made the model.
     pub(crate) fn fingerprint(&self) -> &str {
         match self {
-            Self::Scored { outcome, .. } => {
-                &outcome
-                    .training_outcome()
-                    .expect("checked at reading")
-                    .outcome_fingerprint
-            }
+            Self::Scored(package) => &package.training_outcome.outcome_fingerprint,
             Self::Unscored(package) => &package.package_fingerprint,
         }
     }
+}
+
+/// The name of the run that made this model.
+pub(crate) fn run_of(package: &PortablePredictorPackage) -> &str {
+    let id = &package.training_outcome.outcome_id;
+    id.strip_prefix("outcome:").unwrap_or(id)
 }
 
 /// Shared extraction after complete owner member/proof/link validation.
@@ -598,18 +563,13 @@ fn stored_training_from_owner_context(
             inner_output: None,
         });
     };
-    let evidence = training_evidence(graph, context, &root_id)?;
-    let outcome = evidence.training_outcome().expect("selected by its type");
-    validate_closed_native_profile(package, outcome, &recipe, source_id)?;
+    validate_closed_native_profile(package, &recipe, source_id)?;
     let inner = package.run_output_bindings.first();
     Ok(StoredTraining {
-        fit: StoredFit::Scored {
-            outcome: Box::new(evidence.clone()),
-            package: Box::new(proof.clone()),
-        },
+        inner_output: inner.map(|_| package.output_bindings[0].node_id.clone()),
+        fit: StoredFit::Scored(Box::new(package.clone())),
         source_id: asked,
         recipe,
-        inner_output: inner.map(|_| package.output_bindings[0].node_id.clone()),
     })
 }
 
@@ -745,13 +705,8 @@ pub(crate) fn prepare_action(
         return Err(mismatch("selected source differs from owner binding"));
     }
     // Reuse the existing complete recipe/parameter/graph/owner-state contract.
-    // Select the outcome by its declared evidence role, never by scanning bodies
-    // for a convenient training record or accepting a caller-provided witness.
-    // An unscored model has no such outcome: its own package is the evidence.
     if let Some(package) = proof.predictor_package() {
-        let evidence = training_evidence(&snapshot.graph, &snapshot.context, &root_id)?;
-        let outcome = evidence.training_outcome().expect("selected by its type");
-        validate_closed_native_profile(package, outcome, &recipe, source_id)?;
+        validate_closed_native_profile(package, &recipe, source_id)?;
     }
     let raw = decode_record(request.record, request.memory_budget)?;
     if has_series(&raw, source_id) {
@@ -797,7 +752,7 @@ pub(crate) fn prepare_action(
     let x = NumericMatrix {
         rows: physical.rows,
         cols: physical.cols,
-        values: physical.values,
+        values: physical.values.into(),
     };
     if physical.data_content_profile != "n4a-matrix-f64-le.v1"
         || numeric_predict_feature_content_fingerprint(&x)? != physical.data_content_fingerprint
@@ -838,26 +793,23 @@ pub(crate) fn prepare_action(
         target_content_fingerprint: None,
     }
     .derive()?;
-    // DAG-ML compares an unscored model with its training relations too.
-    let trained = proof
-        .initial_refit_package()
-        .map(|package| &package.training_relations);
-    let coordinator = trained.unwrap_or(&relations);
-    let canonical_relation_fingerprint = coordinator
-        .fingerprint()
-        .map_err(dag_ml_core::DagMlError::from)?;
+    // DAG-ML compares an unscored model with the fingerprint of its training relations too.
+    let relation_fingerprint = match proof.initial_refit_package() {
+        Some(_) => requirement.relation_fingerprint.clone(),
+        None => Some(
+            relations
+                .fingerprint()
+                .map_err(dag_ml_core::DagMlError::from)?,
+        ),
+    };
     let envelope = ExternalDataPlanEnvelope {
         schema_version: 2,
         schema_fingerprint: requirement.schema_fingerprint.clone(),
         plan_fingerprint: requirement.plan_fingerprint.clone(),
-        relation_fingerprint: if trained.is_some() {
-            requirement.relation_fingerprint.clone()
-        } else {
-            Some(canonical_relation_fingerprint.clone())
-        },
+        relation_fingerprint,
         data_content_fingerprint: Some(physical.data_content_fingerprint),
         target_content_fingerprint: None,
-        coordinator_relations: Some(coordinator.clone()),
+        coordinator_relations: Some(relations),
         predict_cohort: Some(cohort),
     };
     envelope.validate()?;
@@ -1208,12 +1160,12 @@ fn n4a_training_view_report<C: N4aMemberBytes>(container: &C) -> Value {
     let budget = container.metadata().memory_budget();
     let stored = read_stored_training(container, budget);
     let read = stored.and_then(|stored| {
-        let (outcome, _) = stored.fit.scored()?;
+        let package = stored.fit.scored()?;
         Ok(json!({
             "status": "readable", "source_id": stored.source_id,
-            "run_id": outcome.run_id,
-            "selected_variant_id": outcome.selected_variant_id,
-            "outcome_fingerprint": outcome.outcome_fingerprint,
+            "run_id": run_of(package),
+            "selected_variant_id": package.execution_bundle.selected_variant_id,
+            "outcome_fingerprint": package.training_outcome.outcome_fingerprint,
         }))
     });
     match read {

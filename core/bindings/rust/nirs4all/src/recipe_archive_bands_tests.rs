@@ -63,7 +63,8 @@ fn fit(data: &Value) -> Value {
     let pls = json!([{"model": {"class": PLS, "params": {"n_components": 4}}}]);
     let record =
         json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": pls}});
-    crate::pipeline_workflow::run(&record, "", &library(), "bands").unwrap()
+    let run = crate::test_results::run(&record, "", &library(), "bands");
+    run.unwrap().0.record
 }
 
 /// The predictions of the model for a dataset, and the warnings.

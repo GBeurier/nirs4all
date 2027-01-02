@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::methods::facets::*;
 use dag_ml_core::artifact_facets::*;
-use dag_ml_core::{ExternalDataPlanEnvelope, NumericView, RunId, TrainingOutcome};
+use dag_ml_core::{ExternalDataPlanEnvelope, NumericView, RunId};
 
 use crate::methods_library::configure_attested_methods_runtime;
 use crate::n4a::*;
@@ -17,18 +17,18 @@ use crate::pipeline_workflow::dsl_cut_target::{CUT_POINTS, CUT_TARGETS};
 
 #[path = "recipe_archive.rs"]
 pub(crate) mod recipe_archive;
-pub(crate) use recipe_archive::unscored_archive;
+pub(crate) use recipe_archive::{attachment, unscored_archive};
 pub use recipe_archive::{recipe_archive, recipe_record};
 #[path = "fitted_model.rs"]
 mod fitted_model;
 pub(crate) use fitted_model::keep_trained;
+pub(crate) use fitted_model::model_fields;
 pub use fitted_model::{
     host_model, host_step, model_steps, predict_model, predict_request, predict_rows,
     retrain_model, retrain_request, transform_rows, ModelFile, ModelSource,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use fitted_model::{is_external_model, predict_external};
-pub(crate) use fitted_model::{model_fields, retrains_run};
 
 /// Explicit runtime identity; evaluated only after all static checks.
 #[derive(Clone, Copy)]
@@ -303,12 +303,24 @@ impl RetrainMode {
 
 /// A new model from a stored one.
 pub struct NativeRetrained {
-    pub container: OwnedN4a,
+    /// The file of a fit without folds, which has no score. `None` for a full training: its models
+    /// are in `run`.
+    pub container: Option<OwnedN4a>,
     pub source_id: String,
-    /// `None` for a fit without folds, which has no score.
-    pub outcome: Option<TrainingOutcome>,
-    /// Rows of the record that the fit did not use.
+    /// The results of a full training.
+    pub run: Option<crate::run_output::RunOutput>,
+    /// Rows of the record that the fit did not use, and what the file of the first model left out.
     pub warnings: Vec<String>,
+}
+
+impl NativeRetrained {
+    /// The file of the new model.
+    pub fn file(self) -> ActionResult<OwnedN4a> {
+        match (self.container, self.run) {
+            (None, Some(run)) => recipe_archive(&run.record, N4aMemoryBudget::host_allocator()),
+            (made, _) => Ok(made.expect("a fit without folds has its file")),
+        }
+    }
 }
 
 /// Fit the stored recipe on `request.record` and seal a new archive. A full retrain

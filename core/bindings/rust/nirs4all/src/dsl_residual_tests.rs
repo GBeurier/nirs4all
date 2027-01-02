@@ -1,5 +1,7 @@
 //! A residual model against the same models fitted alone, one call for each fit.
 use super::*;
+use crate::test_results::numbers;
+use dag_ml_results::store::ModelRole;
 
 pub(super) const ROWS: usize = 24;
 
@@ -218,8 +220,7 @@ fn a_residual_model_equals_its_two_models_fitted_alone() {
         // Retraining fits the base, the learner and the gate again.
         let request = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
         let retrained =
-            crate::pipeline_workflow::run(&request, "spectra", &library(), "residual-retrain")
-                .unwrap();
+            crate::test_results::run(&request, "spectra", &library(), "residual-retrain").unwrap();
         assert_eq!(oof_rows(&retrained, 0), oof_rows(&record, 0));
         assert_eq!(predict_rows(&retrained, &new), predict_rows(&record, &new));
         if fixed.is_some() {
@@ -230,8 +231,7 @@ fn a_residual_model_equals_its_two_models_fitted_alone() {
         let request =
             json!({"dataset": table(&first, &y, None), "pipeline": record["config"]["pipeline"]});
         let retrained =
-            crate::pipeline_workflow::run(&request, "spectra", &library(), "residual-other")
-                .unwrap();
+            crate::test_results::run(&request, "spectra", &library(), "residual-other").unwrap();
         assert_eq!(gate(&first), 0.0, "the gate of these rows is another one");
         let expected = by_hand(&first, 0.0, &new);
         assert_close(&predict_rows(&retrained, &new), &expected, "other rows");
@@ -273,8 +273,8 @@ fn a_stored_residual_model_gives_the_predictions_of_its_refit() {
     assert_eq!(predict_rows(&other, &held), predict_rows(&record, &held));
 }
 
-/// The rows of the sum of both models have the name of the user. The learner predicts what the base
-/// leaves, so its rows say that they are those of the learner.
+/// The sum of both models has the name of the user. The learner predicts what the base leaves, so
+/// its name says what it is, and it has no score.
 #[test]
 fn a_residual_model_has_the_name_of_the_user() {
     if !crate::methods::test_runtime::available() {
@@ -285,16 +285,18 @@ fn a_residual_model_has_the_name_of_the_user() {
         (json!({"gate": false}), "Residual_pls_regression+ridge"),
     ] {
         let record = run(residual_dsl(options), &full_table()).unwrap();
-        let rows = record["results"]["predictions"].as_array().unwrap().iter();
-        let rows = rows.filter(|row| row["partition"] == "val" && row["fold_id"] == "avg");
-        let rows = rows.map(|row| (row["model_name"].as_str().unwrap(), row));
-        let rows = rows.collect::<BTreeMap<_, _>>();
+        let store = record.store();
         let learner = format!("{name} (learner)");
         let expected = BTreeSet::from(["pls_regression", name, learner.as_str()]);
-        assert_eq!(rows.keys().copied().collect::<BTreeSet<_>>(), expected);
-        let names = serde_json::from_value::<Vec<String>>(rows[name]["sample_ids"].clone());
-        let values = serde_json::from_value::<Vec<f64>>(rows[name]["y_pred"].clone());
-        let own = names.unwrap().into_iter().zip(values.unwrap());
+        let names = store.models.iter().map(|model| model.name.as_str());
+        assert_eq!(names.collect::<BTreeSet<_>>(), expected);
+        let part = store.models.iter().position(|model| model.name == learner);
+        let part = part.unwrap();
+        assert_eq!(store.models[part].role, ModelRole::Part);
+        assert!(score_of(store, part as u32, "cv.rmse").is_err());
+        let line = record.line(json!({"name": name, "partition": "cv", "fold": "folds"}));
+        let names: Vec<String> = serde_json::from_value(line["sample_ids"].clone()).unwrap();
+        let own = names.into_iter().zip(numbers(&line["predicted"]));
         let sum = oof_rows(&record, 0).into_iter();
         let sum = sum.map(|(row, value)| (self::name(row), value));
         assert_eq!(own.collect::<BTreeMap<_, _>>(), sum.collect());

@@ -14,17 +14,16 @@ fn the_results_name_the_charts_of_a_recipe() {
         json!([{"chart_2d": {"renderer": "toy:lines"}}, {"fold_site": {}}, SNV, "y_chart", model]);
     let drawn = run_with(charts.clone(), &data, json!({"charts": true})).unwrap();
     let plain = run(json!([SNV, model]), &data).unwrap();
-    let facts = &drawn["results"]["manifest"]["run"];
     let expected = json!([
         {"keyword": "chart_2d", "chart": "spectra", "column": null, "renderer": "toy:lines"},
         {"keyword": "fold_site", "chart": "folds", "column": "site"},
         {"keyword": "y_chart", "chart": "targets", "column": null},
     ]);
-    assert_eq!(facts["charts"], expected);
+    assert_eq!(drawn.store().run.extra["charts"], expected);
     assert_eq!(drawn["charts"][0]["description"]["renderer"], "toy:lines");
     assert_eq!(drawn["config"], plain["config"]);
     let without = run(charts, &data).unwrap();
-    assert!(without["results"]["manifest"]["run"]["charts"].is_null());
+    assert!(!without.store().run.extra.contains_key("charts"));
     for record in [&drawn, &without] {
         assert_eq!(oof(record), oof(&plain));
         assert_eq!(predict(record), predict(&plain));
@@ -63,11 +62,10 @@ fn a_run_reads_the_recipe_and_the_options_of_its_author() {
         let mut request = options.clone();
         request["dataset"] = data.clone();
         request["pipeline"] = recipe.clone();
-        crate::pipeline_workflow::run(&request, "spectra", &library(), "dsl-test")
+        crate::test_results::run(&request, "spectra", &library(), "dsl-test")
     };
     let expected = ask(&record, &json!({})).unwrap();
-    let seed = &expected["results"]["manifest"]["run"]["random_state"]["seed"];
-    assert_eq!(*seed, 5);
+    assert_eq!(expected.store().run.random_state["seed"], 5);
     let rest = json!({"refit": {"top_k": 2}, "charts": false});
     for (recipe, options) in [(&steps, &options), (&whole, &json!({})), (&half, &rest)] {
         let made = ask(recipe, options).unwrap();
@@ -82,12 +80,11 @@ fn a_run_reads_the_recipe_and_the_options_of_its_author() {
     let error = ask(&typo, &json!({})).unwrap_err().to_string();
     assert!(error.contains("random_stat"), "{error}");
     let other = ask(&whole, &json!({"random_state": 6})).unwrap();
-    let seed = &other["results"]["manifest"]["run"]["random_state"]["seed"];
-    assert_eq!(*seed, 6);
+    assert_eq!(other.store().run.random_state["seed"], 6);
     let mut several = options.clone();
     several["datasets"] = json!([{"dataset": data}]);
     several["pipelines"] = json!([steps, half]);
-    let runs = crate::pipeline_workflow::run(&several, "spectra", &library(), "dsl-test").unwrap();
+    let runs = crate::test_results::run(&several, "spectra", &library(), "dsl-test").unwrap();
     for made in runs["runs"].as_array().unwrap() {
         assert_eq!(oof(made), oof(&expected));
     }
@@ -118,17 +115,12 @@ fn the_final_fit_has_its_own_parameters() {
     let turned = of(json!({"train_params": {"alpha": 100}, "refit_params": {"alpha": 1}}));
     assert_eq!(oof(&turned), oof(&hundred));
     assert_eq!(predict(&turned), predict(&one));
-    // Each row shows the parameters of its own fit.
-    let rows = crate::results(&turned["results"], &json!({"name": "query"})).unwrap();
-    for row in &rows {
-        let alpha = if row["fold_id"] == "final" {
-            1.0
-        } else {
-            100.0
-        };
-        assert_eq!(row["params"]["alpha"].as_f64(), Some(alpha), "{row}");
-    }
-    assert!(rows.iter().any(|row| row["fold_id"] == "final"));
+    // The results tell the parameters of the folds from those of the refit.
+    let [own] = &turned.store().models[..] else {
+        panic!("one model")
+    };
+    assert_eq!(own.params["alpha"].as_f64(), Some(100.0));
+    assert_eq!(own.refit_params["alpha"].as_f64(), Some(1.0));
 
     let refused = run(model(json!({"refit_params": {"alfa": 2.0}})), &data).unwrap_err();
     assert!(
@@ -196,7 +188,7 @@ fn no_fold_separates_a_group_of_a_metadata_column() {
     scans["dataset"]["dataset"]["metadata"]["batch"] = json!(["A", "B", "C"].repeat(8));
     scans["pipeline"] = json!({"schema":"dag-ml.pipeline-dsl.v1",
         "dsl":[{"split":split, "group_by":"batch"}, ridge]});
-    let error = crate::pipeline_workflow::run(&scans, "", &library(), "partition")
+    let error = crate::test_results::run(&scans, "", &library(), "partition")
         .unwrap_err()
         .to_string();
     assert!(error.contains("cannot cross partitions"), "{error}");
@@ -330,7 +322,7 @@ fn the_samples_of_a_reference_partition_are_in_no_other_partition() {
         let step = json!({"model": model, "fit_inputs": {"target_partition": "other"}});
         let mut request = dataset;
         request["pipeline"] = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [split, step]});
-        crate::pipeline_workflow::run(&request, "", &library(), "run:reference")
+        crate::test_results::run(&request, "", &library(), "run:reference")
             .map_err(|error| error.to_string())
     };
     let mut names = (0..16).map(|row| format!("row{row}")).collect::<Vec<_>>();
@@ -376,7 +368,7 @@ fn the_rows_of_a_named_partition_reach_every_fit() {
             name => json!({"model": model, "fit_inputs": {"target_partition": name}}),
         };
         let steps = steps.iter().cloned().chain([model]).collect::<Vec<_>>();
-        crate::pipeline_workflow::run(
+        crate::test_results::run(
             &json!({
                 "dataset": data,
                 "operands": {"domains": {"new instrument": {"mode": "partition", "rows": rows}}},
@@ -428,7 +420,7 @@ fn a_step_that_needs_the_wavelengths_reads_those_of_the_spectra() {
     let names = (0..7).map(|at| format!("{}", 900.0 + 2.0 * at as f64));
     bare["dataset"]["sources"][0]["feature_names"] = json!(names.collect::<Vec<_>>());
     let bare_run = run(recipe(json!({})), &bare).unwrap();
-    let notices = bare_run["results"]["manifest"]["run"]["notices"].to_string();
+    let notices = bare_run.store().run.notices.join("\n");
     assert!(
         notices.contains("reads the positions `900` to `912`"),
         "{notices}"
@@ -462,7 +454,7 @@ fn a_step_that_needs_the_wavelengths_reads_those_of_the_spectra() {
     assert_eq!(oof(&named), oof(&plain));
     assert_eq!(oof(&bare_run), oof(&plain));
     assert_eq!(oof(&bare_twice), oof(&run(twice, &data).unwrap()));
-    let notices = plain["results"]["manifest"]["run"]["notices"].to_string();
+    let notices = plain.store().run.notices.join("\n");
     assert!(!notices.contains("reads the positions"), "{notices}");
     assert_eq!(predict(&named), predict(&plain));
 
@@ -544,7 +536,7 @@ fn a_split_reads_the_folds_of_a_file() {
     let pipeline =
         json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"model": {"class": RIDGE}}]});
     let request = json!({"dataset": data, "pipeline": pipeline, "folds": listed});
-    let by_hand = crate::pipeline_workflow::run(&request, "spectra", &library(), "listed").unwrap();
+    let by_hand = crate::test_results::run(&request, "spectra", &library(), "listed").unwrap();
     assert_eq!(oof(&record), oof(&by_hand));
     assert_eq!(predict(&record), predict(&by_hand));
     let warnings = record["training_outcome"]["warnings"].to_string();
@@ -562,7 +554,7 @@ fn a_split_reads_the_folds_of_a_file() {
         json!([{"train": part(0..12), "val": part(12..24)}]).to_string(),
     )
     .unwrap();
-    let error = crate::pipeline_workflow::run(&scans, "", &library(), "holdout")
+    let error = crate::test_results::run(&scans, "", &library(), "holdout")
         .unwrap_err()
         .to_string();
     assert!(
@@ -586,16 +578,8 @@ fn the_folds_of_a_run_written_in_a_file_give_the_same_run() {
     let split = json!({"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}});
     let recipe = |split: Value| json!([{"split": split}, SCALE, {"model": {"class": RIDGE}}]);
     let made = run(recipe(split), &data).unwrap();
-    let rows = made["results"]["predictions"].as_array().unwrap().iter();
-    let folds = rows.filter(|row| {
-        let fold = row["fold_id"].as_str().unwrap();
-        row["partition"] == "val" && fold.starts_with("fold")
-    });
-    let folds = folds.map(|row| {
-        let val: Vec<usize> = serde_json::from_value(row["sample_indices"].clone()).unwrap();
-        let train = Vec::from_iter((0..12).filter(|row| !val.contains(row)));
-        json!({"train": train, "val": val})
-    });
+    let folds = made.store().folds.iter();
+    let folds = folds.map(|fold| json!({"train": fold.learned[..], "val": fold.predicted[..]}));
     let folds = Vec::from_iter(folds);
     assert_eq!(folds.len(), 3);
     let folder = tempfile::tempdir().unwrap();
@@ -604,13 +588,8 @@ fn the_folds_of_a_run_written_in_a_file_give_the_same_run() {
     let read = run(recipe(json!(path)), &data).unwrap();
     assert_eq!(oof(&read), oof(&made));
     assert_eq!(predict(&read), predict(&made));
-    let scores = |record: &Value| {
-        let reports = record["training_outcome"]["score_set"]["reports"]
-            .as_array()
-            .unwrap();
-        Vec::from_iter(reports.iter().map(|report| report["metrics"].clone()))
-    };
-    assert_eq!(scores(&read), scores(&made));
+    assert!(!made.store().scores.is_empty());
+    assert_eq!(read.store().scores, made.store().scores);
 }
 
 /// The numbers of a file count every row of the dataset, and one in ten can be unknown.

@@ -8,6 +8,7 @@ use crate::n4a_owner_native::{
 };
 use crate::n4a_physical::N4aMemoryBudget;
 use crate::pipeline_uncertainty::calibrate;
+use crate::test_results::Run;
 use nirs4all_io_core::public_dataset::parent_of_rows;
 use nirs4all_io_core::source_scans::joined_record;
 use serde_json::{json, Value};
@@ -207,19 +208,20 @@ fn stacked(train: &[usize]) -> OfSample {
     Box::new(move |sample| vec![last(&first(sample)); 5])
 }
 
-fn fit(dsl: &Value, data: &Value) -> Result<Value, String> {
+fn fit(dsl: &Value, data: &Value) -> Result<Run, String> {
     let pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl});
     let record = json!({"dataset": data, "pipeline": pipeline});
-    Ok(crate::pipeline_workflow::run(
-        &record,
-        "",
-        &library(),
-        "scans",
-    )?)
+    Ok(crate::test_results::run(&record, "", &library(), "scans")?)
 }
 
-fn best(run: &Value) -> Value {
-    crate::results_read::read_results(&run["results"], &json!({"name": "best"})).unwrap()[0].clone()
+/// The held-out rows of the best model, and its test rows after the refit.
+fn best(run: &Run) -> [Value; 2] {
+    let store = run.store();
+    let chosen = store.selection.as_ref().unwrap().chosen.unwrap();
+    let model = &store.models[chosen as usize].id;
+    [("cv", "folds"), ("test", "refit")].map(|(partition, fold)| {
+        run.line(json!({"model": model, "partition": partition, "fold": fold}))
+    })
 }
 
 /// The predictions of `rows`, in the answer of a model.
@@ -286,20 +288,17 @@ fn every_way_runs_as_the_rows_that_io_joins() {
         let scans = data(json!({"join": join}));
         let run = fit(&recipe, &scans).unwrap_or_else(|error| panic!("{join}: {error}"));
         let shown = best(&run);
-        assert_eq!(
-            shown["cv"]["sample_ids"].as_array().unwrap().len(),
-            rows,
-            "{join}"
-        );
+        let held_out = shown[0]["sample_ids"].as_array().unwrap();
+        assert_eq!(held_out.len(), rows, "{join}");
         let (joined, drawn) = joined_record(&scans).unwrap().unwrap();
         assert_eq!(drawn, None);
         let by_hand = best(&fit(&recipe, &joined).unwrap());
-        for part in ["cv", "final"] {
-            assert_eq!(shown[part]["y_pred"], by_hand[part]["y_pred"], "{join}");
+        for (shown, by_hand) in shown.iter().zip(&by_hand) {
+            assert_eq!(shown["predicted"], by_hand["predicted"], "{join}");
         }
         let tested = BTreeMap::from([("S8", 8), ("S9", 9)]);
-        let last = &shown["final"];
-        close(&last["sample_ids"], &last["y_pred"], &tested, &expected);
+        let last = &shown[1];
+        close(&last["sample_ids"], &last["predicted"], &tested, &expected);
 
         // The rows of the run, then new ones with names of the training.
         let every = NAMES.into_iter().zip(0..).collect::<BTreeMap<_, _>>();
@@ -349,8 +348,8 @@ fn a_stack_over_the_rows_of_scans_predicts_new_samples_as_the_run() {
         "run:scans-again",
     );
     for answer in [
-        ask(&again.unwrap(), &kept),
-        of_file(&made.unwrap().container, &kept),
+        ask(&again.unwrap().record, &kept),
+        of_file(&made.unwrap().file().unwrap(), &kept),
     ] {
         let answer = answer.unwrap();
         let given = block(&answer);
@@ -503,7 +502,7 @@ fn a_stack_over_the_rows_of_scans_refuses_rows_without_a_unit() {
         .unwrap()
         .keys()
         .find(|node| node.ends_with("__a") && node.starts_with("model:"));
-    let model = crate::read_run::with_output(&run, node.unwrap()).unwrap();
+    let model = crate::run_output::with_output(&run, node.unwrap()).unwrap();
     let rows = (0..8).flat_map(|sample| {
         let [scans, _] = scans_of(sample);
         scans.into_iter().map(move |x| (x, target(sample)))
@@ -529,11 +528,10 @@ fn the_rows_of_a_sample_get_one_prediction_below_and_above_the_stack() {
         return;
     }
     let run = fit(&stack(), &data(json!({"join": "rows"}))).unwrap();
-    let shown = best(&run);
-    for part in ["cv", "final"] {
-        let ids = shown[part]["sample_ids"].as_array().unwrap();
+    for shown in best(&run) {
+        let ids = shown["sample_ids"].as_array().unwrap();
         let mut samples = BTreeMap::<&str, BTreeSet<String>>::new();
-        for (id, value) in ids.iter().zip(shown[part]["y_pred"].as_array().unwrap()) {
+        for (id, value) in ids.iter().zip(shown["predicted"].as_array().unwrap()) {
             let sample = id.as_str().unwrap().split(':').next().unwrap();
             samples.entry(sample).or_default().insert(value.to_string());
         }
@@ -554,7 +552,8 @@ fn a_draw_is_told_with_its_seed() {
     let run = fit(&json!([ridge()]), &data(how)).unwrap();
     let warnings = run["training_outcome"]["warnings"].to_string();
     assert!(warnings.contains("The seed is 7"), "{warnings}");
-    assert_eq!(best(&run)["cv"]["sample_ids"].as_array().unwrap().len(), 32);
+    let [held_out, _] = best(&run);
+    assert_eq!(held_out["sample_ids"].as_array().unwrap().len(), 32);
 }
 
 /// Rows are known by their dataset and their place in it, whatever names they have. A number that a new row has as its name moves, wherever the request names its row.

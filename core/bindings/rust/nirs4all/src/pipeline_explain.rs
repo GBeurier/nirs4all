@@ -572,7 +572,7 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
     if options.random_state >= 1 << 53 {
         return Err("`random_state` is a whole number below 2^53".into());
     }
-    let context = Context::new().map_err(native)?;
+    let context = crate::n4m_roles::context()?;
     if matches!(
         options.method,
         Method::Vip | Method::SelectivityRatio | Method::Coefficients
@@ -585,7 +585,7 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
             &explained,
             sources,
         )?;
-        profile["model_name"] = json!(crate::read_run::model_name(&record["model"]));
+        profile["model_name"] = json!(crate::run_output::model_name(&record["model"]));
         draw(&mut profile, figures)?;
         return Ok(profile);
     }
@@ -835,7 +835,7 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
         .collect::<Vec<_>>();
     let mut record = json!({
         "schema": "nirs4all.explanation.v1",
-        "model_name": crate::read_run::model_name(&record["model"]),
+        "model_name": crate::run_output::model_name(&record["model"]),
         "kind": kind,
         "engine": engine,
         "exactness": if exact { "exact" } else if external == Some("lime") { "surrogate" } else { "sampled" },
@@ -1109,12 +1109,12 @@ fn explain_package(
     let matrix = NumericMatrix {
         rows: x.rows,
         cols: x.cols,
-        values: x.data,
+        values: x.data.into(),
     };
     let background = NumericMatrix {
         rows: background.rows,
         cols: background.cols,
-        values: background.data.clone(),
+        values: background.data.clone().into(),
     };
     let answer = host
         .call(&HostCall {

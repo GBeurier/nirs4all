@@ -1,0 +1,387 @@
+//! What a language holds after a run, or after it opened a folder, a file or a workspace: results to
+//! ask, and the fitted models behind them.
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use dag_ml_core::StatesBeside;
+use dag_ml_results::store::{FitState, ModelRole, RunStore};
+use dag_ml_results::table::Answer;
+use serde_json::Value;
+
+use crate::ask::{ask, Question, Results};
+use crate::conformal_rows::PredictionCalibration;
+use crate::given_results;
+use crate::model_contents;
+use crate::n4a::{open_owned_n4a_bytes, N4aMemoryBudget, OwnedN4a};
+use crate::open_model::OpenModel;
+use crate::pipeline_workflow::dsl_unscored::archive_of;
+use crate::run_folder::Folder;
+use crate::run_output::{another_program, effective, node_inside, RunOutput};
+
+/// Where the fitted models of results are.
+#[derive(Clone)]
+enum Models {
+    /// In memory, after a run, with the bytes of their states.
+    Run(Arc<RunOutput>, Arc<StatesBeside>),
+    /// Beside the results of a call of `run`.
+    Folder(Folder),
+    /// A model file, with its name for a message.
+    File(Arc<OwnedN4a>, String),
+    /// The file of a model of another program.
+    External(Arc<Vec<u8>>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Workspace(PathBuf),
+}
+
+/// Results with their fitted models.
+#[derive(Clone, Default)]
+pub struct OpenResults {
+    results: Results,
+    models: Vec<Models>,
+}
+
+impl OpenResults {
+    pub fn of_run(output: RunOutput, states: StatesBeside) -> Self {
+        let results = output.results();
+        let models = vec![Models::Run(Arc::new(output), Arc::new(states))];
+        Self { results, models }
+    }
+
+    /// The answer of a recipe without a model: the rows after its steps.
+    pub fn rows(&self) -> Option<&Value> {
+        match &self.models[..] {
+            [Models::Run(output, _)] if output.stores.is_empty() => Some(&output.record),
+            _ => None,
+        }
+    }
+
+    /// A folder of results, or a model file with the results that it holds.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open(path: &Path) -> Result<Self, String> {
+        if path.is_dir() {
+            return Self::of_folder(Folder::Path(path.to_owned()));
+        }
+        let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        Self::of_file(bytes, &path.display().to_string())
+    }
+
+    pub fn of_folder(folder: Folder) -> Result<Self, String> {
+        Ok(Self {
+            results: folder.results()?,
+            models: vec![Models::Folder(folder)],
+        })
+    }
+
+    /// The bytes of a model file, with the results that it holds. `name` is for a message.
+    pub fn of_file(bytes: Vec<u8>, name: &str) -> Result<Self, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::n4a_owner_native::is_external_model(&bytes) {
+            return Ok(Self {
+                results: Results::default(),
+                models: vec![Models::External(Arc::new(bytes))],
+            });
+        }
+        let file = open_owned_n4a_bytes(bytes.into(), N4aMemoryBudget::host_allocator());
+        let file = Arc::new(file.map_err(|error| error.for_file(name).to_string())?);
+        let store = model_contents::results(&file)?;
+        Ok(Self {
+            results: Results {
+                stores: store.into_iter().map(Arc::new).collect(),
+                call: None,
+            },
+            models: vec![Models::File(file, name.to_owned())],
+        })
+    }
+
+    /// The runs of a workspace that `filter` accepts.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn of_workspace(root: &Path, filter: &Value) -> Result<Self, String> {
+        use crate::native_workspace::{results, Filter, Pins};
+        let root = std::path::absolute(root).map_err(|error| error.to_string())?;
+        let filter = match filter {
+            Value::Null => Filter::default(),
+            filter => serde::Deserialize::deserialize(filter)
+                .map_err(|error: serde_json::Error| error.to_string())?,
+        };
+        let results = results(&root, &Pins::default(), &filter);
+        Ok(Self {
+            results: results.map_err(|error| error.to_string())?,
+            models: vec![Models::Workspace(root)],
+        })
+    }
+
+    /// Results put together. They have no choice of their own: a question ranks them.
+    pub fn join(parts: &[&Self]) -> Self {
+        let mut joined = Self::default();
+        for part in parts {
+            for store in &part.results.stores {
+                let known = |own: &Arc<_>| Arc::ptr_eq(own, store);
+                if !joined.results.stores.iter().any(known) {
+                    joined.results.stores.push(store.clone());
+                }
+            }
+            joined.models.extend(part.models.iter().cloned());
+        }
+        joined.results.call = joined_call(parts.iter().map(|part| &part.results));
+        joined
+    }
+
+    /// Predictions that no run made, see [`crate::given_results`].
+    pub fn of_predictions(store: RunStore) -> Self {
+        Self {
+            results: Results {
+                stores: vec![Arc::new(store)],
+                call: None,
+            },
+            models: Vec::new(),
+        }
+    }
+
+    /// These results with the predictions of another program beside their models.
+    pub fn add(&self, given: &Self, said: &given_results::Said) -> Result<Self, String> {
+        let [store] = &given.results.stores[..] else {
+            return Err("add the predictions of one model at a time".into());
+        };
+        let made = given_results::beside(&self.results.stores, store, said)?;
+        let mut all = self.clone();
+        all.results.stores.push(Arc::new(made));
+        Ok(all)
+    }
+
+    /// The only store of predictions, for what changes them.
+    fn predictions(&self) -> Result<&RunStore, String> {
+        match &self.results.stores[..] {
+            [only] => Ok(only),
+            _ => Err("this needs the predictions of one model".into()),
+        }
+    }
+
+    /// The same predictions with the values that were measured after them.
+    pub fn with_measured(&self, given: &Answer) -> Result<Self, String> {
+        given_results::with_measured(self.predictions()?, given).map(Self::of_predictions)
+    }
+
+    /// The same predictions with the intervals of `calibration`, or its sets of classes.
+    pub fn calibrated(&self, calibration: &PredictionCalibration) -> Result<Self, String> {
+        given_results::calibrated(self.predictions()?, calibration).map(Self::of_predictions)
+    }
+
+    pub fn results(&self) -> &Results {
+        &self.results
+    }
+
+    pub fn ask(&self, question: &Question) -> Result<Answer, String> {
+        ask(&self.results, question)
+    }
+
+    /// The fitted model with this id, or the one that `best` predicts with.
+    pub fn model(&self, id: Option<&str>) -> Result<OpenModel, String> {
+        let model = self.find(id)?;
+        let id = match (id, &self.models[..]) {
+            (Some(id), _) => Some(id.to_owned()),
+            // A file says which model it holds, and that one can be another than the best.
+            (None, [Models::File(file, _)]) => model_contents::model_id(file)?,
+            (None, _) => effective(&self.results).ok(),
+        };
+        Ok(match id {
+            Some(id) => model.with_results(id, self.clone()),
+            None => model,
+        })
+    }
+
+    /// The results of the run that has the model `id`.
+    pub(crate) fn run_of(&self, id: &str) -> Option<Arc<RunStore>> {
+        let mut runs = self.results.stores.iter();
+        let run = runs.find(|run| run.models.iter().any(|model| model.id == id));
+        run.cloned()
+    }
+
+    /// The files of the other models that the run of `id` refitted.
+    pub(crate) fn other_refits(&self, id: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let run = self.run_of(id);
+        let Some((run, own)) = run.as_ref().and_then(|run| {
+            let own = run.models.iter().find(|model| model.id == id)?;
+            Some((run, own))
+        }) else {
+            return Ok(Vec::new());
+        };
+        let fitted = |model: u32| {
+            let mut fits = run.fits.iter();
+            fits.any(|fit| {
+                fit.model == model && fit.fold.is_none() && fit.state == FitState::Completed
+            })
+        };
+        let chosen = run.selection.iter().flat_map(|selection| &selection.refits);
+        let mut files = Vec::new();
+        for refit in chosen.filter(|refit| fitted(refit.model)) {
+            let model = &run.models[refit.model as usize];
+            // The models of the groups of one refit share a file.
+            let same_file = model.group.is_some() && model.variant == own.variant;
+            if model.id == id || same_file {
+                continue;
+            }
+            match self.find(Some(&model.id)) {
+                Ok(other) => {
+                    files.push((model.id.clone(), other.file()?.archive_bytes().to_vec()));
+                }
+                // A file does not always hold the other models of its run.
+                Err(error) if error.starts_with("no model") => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(files)
+    }
+
+    fn find(&self, id: Option<&str>) -> Result<OpenModel, String> {
+        let given = id
+            .and_then(|id| self.run_of(id))
+            .filter(|run| run.is_given());
+        if let Some(run) = given {
+            return Err(another_program(&run.run.name));
+        }
+        if let [only] = &self.models[..] {
+            return only.model(id, &self.results);
+        }
+        let best;
+        let id = match id {
+            Some(id) => id,
+            None => {
+                best = effective(&self.results)?;
+                &best
+            }
+        };
+        let mut why = format!("no model of these results has the id `{id}`");
+        for models in &self.models {
+            match models.model(Some(id), &self.results) {
+                Ok(model) => return Ok(model),
+                // The place that knows the model says why it has no file.
+                Err(error) if !error.starts_with("no model") => why = error,
+                Err(_) => {}
+            }
+        }
+        Err(why)
+    }
+
+    /// The files of these results and of their models, for a page.
+    pub fn files(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
+        match &self.models[..] {
+            [Models::Run(output, states)] => {
+                let given = states.values().cloned().collect();
+                crate::run_states::beside(given, || crate::run_folder::files_of(output)).0
+            }
+            [Models::Folder(Folder::Files(files))] => {
+                let files = files.iter();
+                Ok(files
+                    .map(|(name, bytes)| (name.clone(), bytes.clone()))
+                    .collect())
+            }
+            _ if self.results.stores.is_empty() => Err("there are no results to save".into()),
+            _ => {
+                let runs = self.results.stores.iter();
+                let runs = runs.map(|run| Ok((run.clone(), self.refits_of(run)?)));
+                let runs = runs.collect::<Result<_, String>>()?;
+                crate::run_folder::files_of_runs(runs, self.results.call.clone())
+            }
+        }
+    }
+
+    /// The files of the refitted models of a run, by their ids.
+    fn refits_of(&self, run: &RunStore) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let fitted = |(at, model): &(u32, &dag_ml_results::store::Model)| {
+            let mut fits = run.fits.iter();
+            model.role == ModelRole::Candidate
+                && fits.any(|fit| {
+                    fit.model == *at && fit.fold.is_none() && fit.state == FitState::Completed
+                })
+        };
+        let mut files = Vec::new();
+        for (_, model) in (0..).zip(&run.models).filter(fitted) {
+            match self.find(Some(&model.id)) {
+                Ok(own) => files.push((model.id.clone(), own.file()?.archive_bytes().to_vec())),
+                // The predictions of a model do not hold it.
+                Err(error) if error.starts_with("no model") => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(files)
+    }
+
+    /// Write these results and their models in a new folder.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn save(&self, target: &Path) -> Result<(), String> {
+        match &self.models[..] {
+            [Models::Folder(Folder::Path(folder))] => crate::run_folder::copy(folder, target),
+            _ => crate::run_folder::write(target, &self.files()?),
+        }
+    }
+}
+
+/// The choice of the only call among `parts`: the predictions of other programs have none.
+pub(crate) fn joined_call<'a>(
+    parts: impl Iterator<Item = &'a Results>,
+) -> Option<crate::ask::CallSelection> {
+    let of_runs = |part: &&Results| !part.stores.iter().all(|run| run.is_given());
+    let mut calls = parts.filter(of_runs);
+    let only = calls.next()?;
+    calls.next().is_none().then(|| only.call.clone())?
+}
+
+impl Models {
+    /// `results` has the runs of these models.
+    fn model(&self, id: Option<&str>, results: &Results) -> Result<OpenModel, String> {
+        match self {
+            Self::Run(output, states) => {
+                let given = states.values().cloned().collect();
+                let (record, archive) = crate::run_states::beside(given, || {
+                    let record = output.model(id)?;
+                    let archive = archive_of(&record)?;
+                    Ok::<_, String>((record, archive))
+                })
+                .0?;
+                if let Some(archive) = archive {
+                    return OpenModel::of_bytes(archive, None, "the model of this run");
+                }
+                Ok(OpenModel::of_run(record, states))
+            }
+            Self::Folder(folder) => {
+                let (name, node) = folder.model(id)?;
+                OpenModel::of_bytes(folder.read(&name)?, node.as_deref(), &name)
+            }
+            Self::File(file, name) => {
+                let own = model_contents::model_id(file)?;
+                let Some(id) = id.filter(|id| own.as_deref() != Some(*id)) else {
+                    return OpenModel::of_file(file.clone(), None, name);
+                };
+                if let Some(other) = model_contents::refit(file, id) {
+                    return OpenModel::of_bytes(other.to_vec(), None, id);
+                }
+                // A base of a stack has the file of the stack.
+                let base = results.stores.iter().find_map(|run| {
+                    let find = |id: &str| run.models.iter().find(|model| model.id == id);
+                    let (whole, base) = (find(own.as_deref()?)?, find(id)?);
+                    let inside = base.role == ModelRole::Input && base.variant == whole.variant;
+                    inside.then(|| node_inside(run, whole, base))
+                });
+                let base = base.ok_or_else(|| {
+                    format!(
+                        "no model with the id `{id}` is in {name}, which holds `{}`",
+                        own.as_deref().unwrap_or("one model")
+                    )
+                })?;
+                OpenModel::of_file(file.clone(), base.as_deref(), name)
+            }
+            Self::External(bytes) => OpenModel::of_bytes(bytes.to_vec(), None, "this file"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Workspace(root) => {
+                let id = id.map_or_else(|| effective(results), |id| Ok(id.to_owned()))?;
+                let mut runs = results.stores.iter();
+                let run = runs.find(|run| run.models.iter().any(|model| model.id == id));
+                let run =
+                    run.ok_or_else(|| format!("no model of this workspace has the id `{id}`"))?;
+                crate::native_workspace::model(root, &run.run.id, Some(&id))
+                    .map_err(|error| error.to_string())
+            }
+        }
+    }
+}

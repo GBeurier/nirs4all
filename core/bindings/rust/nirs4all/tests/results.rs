@@ -1,223 +1,157 @@
-use nirs4all::results::{open_experiment_results, save_experiment_results};
+//! Results in a folder and in a workspace, as a program that uses this library reads them.
+use std::path::{Path, PathBuf};
+
+use dag_ml_results::table::Answer;
+use nirs4all::ask::frame;
+use nirs4all::native_workspace;
+use nirs4all::open_results::OpenResults;
+use nirs4all::run_folder;
+use nirs4all::run_output::RunOutput;
+use serde_json::{json, Value};
 
 #[path = "../src/test_fixture.rs"]
 mod test_fixture;
 
-fn result_fixture() -> (
-    tempfile::TempDir,
-    std::path::PathBuf,
-    std::path::PathBuf,
-    std::path::PathBuf,
-) {
-    let root = tempfile::tempdir().unwrap();
-    let library = std::path::PathBuf::from(
-        std::env::var_os("N4M_LIBRARY_PATH").expect("exact Methods library"),
-    )
-    .canonicalize()
-    .unwrap();
-    let request = serde_json::json!({"dataset": test_fixture::dense_training_record(),
+const RUN: &str = "run:results:qualification";
+
+fn library() -> PathBuf {
+    let library = std::env::var_os("N4M_LIBRARY_PATH").expect("exact Methods library");
+    PathBuf::from(library).canonicalize().unwrap()
+}
+
+/// A run of two PLS models, and its folder in `root`.
+fn trained(root: &Path) -> (RunOutput, PathBuf) {
+    let request = json!({"dataset": test_fixture::dense_training_record(),
     "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl":[
         {"model":{"class":"n4m:models.pls.pls_regression", "params":{
             "solver":"nipals", "scale_x":true, "scale_y":true, "n_components":{"_or_":[1,2]}
         }}}
     ]}});
-    let run = nirs4all::pipeline_workflow::run(
-        &request,
-        "spectra",
-        &library,
-        "run:results:qualification",
-    )
-    .unwrap();
-    let experiment = root.path().join("experiment");
-    nirs4all::results::save_run(&run, &experiment).unwrap();
-    let native = experiment.join("results");
-    let archive = experiment.join("model.n4a");
-    (root, native, archive, experiment)
+    let run = nirs4all::pipeline_workflow::run(&request, "spectra", &library(), RUN).unwrap();
+    let folder = root.join("run");
+    run_folder::save(&run, &folder).unwrap();
+    (run, folder)
 }
 
-#[test]
-fn native_experiment_cold_queries_and_copy_preserve_result() {
-    let (_fixture_root, _native, _archive, fixture) = result_fixture();
-    eprintln!("native results fixture={}", fixture.display());
-    let original = open_experiment_results(&fixture).expect("native experiment opens");
-    let scores = original.compare(None, None).expect("score reports");
-    assert!(!scores.is_empty());
-    let rows = original.predictions(None, None, None).expect("predictions");
-    assert!(!rows.is_empty());
-    assert!(rows.iter().all(|row| row
-        .sample_ids
-        .as_ref()
-        .is_some_and(|ids| ids.len() == row.sample_indices.len())));
-    assert!(original.compare(Some("absent"), None).is_err());
-    assert!(original.predictions(Some("absent"), None, None).is_err());
-    let root = tempfile::tempdir().unwrap();
-    let copied = save_experiment_results(
-        std::path::Path::new(&fixture).join("results"),
-        root.path().join("copy"),
-        original.model_archive.as_deref(),
-        None,
-    )
-    .expect("native save");
-    assert_eq!(original.native, copied.native);
-    assert_eq!(original.run_id, copied.run_id);
-    assert_eq!(original.winner_variant_id, copied.winner_variant_id);
-    std::fs::write(copied.path.join("results/score_set.json"), b"{}").unwrap();
-    assert!(open_experiment_results(copied.path).is_err());
+fn ask(results: &OpenResults, select: Value, what: Value) -> Result<Answer, String> {
+    let question = json!({"select": select, "ask": what});
+    results.ask(&serde_json::from_value(question).unwrap())
 }
 
-#[test]
-fn a_workspace_answers_with_the_rows_of_the_owner_and_refuses_a_changed_byte() {
-    use serde_json::{json, Value};
-    let (temp, _native, _archive, experiment) = result_fixture();
-    let root = temp.path().join("project");
-    let call = |operation: Value| {
+/// The scores of the models and every line of their predictions, as a language receives them.
+fn answers(results: &OpenResults) -> Result<[Vec<u8>; 2], String> {
+    let models = ask(results, json!([]), json!({"what": "table"}))?;
+    let predictions = ask(results, json!([]), json!({"what": "predictions"}))?;
+    assert_eq!((models.tables[0].rows, predictions.tables[0].rows), (2, 24));
+    Ok([frame(&models), frame(&predictions)])
+}
+
+/// A workspace in `root` with the run of this folder.
+fn workspace(root: &Path, folder: &Path) -> impl Fn(Value) -> Result<Value, String> {
+    let (root, library) = (root.to_owned(), library());
+    let call = move |operation: Value| {
         let request = json!({"schema": "nirs4all.native-workspace.v1", "operation": operation});
-        nirs4all::native_workspace::execute(&root, &request.to_string(), None)
+        native_workspace::execute(&root, &request.to_string(), Some(&library))
             .map(|receipt| receipt["result"].clone())
             .map_err(|error| error.to_string())
     };
-    let run = "run:results:qualification";
-    let query = |arrays: bool| call(json!({"name": "query", "run_id": run, "arrays": arrays}));
     call(json!({"name": "create", "project_id": "results"})).unwrap();
-    call(json!({"name": "import_experiment", "artifact": experiment})).unwrap();
+    call(json!({"name": "add", "folder": folder})).unwrap();
+    call
+}
 
-    let owner = dag_ml_results::read_native_results(experiment.join("results")).unwrap();
-    let mut expected = serde_json::to_value(&owner).unwrap();
-    assert_eq!(query(true).unwrap(), expected);
-    for row in expected["predictions"].as_array_mut().unwrap() {
-        for field in [
-            "sample_ids",
-            "sample_indices",
-            "y_true",
-            "y_true_mask",
-            "y_pred",
-            "y_proba",
-            "weights",
-            "independent_units",
-        ] {
-            row.as_object_mut().unwrap().remove(field);
-        }
-        assert_eq!(row["y_pred_shape"].as_array().unwrap().len(), 2);
-    }
-    // Each row also has the fingerprint of the rows that its scores count.
-    let bare = |mut view: Value| {
-        for row in view["predictions"].as_array_mut().unwrap() {
-            assert!(row.as_object_mut().unwrap().remove("scored_rows").is_some());
-        }
-        view
-    };
-    assert_eq!(bare(query(false).unwrap()), expected);
-    let several = json!({"name": "query", "run_id": [run, run], "arrays": false});
-    for view in call(several).unwrap().as_array_mut().unwrap() {
-        let summaries = view.as_object_mut().unwrap().remove("score_summaries");
-        assert!(summaries.is_some());
-        assert_eq!(bare(view.take()), expected);
-    }
-    assert!(call(json!({"name": "query", "run_id": [run, "absent"]})).is_err());
+#[test]
+fn a_folder_and_its_copy_have_the_results_of_the_run() {
+    let root = tempfile::tempdir().unwrap();
+    let (run, folder) = trained(root.path());
+    let live = OpenResults::of_run(run, Default::default());
+    let expected = answers(&live).unwrap();
+
+    let opened = OpenResults::open(&folder).unwrap();
+    assert_eq!(answers(&opened).unwrap(), expected);
+    let absent = json!([{"op": "get", "models": ["absent"]}]);
+    assert!(ask(&opened, absent, json!({"what": "table"})).is_err());
+    let absent = json!({"what": "predictions", "partition": "absent"});
+    assert!(ask(&opened, json!([]), absent).is_err());
+
+    let copy = root.path().join("copy");
+    opened.save(&copy).unwrap();
+    let copied = OpenResults::open(&copy).unwrap();
+    assert_eq!(answers(&copied).unwrap(), expected);
+    let [own, other] = [&folder, &copy].map(|place| {
+        let (file, _) = run_folder::model(place, None).unwrap();
+        std::fs::read(file).unwrap()
+    });
+    assert_eq!(own, other);
+    std::fs::write(copy.join("run.json"), b"{}").unwrap();
+    assert!(OpenResults::open(&copy).is_err());
+}
+
+#[test]
+fn a_workspace_answers_as_the_run_and_refuses_a_changed_byte() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_, folder) = trained(temp.path());
+    let root = temp.path().join("project");
+    let call = workspace(&root, &folder);
+    let of_folder = || answers(&OpenResults::open(&folder)?);
+    let of_workspace = || answers(&OpenResults::of_workspace(&root, &json!({"run": RUN}))?);
+    let expected = of_folder().unwrap();
+    assert_eq!(of_workspace().unwrap(), expected);
 
     let members = call(json!({"name": "list"})).unwrap()["runs"][0]["members"].clone();
-    assert_eq!(members.as_object().unwrap().len(), 5);
-    for (name, entry) in members.as_object().unwrap() {
-        let object = root.join("objects").join(entry["sha256"].as_str().unwrap());
-        for path in [object, experiment.join(name)] {
+    let members = members.as_object().unwrap();
+    assert!(members.keys().any(|name| name.ends_with(".n4a")));
+    for (name, hash) in members {
+        let object = root.join("objects").join(hash.as_str().unwrap());
+        for path in [object, folder.join(name)] {
             let original = std::fs::read(&path).unwrap();
             let mut changed = original.clone();
             *changed.last_mut().unwrap() ^= 1;
             std::fs::write(&path, changed).unwrap();
+            // A question does not read the models.
+            let of_model = name.ends_with(".n4a");
             if path.starts_with(&root) {
                 assert!(call(json!({"name": "list", "verify_objects": true})).is_err());
-                // A query does not read the model.
-                for arrays in [true, false] {
-                    assert_eq!(query(arrays).is_ok(), name == "model.n4a", "{name}");
-                }
+                assert_eq!(of_workspace().is_ok(), of_model, "{name}");
             } else {
-                assert!(open_experiment_results(&experiment).is_err(), "{name}");
+                assert_eq!(of_folder().is_ok(), of_model, "{name}");
+                let model = OpenResults::open(&folder).and_then(|own| own.model(None));
+                assert!(!of_model || model.is_err(), "{name}");
             }
             std::fs::write(&path, original).unwrap();
         }
     }
+    assert_eq!(of_workspace().unwrap(), expected);
 }
 
 #[test]
-fn a_workspace_predicts_with_the_model_of_a_recipe() {
-    use serde_json::{json, Value};
-    let (temp, _native, archive, experiment) = result_fixture();
-    let library = std::path::PathBuf::from(std::env::var_os("N4M_LIBRARY_PATH").unwrap());
-    let library = library.canonicalize().unwrap();
-    let root = temp.path().join("project");
-    let call = |operation: Value| {
-        let request = json!({"schema": "nirs4all.native-workspace.v1", "operation": operation});
-        nirs4all::native_workspace::execute(&root, &request.to_string(), Some(&library))
-            .map(|receipt| receipt["result"].clone())
-            .map_err(|error| error.to_string())
-    };
-    call(json!({"name": "create", "project_id": "results"})).unwrap();
-    call(json!({"name": "import_experiment", "artifact": experiment})).unwrap();
-
+fn a_workspace_predicts_rows_under_their_names() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_, folder) = trained(temp.path());
+    let call = workspace(&temp.path().join("project"), &folder);
     let record = test_fixture::dense_training_record();
     let x = &record["dataset"]["sources"][0]["array"]["values"]
         .as_array()
         .unwrap()[..3];
     let ids = ["new2", "new0", "new1"];
-    let run = "run:results:qualification";
-    let ask = json!({"name": "predict_matrix", "run_id": run, "x": x, "sample_ids": ids});
-    let answer = call(ask.clone()).unwrap();
-    // The same archive as a model file, with the rows as a host sends them.
-    let bytes = std::fs::read(&archive).unwrap();
+    let ask = json!({"name": "predict_matrix", "run": RUN, "x": x, "sample_ids": ids});
+    let answer = call(ask).unwrap();
+    let answer = &answer["outputs"][0]["predictions"][0];
+    assert_eq!(answer["sample_ids"], json!(ids));
+    // The same model from its file, with the rows as a host sends them.
+    let (file, _) = run_folder::model(&folder, None).unwrap();
+    let bytes = std::fs::read(file).unwrap();
     let file = nirs4all::n4a::open_owned_n4a_bytes(bytes.into(), Default::default()).unwrap();
     let rows = json!({"x": x, "sample_ids": ids});
-    let read = nirs4all::n4a_owner_native::predict_rows(&file, &rows, &library, "run:rows");
+    let read = nirs4all::n4a_owner_native::predict_rows(&file, &rows, &library(), "run:rows");
     let block = read.unwrap()["outputs"][0]["predictions"][0].take();
     assert_eq!(
         (&block["sample_ids"], &block["values"]),
-        (&answer["sample_ids"], &answer["y_pred"])
-    );
-    assert_eq!(answer["sample_ids"], json!(ids));
-}
-
-#[test]
-fn native_model_closure_rejects_another_training_fingerprint() {
-    let (_fixture_root, native, archive, _experiment) = result_fixture();
-    let root = tempfile::tempdir().unwrap();
-    let saved = save_experiment_results(
-        &native,
-        root.path().join("model-experiment"),
-        Some(std::path::Path::new(&archive)),
-        None,
-    )
-    .expect("native model closes over native scores");
-    assert!(saved.model_archive.is_some());
-    let altered = root.path().join("altered");
-    std::fs::create_dir(&altered).unwrap();
-    for name in ["manifest.json", "score_set.json", "predictions.parquet"] {
-        std::fs::copy(std::path::Path::new(&native).join(name), altered.join(name)).unwrap();
-    }
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(altered.join("manifest.json")).unwrap()).unwrap();
-    manifest["training_outcome_fingerprint"] = serde_json::Value::String("f".repeat(64));
-    std::fs::write(
-        altered.join("manifest.json"),
-        serde_json::to_vec(&manifest).unwrap(),
-    )
-    .unwrap();
-    let rejected = root.path().join("rejected");
-    let error = match save_experiment_results(
-        altered,
-        &rejected,
-        Some(std::path::Path::new(&archive)),
-        None,
-    ) {
-        Err(error) => error,
-        Ok(_) => panic!("mismatched model closure accepted"),
-    };
-    assert!(error.contains("does not close"), "{error}");
-    assert!(
-        !rejected.exists(),
-        "failed model closure must not publish experiment"
+        (&answer["sample_ids"], &answer["values"])
     );
 }
 
-fn thirty_rows(ids: &[String]) -> serde_json::Value {
+fn thirty_rows(ids: &[String]) -> Value {
     let x: Vec<[f64; 3]> = (0..30)
         .map(f64::from)
         .map(|i| [(i * 1.7).sin(), (i * 0.9).cos(), (i * i).sin()])
@@ -225,7 +159,7 @@ fn thirty_rows(ids: &[String]) -> serde_json::Value {
     let y: Vec<f64> = (0..30)
         .map(|i| 2.0 * x[i][0] - x[i][1] + 0.3 * (i as f64 * 3.1).cos())
         .collect();
-    serde_json::json!({"schema":"nirs4all.dataset.v1","schema_version":1,"origin_ids":ids,"fold_ids":vec![None::<String>;30],
+    json!({"schema":"nirs4all.dataset.v1","schema_version":1,"origin_ids":ids,"fold_ids":vec![None::<String>;30],
         "dataset":{"schema":"nirs4all.multimodal-dataset","schema_version":1,"name":"rows","sample_ids":ids,
             "sources":[{"name":"spectra","sample_ids":ids,"representation_id":"tabular_numeric","axes":["sample","feature"],
                 "feature_names":null,"axis_units":{},"axis_coordinates":{},"array":{"dtype":"float64","shape":[30,3],"values":x}}],
@@ -236,31 +170,25 @@ fn thirty_rows(ids: &[String]) -> serde_json::Value {
 /// Default folds and scores follow the rows of the dataset, whatever the names.
 #[test]
 fn sample_names_change_neither_the_default_folds_nor_the_scores() {
-    let library = std::path::PathBuf::from(
-        std::env::var_os("N4M_LIBRARY_PATH").expect("exact Methods library"),
-    )
-    .canonicalize()
-    .unwrap();
     // `s10` sorts before `s2`; the last names are sorted.
     let names: [Vec<String>; 3] = [
         (0..30).map(|i| format!("s{i}")).collect(),
         (0..30).map(|i| format!("s{}", i * 7 % 30)).collect(),
         (0..30).map(|i| format!("s{i:02}")).collect(),
     ];
-    let recipe = serde_json::json!([{"model":{"class":"n4m:models.regularized.ridge",
+    let recipe = json!([{"model":{"class":"n4m:models.regularized.ridge",
         "params":{"alpha":0.5,"scale_x":false}}}]);
     let mut scores = Vec::new();
     for ids in &names {
         let record = thirty_rows(ids);
-        let pipeline = nirs4all::pipeline_workflow::run(
-            &serde_json::json!({"dataset":record,"pipeline":recipe}),
+        let run = nirs4all::pipeline_workflow::run(
+            &json!({"dataset":record,"pipeline":recipe}),
             "spectra",
-            &library,
+            &library(),
             "run:rows:pipeline",
         )
-        .unwrap()["training_outcome"]
-            .clone();
-        let outcome = pipeline;
+        .unwrap();
+        let outcome = &run.record["training_outcome"];
         for (fold, assignment) in outcome["effective_plan"]["fold_set"]["folds"]
             .as_array()
             .unwrap()
@@ -268,7 +196,7 @@ fn sample_names_change_neither_the_default_folds_nor_the_scores() {
             .enumerate()
         {
             let held: Vec<_> = ids.iter().skip(fold).step_by(2).collect();
-            assert_eq!(assignment["validation_sample_ids"], serde_json::json!(held));
+            assert_eq!(assignment["validation_sample_ids"], json!(held));
         }
         scores.push(
             outcome["score_set"]["reports"]
@@ -288,19 +216,21 @@ fn sample_names_change_neither_the_default_folds_nor_the_scores() {
 }
 
 #[test]
-fn charts_of_an_opened_experiment_show_its_stored_scores() {
-    let (_root, _native, _archive, fixture) = result_fixture();
-    let native = open_experiment_results(&fixture).unwrap().native;
-    let request = serde_json::json!({"chart": "observed_predicted", "result": native});
-    let chart = nirs4all::charts::describe(&serde_json::from_value(request).unwrap()).unwrap();
-    let mut series = chart.panels[0].series.iter();
-    let validation = nirs4all::charts::Color::Category("validation".into());
-    let points = &series.find(|part| part.color == validation).unwrap().marks;
-    let nirs4all::charts::Marks::Points { x, y, .. } = points else {
-        panic!("the validation points");
+fn a_chart_of_an_opened_folder_shows_its_stored_scores() {
+    let root = tempfile::tempdir().unwrap();
+    let (_, folder) = trained(root.path());
+    let opened = OpenResults::open(&folder).unwrap();
+    let options = json!({"partition": "cv", "score": "cv.rmse"});
+    let chart = json!({"what": "chart", "name": "measured_predicted", "options": options});
+    let chart = ask(&opened, json!([]), chart).unwrap().record;
+    let chart: nirs4all::charts::Chart = serde_json::from_value(chart).unwrap();
+    let points = &chart.panels[0].series[0];
+    assert_eq!(points.color, nirs4all::charts::Color::Category("cv".into()));
+    let nirs4all::charts::Marks::Points { x, y, .. } = &points.marks else {
+        panic!("the points of the folds");
     };
     let squares: f64 = x.iter().zip(y).map(|(x, y)| (x - y).powi(2)).sum();
     let rmse = (squares / x.len() as f64).sqrt();
     let title = &chart.panels[0].title;
-    assert!(title.ends_with(&format!("rmse {rmse:.4} [val]")), "{title}");
+    assert!(title.ends_with(&format!("cv.rmse {rmse:.4}")), "{title}");
 }

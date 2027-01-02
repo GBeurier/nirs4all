@@ -1,9 +1,10 @@
 //! A weighted PLS with one variable and one component is the weighted straight line, so each
 //! expected value has a closed form here.
 use super::*;
-use crate::results_read::read_results;
 use crate::test_fixture::dense_training_record;
-use std::collections::BTreeMap;
+use crate::test_results::{numbers, Run};
+use dag_ml_results::store::Unit;
+use std::collections::{BTreeMap, BTreeSet};
 
 const WEIGHTED: &str = "n4m:models.regularized.weighted_pls";
 const RIDGE: &str = "n4m:models.regularized.ridge";
@@ -106,13 +107,13 @@ fn model(centred: Value) -> Value {
     json!({"model": {"class": WEIGHTED, "params": params}})
 }
 
-fn run_with(dsl: Value, data: &Value, extra: Value) -> Result<Value, String> {
+fn run_with(dsl: Value, data: &Value, extra: Value) -> Result<Run, String> {
     let mut record =
         json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl}});
     for (key, value) in extra.as_object().unwrap() {
         record[key] = value.clone();
     }
-    Ok(crate::pipeline_workflow::run(
+    Ok(crate::test_results::run(
         &record,
         "spectra",
         &library(),
@@ -120,19 +121,35 @@ fn run_with(dsl: Value, data: &Value, extra: Value) -> Result<Value, String> {
     )?)
 }
 
-fn close(found: &Value, expected: f64) {
-    let found = found.as_f64().unwrap();
+fn close(found: f64, expected: f64) {
     assert!((found - expected).abs() < 1e-10, "{found} != {expected}");
 }
 
-fn row_of(id: &Value) -> usize {
-    id.as_str().unwrap()[1..].parse().unwrap()
+/// A score of the model at a place, or of the chosen one, and the predictions that it counts.
+/// Without a name, it is the score that chose the model.
+fn score(run: &Run, model: Option<usize>, name: Option<&str>) -> (f64, u64) {
+    let select = model.map(|at| json!({"op": "get", "models": [at]}));
+    let what = json!({"what": "score", "score": name});
+    let found = run.ask(json!(Vec::from_iter(select)), what).unwrap().record;
+    let value = found["value"].as_f64();
+    let value = value.unwrap_or_else(|| panic!("{found}"));
+    (value, found["count"].as_u64().unwrap())
 }
 
-fn best(results: &Value) -> Value {
-    read_results(results, &json!({"name": "best"}))
-        .unwrap()
-        .remove(0)
+/// What the folds of the chosen model give for each training row.
+fn by_folds(run: &Run) -> Vec<f64> {
+    let store = run.store();
+    let chosen = store.selection.as_ref().unwrap().chosen.unwrap();
+    let id = &store.models[chosen as usize].id;
+    let line = run.line(json!({"model": id, "partition": "cv", "fold": "folds"}));
+    assert_eq!(line["places"], json!(Vec::from_iter(0..12)));
+    numbers(&line["predicted"])
+}
+
+/// Whether the run fits and chooses with each unit once.
+fn counts_units(run: &Run) -> bool {
+    let plan = &run["training_outcome"]["effective_plan"];
+    plan["campaign"]["aggregation_policy"]["selection_metric_level"] == "group"
 }
 
 #[test]
@@ -147,48 +164,63 @@ fn a_unit_with_several_rows_counts_once_in_the_fits_the_scores_and_the_choice() 
         unit_rmse(0..12, &|row| predicted[row])
     });
     let centred = scores[1] < scores[0];
-    let results = &run["results"];
-    let shown = best(results);
-    close(&shown["cv"]["rank_score"], scores[usize::from(centred)]);
-    // Two rows of the results compare by these units too.
-    let variants = run["training_outcome"]["variant_records"].as_array();
-    let named = variants
-        .unwrap()
-        .iter()
-        .map(|one| json!({"variant_id": one["variant_id"]}));
-    let request = json!({"name": "compare", "rows": named.collect::<Vec<_>>()});
-    let pair = read_results(results, &request).unwrap().remove(0);
-    close(&pair["first_score"], scores[0]);
-    close(&pair["second_score"], scores[1]);
-    assert_eq!(pair["n_rows"], 12);
-    let several = (0..12).map(|row| UNITS[row]).collect::<BTreeSet<_>>();
-    assert_eq!(pair["n_units"], several.len());
+    assert!(counts_units(&run));
+    // The choice, the table and a question on each model give the score of the six units.
+    let store = run.store();
+    assert_eq!(store.unit(), Unit::Sample);
+    let selection = store.selection.as_ref().unwrap();
+    assert_eq!(selection.unit, Unit::Sample);
+    assert_eq!(selection.chosen, Some(u32::from(centred)));
+    assert_eq!(selection.ranked.len(), 2);
+    for one in &selection.ranked {
+        close(one.value, scores[one.model as usize]);
+    }
+    for (model, expected) in [
+        (None, scores[usize::from(centred)]),
+        (Some(0), scores[0]),
+        (Some(1), scores[1]),
+    ] {
+        let (found, count) = score(&run, model, Some("cv.rmse"));
+        close(found, expected);
+        assert_eq!(count, 6);
+    }
+    assert_eq!(score(&run, None, None), score(&run, None, Some("cv.rmse")));
     // The rows weigh 1/n in the fit, and the row predictions stay in the results.
     let predicted = held_out(centred, &once);
-    let rows = shown["cv"]["sample_ids"].as_array().unwrap();
-    assert_eq!(rows.len(), 12);
-    for (at, id) in rows.iter().enumerate() {
-        close(&shown["cv"]["y_pred"][at], predicted[row_of(id)]);
+    for (found, expected) in by_folds(&run).into_iter().zip(predicted) {
+        close(found, expected);
     }
     let whole = Vec::from_iter(0..12);
     let last = line(&whole, centred, &once);
     let tested = unit_rmse(12..16, &|row| last(X[row]));
-    close(&shown["final"]["test_score"], tested);
+    let (found, count) = score(&run, None, Some("test.rmse"));
+    close(found, tested);
+    assert_eq!(count, 2);
     let plain = line(&whole, centred, &|_| 1.0);
     let unweighted = unit_rmse(12..16, &|row| plain(X[row]));
     assert!((tested - unweighted).abs() > 1e-3);
-    let units = &shown["final"]["independent_units"]["predictions"];
-    assert_eq!(units["unit_ids"].as_array().unwrap().len(), 2);
-    // Every row of the results has its score by unit, averages of the test rows included.
-    let rows = read_results(results, &json!({"name": "query", "arrays": true})).unwrap();
-    assert!(rows.len() > 8);
-    for row in &rows {
-        assert!(!row["independent_units"].is_null(), "{row}");
-    }
+    // Every score has its form by unit, those of the averages of the test rows included.
+    let keys = |unit: Unit| {
+        let own = store
+            .scores
+            .iter()
+            .filter(move |score| score.key.unit == unit);
+        let own = own.map(|score| {
+            let key = &score.key;
+            (key.model, key.partition, key.basis, key.fold)
+        });
+        own.collect::<BTreeSet<_>>()
+    };
+    assert!(keys(Unit::Scan).len() > 8);
+    assert_eq!(keys(Unit::Sample), keys(Unit::Scan));
 
-    // The saved experiment gives the same scores.
+    // The saved run gives the same scores.
     let folder = tempfile::tempdir().unwrap();
-    crate::results::save_run(&run, folder.path().join("run")).unwrap();
+    let folder = folder.path().join("run");
+    crate::run_folder::save(&run.0, &folder).unwrap();
+    let saved = crate::run_folder::open(&folder).unwrap();
+    assert_eq!(saved.stores[0].scores, store.scores);
+    assert_eq!(saved.stores[0].selection, store.selection);
 
     // A recipe without a choice learns again from other rows, with units or without them.
     let run = run_with(json!([model(json!(centred))]), &data(), json!({})).unwrap();
@@ -202,10 +234,13 @@ fn a_unit_with_several_rows_counts_once_in_the_fits_the_scores_and_the_choice() 
             "again",
         )
         .unwrap();
-        let ask = json!({"model": again, "sample_ids": ["q"], "x": [[X[14]]]});
+        let ask = json!({"model": again.record, "sample_ids": ["q"], "x": [[X[14]]]});
         let answer = crate::pipeline_workflow::predict(&ask, &library(), "predict").unwrap();
         let found = &answer["outputs"][0]["predictions"][0]["values"][0][0];
-        close(found, line(&whole, centred, weight)(X[14]));
+        close(
+            found.as_f64().unwrap(),
+            line(&whole, centred, weight)(X[14]),
+        );
     }
 }
 
@@ -223,19 +258,13 @@ fn a_step_without_weights_needs_as_many_rows_in_each_unit() {
         even["fold_ids"][row] = json!(format!("f{}", row / 2 % 3));
     }
     let run = run_with(json!([ridge]), &even, json!({})).unwrap();
-    let shown = best(&run["results"])["cv"].take();
+    let found = by_folds(&run);
     let error = |unit: usize| {
-        let ids = shown["sample_ids"].as_array().unwrap().iter();
-        let own = ids.zip(shown["y_pred"].as_array().unwrap());
-        let own = own.filter(|(id, _)| row_of(id) / 2 == unit);
-        let own = own
-            .map(|(_, value)| value.as_f64().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(own.len(), 2);
-        (own.iter().sum::<f64>() / 2.0 - target(&"abcdef"[unit..=unit])).powi(2)
+        let mean = (found[2 * unit] + found[2 * unit + 1]) / 2.0;
+        (mean - target(&"abcdef"[unit..=unit])).powi(2)
     };
     let mean = (0..6).map(error).sum::<f64>() / 6.0;
-    close(&shown["rank_score"], mean.sqrt());
+    close(score(&run, None, None).0, mean.sqrt());
 }
 
 #[test]
@@ -263,7 +292,8 @@ fn a_step_that_takes_no_weights_is_refused_by_its_name() {
     refused(json!([weighted]), &["remove `sample_weight`"]);
     // `aggregate` learns from every row, and adds the scores by unit.
     let run = run_with(json!([ridge]), &data(), json!({"aggregate": {}})).unwrap();
-    assert!(run["results"]["manifest"]["independent_units"].is_null());
+    assert!(!counts_units(&run));
+    assert_eq!(run.store().unit(), Unit::Sample);
 
     // Any model scores a test unit with several rows once.
     let mut tested = data();
@@ -271,16 +301,18 @@ fn a_step_that_takes_no_weights_is_refused_by_its_name() {
         tested["dataset"]["independent_unit_ids"][row] = json!(format!("alone{row}"));
     }
     let run = run_with(json!([ridge]), &tested, json!({})).unwrap();
-    let shown = best(&run["results"])["final"].take();
-    let predicted = |row: usize| shown["y_pred"][row - 12].as_f64().unwrap();
-    close(&shown["test_score"], unit_rmse(12..16, &predicted));
+    let refit = run.line(json!({"partition": "test", "fold": "refit"}));
+    let found = numbers(&refit["predicted"]);
+    let expected = unit_rmse(12..16, &|row| found[row - 12]);
+    close(score(&run, None, Some("test.rmse")).0, expected);
 
     // With one row for each unit, nothing is written.
     for row in 12..16 {
         tested["dataset"]["independent_unit_ids"][row] = json!(format!("alone{row}"));
     }
     let run = run_with(json!([ridge]), &tested, json!({})).unwrap();
-    assert!(run["results"]["manifest"]["independent_units"].is_null());
+    assert!(!counts_units(&run));
+    assert_eq!(run.store().unit(), Unit::Scan);
 }
 
 /// The copies of a row share the weight of its unit. Copies without noise change no line.
@@ -299,8 +331,8 @@ fn copies_give_a_unit_no_more_weight() {
     for options in [json!({"count": 1}), json!({"count": 3, "selection": "all"})] {
         let run = run_with(copies(options), &data(), json!({})).unwrap();
         let predicted = held_out(true, &once);
-        let score = unit_rmse(0..12, &|row| predicted[row]);
-        close(&best(&run["results"])["cv"]["rank_score"], score);
+        let expected = unit_rmse(0..12, &|row| predicted[row]);
+        close(score(&run, None, None).0, expected);
     }
     let error = run_with(copies(json!({"balance": "y"})), &data(), json!({})).unwrap_err();
     assert!(error.contains("`balance`"), "{error}");

@@ -1,18 +1,44 @@
 use super::*;
-use crate::run_result::tests::{data, SCALE};
+use crate::native_workspace::runs::tests::{cells, opened};
+use crate::native_workspace::{Filter, Pins};
+use crate::open_model::OpenModel;
+use crate::run_output::RunOutput;
+use dag_ml_results::store::{Kept, Model, Partition, Predictor, RunStore};
+use dag_ml_results::table::Answer;
+use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::sync::Arc;
 
+const SCALE: &str = "n4m:preprocessing.scaling.standard_scale";
+const PLS: &str = "n4m:models.pls.pls_regression";
+const TEST: [usize; 3] = [2, 5, 11];
+
+/// Twelve rows, three of them for the test.
+fn data() -> Value {
+    let mut data = crate::test_fixture::dense_training_record();
+    for row in TEST {
+        data["dataset"]["partitions"]["values"][row] = json!("test");
+    }
+    data
+}
+
 fn recipe(id: &str, components: u32) -> Value {
-    let class = "n4m:models.pls.pls_regression";
-    let model = json!({"class": class, "params": {"n_components": components}});
+    let model = json!({"class": PLS, "params": {"n_components": components}});
     json!({"schema": "dag-ml.pipeline-dsl.v1",
         "dsl": {"id": id, "pipeline": [{"class": SCALE}, {"model": model}]}})
 }
 
-fn run(record: &Value, run_id: &str) -> Result<Value, RunError> {
-    let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
-    crate::pipeline_workflow::run(record, "spectra", library.as_ref(), run_id)
+fn steps(dsl: Value) -> Value {
+    json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl})
+}
+
+fn library() -> PathBuf {
+    std::env::var("NIRS4ALL_METHODS_LIB").unwrap().into()
+}
+
+fn run(record: &Value, run_id: &str) -> Result<RunOutput, RunError> {
+    crate::pipeline_workflow::run(record, "spectra", &library(), run_id)
 }
 
 fn command(root: &Path, name: &str, options: &[(&str, &str)]) -> Result<Value, String> {
@@ -27,10 +53,55 @@ fn command(root: &Path, name: &str, options: &[(&str, &str)]) -> Result<Value, S
     Ok(serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap())
 }
 
-fn stored_model(model: &std::path::Path) -> crate::n4a_owner_portable::StoredTraining {
-    let budget = crate::n4a::N4aMemoryBudget::host_allocator();
-    let file = crate::n4a_file::open_n4a_file(model, budget).unwrap();
-    crate::n4a_owner_portable::read_stored_training(&file, budget).unwrap()
+fn ask(root: &Path, question: Value) -> Answer {
+    let found = native_workspace::results(root, &Pins::default(), &Filter::default()).unwrap();
+    crate::ask::ask(&found, &serde_json::from_value(question).unwrap()).unwrap()
+}
+
+fn listed(root: &Path) -> Value {
+    call(root, json!({"name": "list", "verify_objects": true})).unwrap()["result"].take()
+}
+
+/// The values that the refit of `model` predicts for the rows of the test.
+fn tested(store: &RunStore, model: u32) -> Vec<f64> {
+    let mut all = store.evaluations.iter();
+    let one = all.find(|one| {
+        (one.model, one.partition, one.predictor) == (model, Partition::Test, Predictor::Refit)
+    });
+    let values = match &one.unwrap().predicted {
+        Kept::Here(own) => own.values.clone(),
+        Kept::InFile(number) => {
+            let source = store.source.as_ref().unwrap();
+            source.read(*number).unwrap().values
+        }
+        Kept::Dropped => panic!("no predictions"),
+    };
+    values.values().to_vec()
+}
+
+fn chosen(store: &RunStore) -> (u32, &Model) {
+    let model = store.selection.as_ref().unwrap().chosen.unwrap();
+    (model, &store.models[model as usize])
+}
+
+/// Predict the rows of the test from their spectra.
+fn rows_of_the_test() -> Value {
+    let data = data();
+    let x = &data["dataset"]["sources"][0]["array"]["values"];
+    json!(TEST.map(|row| &x[row]))
+}
+
+fn answered(answer: &Value) -> Vec<f64> {
+    let values = answer["outputs"][0]["predictions"][0]["values"].clone();
+    serde_json::from_value::<Vec<Vec<f64>>>(values)
+        .unwrap()
+        .concat()
+}
+
+fn assert_close(left: &[f64], right: &[f64]) {
+    let same = |(a, b): (&f64, &f64)| (a - b).abs() < 1e-9;
+    let all = left.len() == right.len() && left.iter().zip(right).all(same);
+    assert!(all, "{left:?} {right:?}");
 }
 
 #[test]
@@ -43,27 +114,29 @@ fn the_workspace_of_a_run_keeps_its_success_and_its_failure() {
     let mut request = json!({"datasets": [{"dataset": data()}],
         "pipelines": [recipe("good", 2), recipe("bad", 500)], "workspace": root});
     let answer = run(&request, "run:pair").unwrap();
-    assert_eq!(answer["runs"].as_array().unwrap().len(), 1);
-    let message = answer["failed"][0]["message"].as_str().unwrap();
+    assert_eq!(answer.stores.len(), 1);
+    let message = answer.record["failed"][0]["message"].as_str().unwrap();
 
     let runs = command(&root, "workspace-runs", &[]).unwrap();
     let shown = |field: &str| {
         let runs = runs.as_array().unwrap().iter();
         runs.map(|run| run[field].clone()).collect::<Vec<_>>()
     };
-    assert_eq!(shown("run_id"), ["run:pair.1", "run:pair.2"]);
-    assert_eq!(shown("name"), ["good", "bad"]);
-    assert_eq!(shown("status"), ["finished", "failed"]);
+    assert_eq!(shown("run_id"), ["run:pair.2", "run:pair.1"]);
+    assert_eq!(shown("name"), ["bad", "good"]);
+    assert_eq!(shown("status"), ["failed", "finished"]);
     for run in runs.as_array().unwrap() {
         let date = |field: &str| run[field].as_str().unwrap().to_owned();
-        assert!(date("started_at") <= date("completed_at"));
-        assert!(date("completed_at").ends_with('Z'));
-        assert_eq!(run["datasets"], runs[0]["datasets"]);
+        assert!(date("started") <= date("completed"));
+        assert!(date("completed").ends_with('Z'));
+        assert_eq!(run["dataset"], runs[0]["dataset"]);
     }
-    assert!(message.ends_with(runs[1]["error"].as_str().unwrap()));
+    assert!(message.ends_with(runs[0]["error"].as_str().unwrap()));
     // A failed run is in no ranking.
-    let best = command(&root, "workspace-best", &[]).unwrap();
+    let best = command(&root, "workspace-runs", &[("order", "best")]).unwrap();
     assert_eq!(best.as_array().unwrap().len(), 1);
+    let (_, model) = chosen(&answer.stores[0]);
+    assert_eq!(best[0]["best"]["model"], model.id);
     let counted = command(&root, "workspace-inspect", &[]).unwrap()["result"].take();
     assert_eq!(
         (&counted["runs"], &counted["failed_runs"]),
@@ -86,64 +159,101 @@ fn the_workspace_of_a_run_keeps_its_success_and_its_failure() {
     let saved = command(&root, "workspace-recipe", &[("recipe-id", "best")]).unwrap();
     let again = json!({"dataset": data(), "pipeline": saved["pipeline"]});
     let again = run(&again, "run:again").unwrap();
-    let query = json!({"name": "query", "run_id": "run:pair.1", "arrays": false});
-    let stored = call(&root, query).unwrap()["result"].take();
-    let reports = |results: &Value| results["score_set"]["reports"].clone();
-    assert_eq!(reports(&stored), reports(&again["results"]));
-
-    let model = temp.path().join("model.n4a");
-    let named = |id| [("run-id", id), ("destination", model.to_str().unwrap())];
-    assert!(command(&root, "workspace-export-model", &named("run:pair.2")).is_err());
-    command(&root, "workspace-export-model", &named("run:pair.1")).unwrap();
-    let trained = stored_model(&model);
-    assert_eq!(
-        trained.fit.scored().unwrap().0.run_id.as_str(),
-        "run:pair.1"
-    );
+    assert_eq!(opened(&root, "run:pair.1").scores, again.stores[0].scores);
 
     // The run fails again, then it finishes: the catalog shows the last state only.
     request = json!({"dataset": data(), "pipeline": recipe("bad", 500), "workspace": root});
     run(&request, "run:pair.2").unwrap_err();
-    let count = |command: &Value| command.as_array().unwrap().len();
-    assert_eq!(count(&command(&root, "workspace-runs", &[]).unwrap()), 2);
+    let runs = || {
+        let runs = command(&root, "workspace-runs", &[]).unwrap();
+        runs.as_array().unwrap().clone()
+    };
+    assert_eq!(runs().len(), 2);
     request["pipeline"] = recipe("bad", 1);
     run(&request, "run:pair.2").unwrap();
-    let runs = command(&root, "workspace-runs", &[]).unwrap();
-    assert_eq!(count(&runs), 2);
-    assert_eq!(runs[1]["status"], "finished");
+    assert_eq!(runs().len(), 2);
+    assert!(runs().iter().all(|run| run["status"] == "finished"));
     for left in [1, 0] {
         let id = format!("run:pair.{}", 2 - left);
         command(&root, "workspace-remove-run", &[("run-id", &id)]).unwrap();
-        assert_eq!(count(&command(&root, "workspace-runs", &[]).unwrap()), left);
+        assert_eq!(runs().len(), left);
     }
     assert!(command(&root, "workspace-remove-run", &[("run-id", "other")]).is_err());
 }
 
-/// The list of runs tells which run left a model out, and why.
+/// The model in the workspace, the one of `predict_matrix` and the exported file are the same.
+#[test]
+fn a_model_of_the_workspace_predicts_what_its_run_predicted() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let two = json!({"_or_": [1, 2]});
+    let mut all = recipe("two", 1);
+    all["dsl"]["pipeline"][1]["model"]["params"]["n_components"] = two;
+    all["refit"] = json!({"top_k": 2});
+    let request = json!({"dataset": data(), "pipeline": all, "workspace": root});
+    let made = run(&request, "run:two").unwrap();
+    let store = &made.stores[0];
+    let (best, _) = chosen(store);
+    for (at, id) in [
+        (best, None),
+        (0, Some(&*store.models[0].id)),
+        (1, Some(&*store.models[1].id)),
+    ] {
+        let expected = tested(store, at);
+        let rows = json!({"x": rows_of_the_test()});
+        let model = native_workspace::model(&root, "run:two", id).unwrap();
+        let answer = model.predict(rows.clone(), None, &library(), "new");
+        assert_close(&answered(&answer.unwrap()), &expected);
+
+        let request = json!({"schema": SCHEMA, "operation": {"name": "predict_matrix",
+            "run": "run:two", "model": id, "x": rows["x"]}});
+        let answer = native_workspace::execute(&root, &request.to_string(), Some(&library()));
+        assert_close(&answered(&answer.unwrap()["result"]), &expected);
+
+        let path = temp.path().join(format!("{}.n4a", id.unwrap_or("best")));
+        let mut named = vec![
+            ("run-id", "run:two"),
+            ("destination", path.to_str().unwrap()),
+        ];
+        named.extend(id.map(|id| ("model", id)));
+        command(&root, "workspace-export-model", &named).unwrap();
+        let file = OpenModel::open(&path, None).unwrap();
+        let answer = file.predict(rows, None, &library(), "new");
+        assert_close(&answered(&answer.unwrap()), &expected);
+    }
+    // A dataset has the names of its rows already.
+    let both = json!({"schema": SCHEMA, "operation": {"name": "predict_matrix",
+        "run": "run:two", "dataset": data(), "sample_ids": ["a"]}});
+    let error = native_workspace::execute(&root, &both.to_string(), Some(&library()));
+    let error = error.unwrap_err().to_string();
+    assert!(error.contains("give `dataset`, or `x`"), "{error}");
+    let none = native_workspace::model(&root, "run:two", Some("other"));
+    assert!(none.err().unwrap().to_string().contains("`other`"));
+}
+
+/// The list of runs tells which run left a model out, and its results say why.
 #[test]
 fn a_run_without_one_of_its_models_says_so_in_the_list() {
     if !crate::methods::test_runtime::available() {
         return;
     }
     let temp = tempfile::tempdir().unwrap();
-    let class = "n4m:models.pls.pls_regression";
     let model =
-        |components| json!({"model": {"class": class, "params": {"n_components": components}}});
-    let steps = json!([{"class": SCALE}, model(2), model(500)]);
-    let recipe =
-        json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": {"id": "two", "pipeline": steps}});
+        |components| json!({"model": {"class": PLS, "params": {"n_components": components}}});
+    let pipeline = json!([{"class": SCALE}, model(2), model(500)]);
+    let recipe = steps(json!({"id": "two", "pipeline": pipeline}));
     let request = json!({"dataset": data(), "pipeline": recipe, "workspace": temp.path()});
     run(&request, "run:two").unwrap();
     let runs = command(temp.path(), "workspace-runs", &[]).unwrap();
     assert_eq!(
-        (&runs[0]["status"], &runs[0]["failed_variants"]),
+        (&runs[0]["status"], &runs[0]["n_failed"]),
         (&json!("finished"), &json!(1))
     );
-    let warnings = runs[0]["warnings"].to_string();
-    assert!(
-        warnings.contains("1 of 2 variants failed") && warnings.contains("500"),
-        "{warnings}"
-    );
+    let warnings = opened(temp.path(), "run:two").run.warnings.join(" ");
+    assert!(warnings.contains("500"), "{warnings}");
 }
 
 /// Hours of trials are not lost when every one of them fails.
@@ -153,8 +263,7 @@ fn a_failed_run_keeps_the_trials_of_its_search() {
         return;
     }
     let temp = tempfile::tempdir().unwrap();
-    let model = json!({"class": "n4m:models.pls.pls_regression"});
-    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"model": model}],
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"model": {"class": PLS}}],
         "tuning": {"sampler": "grid", "space": {"model__n_components": [500, 600]}}});
     let request = json!({"dataset": data(), "pipeline": recipe, "workspace": temp.path()});
     run(&request, "run:search").unwrap_err();
@@ -164,64 +273,57 @@ fn a_failed_run_keeps_the_trials_of_its_search() {
     assert_eq!(trials.len(), 2);
     for (trial, count) in trials.iter().zip([500, 600]) {
         assert_eq!(trial["params"], json!({"model__n_components": count}));
-        assert_eq!(trial["status"], "failed");
-        assert!(trial["error"]
-            .as_str()
-            .unwrap()
-            .contains(&count.to_string()));
+        assert_eq!(trial["state"], "failed");
+        let error = trial["error"].as_str().unwrap();
+        assert!(error.contains(&count.to_string()), "{error}");
     }
+    let answer = ask(temp.path(), json!({"ask": {"what": "searches"}}));
+    assert_eq!(cells(&answer, "state"), ["failed", "failed"]);
 }
 
-/// A stored run has the choices, the predictions and the recipe of the run in memory.
+/// A stored run is the run in memory, and its recipe has every variant.
 #[test]
-fn a_stored_run_keeps_its_choices_its_predictions_and_every_variant_of_its_recipe() {
+fn a_stored_run_is_the_same_as_in_memory() {
     if !crate::methods::test_runtime::available() {
         return;
     }
-    let pls = |params: Value| json!({"class": "n4m:models.pls.pls_regression", "params": params});
+    let pls = |params: Value| json!({"class": PLS, "params": params});
     let temp = tempfile::tempdir().unwrap();
-    let rows = |id: &str| {
-        let query = json!({"name": "query", "run_id": id, "arrays": true});
-        let stored = call(temp.path(), query).unwrap()["result"].take();
-        crate::results_read::read_results(&stored, &json!({"name": "query", "arrays": true}))
-            .unwrap()
-    };
-    let recipe = |steps: Value| json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
     let search = json!({"sampler": "grid", "model_params": {"n_components": [1, 2, 3]}});
-    let searched = json!([{"model": pls(json!({})), "finetune_params": search}]);
-    let request =
-        json!({"dataset": data(), "pipeline": recipe(searched), "workspace": temp.path()});
+    let searched = steps(json!([{"model": pls(json!({})), "finetune_params": search}]));
+    let request = json!({"dataset": data(), "pipeline": searched, "workspace": temp.path()});
     let live = run(&request, "run:searched").unwrap();
-    let read = json!({"name": "query", "arrays": true});
-    let live = crate::results_read::read_results(&live["results"], &read).unwrap();
-    assert_eq!(live, rows("run:searched"));
-    let last = |rows: &[Value]| {
-        let mut rows = rows.iter();
-        let found = rows.find(|row| row["fold_id"] == "final" && row["partition"] == "test");
-        found.unwrap().clone()
-    };
-    let (chosen, averaged) = (
-        last(&live),
-        live.iter().find(|row| row["fold_id"] == "avg").unwrap(),
-    );
-    assert_eq!(chosen["refit_context"], "standalone");
-    assert_eq!(averaged["refit_context"], Value::Null);
+    let live = &*live.stores[0];
+    let stored = opened(temp.path(), "run:searched");
+    assert_eq!(stored.models, live.models);
+    assert_eq!(stored.fits, live.fits);
+    assert_eq!(stored.scores, live.scores);
+    assert_eq!(stored.selection, live.selection);
+    assert_eq!(stored.searches, live.searches);
+    let (model, _) = chosen(live);
+    assert_eq!(tested(&stored, model), tested(live, model));
+    let answer = ask(temp.path(), json!({"ask": {"what": "searches"}}));
+    let trials = live.searches.iter().map(|search| search.trials.len());
+    assert_eq!(cells(&answer, "trial").len(), trials.sum::<usize>());
+
     // The same number of components, written by hand, gives the same predictions.
-    let alone = recipe(json!([{"model": pls(chosen["best_params"].clone())}]));
-    run(
-        &json!({"dataset": data(), "pipeline": alone, "workspace": temp.path()}),
-        "run:alone",
-    )
-    .unwrap();
-    assert!(chosen["best_params"]["n_components"].is_number());
-    assert_eq!(last(&rows("run:alone"))["y_pred"], chosen["y_pred"]);
+    let refit = live.fits.iter().find(|fit| fit.fold.is_none()).unwrap();
+    let found = match refit.params.get("n_components") {
+        Some(count) => count,
+        None => &live.models[model as usize].params["n_components"],
+    };
+    let alone = steps(json!([{"model": pls(json!({"n_components": found}))}]));
+    let request = json!({"dataset": data(), "pipeline": alone, "workspace": temp.path()});
+    run(&request, "run:alone").unwrap();
+    let alone = opened(temp.path(), "run:alone");
+    assert_close(&tested(&alone, 0), &tested(live, model));
 
     let variants =
         json!([{"_or_": [null, {"class": SCALE}]}, {"model": pls(json!({"n_components": 2}))}]);
     for jobs in [1, 2] {
         let id = format!("run:jobs.{jobs}");
         let name = format!("kept.{jobs}");
-        let mut request = json!({"dataset": data(), "pipeline": recipe(variants.clone()),
+        let mut request = json!({"dataset": data(), "pipeline": steps(variants.clone()),
             "n_jobs": jobs, "workspace": temp.path()});
         run(&request, &id).unwrap();
         let label = [("recipe-id", name.as_str()), ("from-run", id.as_str())];
@@ -230,10 +332,7 @@ fn a_stored_run_keeps_its_choices_its_predictions_and_every_variant_of_its_recip
         request["pipeline"] = saved["pipeline"].clone();
         request.as_object_mut().unwrap().remove("workspace");
         let again = run(&request, "run:again").unwrap();
-        let found = again["training_outcome"]["variant_records"]
-            .as_array()
-            .unwrap();
-        assert_eq!(found.len(), 2, "{saved}");
+        assert_eq!(again.stores[0].models.len(), 2, "{saved}");
     }
 }
 
@@ -248,21 +347,15 @@ fn a_workspace_keeps_the_names_of_the_classes() {
     let names = Vec::from_iter((0..12).map(|row| ["Lot é", "b"][(row / 2) % 2]));
     data["dataset"]["y"] = json!({"dtype": "<U5", "shape": [12], "values": names});
     data["dataset"]["task_type"] = json!("classification");
-    let model = json!({"model": {"class": "n4m:models.classification.pls_lda"}});
-    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [model]});
+    let recipe = steps(json!([{"model": {"class": "n4m:models.classification.pls_lda"}}]));
     let request = json!({"dataset": data, "pipeline": recipe, "workspace": temp.path()});
     let made = run(&request, "run:named").unwrap();
-    let classes = json!([["Lot é", "b"]]);
-    let query = json!({"name": "query", "run_id": "run:named", "arrays": true});
-    let stored = call(temp.path(), query).unwrap()["result"].take();
-    assert_eq!(stored["predictions"], made["results"]["predictions"]);
-    let axes = stored["manifest"]["classification_axes"]
-        .as_array()
-        .unwrap();
-    assert!(!axes.is_empty());
-    for axis in axes {
-        assert_eq!(axis["label_names"], classes[0]);
-    }
+    let stored = opened(temp.path(), "run:named");
+    let classes = ["Lot é", "b"];
+    let own = stored.samples.targets[0].classes.as_ref().unwrap();
+    assert_eq!(*own, classes);
+    assert_eq!(stored.samples, made.stores[0].samples);
+    assert_eq!(tested(&stored, 0), tested(&made.stores[0], 0));
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("model.n4a");
     let named = [
@@ -270,9 +363,8 @@ fn a_workspace_keeps_the_names_of_the_classes() {
         ("destination", path.to_str().unwrap()),
     ];
     command(temp.path(), "workspace-export-model", &named).unwrap();
-    let trained = stored_model(&path);
-    let output = &trained.fit.scored().unwrap().1.output_bindings[0];
-    assert_eq!(json!(output.class_labels), classes);
+    let facts = OpenModel::open(&path, None).unwrap().facts();
+    assert_eq!(facts["class_names"], json!(classes));
 }
 
 #[test]
@@ -299,50 +391,70 @@ fn a_stopped_run_and_an_unsupported_recipe_are_no_failed_runs() {
     assert_eq!(command(&root, "workspace-runs", &[]).unwrap(), json!([]));
 }
 
+/// The names of the files of a folder and of the folders in it.
+fn names_in(folder: &Path) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for file in std::fs::read_dir(folder).unwrap() {
+        let path = file.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        match path.is_dir() {
+            true => names.extend(names_in(&path).iter().map(|own| format!("{name}/{own}"))),
+            false => drop(names.insert(name)),
+        }
+    }
+    names
+}
+
 #[test]
-fn the_folder_and_workspace_get_the_same_archive_once() {
+fn the_folder_and_the_workspace_get_the_same_files_written_once() {
     if !crate::methods::test_runtime::available() {
         return;
     }
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("workspace");
     let folder = temp.path().join("results");
-    let request = json!({"dataset":data(),"pipeline":recipe("both",1),"workspace":root,"results_path":folder});
+    let request = json!({"dataset": data(), "pipeline": recipe("both", 1), "workspace": root,
+        "results_path": folder});
     crate::n4a::WRITES.set(0);
-    let record = run(&request, "run:both").unwrap();
+    let made = run(&request, "run:both").unwrap();
     assert_eq!(crate::n4a::WRITES.get(), 1);
-    let run = folder.join("run-both");
-    let exported = crate::n4a_owner_native::recipe_archive(&record, Default::default()).unwrap();
+    let own = folder.join("run-both");
+    let runs = listed(&root)["runs"].take();
+    let members = runs[0]["members"].as_object().unwrap();
     assert_eq!(
-        std::fs::read(run.join("model.n4a")).unwrap(),
-        exported.archive_bytes()
+        members.keys().cloned().collect::<BTreeSet<_>>(),
+        names_in(&own)
     );
-    let saved = call(&root, json!({"name":"list","verify_objects":true})).unwrap();
-    let members = saved["result"]["runs"][0]["members"].as_object().unwrap();
-    assert_eq!(members.len(), 5);
-    for (name, member) in members {
-        let file = root
-            .join("objects")
-            .join(member["sha256"].as_str().unwrap());
+    let model = crate::run_folder::model_file(&made.stores[0].models[0].id);
+    assert!(members.contains_key(&model), "{members:?}");
+    for (name, hash) in members {
+        let object = root.join("objects").join(hash.as_str().unwrap());
         assert_eq!(
-            std::fs::read(run.join(name)).unwrap(),
-            std::fs::read(file).unwrap()
+            std::fs::read(own.join(name)).unwrap(),
+            std::fs::read(object).unwrap()
         );
     }
+
+    // What is no folder of results stays, and the workspace has the run.
     let blocked = folder.join("run-blocked");
     std::fs::write(&blocked, "occupied").unwrap();
-    let answer = self::run(&request, "run:blocked").unwrap();
-    assert!(answer["results"]["manifest"]["run"]["warnings"]
-        .to_string()
-        .contains("the results are not written"));
-    let saved = call(&root, json!({"name":"list","verify_objects":true})).unwrap();
-    assert_eq!(saved["result"]["runs"].as_array().unwrap().len(), 2);
+    let answer = run(&request, "run:blocked").unwrap();
+    let header = &answer.stores[0].run;
+    let warning = header.warnings.last().unwrap();
+    assert!(
+        warning.starts_with("the results are not written: "),
+        "{warning}"
+    );
+    assert!(!warning.contains("export it"), "{warning}");
+    let notice = header.notices.last().unwrap();
+    assert!(notice.contains(root.to_str().unwrap()), "{notice}");
+    assert_eq!(listed(&root)["runs"].as_array().unwrap().len(), 2);
     assert_eq!(std::fs::read_to_string(blocked).unwrap(), "occupied");
 }
 
-/// A folder without a catalog gets one experiment for each run, which a workspace imports.
+/// A folder without a catalog gets one folder for each run, which a workspace adds.
 #[test]
-fn a_folder_of_results_gets_one_experiment_for_each_run() {
+fn a_folder_of_results_gets_one_folder_for_each_run() {
     if !crate::methods::test_runtime::available() {
         return;
     }
@@ -350,38 +462,31 @@ fn a_folder_of_results_gets_one_experiment_for_each_run() {
     let folder = temp.path().join("results");
     let mut request = json!({"datasets": [{"dataset": data()}],
         "pipelines": [recipe("a", 1), recipe("b", 2)], "results_path": folder});
-    run(&request, "run:pair").unwrap();
-    for name in ["run-pair.1", "run-pair.2"] {
-        for file in ["experiment.json", "model.n4a"] {
-            assert!(folder.join(name).join(file).is_file(), "{name}/{file}");
-        }
-    }
+    let made = run(&request, "run:pair").unwrap();
+    let models = |name: &str| {
+        let names = names_in(&folder.join(name));
+        assert!(names.contains("run.json"), "{names:?}");
+        names.iter().filter(|name| name.ends_with(".n4a")).count()
+    };
+    assert_eq!((models("run-pair.1"), models("run-pair.2")), (1, 1));
     let root = temp.path().join("project");
     ensure(&root).unwrap();
-    let artifact = folder.join("run-pair.1");
-    call(
-        &root,
-        json!({"name": "import_experiment", "artifact": artifact}),
-    )
-    .unwrap();
+    let add = json!({"name": "add", "folder": folder.join("run-pair.1")});
+    call(&root, add).unwrap();
+    assert_eq!(opened(&root, "run:pair.1").scores, made.stores[0].scores);
 
-    // A model of two sources has its file too, and a run without a model writes its scores.
-    let source = &mut request["datasets"][0]["dataset"]["dataset"]["sources"];
-    let mut second = source[0].clone();
+    // A model of two sources has its file too, and a run without a refit writes its scores.
+    let sources = &mut request["datasets"][0]["dataset"]["dataset"]["sources"];
+    let mut second = sources[0].clone();
     second["name"] = json!("second");
-    source.as_array_mut().unwrap().push(second);
-    let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
-    crate::pipeline_workflow::run(&request, "", library.as_ref(), "run:two").unwrap();
-    assert!(folder.join("run-two.1").join("model.n4a").is_file());
+    sources.as_array_mut().unwrap().push(second);
+    crate::test_results::run(&request, "", &library(), "run:two").unwrap();
+    assert_eq!(models("run-two.1"), 1);
     for recipe in request["pipelines"].as_array_mut().unwrap() {
         recipe["refit"] = json!(false);
     }
-    crate::pipeline_workflow::run(&request, "", library.as_ref(), "run:several").unwrap();
-    assert!(folder
-        .join("run-several.1")
-        .join("experiment.json")
-        .is_file());
-    assert!(!folder.join("run-several.1").join("model.n4a").exists());
+    crate::test_results::run(&request, "", &library(), "run:several").unwrap();
+    assert_eq!(models("run-several.1"), 0);
 }
 
 #[test]
@@ -406,13 +511,8 @@ fn a_run_that_cannot_be_written_keeps_its_result_with_a_warning() {
             kept("run:a", &Value::Null, &Value::Null, || {
                 let _ = std::fs::remove_dir_all(&folder);
                 std::fs::write(&folder, "a file").unwrap();
-                let native = crate::results_read::results_view(&plain["results"]).unwrap();
-                let proofs = crate::n4a_owner_native::recipe_archive::proofs(&plain).unwrap();
-                Ok(DslFit::Scored(Box::new((
-                    plain.clone(),
-                    native,
-                    Some(proofs),
-                ))))
+                let store = (*plain.stores[0]).clone();
+                Ok(DslFit::Scored(Box::new((plain.record.clone(), store))))
             })
         });
         let DslFit::Scored(made) =
@@ -420,14 +520,11 @@ fn a_run_that_cannot_be_written_keeps_its_result_with_a_warning() {
         else {
             panic!("{option}: no scores");
         };
-        let (mut made, native, _) = *made;
-        made["results"] = native.into_value().unwrap();
-        let warnings = &made["results"]["manifest"]["run"]["warnings"];
-        let warnings = warnings.as_array().unwrap();
-        let last = warnings.last().unwrap().as_str().unwrap();
+        let (record, store) = *made;
+        let last = store.run.warnings.last().unwrap();
         assert!(last.starts_with(reason), "{last}");
         assert!(last.ends_with("export it to keep it"), "{last}");
-        crate::n4a_owner_native::recipe_archive(&made, Default::default()).unwrap();
+        crate::run_folder::files(&record, &store).unwrap();
     }
     // The error of a run that fails stays the first one.
     let folder = temp.path().join("failed");

@@ -7,9 +7,9 @@ use dag_ml_core::ExecutionPlan;
 use nirs4all_io_core::public_dataset as io;
 use serde_json::Value;
 
-const IDENTITY: &str = "dataset_content";
+pub(crate) const IDENTITY: &str = "dataset_content";
 /// The dataset of the rows that nobody named, see [`io::row_parent`].
-const PARENT: &str = "dataset_rows";
+pub(crate) const PARENT: &str = "dataset_rows";
 
 /// The samples of the rows that have a sample and no name of their own, as the scans of a leaf.
 const ROW_SAMPLES: &str = "row_samples";
@@ -20,6 +20,19 @@ pub(super) fn identity(dataset: &Value, known: Option<&Value>) -> Option<(String
     let known = known.filter(|known| known.is_object()).cloned();
     let identity = known.or_else(|| io::labelled_dataset_content_identity(dataset).ok());
     identity.map(|identity| (IDENTITY.into(), identity))
+}
+
+/// The fingerprint that [`identity`] wrote in the metadata of a campaign.
+pub(super) fn written(metadata: &BTreeMap<String, Value>) -> Option<String> {
+    Some(metadata.get(IDENTITY)?["fingerprint"].as_str()?.to_owned())
+}
+
+/// The fingerprint of the rows that a run read: two runs with the same one compare.
+pub(super) fn fingerprint(outcome: &dag_ml_core::TrainingOutcome) -> Result<String, String> {
+    if let Some(known) = written(&outcome.effective_plan.campaign.metadata) {
+        return Ok(known);
+    }
+    dag_ml_core::stable_json_fingerprint(&outcome.data_identities).map_err(|e| e.to_string())
 }
 
 /// The entry of a run that tells the numbers of its rows from those of another dataset.
@@ -39,15 +52,11 @@ pub(super) fn row_samples(record: &Value, unnamed: &BTreeSet<String>) -> Option<
     (!rows.is_empty()).then(|| (ROW_SAMPLES.into(), Value::Object(rows)))
 }
 
-/// Whether the run in `model` trained on `dataset`: the same samples, with their names,
-/// values, targets and partitions.
-pub fn trained_on(request: &Value) -> Result<bool, String> {
-    let model = &request["model"];
-    let campaign = &model["training_outcome"]["effective_plan"]["campaign"];
-    if !campaign.is_object() {
-        return Err("`model` is the record of a run".into());
-    }
-    let given = io::labelled_dataset_content_identity(&request["dataset"])?;
+/// Whether the model of a run or of a file trained on `dataset`: the same samples, with their
+/// names, values, targets and partitions.
+pub fn trained_on(model: &Value, dataset: &Value) -> Result<bool, String> {
+    let campaign = &model["package"]["effective_plan"]["campaign"];
+    let given = io::labelled_dataset_content_identity(dataset)?;
     Ok(campaign["metadata"][IDENTITY] == given)
 }
 

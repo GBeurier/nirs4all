@@ -89,7 +89,7 @@ fn ask(host: &dyn Host, operator: &str, state: Option<&[u8]>) -> Result<HostAnsw
     let matrix = |values: [f64; 2]| NumericMatrix {
         rows: 2,
         cols: 1,
-        values: values.into(),
+        values: values.to_vec().into(),
     };
     let (x, y) = (matrix([1.0, f64::MIN_POSITIVE]), matrix([0.5, 0.0]));
     host.call(&HostCall {

@@ -1037,7 +1037,7 @@ impl DatasetPackageMethodsProvider {
             x: NumericMatrix {
                 rows: feature.sample_ids.len(),
                 cols: feature.feature_names.len(),
-                values: feature.values,
+                values: feature.values.into(),
             },
             y,
             target_names,
@@ -1146,7 +1146,7 @@ impl DatasetPackageMethodsProvider {
             values
         };
         Ok(NumericMatrix {
-            values,
+            values: values.into(),
             rows: sample_ids.len(),
             cols: target_names.len(),
         })

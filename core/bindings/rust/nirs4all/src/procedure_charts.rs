@@ -490,7 +490,7 @@ pub fn run_n4m_procedure(
 pub(crate) struct MethodRoles<'a> {
     draws: Option<Vec<Vec<f64>>>,
     axis: Option<&'a [f64]>,
-    y: Option<(Vec<f64>, usize)>,
+    pub(crate) y: Option<(Vec<f64>, usize)>,
     target_domain: Option<(Vec<f64>, usize)>,
     labels: Option<Vec<i64>>,
     pub(crate) groups: Option<Vec<i64>>,
@@ -507,7 +507,7 @@ pub(crate) fn run_typed_procedure(
 ) -> Result<Vec<dag::ProcedureOutput>> {
     let method_id =
         crate::methods_contracts::n4m_terminal_procedure_method_id(operator).map_err(owner)?;
-    let ctx = Context::new().map_err(owner)?;
+    let ctx = crate::n4m_roles::context().map_err(owner)?;
     #[cfg(not(target_arch = "wasm32"))]
     let params = {
         let info = roles::method_info(method_id).map_err(owner)?;

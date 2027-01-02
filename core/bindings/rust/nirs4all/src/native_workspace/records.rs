@@ -48,7 +48,7 @@ pub(super) struct Staged {
 
 impl Staged {
     /// Validate dependencies against the same transaction that publishes the
-    /// record. A companion may refer to a run just inserted by that transaction.
+    /// record. It may refer to a run just inserted by that transaction.
     pub(super) fn insert(self, tx: &rusqlite::Transaction<'_>, next: i64) -> Result<(i64, Value)> {
         for (id, dataset) in self.datasets {
             super::insert_entry(tx, next, &id, "dataset", dataset)?;
@@ -56,12 +56,7 @@ impl Staged {
         for dependency in self.references {
             let (entry, expected) = match dependency {
                 Reference::Run { run_id, sha256 } => {
-                    let mut entry = super::lookup(tx, &run_id, "run")?;
-                    super::known_run(&entry)?;
-                    if entry["sha256"] != sha256 {
-                        entry = super::experiment::select_export(tx, &run_id, Some(&sha256))?;
-                    }
-                    (entry, sha256)
+                    (super::lookup(tx, &run_id, super::runs::KIND)?, sha256)
                 }
                 Reference::Dataset {
                     dataset_id, sha256, ..
@@ -127,15 +122,6 @@ impl Record {
         Ok(())
     }
 
-    pub(super) fn stage_companion(self, root: &Path, run: &str, digest: &str) -> Result<Staged> {
-        if !self.references.iter().any(|reference| {
-            matches!(reference, Reference::Run { run_id, sha256 } if run_id == run && sha256 == digest)
-        }) {
-            return Err("companion_run_mismatch".into());
-        }
-        self.stage(root)
-    }
-
     /// The immutable marker names exactly the runs to retire. Require a
     /// parent record even when its host has no active runs left.
     pub(super) fn stage_retirement(
@@ -191,7 +177,7 @@ impl Record {
 }
 
 pub(super) fn read(root: &Path, profile: &str, id: &str, entry: &Value) -> Result<Value> {
-    let record: Record = serde_json::from_slice(&read_object(root, entry)?)?;
+    let record: Record = serde_json::from_slice(&read_object(root, reference(entry)?)?)?;
     if record.profile != profile
         || record.record_id != id
         || record.references.iter().any(|r| {

@@ -10,23 +10,45 @@ pub use crate::conformal_rows::{
     calibrate_predictions, conformal_request, ConformalOptions, ConformalRows,
     PredictionCalibration,
 };
-use crate::n4a::N4aMemoryBudget;
+use crate::model_contents::open_place;
+use crate::n4a::{N4aMemoryBudget, OwnedN4a};
 use crate::n4a_file::{
     open_n4a_file, write_n4a_file, N4aStreamBase, N4aStreamInput, N4aStreamRequest,
 };
+use crate::pipeline_uncertainty::Trained;
+use crate::run_folder::ModelPlace;
 
 /// Calibrate the model of a `.n4a` from its predictions, and write a new file that holds
-/// both. The training samples and groups that a native model records are added to the ones
-/// of `options`.
+/// both. The samples that trained the model are added to those of `options`, when the results
+/// of its run are in the file or in the folder of the file.
 pub fn calibrate_n4a_predictions(
     source: &Path,
     rows: &ConformalRows,
-    options: ConformalOptions,
+    mut options: ConformalOptions,
     destination: &Path,
     budget: N4aMemoryBudget,
 ) -> Result<PredictionCalibration, String> {
-    let file = open_n4a_file(source, budget).map_err(|e| e.to_string())?;
-    let (calibration, manifest, bytes) = calibrate_container(&file, rows, options, budget)?;
+    let place = ModelPlace {
+        path: source,
+        id: None,
+    };
+    let (file, run) = open_place(place, budget)?;
+    if let Some(trained) = run.as_ref().and_then(Trained::of_run) {
+        // The rows say nothing of the dataset of a training that is not theirs.
+        trained.tell(&mut options, rows, None, false);
+    }
+    write_calibrated(&file, rows, &options, destination, budget)
+}
+
+/// Write the file of a model with its calibration on these rows.
+pub(crate) fn write_calibrated(
+    file: &OwnedN4a,
+    rows: &ConformalRows,
+    options: &ConformalOptions,
+    destination: &Path,
+    budget: N4aMemoryBudget,
+) -> Result<PredictionCalibration, String> {
+    let (calibration, manifest, bytes) = calibrate_container(file, rows, options)?;
     let member = N4aStreamInput {
         path: CALIBRATION_MEMBER,
         source: &bytes,
@@ -34,7 +56,7 @@ pub fn calibrate_n4a_predictions(
     let request = N4aStreamRequest {
         manifest,
         members: vec![member],
-        base: Some(N4aStreamBase::File(&file)),
+        base: Some(N4aStreamBase::Owned(file)),
     };
     write_n4a_file(destination, request, budget).map_err(|e| e.to_string())?;
     Ok(calibration)

@@ -25,7 +25,7 @@ impl Scores {
         for (row, id) in rows.sample_ids.iter().enumerate() {
             if let Err(reason) = compute(&pick_rows(rows, &[row])) {
                 self.failed.insert(id.clone(), reason.to_string());
-                let cells = &mut computable.x.values[row * cols..(row + 1) * cols];
+                let cells = &mut computable.x.values.to_mut()[row * cols..(row + 1) * cols];
                 cells.copy_from_slice(&fit.x.values[..cols]);
             }
         }

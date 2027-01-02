@@ -2,6 +2,7 @@
 //! steps that learn come from an independent reference
 //! (`conformance/tools/derive_source_scenarios.py`). These tests check the rows and columns.
 use super::*;
+use crate::test_results::line_score;
 
 const NOISE: &str = "n4m:augmentation.noise.multiplicative_noise";
 
@@ -56,12 +57,12 @@ fn prepared() -> Value {
     data
 }
 
-fn fit(dsl: Value, data: &Value) -> Result<Value, String> {
+fn fit(dsl: Value, data: &Value) -> Result<Run, String> {
     let record = json!({
         "dataset": data,
         "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl},
     });
-    let run = crate::pipeline_workflow::run(&record, "", &library(), "sources-test");
+    let run = crate::test_results::run(&record, "", &library(), "sources-test");
     run.map_err(String::from)
 }
 
@@ -113,7 +114,7 @@ fn a_step_prepares_each_source_alone() {
         assert!((a - b).abs() < 1e-9, "{a} != {b}");
     }
     let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
-    let again = crate::pipeline_workflow::run(&again, "", &library(), "sources-again").unwrap();
+    let again = crate::test_results::run(&again, "", &library(), "sources-again").unwrap();
     assert_eq!(oof(&again), oof(&record));
 }
 
@@ -320,8 +321,7 @@ fn sources_go_through_the_other_steps() {
     for name in ["swir", "nir"] {
         let record = json!({"dataset": data,
             "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [snv, ridge()]}});
-        let record =
-            crate::pipeline_workflow::run(&record, name, &library(), "sources-alone").unwrap();
+        let record = crate::test_results::run(&record, name, &library(), "sources-alone").unwrap();
         alone.push(oof(&record).remove(0));
     }
     for (id, value) in super::stack::held_out(&models) {
@@ -665,20 +665,17 @@ fn a_model_of_each_source_is_a_candidate_that_needs_this_source_alone() {
 /// The best model of each source learns from every row, also the one that is not the best of all.
 #[test]
 fn each_source_has_its_own_final_model() {
-    use crate::read_run::{final_model, read_run};
     if !crate::methods::test_runtime::available() {
         return;
     }
     let data = two();
     let record = fit(json!([by_source(json!([ridge()]))]), &data).unwrap();
-    let rows = read_run(&record, &json!({"name": "top"})).unwrap();
-    assert_eq!(rows.len(), 2);
+    let models = &record.store().models;
+    assert_eq!(models.len(), 2);
     for source in data["dataset"]["sources"].as_array().unwrap() {
-        let row = rows
-            .iter()
-            .find(|row| row["branch_name"] == source["name"])
-            .unwrap();
-        let model = final_model(&record, Some(row)).unwrap();
+        let mut own = models.iter();
+        let own = own.find(|model| model.source.as_deref() == source["name"].as_str());
+        let model = record.0.model(Some(&own.unwrap().id)).unwrap();
         let mut alone = data.clone();
         alone["dataset"]["sources"] = json!([source]);
         let expected = ask(&fit(json!([ridge()]), &alone).unwrap(), &alone).unwrap();
@@ -720,31 +717,25 @@ fn choices_in_one_source_do_not_repeat_models_of_the_other() {
         let dsl = json!([{"y_processing": scale}, {"split": "shuffle_split", "n_splits": 2},
             by_source(steps), {"merge": {"sources": "concat"}}]);
         let record = fit(dsl, &data).unwrap();
-        let rows = crate::results(&record["results"], &json!({"name": "query"})).unwrap();
+        let store = record.store();
+        let ranked = &store.selection.as_ref().unwrap().ranked;
+        let refitted = refitted(&record);
         for (name, count) in ["swir", "nir"].into_iter().zip(counts) {
-            let own = rows.iter().filter(|row| row["branch_name"] == name);
-            let scores = own
-                .clone()
-                .filter(|row| row["partition"] == "val" && row["fold_id"] == "avg")
-                .map(|row| {
-                    (
-                        row["variant_id"].as_str().unwrap(),
-                        row["val_score"].as_f64().unwrap(),
-                    )
-                })
-                .collect::<BTreeMap<_, _>>();
-            assert_eq!(scores.len(), count);
-            let (best, _) = scores
-                .into_iter()
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .unwrap();
-            let finals = own
-                .filter(|row| row["fold_id"] == "final")
-                .map(|row| row["variant_id"].as_str().unwrap())
-                .collect::<BTreeSet<_>>();
-            assert_eq!(finals, BTreeSet::from([best]));
+            let of_source =
+                |model: u32| store.models[model as usize].source.as_deref() == Some(name);
+            let own = ranked.iter().filter(|one| of_source(one.model));
+            assert_eq!(own.clone().count(), count);
+            let best = own.min_by(|a, b| a.value.total_cmp(&b.value)).unwrap();
+            let finals = refitted.iter().copied().filter(|model| of_source(*model));
+            assert_eq!(finals.collect::<Vec<_>>(), [best.model]);
         }
     }
+}
+
+/// The places of the models that learn from every training row.
+fn refitted(run: &Run) -> BTreeSet<u32> {
+    let fits = run.store().fits.iter().filter(|fit| fit.fold.is_none());
+    fits.map(|fit| fit.model).collect()
 }
 
 #[test]
@@ -761,24 +752,19 @@ fn two_ranked_variants_and_the_winner_of_each_source_are_refitted() {
         .map(|i| data["dataset"]["sources"][0]["array"]["values"][i][0].clone())
         .collect();
     let request = json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl, "refit": {"top_k": 2}}});
-    let record = crate::pipeline_workflow::run(&request, "", &library(), "ranked").unwrap();
-    let rows = crate::results(&record["results"], &json!({"name": "query"})).unwrap();
-    let ranked = crate::read_run::read_run(&record, &json!({"name": "top"})).unwrap();
+    let record = crate::test_results::run(&request, "", &library(), "ranked").unwrap();
+    let store = record.store();
+    let ranked = store.selection.as_ref().unwrap().ranked.iter();
+    let ranked = ranked.map(|one| one.model).collect::<Vec<_>>();
     assert_eq!(ranked.len(), 4);
-    assert_eq!(ranked[0]["branch_name"], ranked[1]["branch_name"]);
-    let mut expected = BTreeSet::from(
-        [&ranked[0]["variant_id"], &ranked[1]["variant_id"]].map(|v| v.as_str().unwrap()),
-    );
+    let source = |model: u32| store.models[model as usize].source.as_deref();
+    assert_eq!(source(ranked[0]), source(ranked[1]));
+    let mut expected = BTreeSet::from([ranked[0], ranked[1]]);
     for name in ["swir", "nir"] {
-        let best = ranked.iter().find(|r| r["branch_name"] == name).unwrap();
-        expected.insert(best["variant_id"].as_str().unwrap());
+        let best = ranked.iter().find(|model| source(**model) == Some(name));
+        expected.insert(*best.unwrap());
     }
-    let finals = rows
-        .iter()
-        .filter(|r| r["fold_id"] == "final")
-        .map(|r| r["variant_id"].as_str().unwrap())
-        .collect::<BTreeSet<_>>();
-    assert_eq!(finals, expected);
+    assert_eq!(refitted(&record), expected);
 }
 
 #[test]
@@ -792,30 +778,23 @@ fn automatic_merges_keep_the_scores_of_both_sources() {
     for merge in [json!("auto"), json!(true), json!({"branch": "auto"})] {
         let dsl = json!([{"y_processing": {"class": SCALE}}, {"split": "shuffle_split", "n_splits": 2}, branch, {"merge": merge}]);
         let record = fit(dsl, &data).unwrap();
-        let rows = crate::results(
-            &record["results"],
-            &json!({"name": "query", "arrays": true}),
-        )
-        .unwrap();
-        let names = rows
-            .iter()
-            .map(|r| r["branch_name"].as_str().unwrap())
-            .collect::<BTreeSet<_>>();
-        assert_eq!(names, BTreeSet::from(["swir", "nir"]));
-        let validation = rows.iter().filter(|r| r["partition"] == "val");
-        for row in validation.clone() {
-            let count = row["y_pred"].as_array().unwrap().len();
-            assert!(count > 0 && row["val_score"].as_f64().unwrap().is_finite());
-            assert_eq!(count, row["y_true"].as_array().unwrap().len());
+        let store = record.store();
+        let names = store.models.iter().map(|model| model.source.as_deref());
+        let mut names = names.collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(names, [Some("nir"), Some("swir")]);
+        let held_out = record.lines(json!({"partition": "cv"}));
+        // Each of the two folds, and both together.
+        assert_eq!(held_out.len(), 6);
+        for line in &held_out {
+            let count = line["predicted"].as_array().unwrap().len();
+            assert!(count > 0 && line_score(store, line, "rmse").unwrap().is_finite());
+            assert_eq!(count, line["measured"].as_array().unwrap().len());
         }
-        for fold in ["avg", "w_avg"] {
-            let sources = validation
-                .clone()
-                .filter(|r| r["fold_id"] == fold)
-                .map(|r| r["branch_name"].as_str().unwrap())
-                .collect::<Vec<_>>();
-            assert_eq!(sources.len(), 2);
-            assert_eq!(sources.into_iter().collect::<BTreeSet<_>>(), names);
+        for model in 0..2 {
+            for score in ["cv.rmse", "cv_average.rmse"] {
+                assert!(score_of(store, model, score).unwrap().is_finite());
+            }
         }
     }
 }
@@ -935,8 +914,7 @@ fn a_step_that_fits_against_a_source_reads_the_other() {
             "dataset": data,
             "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps(json!(position))},
         });
-        let named =
-            crate::pipeline_workflow::run(&record, read, &library(), "sources-test").unwrap();
+        let named = crate::test_results::run(&record, read, &library(), "sources-test").unwrap();
         let found = fit(steps(json!(position)), &data).unwrap();
         assert_eq!(oof(&found), oof(&named));
         assert_eq!(found["config"]["source_id"], read);
@@ -1023,8 +1001,8 @@ fn the_axis_notice_names_only_the_source_that_the_step_reads() {
     let step = json!({"class": "n4m:preprocessing.resampling.resampler", "params": {"target_wavelengths": [901.0, 903.0]}});
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [step, ridge()]});
     let record = json!({"dataset": data, "pipeline": recipe});
-    let run = crate::pipeline_workflow::run(&record, "a", &library(), "sources-test").unwrap();
-    let notices = run["results"]["manifest"]["run"]["notices"].to_string();
+    let run = crate::test_results::run(&record, "a", &library(), "sources-test").unwrap();
+    let notices = run.store().run.notices.join("\n");
     assert!(notices.contains("source `a` has no unit"), "{notices}");
     assert!(!notices.contains("source `a/z` has no unit"), "{notices}");
 }
@@ -1054,15 +1032,16 @@ fn each_preprocessing_branch_of_several_sources_has_its_own_name_and_scores() {
         "snv": [snv], "savgol": [smooth], "deriv": [derivative]}}, model]);
     for (steps, count) in [(unnamed, 2), (named, 3)] {
         let record = fit(steps, &data).unwrap();
-        let rows = crate::results(&record["results"], &json!({"name": "query"})).unwrap();
+        let store = record.store();
         let mut branches = BTreeSet::new();
-        for row in &rows {
-            branches.insert(row["branch_name"].as_str().unwrap());
-            assert!(["val_score", "test_score"]
-                .iter()
-                .any(|key| row[key].as_f64().is_some_and(f64::is_finite)));
+        for (model, at) in store.models.iter().zip(0..) {
+            let [branch] = &model.branch[..] else {
+                panic!("{:?}", model.branch);
+            };
+            branches.insert(branch.as_str());
+            assert!(score_of(store, at, "cv.rmse").unwrap().is_finite());
         }
-        assert_eq!(branches.len(), count);
+        assert_eq!((branches.len(), store.models.len()), (count, count));
         if count == 3 {
             assert_eq!(branches, BTreeSet::from(["snv", "savgol", "deriv"]));
         }
@@ -1074,15 +1053,15 @@ fn final_choices_of_blocks_per_component() {
     if !crate::methods::test_runtime::available() {
         return;
     }
-    let ask = |class: &str| {
+    let choices = |class: &str| {
         let model = json!({"class":class,"params":{"n_components":2}});
         let run = fit(json!([{"model":model}]), &two()).unwrap();
-        crate::results(&run["results"], &json!({"name":"choices"})).unwrap()
+        run.store().run.extra.get("choices").cloned()
     };
-    assert!(ask("n4m:models.multiblock.mb_pls").is_empty());
-    let rows = ask("n4m:models.multiblock.rosa");
-    assert_eq!(rows.len(), 1);
-    let entries = rows[0]["entries"].as_object().unwrap();
+    assert_eq!(choices("n4m:models.multiblock.mb_pls"), None);
+    let found = choices("n4m:models.multiblock.rosa").unwrap();
+    assert_eq!(found.as_array().unwrap().len(), 1);
+    let entries = found[0]["entries"].as_object().unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(
         entries["selected_block_per_component"]

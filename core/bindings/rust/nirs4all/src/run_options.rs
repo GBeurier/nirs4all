@@ -172,7 +172,9 @@ pub(crate) fn supported<T>(
         return train(TrainingSupport::default());
     };
     let checkpoint = options.checkpoint.as_ref();
-    let versions = checkpoint.map(|_| versions(request, runtime)).transpose()?;
+    let versions = checkpoint
+        .map(|_| versions(&request.graph, runtime))
+        .transpose()?;
     let session = host_session();
     let worker = |work: &mut dyn FnMut()| {
         let Some(session) = &session else {
@@ -203,8 +205,8 @@ pub(crate) fn supported<T>(
 
 /// Versions of the libraries that fit the steps of `request`.
 #[cfg(not(target_arch = "wasm32"))]
-fn versions(
-    request: &TrainingRequest,
+pub(crate) fn versions(
+    graph: &dag_ml_core::GraphSpec,
     runtime: &MethodsRuntime,
 ) -> dag_ml_core::Result<BTreeMap<String, String>> {
     let failed = DagMlError::RuntimeValidation;
@@ -213,7 +215,7 @@ fn versions(
     let core = env!("CARGO_PKG_VERSION").to_string();
     let mut versions = BTreeMap::from([("n4m".into(), methods), ("nirs4all".into(), core)]);
     if let Some(session) = host_session() {
-        let nodes = request.graph.nodes.iter();
+        let nodes = graph.nodes.iter();
         for id in nodes.filter_map(|node| node.params.get("method_id")?.as_str()) {
             let method = crate::methods::host::host_method(&session, id).map_err(failed)?;
             let Some(method) = method else { continue };
@@ -232,8 +234,8 @@ fn versions(
 
 /// A run in WebAssembly has no checkpoint.
 #[cfg(target_arch = "wasm32")]
-fn versions(
-    _: &TrainingRequest,
+pub(crate) fn versions(
+    _: &dag_ml_core::GraphSpec,
     _: &MethodsRuntime,
 ) -> dag_ml_core::Result<BTreeMap<String, String>> {
     Ok(BTreeMap::new())

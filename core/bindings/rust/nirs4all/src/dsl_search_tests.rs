@@ -1,6 +1,8 @@
 //! `tuning` in a DSL recipe. Each trial is compared with a plain run of the same
 //! pipeline with fixed parameters, which knows nothing of the search.
 use super::*;
+use crate::test_results::line_score;
+use dag_ml_results::store::Search;
 use std::sync::{Arc, Mutex};
 
 const LDA: &str = "n4m:models.classification.pls_lda";
@@ -10,14 +12,14 @@ fn space(alpha: Value, components: Value) -> Value {
     json!({"model.alpha": alpha, "model.n_components": components})
 }
 
-fn tuned(dsl: &Value, tuning: &Value, data: &Value, extra: &Value) -> Result<Value, String> {
+fn tuned(dsl: &Value, tuning: &Value, data: &Value, extra: &Value) -> Result<Run, String> {
     let mut pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl, "tuning": tuning});
     pipeline["tuning"]["engine"] = json!("n4m");
     let mut record = json!({"dataset": data, "pipeline": pipeline});
     for (key, value) in extra.as_object().unwrap() {
         record[key] = value.clone();
     }
-    Ok(crate::pipeline_workflow::run(
+    Ok(crate::test_results::run(
         &record,
         "spectra",
         &library(),
@@ -107,7 +109,7 @@ fn balanced_accuracy(rows: &[(f64, f64)]) -> f64 {
 /// score of that pipeline alone, and the winner its predictions.
 fn check(record: &Value, data: &Value, maximize: bool, fixed: &dyn Fn(&Value) -> Value) {
     let score: Score = if maximize { balanced_accuracy } else { rmse };
-    let mut runs = BTreeMap::<String, Value>::new();
+    let mut runs = BTreeMap::<String, Run>::new();
     let mut best: Option<(usize, f64, String)> = None;
     for (index, trial) in trials(record).iter().enumerate() {
         let pipeline = fixed(trial).to_string();
@@ -246,23 +248,9 @@ fn a_grid_tunes_the_named_branches_and_the_last_model_together() {
         );
 
         let plain = run(stack(a, last), &data).unwrap();
-        let rows = plain["results"]["predictions"].as_array().unwrap();
         let errors = ids.map(|fold| {
-            let held = rows.iter().filter(|r| {
-                r["model_name"] == "last" && r["partition"] == "val" && r["fold_id"] == fold
-            });
-            let scores = held
-                .map(|r| r["val_score"].as_f64().unwrap())
-                .collect::<Vec<_>>();
-            assert_eq!(
-                scores.len(),
-                1,
-                "{fold}: {:?}",
-                rows.iter()
-                    .map(|r| (&r["model_name"], &r["fold_id"], &r["partition"]))
-                    .collect::<Vec<_>>()
-            );
-            scores[0]
+            let held = plain.line(json!({"name": "last", "partition": "cv", "fold": fold}));
+            line_score(plain.store(), &held, "rmse").unwrap()
         });
         assert!((found - errors.iter().sum::<f64>() / 3.).abs() < 1e-12);
     }
@@ -426,9 +414,11 @@ fn a_search_ranks_by_any_metric_of_the_catalogue() {
     let search = json!({"n_trials": 3, "sampler": "grid", "metric": "sep",
         "model_params": {"alpha": [0.1, 10.0, 1000.0]}});
     let record = finetuned(dsl, search, &data).unwrap();
-    let told = &record["results"]["manifest"]["run"]["searches"];
-    let mut told = told.as_array().unwrap().iter();
-    assert!(told.all(|one| one["metric"] == "sep" && one["score"].is_number()));
+    let told = &record.store().searches;
+    assert_eq!(told.len(), 4);
+    assert!(told
+        .iter()
+        .all(|one| one.metric == "sep" && one.score.is_some()));
 }
 
 #[test]
@@ -543,7 +533,7 @@ fn a_retrain_searches_again_on_its_rows() {
         let row = values(&data, i);
         rows["dataset"]["y"]["values"][i] = json!(row[1] * row[3] - 3.0 * row[5]);
     }
-    let retrained = crate::pipeline_workflow::run(
+    let retrained = crate::test_results::run(
         &json!({"dataset": rows, "pipeline": record["config"]["pipeline"]}),
         "spectra",
         &library(),
@@ -558,7 +548,7 @@ fn a_retrain_searches_again_on_its_rows() {
     );
     assert_eq!(predict(&retrained), predict(&fresh));
 
-    let mut forged = record;
+    let mut forged = (*record).clone();
     forged["config"]["pipeline"]["tuning"]["seed"] = json!(6);
     assert!(validate_pipeline(&forged).unwrap_err().contains("signed"));
 }
@@ -610,7 +600,7 @@ fn a_space_that_the_models_cannot_take_is_refused() {
 }
 
 /// The recipe with this search in its last step, the model.
-fn finetuned(mut dsl: Value, search: Value, data: &Value) -> Result<Value, String> {
+fn finetuned(mut dsl: Value, search: Value, data: &Value) -> Result<Run, String> {
     let model = dsl.as_array_mut().unwrap().last_mut().unwrap();
     model["finetune_params"] = search;
     run(dsl, data)
@@ -1067,42 +1057,35 @@ fn a_search_without_an_engine_uses_the_methods_optimiser_in_its_phases() {
         "phases": [{"n_trials": 3, "sampler": "random"}, {"n_trials": 12, "sampler": "tpe"}],
         "model_params": {"alpha": ["float_log", 0.001, 10], "scale_x": [true, false]}});
     let record = finetuned(recipe.clone(), search.clone(), &data()).unwrap();
-    let search_of = |record: &Value, index: usize| {
-        let mut one = record["results"]["manifest"]["run"]["searches"][index].clone();
-        for trial in one["trials"].as_array_mut().unwrap() {
-            trial.as_object_mut().unwrap().remove("elapsed_ns");
+    let search_of = |record: &Run, index: usize| -> Search {
+        let mut one = record.store().searches[index].clone();
+        for trial in &mut one.trials {
+            trial.seconds = None;
         }
         one
     };
-    // Each row of the results has the parameters that its own search chose.
-    let query = json!({"name": "query"});
-    let rows = crate::results_read::read_results(&record["results"], &query).unwrap();
-    for (row, search) in [
-        ("fold0", 0),
-        ("fold1", 1),
-        ("final", searches(&record).len() - 1),
-    ] {
-        let mut rows = rows.iter().filter(|one| one["fold_id"] == row);
-        let search = &searches(&record)[search];
-        assert!(
-            rows.all(|one| one["best_params"] == search["params"]),
-            "{row}: {search}"
-        );
+    // Each fit has the parameters that its own search chose.
+    assert_eq!(record.store().fits.len(), searches(&record).len());
+    for (fold, search) in [(Some(0), 0), (Some(1), 1), (Some(2), 2), (None, 3)] {
+        let mut fits = record.store().fits.iter();
+        let fit = fits.find(|fit| fit.fold == fold).unwrap();
+        assert_eq!(json!(fit.params), searches(&record)[search]["params"]);
+        assert_eq!(search_of(&record, search).fold, fold);
     }
     let found = search_of(&record, 0);
     for (key, value) in [
         ("engine", json!("n4m")),
         ("sampler", json!("random")),
         ("seed", json!(5)),
-        ("metric", json!("rmse")),
         ("direction", json!("minimize")),
     ] {
-        assert_eq!(found[key], value);
+        assert_eq!(found.optimizer[key], value);
     }
-    let trials = found["trials"].as_array().unwrap();
+    assert_eq!(found.metric, "rmse");
+    let trials = &found.trials;
     assert_eq!(trials.len(), 15);
-    let best = trials.iter().map(|trial| trial["score"].as_f64().unwrap());
-    assert_eq!(found["score"], json!(best.fold(f64::INFINITY, f64::min)));
+    let best = trials.iter().map(|trial| trial.score.unwrap());
+    assert_eq!(found.score, Some(best.fold(f64::INFINITY, f64::min)));
 
     let context = n4m::Context::new().unwrap();
     let mut told = Vec::new();
@@ -1135,10 +1118,10 @@ fn a_search_without_an_engine_uses_the_methods_optimiser_in_its_phases() {
             let alpha = asked.float("model.alpha").unwrap();
             let scale = asked.category("model.scale_x").unwrap().0;
             assert_eq!(
-                trial["params"],
+                json!(trial.params),
                 json!({"alpha": alpha, "scale_x": scale == 0})
             );
-            let score = trial["score"].as_f64().unwrap();
+            let score = trial.score.unwrap();
             optimizer.tell(asked.id().unwrap(), score).unwrap();
             told.push(([alpha, f64::from(scale)], Some(score)));
         }
@@ -1153,7 +1136,7 @@ fn a_search_without_an_engine_uses_the_methods_optimiser_in_its_phases() {
     let mut other = search;
     other["seed"] = json!(6);
     let other = finetuned(recipe, other, &data()).unwrap();
-    assert_ne!(search_of(&other, 0)["trials"], found["trials"]);
+    assert_ne!(search_of(&other, 0).trials, found.trials);
 }
 
 /// A parameter that depends on another one, and the parameter of a named step.
@@ -1192,8 +1175,7 @@ fn a_search_continues_the_trials_of_its_checkpoint() {
     let mut plain = json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1",
         "dsl": [{"model": {"class": RIDGE}}]}});
     plain["search_checkpoint"] = file["search_checkpoint"].clone();
-    let error =
-        crate::pipeline_workflow::run(&plain, "spectra", &library(), "search-test").unwrap_err();
+    let error = crate::test_results::run(&plain, "spectra", &library(), "search-test").unwrap_err();
     assert!(error.message.contains("this recipe has none"), "{error}");
 }
 
@@ -1255,7 +1237,7 @@ fn the_searches_of_the_folds_continue_their_trials() {
         let mut fields = data.as_object().unwrap().clone();
         fields = serde_json::Map::from_iter([("dataset".to_owned(), Value::Object(fields))]);
         crate::written_recipe::place(written, &mut fields).unwrap();
-        crate::pipeline_workflow::run(&fields.into(), "spectra", &library(), "search-test")
+        crate::test_results::run(&fields.into(), "spectra", &library(), "search-test")
     };
     let search = |data: &Value, n_trials: u32, resume: Option<bool>| {
         named(data, n_trials, resume.map(|resume| (Some("ridge"), resume)))
@@ -1325,11 +1307,11 @@ fn a_named_study_is_never_replaced_and_a_missing_one_is_told() {
         let written = crate::written_recipe::read(&json!([model]), &options).unwrap();
         let mut fields = serde_json::Map::from_iter([("dataset".to_owned(), data())]);
         crate::written_recipe::place(written, &mut fields).unwrap();
-        crate::pipeline_workflow::run(&fields.into(), "spectra", &library(), "search-test")
+        crate::test_results::run(&fields.into(), "spectra", &library(), "search-test")
     };
-    let told = |record: &Value| {
-        let notices = record["results"]["manifest"]["run"]["notices"].to_string();
-        notices.contains(": a new search starts")
+    let told = |record: &Run| {
+        let mut notices = record.store().run.notices.iter();
+        notices.any(|notice| notice.contains(": a new search starts"))
     };
     for (tuning, name) in [(true, "tuned"), (false, "finetuned")] {
         assert!(!told(&search(tuning, name, false).unwrap()));
@@ -1373,7 +1355,7 @@ fn a_written_default_continues_the_same_study() {
             let written = crate::written_recipe::read(&json!([model]), &options).unwrap();
             let mut fields = serde_json::Map::from_iter([("dataset".to_owned(), data())]);
             crate::written_recipe::place(written, &mut fields).unwrap();
-            crate::pipeline_workflow::run(&fields.into(), "spectra", &library(), "search-test")
+            crate::test_results::run(&fields.into(), "spectra", &library(), "search-test")
         };
         let (none, same, other) = (
             || json!({}),
@@ -1447,11 +1429,11 @@ fn a_study_keeps_the_names_of_the_user_and_its_file() {
     let path = place.display().to_string();
     let first = search("ridge__alpha", 4, study(false, path.clone())).unwrap();
     assert!(place.join("ridge.json").is_file());
-    let found = &first["results"]["manifest"]["run"]["searches"][0];
-    let names = |params: &Value| Vec::from_iter(params.as_object().unwrap().keys().cloned());
-    assert_eq!(names(&found["params"]), ["ridge__alpha"]);
-    for trial in found["trials"].as_array().unwrap() {
-        assert_eq!(names(&trial["params"]), ["ridge__alpha"]);
+    let found = &first.store().searches[0];
+    assert!(found.params.keys().eq(["ridge__alpha"]));
+    assert_eq!(found.trials.len(), 4);
+    for trial in &found.trials {
+        assert!(trial.params.keys().eq(["ridge__alpha"]));
     }
     // Another spelling of the same parameter is the same search.
     let timed = |record: &Value| {
@@ -1510,7 +1492,7 @@ fn score_rows_choose_the_parameters_of_a_model_that_never_sees_them() {
     }
     let best = usize::from(scores[1] < scores[0]);
     assert_eq!(predict(&record), predict(&fixed[best]));
-    let notices = record["results"]["manifest"]["run"]["notices"].to_string();
+    let notices = record.store().run.notices.join("\n");
     assert!(notices.contains("4 rows scored the trials"), "{notices}");
 
     // The same rows in two datasets, and the test rows in a third one.
@@ -1610,12 +1592,12 @@ fn the_width_of_the_intervals_chooses_the_parameters() {
     let plain = run_with(steps(alphas[best]), &data, fold(scored)).unwrap();
     assert_eq!(predict(&record), predict(&plain));
     assert_eq!(oof(&record), oof(&plain));
-    let notices = record["results"]["manifest"]["run"]["notices"].to_string();
+    let notices = record.store().run.notices.join("\n");
     assert!(
         notices.contains("4 rows calibrated the intervals"),
         "{notices}"
     );
-    let warnings = record["results"]["manifest"]["run"]["warnings"].to_string();
+    let warnings = record.store().run.warnings.join("\n");
     assert!(
         warnings.contains("the 3 score rows do not take part in the choice"),
         "{warnings}"
@@ -1691,7 +1673,7 @@ fn the_intervals_of_a_search_have_one_score_for_each_unit() {
         assert!(made["warnings"]
             .to_string()
             .contains("used to train or select this model"));
-        let notices = record["results"]["manifest"]["run"]["notices"].to_string();
+        let notices = record.store().run.notices.join("\n");
         let told = format!(
             "{} rows calibrated the intervals of each trial and chose the parameters",
             4 * scans

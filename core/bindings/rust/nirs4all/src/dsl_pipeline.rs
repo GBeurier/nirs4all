@@ -31,7 +31,6 @@ use super::dsl_rows::{
 };
 use super::dsl_series::{has_series, summarized};
 use super::dsl_sources::{paired_sources, Features, LACKED, REFERENCE};
-use crate::results_read::REPETITION;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -42,7 +41,9 @@ use crate::methods_contracts::{
     TrainingFacts,
 };
 use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
+use crate::run_output::RunOutput;
 use crate::runs::RunError;
+use dag_ml_results::store::{KeepPredictions, RunStore};
 
 /// Fit inputs of one operator, under `params`, as `MethodStep` names them.
 const FIT_INPUTS: &str = "fit_inputs";
@@ -83,6 +84,9 @@ struct Input {
     prediction_names: Option<Vec<String>>,
     /// The numbers that the rows have in the results, when the user left rows out of the record.
     row_numbers: Option<Vec<usize>>,
+    /// `default`, `all` (also the training rows of each fold) or `scores`.
+    #[serde(default)]
+    keep_predictions: KeepPredictions,
 }
 
 /// The rows that trained a recipe before, as the fold set of its run.
@@ -914,19 +918,48 @@ fn data_facts(
     })
 }
 
+/// The names of all the rows of the dataset, in its order. `numbers` gives the places of the rows of
+/// the record `written`, when the run leaves some of the dataset out. Repetitions joined in one
+/// `joined` row have the names of the provider.
+fn dataset_names<'a>(
+    written: &'a Value,
+    numbers: Option<&[usize]>,
+    provider: &'a DatasetPackageMethodsProvider,
+    joined: bool,
+) -> Vec<&'a str> {
+    let named = written["dataset"]["sample_ids"].as_array();
+    let named = named.filter(|_| !joined).into_iter().flatten();
+    let mut sample_ids = named.filter_map(Value::as_str).collect::<Vec<_>>();
+    if let Some(numbers) = numbers.filter(|_| !sample_ids.is_empty()) {
+        // The rows of `score_data` and `test_data` follow those of the dataset.
+        let next = numbers.iter().max().map_or(0, |last| last + 1);
+        let more = sample_ids.len().saturating_sub(numbers.len());
+        let named = std::mem::replace(&mut sample_ids, vec![""; next + more]);
+        for (number, name) in numbers.iter().copied().chain(next..).zip(named) {
+            sample_ids[number] = name;
+        }
+    }
+    if sample_ids.is_empty() {
+        let rows = provider.dataset_rows().records.iter();
+        sample_ids.extend(rows.map(|row| row.sample_id.as_str()));
+    }
+    sample_ids
+}
+
 /// Train a DSL recipe with CV/OOF selection and refit.
 pub(super) fn run_dsl_pipeline(
     record: &Value,
     source_id: &str,
     library: &Path,
     run_id: &str,
-) -> Result<Value, RunError> {
+) -> Result<RunOutput, RunError> {
     let (dataset, mut fields) = split_record(record)?;
     let written = crate::written_recipe::read(&record["pipeline"], record)?;
     crate::written_recipe::place(written, &mut fields)?;
     let first = &record["retrain_of"];
-    if let Some(folds) = first.pointer("/training_outcome/effective_plan/fold_set") {
-        let known = &first["training_outcome"]["effective_plan"]["campaign"]["metadata"];
+    let plan = &first["package"]["effective_plan"];
+    if let Some(folds) = plan.get("fold_set") {
+        let known = &plan["campaign"]["metadata"];
         let first = first_rows(folds, known, dataset);
         fields.insert(FIRST_ROWS.into(), first);
     }
@@ -955,45 +988,34 @@ pub(crate) fn run_dsl_fields(
     source_id: &str,
     library: &Path,
     run_id: &str,
-) -> Result<Value, RunError> {
+) -> Result<RunOutput, RunError> {
     let (started, name) = (crate::clock::now(), recipe["pipeline"]["dsl"]["id"].clone());
     #[cfg(not(target_arch = "wasm32"))]
     let dataset_name = match &recipe["dataset_name"] {
         Value::Null => dataset["dataset"]["name"].clone(),
         name => name.clone(),
     };
+    let named = name.as_str().unwrap_or_default().to_owned();
     let run = || match fit_dsl_fields(dataset, recipe, source_id, library, run_id, Purpose::Run)? {
         DslFit::Scored(mut run) => {
-            let recipe = run.0["config"]["pipeline"].clone();
-            let facts = &mut run.1.manifest["run"];
-            facts["recipe"] = recipe;
-            facts["started_at"] = json!(started);
-            facts["completed_at"] = json!(crate::clock::now());
+            run.1.run.name = named;
+            run.1.run.started = started;
+            run.1.run.completed = crate::clock::now();
             Ok::<_, RunError>(DslFit::Scored(run))
         }
         fit => Ok(fit),
     };
-    #[cfg(target_arch = "wasm32")]
-    let _ = name;
     #[cfg(not(target_arch = "wasm32"))]
     let run = || crate::run_workspace::kept(run_id, &name, &dataset_name, run);
-    let (mut record, results, _) = match run()? {
-        DslFit::Scored(run) => *run,
-        DslFit::Steps(record) => return Ok(record),
+    let (record, stores) = match run()? {
+        DslFit::Scored(run) => (run.0, vec![Arc::new(run.1)]),
+        DslFit::Steps(record) => (record, Vec::new()),
         _ => unreachable!("the purpose is a run"),
     };
-    record["results"] = results.into_value().map_err(|e| e.to_string())?;
-    Ok(record)
+    Ok(RunOutput { record, stores })
 }
 
-pub(crate) type ScoredRun = (
-    Value,
-    dag_ml_results::NativeResultsView,
-    Option<(
-        dag_ml_core::ValidatedOwnerArtifact,
-        dag_ml_core::ValidatedOwnerArtifact,
-    )>,
-);
+pub(crate) type ScoredRun = (Value, RunStore);
 
 pub(crate) enum DslFit {
     /// The record of a run.
@@ -1252,6 +1274,7 @@ fn read_operators(
 ) -> Result<BTreeMap<String, N4mManifestMethod>, String> {
     let mut hosted = BTreeMap::new();
     let session = host::host_session();
+    crate::methods::host_metric::bind(pipeline, session.as_deref())?;
     let mut bind =
         |value: &mut Value| host::bind_references(value, session.as_deref(), &mut hosted);
     let Some(dsl) = pipeline.get_mut("dsl") else {
@@ -1317,6 +1340,7 @@ fn fit_dsl_fields(
             RunError::from(message)
         }
     })?;
+    crate::methods::host_metric::keep(&input.pipeline)?;
     let step_places = input.pipeline.step_places()?;
     let charts = match input.charts {
         true => input.pipeline.charts()?,
@@ -1607,9 +1631,9 @@ fn fit_dsl_fields(
     let row_samples = super::training_dataset::row_samples(&features.dataset, &unnamed);
     let names = NotGiven::NAMES.to_owned();
     not_given.0.insert(names, unnamed.clone());
-    let units = input.aggregate.map(|by| by.units(&features.dataset));
-    let units = units.transpose()?;
-    warnings.extend(units.as_ref().and_then(super::dsl_aggregation::unnamed));
+    let scans = input.aggregate.map(|by| by.scans(&features.dataset));
+    let scans = scans.transpose()?;
+    warnings.extend(scans.as_ref().and_then(super::dsl_aggregation::unnamed));
     chosen.task = match dataset.task_type.as_str() {
         "classification" => TrainingTask::Classification,
         _ => TrainingTask::Regression,
@@ -1649,7 +1673,7 @@ fn fit_dsl_fields(
             operators.classes = provider.class_numbers(target);
         }
         operators.several_sources = joined.len() > 1;
-        operators.weigh_units = units.is_none() && super::dsl_units::weigh_fits(provider);
+        operators.weigh_units = scans.is_none() && super::dsl_units::weigh_fits(provider);
         let mut data = data_facts(facts, task, targets)?;
         if joined.len() > 1 {
             data.joined_sources.clone_from(&joined);
@@ -1818,9 +1842,13 @@ fn fit_dsl_fields(
         &features,
     ));
     // `aggregate` asks for the scores by unit beside a training that counts every row.
-    if units.is_none() {
-        super::dsl_units::count_once(&mut request, &provider)?;
-    }
+    let scans = match scans {
+        Some(scans) => Some(scans),
+        None => match super::dsl_units::count_once(&mut request, &provider)? {
+            true => Some(super::dsl_units::units(&features.dataset, task)?),
+            false => None,
+        },
+    };
     // A recipe without one of these steps keeps its request and its fingerprint.
     for kind in [
         NodeKind::Tag,
@@ -1869,13 +1897,13 @@ fn fit_dsl_fields(
     }
     let random_state = catalog.random_state(&request, needs.seeded);
     let metadata = &mut request.campaign.metadata;
-    metadata.insert(crate::run_result::RANDOM_STATE.into(), random_state);
+    metadata.insert(crate::run_store::RANDOM_STATE.into(), random_state);
     if let Some(transfer) = transfer {
         notices.push(format!(
             "`auto_transfer_preproc` chose {} from the spectra of the training rows and of the {} test rows, without any target",
             transfer.chosen, transfer.record["n_test"]
         ));
-        metadata.insert(crate::run_result::TRANSFER_CHOICE.into(), transfer.record);
+        metadata.insert(crate::run_store::TRANSFER_CHOICE.into(), transfer.record);
     }
     // What new rows must have. The model file keeps it beside the recipe.
     let mut read = json!({"source_id": source_id});
@@ -2003,15 +2031,53 @@ fn fit_dsl_fields(
     if let Some(names) = &input.prediction_names {
         super::dsl_unscored::check(names, &request, needs.searches)?;
         let recipe = json!(input.pipeline);
-        let mut record = json!({
-            "schema": STEPS_SCHEMA, "run_id": run_id, "config": {"source_id": source_id, "pipeline": recipe},
-        });
+        let split = request.campaign.split_invocation.as_ref();
+        let folds = split.and_then(|split| split.fold_set.clone());
+        let (graph, metadata) = (request.graph.clone(), request.campaign.metadata.clone());
         let made = super::dsl_unscored::run(request, &provider, names, &recipe, library, run_id)?;
-        record.as_object_mut().unwrap().extend(made);
+        let (made, blocks) = made;
         warnings.extend(provider.unused_input_warnings());
-        record["warnings"] = json!(warnings);
-        record["notices"] = json!(notices);
-        return Ok(DslFit::Steps(record));
+        let runtime = crate::methods::configure_methods_runtime_for_source(library)
+            .map_err(|e| e.to_string())?;
+        let mut results = crate::run_store::unscored_store(
+            &blocks,
+            folds.as_deref(),
+            (run_id, &metadata, warnings.into_iter().collect()),
+            &crate::run_store::RunFacts {
+                dataset: &dataset.name,
+                dataset_id: super::training_dataset::written(&metadata).unwrap_or_default(),
+                recipe: &recipe,
+                task: dag_ml_results::store::Task::Regression,
+                graph: &graph,
+                sample_ids: dataset_names(
+                    &written,
+                    input.row_numbers.as_deref(),
+                    &provider,
+                    repetitions.is_some(),
+                ),
+                rows: provider.dataset_rows(),
+                metadata: &features.dataset["dataset"]["metadata"],
+                feature_count: provider.feature_count(),
+                others: &[],
+                targets: names.iter().map(|name| (name.as_str(), None)).collect(),
+                class_names: Vec::new(),
+                scans: None,
+                scan_column: input.repetition.as_deref(),
+                joins_scans: None,
+                widths: shown.widths(),
+                versions: crate::run_options::versions(&graph, &runtime)
+                    .map_err(|e| e.to_string())?,
+                seed_notice: host::host_session().and_then(|session| session.notice()),
+                notices,
+            },
+        )?;
+        let mut record = json!({
+            "run_id": run_id, "config": {"source_id": source_id, "pipeline": recipe},
+        });
+        record.as_object_mut().unwrap().extend(made);
+        results.run.keep_predictions = input.keep_predictions;
+        results.seal_with(&crate::methods::host_metric::kept());
+        return Ok(DslFit::Scored(Box::new((record, results))));
     }
     request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
     request.validate().map_err(|e| e.to_string())?;
@@ -2066,11 +2132,11 @@ fn fit_dsl_fields(
     if let Some(search) = search {
         training = search.describe(training).map_err(|e| e.to_string())?;
     }
-    if let Some(units) = &units {
+    if let Some(scans) = &scans {
         let tested = provider.run_relations().into_iter().skip(1);
         let tested = tested.flat_map(|rows| &rows.records);
         let folds = training.effective_plan.fold_set.as_deref();
-        warnings.extend(units.notices(folds, tested.map(|row| &row.sample_id)));
+        warnings.extend(scans.notices(folds, tested.map(|row| &row.sample_id)));
     }
     if !warnings.is_empty() || !unplaced.test.is_empty() {
         for (id, reason) in unplaced.test {
@@ -2081,81 +2147,85 @@ fn fit_dsl_fields(
         training.warnings.sort();
         training.outcome_fingerprint = training.compute_fingerprint().map_err(|e| e.to_string())?;
     }
-    let class_names = training
-        .outputs
-        .first()
-        .map(|output| &output.binding.target_names);
-    let class_names = class_names.into_iter().flatten();
+    let target_names = training.outputs.first();
+    let target_names = target_names.map(|output| output.binding.target_names.clone());
+    let target_names = target_names.unwrap_or_default();
+    let class_names = target_names.iter();
     let class_names = class_names.map(|name| provider.categories(name).unwrap_or_default());
     notices.extend(crate::run_options::checkpoint_notice());
-    let named = written["dataset"]["sample_ids"].as_array();
-    let named = named
-        .filter(|_| repetitions.is_none())
-        .into_iter()
-        .flatten();
-    let mut sample_ids = named.filter_map(Value::as_str).collect::<Vec<_>>();
-    if let Some(numbers) = input.row_numbers.filter(|_| !sample_ids.is_empty()) {
-        // The rows of `score_data` and `test_data` follow those of the dataset.
-        let next = numbers.iter().max().map_or(0, |last| last + 1);
-        let more = sample_ids.len().saturating_sub(numbers.len());
-        let named = std::mem::replace(&mut sample_ids, vec![""; next + more]);
-        for (number, name) in numbers.into_iter().chain(next..).zip(named) {
-            sample_ids[number] = name;
-        }
-    }
-    if sample_ids.is_empty() {
-        let rows = provider.dataset_rows().records.iter();
-        sample_ids.extend(rows.map(|row| row.sample_id.as_str()));
-    }
-    let mut results = crate::run_result::run_results(
+    let sample_ids = dataset_names(
+        &written,
+        input.row_numbers.as_deref(),
+        &provider,
+        repetitions.is_some(),
+    );
+    let sample_of_scan = scans.as_ref().map(|scans| {
+        let sample = |id: &&str| scans.sample_of.get(*id).cloned();
+        sample_ids.iter().map(sample).collect()
+    });
+    let runtime =
+        crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
+    let mut results = crate::run_store::run_store(
         &training,
-        &crate::run_result::RunFacts {
+        &crate::run_store::RunFacts {
             dataset: &dataset.name,
-            task_type: &dataset.task_type,
+            dataset_id: super::training_dataset::fingerprint(&training)?,
+            recipe: &json!(input.pipeline),
+            task: match task {
+                TrainingTask::Classification => dag_ml_results::store::Task::Classification,
+                _ => dag_ml_results::store::Task::Regression,
+            },
             graph: &request.graph,
             sample_ids,
             rows: provider.dataset_rows(),
             metadata: &features.dataset["dataset"]["metadata"],
-            target_dtype: &features.dataset["dataset"]["y"]["dtype"],
             feature_count: provider.feature_count(),
             others: &others,
+            targets: target_names
+                .iter()
+                .map(|name| (name.as_str(), None))
+                .collect(),
             class_names: class_names.collect(),
+            scans: sample_of_scan,
+            scan_column: input.repetition.as_deref(),
+            joins_scans: scans.map(|scans| scans.rule),
+            widths: shown.widths(),
+            versions: crate::run_options::versions(&request.graph, &runtime)
+                .map_err(|e| e.to_string())?,
             seed_notice: host::host_session().and_then(|session| session.notice()),
             notices,
         },
     )?;
     if let Some(rank) = replaced {
-        let run = &mut results.manifest["run"];
-        let output = training.outputs[0].binding.node_id.as_str();
-        let name = run["models"][output]["name"].as_str().unwrap_or(output);
+        let node = training.outputs[0].binding.node_id.as_str();
+        let models = &results.models;
+        let name = models.iter().find(|model| model.node == node);
+        let name = name.map_or(node, |model| model.name.as_str());
         let text = format!(
             "The refit of the best pipeline failed. `predict` and `export` use `{name}`, number \
              {rank} of the cross-validation, the best one that has a refit."
         );
-        run["warnings"]
-            .as_array_mut()
-            .expect("a list")
-            .push(text.into());
+        results.run.warnings.push(text);
     }
     // The results have these rows now.
     for member in std::iter::once(&mut training).chain(&mut others) {
         member.fold_predictions = Default::default();
     }
+    let extra = &mut results.run.extra;
     if let Some(session) = host::host_session().filter(|session| session.has_hosts()) {
         // The seed of a fit derives from the seed of the run, its step, variant and fold.
-        results.manifest["run"]["random_state"]["fits"] = json!(session.received_seeds());
-        results.manifest["run"]["operators"] = session.operators(&request.graph)?;
+        results.run.random_state["fits"] = json!(session.received_seeds());
+        extra.insert("operators".into(), session.operators(&request.graph)?);
     }
-    // The rows and the columns that each step gave in the final fit.
+    // The rows and the columns that each step gave in the refit.
     let shapes = [Some(&training.selected_variant_id), None];
     let shapes = shapes
         .map(|variant| shown.shapes(variant))
         .into_iter()
         .flatten();
-    results.manifest["run"]["shapes"] = json!(shapes.collect::<BTreeMap<_, _>>());
-    results.manifest["run"]["widths"] = crate::run_result::widths(shown.widths());
+    extra.insert("shapes".into(), json!(shapes.collect::<BTreeMap<_, _>>()));
     if !charts.is_empty() {
-        results.manifest["run"]["charts"] = json!(charts);
+        extra.insert("charts".into(), json!(charts));
     }
     let mut pictures = Vec::new();
     if let Some(rows) = &drawn_rows {
@@ -2183,17 +2253,7 @@ fn fit_dsl_fields(
         };
         let told;
         (pictures, told) = own.describe_all(&charts, places.into_iter().flatten());
-        let notices = results.manifest["run"]["notices"].as_array_mut();
-        notices
-            .expect("a list")
-            .extend(told.into_iter().map(Value::from));
-    }
-    if let Some(units) = &units {
-        results.aggregate(units).map_err(|e| e.to_string())?;
-    }
-    let own = |column: &&String| (units.as_ref()).is_none_or(|units| units.by != **column);
-    if let Some(repetition) = input.repetition.as_ref().filter(own) {
-        results.manifest["run"][REPETITION] = json!(repetition);
+        results.run.notices.extend(told);
     }
     let mut config = read;
     config["pipeline"] = json!(input.pipeline);
@@ -2213,35 +2273,7 @@ fn fit_dsl_fields(
         ))
     };
     let id = format!("package:{run_id}");
-    #[cfg(not(target_arch = "wasm32"))]
-    let saving =
-        crate::run_options::workspace().is_some() || crate::run_options::results_path().is_some();
-    #[cfg(target_arch = "wasm32")]
-    let saving = false;
-    // A saved run gets its hash while encoding the score set.
-    if !saving {
-        results.manifest["score_set_hash"] =
-            json!(dag_ml_results::score_set_hash(&results.score_set));
-    }
-    // Keep the typed model until its archive is written.
-    let (mut run, proofs) = if saving && training.refit.requested {
-        let proofs = training
-            .into_predictor_proofs(
-                id,
-                dag_ml_core::FittedArtifactMode::PortableRequired,
-                dag_ml_core::ArtifactLoadMode::NativePortable,
-            )
-            .map_err(|e| e.to_string())?;
-        let run = crate::run_states::trained_record(
-            DSL_PIPELINE_SCHEMA,
-            config.clone(),
-            proofs.0.training_outcome().unwrap(),
-            proofs.1.predictor_package(),
-        );
-        (run, Some(proofs))
-    } else {
-        (record(&training, id)?, None)
-    };
+    let mut run = record(&training, id)?;
     if drawn_rows.is_some() {
         // For the caller only: a workspace keeps the results, not the spectra.
         run["charts"] = json!(pictures);
@@ -2252,7 +2284,9 @@ fn fit_dsl_fields(
             others.map(|(rank, member)| record(member, format!("package:{run_id}:rank:{rank}")));
         run["other_refits"] = others.collect::<Result<_, _>>()?;
     }
-    Ok(DslFit::Scored(Box::new((run, results, proofs))))
+    results.run.keep_predictions = input.keep_predictions;
+    results.seal_with(&crate::methods::host_metric::kept());
+    Ok(DslFit::Scored(Box::new((run, results))))
 }
 
 /// The names of the splitters of this step, when none of them reads groups.

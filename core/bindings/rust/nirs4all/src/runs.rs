@@ -4,7 +4,7 @@
 //! `operands`. Give the recipes as `pipelines`, or write `pipeline` as a user does, with a
 //! list of steps, a whole recipe, or a list of recipes. Test, scoring and calibration rows
 //! beside `datasets` apply to every pair. The answer holds each complete record, datasets
-//! first. `results` ranks the results of all of them together. A pair whose operator fails
+//! first, and the results of all of them rank together. A pair whose operator fails
 //! in cross-validation is in `failed`, and `warnings` says it: the others go on.
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -16,6 +16,7 @@ use serde_json::{json, Map, Value};
 
 use crate::pipeline_workflow::dsl_pipeline::run_dsl_fields;
 use crate::run_options::{at_place, RUN_OPTIONS};
+use crate::run_output::RunOutput;
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::run_watch::RunEvent;
 pub use crate::run_watch::{watch, RunWatcher};
@@ -132,7 +133,7 @@ pub(crate) fn run_pairs(
     source_id: &str,
     library: &Path,
     run_id: &str,
-) -> Result<Value, RunError> {
+) -> Result<RunOutput, RunError> {
     let list = |name: &str| match record[name].as_array() {
         Some(items) if !items.is_empty() => Ok(items),
         _ => Err(format!("`{name}` must be a list that is not empty")),
@@ -167,7 +168,8 @@ pub(crate) fn run_pairs(
     if let Some(key) = keys(record).find(|key| !of_call(key)) {
         return Err(format!("`{key}` belongs in an item of `datasets`").into());
     }
-    let (mut runs, mut failed, mut texts, mut first) = (Vec::new(), Vec::new(), Vec::new(), None);
+    let (mut runs, mut stores) = (Vec::new(), Vec::new());
+    let (mut failed, mut texts, mut first) = (Vec::new(), Vec::new(), None);
     let names = distinct_names(datasets);
     let several = datasets.len() * pipelines.len() > 1;
     let single = !several && automatic.is_some();
@@ -219,19 +221,17 @@ pub(crate) fn run_pairs(
             });
             let error = match run {
                 Ok(run) => {
-                    let scored = |run: &Value| run.get("results").is_some();
-                    if runs
-                        .first()
-                        .is_some_and(|first| scored(first) != scored(&run))
-                    {
-                        let (own, other) = if scored(&run) {
+                    let scored = !run.stores.is_empty();
+                    if !runs.is_empty() && scored == stores.is_empty() {
+                        let (own, other) = if scored {
                             ("a model", "none")
                         } else {
                             ("no model", "one")
                         };
                         return Err(RunError::unsupported(format!("{pair}: each list inside the list is a complete recipe. This one has {own}, and a recipe before it has {other}. For one recipe write all its steps in one list, as `[scaler, splitter, model]`. To compare recipes give a model to each of them")));
                     }
-                    runs.push(run);
+                    runs.push(run.record);
+                    stores.extend(run.stores);
                     continue;
                 }
                 Err(error) => RunError {
@@ -259,7 +259,10 @@ pub(crate) fn run_pairs(
     });
     // `json!` copies a value that it receives, and a record holds the rows of every variant.
     answer["runs"] = runs.into();
-    Ok(answer)
+    Ok(RunOutput {
+        record: answer,
+        stores,
+    })
 }
 
 /// Another name for each dataset that has the name of one before it: the results name the

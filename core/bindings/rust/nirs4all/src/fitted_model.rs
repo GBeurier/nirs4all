@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 /// What the file of a model holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModelFile {
-    /// A run: the refitted winner, its scores and its recipe. See [`recipe_record`].
+    /// A refit of a run with folds, its scores and its recipe. See [`recipe_record`].
     Run,
     /// One fit without folds and scores, such as a transfer. Its archive is all that it has.
     Fit,
@@ -26,10 +26,10 @@ impl ModelFile {
     /// `None` when another part of the ecosystem wrote the file.
     pub fn of(manifest: &N4aManifest) -> Option<Self> {
         let recipe = |member: &N4aMember| member.path == RECIPE_MEMBER;
-        let scores = |artifact: &N4aArtifact| artifact.kind == ArtifactKind::Score;
+        let fit = |artifact: &N4aArtifact| artifact.kind == ArtifactKind::FullRefit;
         let ours = manifest.members.iter().any(recipe);
-        let scored = manifest.artifacts.iter().any(scores);
-        ours.then_some(if scored { Self::Run } else { Self::Fit })
+        let fitted_once = manifest.artifacts.iter().any(fit);
+        ours.then_some(if fitted_once { Self::Fit } else { Self::Run })
     }
 
     /// The kind of model to load, with the file name when the caller has one.
@@ -38,7 +38,10 @@ impl ModelFile {
         file: impl std::fmt::Display,
     ) -> Result<&'static str, N4aError> {
         Self::of(manifest).map(Self::name).ok_or_else(|| {
-            let reason = if manifest.required_features.iter().any(|name| name == "nirs4all-web-host@1") {
+            let results = |artifact: &N4aArtifact| artifact.id == "results";
+            let reason = if manifest.artifacts.iter().any(results) {
+                format!("{file} holds results and no fitted model: export it again with the part `model`.")
+            } else if manifest.required_features.iter().any(|name| name == "nirs4all-web-host@1") {
                 format!("{file} was saved by nirs4all Web and opens only there.")
             } else {
                 format!("{file} is not a model file of this version of nirs4all. Train again or predict with the version that wrote it.")
@@ -141,11 +144,6 @@ pub fn retrain_request(
     retrain_model(source, &rows, mode, seed, library, run_id)
 }
 
-/// A full training of a run keeps the recipe and its folds. A fit has no folds.
-pub(crate) fn retrains_run(archive: bool, input: &Value) -> bool {
-    !archive && input["mode"] != "transfer"
-}
-
 /// The program and a page take the same fields for a model.
 pub(crate) fn model_fields(command: &str, input: &Value) -> Result<(), String> {
     let allowed: &[&str] = match command {
@@ -234,7 +232,7 @@ pub fn predict_external(model: Vec<u8>, rows: &Value) -> Result<Value, String> {
 /// Predict with a file or a run.
 pub fn predict_request(
     archive: Option<&OwnedN4a>,
-    mut input: Value,
+    input: Value,
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
@@ -242,10 +240,7 @@ pub fn predict_request(
         (Some(file), None) => {
             predict_rows(file, &input, library, run_id).map_err(|e| e.to_string())
         }
-        (None, Some(_)) => {
-            crate::read_run::select_run(&mut input["model"])?;
-            crate::pipeline_workflow::predict(&input, library, run_id)
-        }
+        (None, Some(_)) => crate::pipeline_workflow::predict(&input, library, run_id),
         _ => Err("give the model as an archive or in the request, and not both".into()),
     }
 }

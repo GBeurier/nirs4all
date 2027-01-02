@@ -10,7 +10,7 @@ use nirs4all::runs::{watch, RunError, RunEvent, RunWatcher};
 use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
-use pyo3::types::{PyByteArray, PyBytes, PyDict};
+use pyo3::types::{PyByteArray, PyBytes};
 
 pyo3::create_exception!(
     nirs4all_core,
@@ -116,24 +116,6 @@ impl PythonHost {
 }
 
 type HostFrame = (String, Option<PyBackedBytes>);
-
-/// The JSON of an answer, and the fitted states that its records name, by their SHA-256.
-pub(crate) type Answer<'py> = (String, Bound<'py, PyDict>);
-
-/// The answer of `run`. `states` are the fitted states of the records in its request.
-pub(crate) fn beside<'py>(
-    py: Python<'py>,
-    states: Vec<PyBackedBytes>,
-    run: impl FnOnce() -> PyResult<String>,
-) -> PyResult<Answer<'py>> {
-    let states = states.into_iter().map(StateBytes::from_owner).collect();
-    let (answer, made) = nirs4all::run_states::beside(states, run);
-    let states = PyDict::new(py);
-    for (sha256, state) in made {
-        states.set_item(sha256, PyBytes::new(py, &state))?;
-    }
-    Ok((answer?, states))
-}
 
 /// Whether an operator refuses these rows or parameters, and whether it ends its trial.
 fn refusal(py: Python<'_>, error: &PyErr) -> PyResult<(bool, bool)> {

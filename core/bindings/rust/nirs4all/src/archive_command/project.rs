@@ -7,7 +7,6 @@ pub(crate) mod robustness_page;
 use super::*;
 use crate::generation::{count_recipe, expand_recipe_json, recipe_warnings};
 use crate::native_workspace::{self, CATALOG, SCHEMA};
-use crate::results_read::{read_results, ResultsReader};
 use crate::written_recipe::document;
 use dag_ml_core::lower_nirs4all_compat_pipeline_dsl;
 use nirs4all_io_crate as io;
@@ -51,8 +50,16 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
         &["workspace", "project-id", "output"],
         "Create an empty workspace",
     ),
-    ("open_workspace", &["workspace", "output"], "Open and verify a workspace"),
-    ("import_workspace", &["input", "workspace", "output"], "Unpack a workspace archive"),
+    (
+        "open_workspace",
+        &["workspace", "output"],
+        "Open and verify a workspace",
+    ),
+    (
+        "import_workspace",
+        &["input", "workspace", "output"],
+        "Unpack a workspace archive",
+    ),
     (
         "workspace-inspect",
         &["workspace", "output"],
@@ -60,56 +67,37 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
     ),
     (
         "workspace-runs",
-        &["workspace", "dataset", "output"],
-        "List the runs with their name, status, dates, datasets, models and metric",
-    ),
-    (
-        "workspace-best",
         &[
             "workspace",
             "dataset",
-            "metric",
-            "partition",
-            "scope",
-            "count",
+            "project",
+            "status",
+            "order",
             "output",
         ],
-        "Rank the models of all runs, by default on their cross-validation score",
+        "List the runs with their best model, the newest first, or the best with `--order best`. \
+         `ask` reads their results",
     ),
     (
-        "workspace-predictions",
-        &[
-            "workspace",
-            "run-id",
-            "dataset",
-            "model",
-            "partition",
-            "fold",
-            "min-score",
-            "max-score",
-            "output",
-        ],
-        "List the stored predictions with their scores, or those with a score between two limits",
+        "load_workspace_calibrated_result",
+        &["workspace", "record-id", "input", "output"],
+        "Read a named calibration.",
     ),
     (
-        "workspace-statistics",
-        &["workspace", "dataset", "partition", "scope", "output"],
-        "Count the models of each dataset, with the mean, lowest and highest score",
+        "load_workspace_robustness_report",
+        &["workspace", "record-id", "input", "output"],
+        "Read a named robustness report.",
     ),
     (
-        "workspace-searches",
-        &["workspace", "dataset", "run-id", "output"],
-        "List the parameter searches of the runs with their best parameters, or those of one run with their trials",
-    ),
-    (
-        "workspace-results",
+        "save_workspace_calibrated_result",
         &["workspace", "input", "output"],
-        "Read the results of every finished experiment",
+        "Keep a calibration and return its record id.",
     ),
-    ("load_workspace_calibrated_result", &["workspace","record-id","input","output"],"Read a named calibration."),
-    ("load_workspace_robustness_report", &["workspace","record-id","input","output"],"Read a named robustness report."),
-    ("save_workspace_calibrated_result", &["workspace","input","output"],"Keep a calibration and return its record id."),
-    ("save_workspace_robustness_report", &["workspace","input","output"],"Keep a robustness report and return its record id."),
+    (
+        "save_workspace_robustness_report",
+        &["workspace", "input", "output"],
+        "Keep a robustness report and return its record id.",
+    ),
     (
         "workspace-records",
         &["workspace", "profile", "output"],
@@ -157,13 +145,13 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
     ),
     (
         "workspace-export-model",
-        &["workspace", "run-id", "destination", "output"],
-        "Write the model of a run to a new .n4a file",
+        &["workspace", "run-id", "model", "destination", "output"],
+        "Write a model of a run to a new .n4a file: by default the one that predicts",
     ),
     (
         "workspace-import",
         &["workspace", "input", "output"],
-        "Add a saved run, the folder that save_experiment writes",
+        "Add the runs of a folder of results",
     ),
     (
         "workspace-remove-run",
@@ -171,8 +159,14 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
         "Remove a run and its results",
     ),
     (
+        "workspace-remove-predictions",
+        &["workspace", "run-id", "models", "dry-run", "output"],
+        "Remove the predictions and the files of some models of a run, and keep their scores. \
+         `--dry-run true` only counts the bytes",
+    ),
+    (
         "workspace-merge",
-        &["workspace", "input", "output"],
+        &["workspace", "input", "dataset", "output"],
         "Copy the entries of another workspace that this one does not have",
     ),
     (
@@ -267,15 +261,17 @@ const OTHERS: &[(&str, &str)] = &[
     ("training_columns", "Locate the columns used for training"),
     ("scoring_targets", "Apply the learned target cuts"),
     ("change_spectra", "Apply a scenario to spectra"),
-    ("save_experiment", "Keep a run in a new folder"),
-    ("open_experiment", "Read a saved run"),
+    (
+        "ask",
+        "Ask a question on results: of folders, of .n4a files or of a workspace",
+    ),
+    ("save", "Copy a folder of results"),
     (
         "pipeline_columns",
         "Give the number of columns after each step of a recipe, before a run",
     ),
     ("predict", "Predict with a run or a .n4a file"),
     ("retrain", "Fit a run or a .n4a model on new data"),
-    ("model", "Give the final model of a row of the results"),
     (
         "get_keyword_registry",
         "List the words that a recipe can hold",
@@ -303,7 +299,6 @@ const OTHERS: &[(&str, &str)] = &[
     ("apply_calibration", "Apply intervals to predictions"),
     ("robustness", "Score a recipe model on perturbed data"),
     ("robustness_report", "Compare predictions on perturbed data"),
-    ("results", "Query, rank or report the results of a run"),
     (
         "compare_preprocessings",
         "Compare datasets before and after each preprocessing",
@@ -340,9 +335,7 @@ pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
             json!({"same": differences.is_empty(), "differences": differences})
         }
         "robustness_rows" => return robustness_report(values),
-        "load_workspace_calibrated_result"
-        | "load_workspace_robustness_report"
-        | "workspace-results" => {
+        "load_workspace_calibrated_result" | "load_workspace_robustness_report" => {
             let root = Path::new(required(values, "workspace")?);
             let pins = text(values, "input")?
                 .map(|path| -> Result<Value> {
@@ -351,16 +344,11 @@ pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
                     ))?)?)
                 })
                 .transpose()?;
-            if command == "workspace-results" {
-                call(root, pins, json!({"name":"query"}))?["result"].take()
-            } else {
-                let profile = if command == "load_workspace_calibrated_result" {
-                    "conformal"
-                } else {
-                    "robustness"
-                };
-                load_result(root, profile, text_option(values, "record-id")?, pins)?
-            }
+            let profile = match command {
+                "load_workspace_calibrated_result" => "conformal",
+                _ => "robustness",
+            };
+            load_result(root, profile, text_option(values, "record-id")?, pins)?
         }
         "save_workspace_calibrated_result" => save_workspace_calibrated_result(
             Path::new(required(values, "workspace")?),
@@ -384,10 +372,6 @@ pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
             match command {
                 "workspace-inspect" => workspace.inspect(),
                 "workspace-runs" => workspace.runs(values)?,
-                "workspace-best" => workspace.best(values)?,
-                "workspace-predictions" => workspace.predictions(values)?,
-                "workspace-statistics" => workspace.statistics(values)?,
-                "workspace-searches" => workspace.searches(values)?,
                 "workspace-records" => workspace.records(values)?,
                 "workspace-record" => workspace.record(values)?,
                 _ => workspace.change(command, values)?,
@@ -722,80 +706,6 @@ fn call(root: &Path, pins: Option<Value>, operation: Value) -> Result<Value> {
     native_workspace::execute(root, &request.to_string(), None)
 }
 
-/// A run with its results and the rows that the options accept.
-type Experiment = (Value, Value, Vec<Value>);
-
-/// The metrics that selected the models of the runs.
-fn metrics(experiments: &[Experiment]) -> BTreeSet<String> {
-    let rows = experiments.iter().flat_map(|(.., rows)| rows);
-    rows.filter_map(|row| Some(row["metric"].as_str()?.to_owned()))
-        .collect()
-}
-
-/// The best rows by a metric, with the options of the command.
-fn top(values: &Values, metric: &str) -> Result<Value> {
-    Ok(json!({
-        "name": "top", "metric": metric, "filters": {"dataset": text(values, "dataset")?},
-        "partition": text(values, "partition")?.unwrap_or("val"),
-        "scope": text(values, "scope")?.unwrap_or("cv"),
-    }))
-}
-
-/// One row for each model that has the metric, in the order of each run.
-fn models(experiments: &[Experiment], values: &Values, metric: &str) -> Result<Vec<Value>> {
-    let request = top(values, metric)?;
-    let mut models = Vec::new();
-    let mut refusal = None;
-    for (_, results, _) in experiments {
-        match read_results(results, &request) {
-            Ok(rows) => models.extend(rows),
-            // The other runs can have the metric.
-            Err(error) => refusal = Some(error),
-        }
-    }
-    match refusal {
-        Some(refusal) if models.is_empty() => Err(refusal.into()),
-        _ => Ok(models),
-    }
-}
-
-/// Give each model the test score of its final fit, beside the one of its folds.
-fn final_scores(results: &ResultsReader, rows: &mut [Value]) -> Result<()> {
-    let request = json!({"name": "query", "filters": {"fold_id": "final", "partition": "test"}});
-    let finals = results.read(&request)?;
-    for row in rows {
-        let mut same = finals.iter().filter(|last| {
-            ["run_id", "variant_id", "model_id", "output"]
-                .iter()
-                .all(|name| row[*name] == last[*name])
-        });
-        let metric = row["rank_metric"].as_str().unwrap_or_default();
-        let score = same
-            .next()
-            .map(|last| last["scores"]["test"][metric].clone());
-        row["final_test_score"] = score.unwrap_or_default();
-    }
-    Ok(())
-}
-
-fn with_run(id: &Value, mut row: Value) -> Value {
-    row["run_id"] = id.clone();
-    row
-}
-
-/// Whether the score of the rows that were predicted, with the metric that selected the model, is
-/// between the limits. A row without a score is between no limits.
-fn within(row: &Value, low: Option<f64>, high: Option<f64>) -> bool {
-    if low.is_none() && high.is_none() {
-        return true;
-    }
-    let partition = row["partition"].as_str().unwrap_or_default();
-    let score = row[format!("{partition}_score")].as_f64();
-    score.is_some_and(|score| {
-        low.is_none_or(|low| score >= low) && high.is_none_or(|high| score <= high)
-    })
-}
-
 /// The catalog of a workspace at one revision.
 struct Workspace<'a> {
     root: &'a Path,
@@ -855,126 +765,14 @@ impl<'a> Workspace<'a> {
         result
     }
 
-    /// The rows of each experiment that the options accept. `arrays` reads its predictions too.
-    fn experiments(
-        &self,
-        values: &Values,
-        filters: Value,
-        arrays: bool,
-    ) -> Result<Vec<Experiment>> {
-        let mut filters = filters;
-        filters["dataset"] = json!(text(values, "dataset")?);
-        let wanted = text(values, "run-id")?;
-        let mut experiments = Vec::new();
-        for run in self.entries("runs") {
-            let id = &run["run_id"];
-            let experiment = run["profile"] == crate::results::SCHEMA;
-            if !experiment || wanted.is_some_and(|wanted| id != wanted) {
-                continue;
-            }
-            let results = self.read(json!({"name": "query", "run_id": id, "arrays": arrays}))?;
-            let rows = read_results(&results, &json!({"name": "query", "filters": filters}))?;
-            if !rows.is_empty() {
-                experiments.push((id.clone(), results, rows));
-            }
-        }
-        Ok(experiments)
-    }
-
     fn runs(&self, values: &Values) -> Result<Value> {
-        self.read(json!({"name": "find_runs", "dataset": text(values, "dataset")?}))
-    }
-
-    fn best(&self, values: &Values) -> Result<Value> {
-        let count: usize = match text(values, "count")? {
-            Some(count) => count
-                .parse()
-                .ok()
-                .filter(|count| *count > 0)
-                .ok_or("--count must be a positive number")?,
-            None => 10,
-        };
-        // The predictions say which rows the runs share, and give the scores that no run stores.
-        let experiments = self.experiments(values, json!({}), true)?;
-        let used = metrics(&experiments);
-        let metric = match (text(values, "metric")?, used.first()) {
-            (Some(metric), _) => metric,
-            (None, None) => return Ok(json!([])),
-            (None, Some(metric)) if used.len() == 1 => metric,
-            _ => {
-                let used = used.into_iter().collect::<Vec<_>>().join(", ");
-                return Err(
-                    format!("the runs use the metrics {used}: name one with --metric").into(),
-                );
-            }
-        };
-        let results = ResultsReader::over(experiments.iter().map(|(_, results, _)| results))?;
-        let mut request = top(values, metric)?;
-        // Scores of different datasets are not on the same scale.
-        request["group_by"] = json!(["dataset"]);
-        request["n"] = count.into();
-        let mut ranked = results.read(&request)?;
-        if request["scope"] == "cv" {
-            final_scores(&results, &mut ranked)?;
-        }
-        Ok(ranked.into())
-    }
-
-    fn statistics(&self, values: &Values) -> Result<Value> {
-        let experiments = self.experiments(values, json!({}), false)?;
-        let mut statistics = Vec::new();
-        for metric in metrics(&experiments) {
-            let mut scores = BTreeMap::<String, Vec<f64>>::new();
-            for row in models(&experiments, values, &metric)? {
-                let dataset = row["dataset"].as_str().unwrap_or_default();
-                scores
-                    .entry(dataset.into())
-                    .or_default()
-                    .extend(row["rank_score"].as_f64());
-            }
-            statistics.extend(scores.into_iter().map(|(dataset, scores)| {
-                json!({
-                    "dataset": dataset, "metric": metric, "models": scores.len(),
-                    "mean": scores.iter().sum::<f64>() / scores.len() as f64,
-                    "min": scores.iter().copied().fold(f64::INFINITY, f64::min),
-                    "max": scores.iter().copied().fold(f64::NEG_INFINITY, f64::max),
-                })
-            }));
-        }
-        Ok(statistics.into())
-    }
-
-    fn predictions(&self, values: &Values) -> Result<Value> {
-        let filters = json!({
-            "model_name": text(values, "model")?, "partition": text(values, "partition")?,
-            "fold_id": text(values, "fold")?,
-        });
-        let limit = |name: &str| -> Result<Option<f64>> {
-            let limit = text(values, name)?.map(str::parse).transpose();
-            Ok(limit.map_err(|_| format!("--{name} must be a number"))?)
-        };
-        let (low, high) = (limit("min-score")?, limit("max-score")?);
-        let experiments = self.experiments(values, filters, false)?.into_iter();
-        let rows = experiments
-            .flat_map(|(id, _, rows)| rows.into_iter().map(move |row| with_run(&id, row)))
-            .filter(|row| within(row, low, high));
-        Ok(rows.collect())
-    }
-
-    /// The searches of the runs. Without `run-id`, `trials` is the number of trials.
-    fn searches(&self, values: &Values) -> Result<Value> {
-        let one_run = values.contains_key("run-id");
-        let mut found = Vec::new();
-        for (id, results, _) in self.experiments(values, json!({}), false)? {
-            let searches = results["manifest"]["run"]["searches"].as_array();
-            for mut search in searches.into_iter().flatten().cloned() {
-                if let Some(trials) = search["trials"].as_array().filter(|_| !one_run) {
-                    search["trials"] = trials.len().into();
-                }
-                found.push(with_run(&id, search));
+        let mut operation = json!({"name": "find_runs"});
+        for option in ["dataset", "project", "status", "order"] {
+            if let Some(value) = text(values, option)? {
+                operation[option] = value.into();
             }
         }
-        Ok(found.into())
+        self.read(operation)
     }
 
     /// The saved records, with the name and the notes that the user gave them.
@@ -1020,7 +818,7 @@ impl<'a> Workspace<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::run_result::tests as fitted;
+    use crate::native_workspace::runs::tests as runs;
 
     fn run(command: &str, given: &[(&str, &Path)]) -> std::result::Result<Value, String> {
         let folder = tempfile::tempdir().unwrap();
@@ -1051,7 +849,7 @@ mod tests {
 
     #[test]
     fn a_command_tells_its_options_and_makes_the_folder_of_its_output() {
-        for command in ["robustness_rows", "workspace-best", "get_keyword_registry"] {
+        for command in ["robustness_rows", "workspace-runs", "get_keyword_registry"] {
             let (name, values) = super::super::options([command.into(), "--help".into()]).unwrap();
             assert_eq!(name, "help");
             let usage = values["usage"].to_str().unwrap();
@@ -1080,93 +878,6 @@ mod tests {
         }
         assert!(!place("absent").exists());
         assert_eq!(std::fs::read_to_string(place("file")).unwrap(), "text");
-    }
-
-    #[test]
-    fn a_missing_score_is_between_no_limits() {
-        let row = |score: Value| json!({"partition": "val", "val_score": score, "test_score": 5});
-        assert!(within(&row(json!(0.0)), Some(0.0), None));
-        assert!(!within(&row(Value::Null), Some(0.0), None));
-        assert!(!within(&row(Value::Null), None, Some(1.0)));
-        assert!(within(&row(Value::Null), None, None));
-    }
-
-    /// A classifier of high targets, and one of labels that the spectra do not explain.
-    #[test]
-    fn the_highest_balanced_accuracy_of_all_runs_is_the_best() {
-        if !crate::methods::test_runtime::available() {
-            return;
-        }
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("project");
-        run("create_workspace", &[("workspace", &root)]).unwrap();
-        let mut data = fitted::data();
-        let y = fitted::numbers(&data["dataset"]["y"]["values"]);
-        data["dataset"]["y"]["dtype"] = json!("int64");
-        data["dataset"]["task_type"] = json!("classification");
-        let model = json!([{"model": {"class": "n4m:models.classification.pls_logistic",
-            "params": {"n_components": 1}}}]);
-        let high = y.iter().map(|y| i32::from(*y > 1.0)).collect::<Vec<_>>();
-        let mixed = (0..y.len()).map(|row| (row / 2 % 2) as i32).collect();
-        let mut scores = Vec::new();
-        for (name, labels) in [("run:weak", mixed), ("run:good", high)] {
-            data["dataset"]["y"]["values"] = json!(labels);
-            let record = fitted::run_as(name, model.clone(), &data);
-            let folder = temp.path().join(name.replace(':', "-"));
-            crate::results::save_run(&record, &folder).unwrap();
-            call(
-                &root,
-                None,
-                json!({"name": "import_experiment", "artifact": folder}),
-            )
-            .unwrap();
-            let best = read_results(&record["results"], &json!({"name": "best"})).unwrap();
-            scores.push(best[0]["cv"]["val_score"].as_f64().unwrap());
-        }
-        assert!(scores[0] < scores[1], "{scores:?}");
-        let ranked = run("workspace-best", &[("workspace", &root)]).unwrap();
-        assert_eq!(ranked[0]["metric"], "balanced_accuracy");
-        assert_eq!(ranked[0]["run_id"], "run:good");
-        assert_eq!(ranked[0]["rank_score"], json!(scores[1]));
-        assert_eq!(ranked[1]["run_id"], "run:weak");
-        // The command has the rule of `top` for all the runs together.
-        let notice = ranked[0]["rank_notice"].as_str().unwrap();
-        assert!(notice.contains("have other true values"), "{notice}");
-    }
-
-    #[test]
-    fn the_searches_of_the_runs_are_listed() {
-        if !crate::methods::test_runtime::available() {
-            return;
-        }
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("project");
-        run("create_workspace", &[("workspace", &root)]).unwrap();
-        let ridge = json!({"model": {"class": "n4m:models.regularized.ridge"}, "finetune_params":
-            {"engine": "n4m", "n_trials": 2, "sampler": "grid", "model_params": {"alpha": [0.1, 100.0]}}});
-        let record = fitted::run(json!([ridge]), &fitted::data());
-        let folder = temp.path().join("experiment");
-        crate::results::save_run(&record, &folder).unwrap();
-        call(
-            &root,
-            None,
-            json!({"name": "import_experiment", "artifact": folder}),
-        )
-        .unwrap();
-        let known = record["results"]["manifest"]["run"]["searches"]
-            .as_array()
-            .unwrap();
-        assert!(!known.is_empty());
-        let given = [("workspace", root.as_path())];
-        let listed = run("workspace-searches", &given).unwrap();
-        assert_eq!(listed.as_array().unwrap().len(), known.len());
-        assert_eq!(listed[0]["params"], known[0]["params"]);
-        assert_eq!(listed[0]["trials"], 2);
-        let id = record["results"]["manifest"]["run_id"].as_str().unwrap();
-        let one = [given[0], ("run-id", Path::new(id))];
-        let shown = run("workspace-searches", &one).unwrap();
-        assert_eq!(shown[0]["run_id"], id);
-        assert_eq!(shown[0]["trials"], known[0]["trials"]);
     }
 
     #[test]
@@ -1382,14 +1093,8 @@ mod tests {
     }
 
     #[test]
-    fn the_commands_read_the_runs_of_a_workspace() {
-        if !crate::methods::test_runtime::available() {
-            return;
-        }
+    fn the_commands_read_and_change_the_runs_of_a_workspace() {
         let temp = tempfile::tempdir().unwrap();
-        let experiment = temp.path().join("experiment");
-        let record = fitted::run(fitted::ridges(), &fitted::data());
-        crate::results::save_run(&record, &experiment).unwrap();
         let root = temp.path().join("project");
         let run = |command: &str, options: &[(&str, &str)]| {
             let paths = options
@@ -1404,88 +1109,75 @@ mod tests {
         assert!(run("create_workspace", &[])
             .unwrap_err()
             .contains("already a workspace"));
-        assert_eq!(run("workspace-best", &[]).unwrap(), json!([]));
-        for operation in [
-            json!({"name": "import_experiment", "artifact": experiment}),
-            json!({"name": "append_record", "profile": "test.note.v1", "record_id": "one",
-                "fingerprint": "a".repeat(64), "payload_json": "{\"text\":\"kept\",\"name\":\"May\",\"metadata\":{\"lab\":\"north\"}}"}),
-        ] {
-            let request = json!({"schema": "nirs4all.native-workspace.v1", "operation": operation});
-            native_workspace::execute(&root, &request.to_string(), None).unwrap();
+        assert_eq!(run("workspace-runs", &[]).unwrap(), json!([]));
+
+        for (id, day, errors) in [("a", 1, [0.25, 1.0]), ("b", 2, [0.5, 0.75])] {
+            let store = runs::store(id, "corn", day, &errors);
+            let folder = temp.path().join(id);
+            crate::run_folder::write(&folder, &runs::files(&store, &["first", "second"])).unwrap();
+            run("workspace-import", &[("input", folder.to_str().unwrap())]).unwrap();
         }
+        let note = json!({"name": "append_record", "profile": "test.note.v1", "record_id": "one",
+            "fingerprint": "a".repeat(64),
+            "payload_json": "{\"text\":\"kept\",\"name\":\"May\",\"metadata\":{\"lab\":\"north\"}}"});
+        call(&root, None, note).unwrap();
         let inspected = run("workspace-inspect", &[]).unwrap()["result"].take();
-        assert_eq!(inspected["runs"], 1);
+        assert_eq!(inspected["runs"], 2);
         assert_eq!(inspected["records"], 1);
-        let runs = run("workspace-runs", &[]).unwrap();
-        assert_eq!(runs[0]["run_id"], "run:result-test");
-        assert_eq!(runs[0]["variants"], 2);
-        assert_eq!(
-            run("workspace-runs", &[("dataset", "absent")]).unwrap(),
-            json!([])
-        );
+        let ids = |options: &[(&str, &str)]| {
+            let runs = run("workspace-runs", options).unwrap();
+            let runs = runs.as_array().unwrap().iter();
+            runs.map(|run| run["run_id"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&[]), ["b", "a"]);
+        assert_eq!(ids(&[("dataset", "corn"), ("order", "best")]), ["a", "b"]);
+        assert!(ids(&[("dataset", "absent")]).is_empty());
+        assert!(run("workspace-runs", &[("order", "other")]).is_err());
 
-        let best = run("workspace-best", &[]).unwrap();
-        let best = best.as_array().unwrap();
-        let score = |row: &Value| row["rank_score"].as_f64().unwrap();
-        assert_eq!(best.len(), 2);
-        assert!(score(&best[0]) <= score(&best[1]));
-        assert_eq!(best[0]["variant_id"], runs[0]["selected_variant"]);
-        assert_eq!(best[0]["run_id"], runs[0]["run_id"]);
-        // The final fit of the best model reads the test rows once. The folds have their mean.
-        let request = json!({"name": "query", "filters": {"fold_id": "final"}, "arrays": true});
-        let finals = read_results(&record["results"], &request).unwrap();
-        let tested = finals
-            .iter()
-            .find(|row| row["partition"] == "test")
-            .unwrap();
-        let expected = fitted::rmse(tested);
-        assert!((best[0]["final_test_score"].as_f64().unwrap() - expected).abs() < 1e-12);
-        assert_ne!(best[0]["final_test_score"], best[0]["test_score"]);
-        assert!(best[1]["final_test_score"].is_null());
-        let first = run("workspace-best", &[("count", "1"), ("metric", "rmse")]).unwrap();
-        assert_eq!(first[0]["variant_id"], best[0]["variant_id"]);
-        assert_eq!(first[0]["rank_score"], best[0]["rank_score"]);
-        assert!(first[0]["scores"]["val"]["rpd"].is_number());
-        for (option, value) in [("count", "0"), ("metric", "accuracy"), ("scope", "other")] {
-            assert!(
-                run("workspace-best", &[(option, value)]).is_err(),
-                "{option}"
-            );
-        }
-        let statistics = run("workspace-statistics", &[]).unwrap();
-        assert_eq!(statistics[0]["models"], 2);
-        assert_eq!(statistics[0]["min"], best[0]["rank_score"]);
-        assert_eq!(
-            statistics[0]["mean"],
-            (score(&best[0]) + score(&best[1])) / 2.0
-        );
+        let ask = |request: Value| {
+            let (input, output) = (temp.path().join("question"), temp.path().join("answer"));
+            std::fs::write(&input, request.to_string()).unwrap();
+            let _ = std::fs::remove_file(&output);
+            let args = ["ask".into(), "--input".into(), input.into()];
+            let args = args
+                .into_iter()
+                .chain(["--output".into(), output.clone().into()]);
+            execute_archive_command(args).map_err(|error| error.to_string())?;
+            let bytes = std::fs::read(output).unwrap();
+            dag_ml_results::frame::read_frame(&bytes).map_err(|error| error.to_string())
+        };
+        let question = json!({"select": [{"op": "top", "n": 1, "each": "run"}],
+            "ask": {"what": "table", "columns": ["run", "name", "test.rmse"]}});
+        let table = ask(json!({"workspace": root, "question": question})).unwrap();
+        let of = |run: &str| {
+            let row = runs::cells(&table, "run").iter().position(|own| own == run);
+            let row = row.unwrap();
+            let score = runs::cells(&table, "test.rmse")[row].as_f64().unwrap();
+            (runs::cells(&table, "name")[row].clone(), score)
+        };
+        assert_eq!(of("a"), (json!("model 0"), 0.25));
+        assert_eq!(of("b"), (json!("model 0"), 0.5));
+        let predictions = json!({"ask": {"what": "predictions", "partition": "test"}});
+        let mut request = json!({"workspace": root, "filter": {"run": "b"},
+            "question": predictions});
+        assert_eq!(ask(request.clone()).unwrap().tables[0].rows, 8);
+        // A reader of the state before the second run.
+        request["filter"] = json!({});
+        request["pins"] = json!({"at_revision": 1});
+        assert_eq!(ask(request.clone()).unwrap().tables[0].rows, 8);
+        request["filter"] = json!({"run": "b"});
+        assert!(ask(request).unwrap_err().contains("no run `b`"));
 
-        let shown = run("workspace-predictions", &[("partition", "val")]).unwrap();
-        let request = json!({"name": "query", "filters": {"partition": "val"}});
-        let rows = read_results(&record["results"], &request).unwrap();
-        assert_eq!(shown.as_array().unwrap().len(), rows.len());
-        assert_eq!(shown[0]["val_score"], rows[0]["val_score"]);
-        assert!(shown[0].get("y_pred").is_none());
-
-        let scores = Vec::from_iter(rows.iter().filter_map(|row| row["val_score"].as_f64()));
-        let limit = scores[0];
-        for (option, count) in [
-            (
-                "min-score",
-                scores.iter().filter(|score| **score >= limit).count(),
-            ),
-            (
-                "max-score",
-                scores.iter().filter(|score| **score <= limit).count(),
-            ),
-        ] {
-            let given = [("partition", "val"), (option, &limit.to_string())];
-            let shown = run("workspace-predictions", &given).unwrap();
-            assert_eq!(shown.as_array().unwrap().len(), count);
-            assert!((1..rows.len()).contains(&count), "{option}: {count}");
-        }
-        let error = run("workspace-predictions", &[("min-score", "low")]).unwrap_err();
-        assert!(error.contains("--min-score must be a number"), "{error}");
+        let remove = |dry: &str| {
+            let given = [("run-id", "a"), ("models", "a-0, a-1"), ("dry-run", dry)];
+            run("workspace-remove-predictions", &given).unwrap()["bytes"].as_u64()
+        };
+        assert!(remove("true") > Some(0));
+        assert_eq!(remove("true"), remove("false"));
+        assert_eq!(ids(&[("order", "best")]), ["a", "b"]);
+        run("workspace-remove-run", &[("run-id", "a")]).unwrap();
+        assert_eq!(ids(&[]), ["b"]);
 
         let records = run("workspace-records", &[("profile", "test.note.v1")]).unwrap();
         assert_eq!(records[0]["record_id"], "one");

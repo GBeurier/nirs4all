@@ -2,7 +2,9 @@
 //! `prediction_names` names them. The run predicts the validation rows of each fold, and keeps
 //! the final model as the archive of a fit without folds.
 use dag_ml_core as dag;
-use dag_ml_core::{NodeKind, NodeResult, PredictionPartition, StateBytes, TrainingRequest};
+use dag_ml_core::{
+    NodeKind, NodeResult, PredictionBlock, PredictionPartition, StateBytes, TrainingRequest,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -38,26 +40,24 @@ pub(super) fn check(
     Err(REFUSED.into())
 }
 
-/// The predictions of `partition` in the results of the model of `request`.
+/// The predictions of `partition` in the results of the model of `request`, with their fold.
 fn rows(
     results: &[NodeResult],
     request: &TrainingRequest,
     partition: PredictionPartition,
-) -> Vec<(Option<dag::FoldId>, Value)> {
+) -> Vec<PredictionBlock> {
     let model = &request.options.outputs[0].node_id;
     let results = results.iter().filter(|result| result.node_id == *model);
     let blocks = results.flat_map(|result| {
         let blocks = result.predictions.iter();
-        blocks.map(|block| (result.lineage.fold_id.clone(), block))
+        blocks.map(|block| PredictionBlock {
+            fold_id: result.lineage.fold_id.clone(),
+            ..block.clone()
+        })
     });
-    let blocks = blocks.filter(|(_, block)| block.partition == partition);
-    let blocks = blocks.map(|(fold, block)| {
-        (
-            fold,
-            json!({"sample_ids": block.sample_ids, "values": block.values}),
-        )
-    });
-    blocks.collect()
+    blocks
+        .filter(|block| block.partition == partition)
+        .collect()
 }
 
 /// Train each fold of the request, without a score.
@@ -95,7 +95,8 @@ fn fold_results(
     Ok(fit().map_err(|error| error.to_string())?)
 }
 
-/// The fields `blocks`, `archive` and `states` of the record of the run. The request has its folds.
+/// The fields `archive` and `states` of the record of the run, and its predictions: those of each
+/// fold, then those of the refit. The request has its folds.
 pub(super) fn run(
     mut request: TrainingRequest,
     provider: &DatasetPackageMethodsProvider,
@@ -103,30 +104,19 @@ pub(super) fn run(
     recipe: &Value,
     library: &Path,
     run_id: &str,
-) -> Result<serde_json::Map<String, Value>, RunError> {
-    let mut blocks = Vec::new();
+) -> Result<(serde_json::Map<String, Value>, Vec<PredictionBlock>), RunError> {
     let results = fold_results(&mut request, provider, names, library, run_id)?;
-    for (fold, mut block) in rows(&results, &request, PredictionPartition::Validation) {
-        block["fold_id"] = json!(fold);
-        blocks.push(block);
-    }
+    let mut blocks = rows(&results, &request, PredictionPartition::Validation);
     request.campaign.split_invocation = None;
     let keep = UnscoredRetrain::default();
     let outputs = request.clone();
     let fitted = fit_without_folds(request, provider, names.to_vec(), keep, library, run_id)?;
-    let own = |partition| {
-        rows(&fitted.results, &outputs, partition)
-            .pop()
-            .map(|(_, block)| block)
-    };
-    if let Some(mut last) = own(PredictionPartition::Final) {
-        last["fold_id"] = json!("final");
-        last["held_out"] = own(PredictionPartition::Test).unwrap_or_default();
-        blocks.push(last);
-    }
-    for block in &mut blocks {
-        block["prediction_names"] = json!(names);
-        block["node"] = json!(outputs.options.outputs[0].node_id);
+    for partition in [PredictionPartition::Final, PredictionPartition::Test] {
+        let made = rows(&fitted.results, &outputs, partition);
+        blocks.extend(made.into_iter().map(|block| PredictionBlock {
+            fold_id: None,
+            ..block
+        }));
     }
     let archive = crate::n4a_owner_native::unscored_archive(
         &fitted.package,
@@ -137,11 +127,10 @@ pub(super) fn run(
     let archive = StateBytes::from(archive.into_archive_bytes().into_vec());
     let sha256 = archive.sha256().to_owned();
     let mut record = serde_json::Map::new();
-    record.insert("blocks".into(), blocks.into());
     record.insert(ARCHIVE.into(), json!(sha256));
     let states = dag::StatesBeside::from([(sha256, archive)]);
     record.insert("states".into(), crate::run_states::write(states));
-    Ok(record)
+    Ok((record, blocks))
 }
 
 /// The archive that is the model of this run, when the run has no score.

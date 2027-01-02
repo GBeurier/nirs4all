@@ -1,5 +1,5 @@
 //! Pure product recipe/envelope contracts, reusable in CPU and WASM bindings.
-use dag_ml_core::{PortablePredictorPackage, TrainingOutcome};
+use dag_ml_core::PortablePredictorPackage;
 use serde_json::Value;
 
 use crate::run_states::RUN_RECORD_VERSION;
@@ -10,38 +10,25 @@ pub(crate) mod dsl;
 /// Envelope of a pipeline trained from a DAG-ML DSL recipe.
 pub const DSL_PIPELINE_SCHEMA: &str = "nirs4all.native-pipeline.v2";
 
-/// Validate the product envelope and its signed upstream package/outcome closure.
+/// The fitted model of a record, whose package must be a valid one for its recipe.
 pub fn validate_pipeline(record: &Value) -> Result<PortablePredictorPackage, String> {
-    validate_run(record).map(|(_, package)| package)
-}
-
-/// [`validate_pipeline`], with the outcome of the training.
-pub(crate) fn validate_run(
-    record: &Value,
-) -> Result<(TrainingOutcome, PortablePredictorPackage), String> {
     validate_envelope(record)?;
-    let (outcome, package) = crate::run_states::trained(record)?;
-    validate_parts(record, &outcome, &package)?;
-    Ok((outcome, package))
+    let package = crate::run_states::package(record)?;
+    validate_package(&record["config"], &package)?;
+    Ok(package)
 }
 
-pub(crate) fn validate_envelope(record: &Value) -> Result<(), String> {
+fn validate_envelope(record: &Value) -> Result<(), String> {
     if record
         .get(crate::pipeline_workflow::dsl_unscored::ARCHIVE)
         .is_some()
     {
         return Err("a run with `prediction_names` has no score: it predicts, and `export` writes its model as a `.n4a` file for the other functions".into());
     }
-    let keys = [
-        "schema",
-        "schema_version",
-        "config",
-        "training_outcome",
-        "package",
-        "states",
-    ];
+    let keys = ["schema", "schema_version", "config", "package", "states"];
     if record.as_object().is_none_or(|o| {
-        let more = ["results", "other_refits", "charts"];
+        // The model of a file has no outcome: it would name the samples of the training.
+        let more = ["training_outcome", "other_refits", "charts"];
         let more = more.iter().filter(|key| o.contains_key(**key));
         o.len() != keys.len() + more.count() || keys.iter().any(|k| !o.contains_key(*k))
     }) || record["schema"] != DSL_PIPELINE_SCHEMA
@@ -72,21 +59,14 @@ pub(crate) fn validate_envelope(record: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// The rules of a record whose outcome and package DAG-ML has read.
-pub(crate) fn validate_parts(
-    record: &Value,
-    outcome: &TrainingOutcome,
+/// The rules of a package that DAG-ML has read, for the recipe in `config`.
+pub(crate) fn validate_package(
+    config: &Value,
     package: &PortablePredictorPackage,
 ) -> Result<(), String> {
-    crate::methods_contracts::validate_methods_bundle_controls(&outcome.execution_bundle)
+    crate::methods_contracts::validate_methods_bundle_controls(&package.execution_bundle)
         .map_err(|e| e.to_string())?;
-    if package.training_outcome != outcome.validated_reference().map_err(|e| e.to_string())?
-        || package.execution_bundle != outcome.execution_bundle
-        || package.effective_plan != outcome.effective_plan
-    {
-        return Err("pipeline package differs from its native training outcome".into());
-    }
-    dsl::validate(&record["config"], package)
+    dsl::validate(config, package)
 }
 
 /// A model as a file gives it back.

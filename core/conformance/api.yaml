@@ -7,24 +7,23 @@
     "defaults": "An omitted optional argument uses its default. null leaves the value to Core. An empty selector selects all rows. R and Octave count sources and row positions from one.",
     "signatures": "The ordered arguments use name:type=default. Host signatures show option packing, host defaults and the extra inputs for local objects. Empty fields denote a scalar, a sequence, an opaque handle or a result selected by the request.",
     "rust": "A dataset request holds the serialized view and options of IO. For x, x_rows and signal_type, include matrices in view order. Edits return the view for the next operation. The host keeps the matrices.",
-    "command": "The command key names a program command. command itself invokes the program. Sessions, controller functions, operator construction, native_json and the active workspace live in the host process. predict_calibrated and conformal_metrics read the answer of apply_calibration."
+    "command": "The command key names a program command. command itself invokes the program. Sessions, controller functions, operator construction, native_json and the active workspace live in the host process. ask answers a question as a frame, and the commands open, predict, save and run work with folders of results.",
+    "objects": "The properties and the methods of an object have the same names and arguments in every language. R writes result$models$top(5)$table(). MATLAB, Octave, Python and JavaScript write result.models.top(5).table(). JavaScript awaits each method that asks, and each table. Rust writes the properties as methods and takes the optional arguments in a struct with defaults. Options are named arguments: keywords in Python, named arguments in R, pairs in Octave, a record in JavaScript.",
+    "questions": "ask and select give the question that the method sends to Core. The name of an argument stands for its value, and an argument that the user leaves out is not sent. Predictions send the selection of their models with their partition, predictor and conditions as predictions."
   },
   "decisions": [
     "Use pipeline, dataset for run to match Python, R and Octave. Use recipe, data for pipeline_columns because it describes a recipe before fitting. The former Core Python helper took the data first.",
-    "Use object, data for training_columns and trained_on. This puts the training first, as in predict. Use prediction before values in scoring_targets so that the learned cuts travel with the prediction.",
     "On a page, dataset takes a File or { name, bytes } with a Uint8Array, or a list of them. Use dataset({ train_x: 'Xcal.csv', train_y: 'Ycal.csv' }, null, { files }) for a configuration.",
     "Use selector before method or count for every row query. A selector is one record, so a metadata column can have the same name as an option. Use sample_ids for a list of ids. The rows table keeps sample because it names the id of one row.",
     "Use indexes.partition and indexes.sample for add_samples, the row declaration that IO already accepts from Python. A copy needs an augmentation name. Python can also check a processing label.",
     "For compare_preprocessings, raw maps dataset names to matrices. Preprocessed matrices are grouped first by preprocessing, then by dataset. The command takes ordered name and value pairs at both levels. The summary ranks mean centroid_improvement or spread_improvement, largest first, omitting ratios with a zero raw distance.",
-    "Use a request record for diagnostics because the fields of fold and array requests differ. The task is explicit.",
     "Use generate for lists of choices and generate_variants for recipe generators. The former gives plans with seeds and the latter returns expanded values.",
     "Use the names of groups for group_by when no columns are specified in calibrate_predictions. For class probabilities, supply one observed class per row.",
     "Use prediction for predict_calibrated because it accepts a complete prediction. Use y_pred for a matrix passed to apply_calibration.",
     "Use conformal_id and robustness_id for saved records so that saving and reading take the same key.",
     "An omitted refit uses the recipe, then true. Explicit null disables refitting. R checks missing(refit) and Octave uses a sentinel. Browser runs default save_artifacts to false because they have no local workspace. R saves only in a named folder.",
     "Use the first source by default, numbered 0 in Python and JavaScript and 1 in R and Octave. This preserves existing selection and native array indexing.",
-    "In results (top, best, query and compare) and chart, by_repetition joins scans before scoring. Use true for the declared repetitions, a metadata column name for another grouping, or false to leave scans separate. Only a join takes repetition_method (mean, median or vote) and repetition_exclude_outliers (boolean). These default to the run's settings, otherwise mean and false. In top, aggregated ranks existing sample scores. Dataset and heatmap options keep the name aggregate.",
-    "An omitted coverage is one level of 0.9. Python uses a tuple, R, Octave and JavaScript accept a scalar. Omitted scenarios are empty. The default retraining mode is full and the default results query is top.",
+    "An omitted coverage is one level of 0.9. Python uses a tuple, R, Octave and JavaScript accept a scalar. Omitted scenarios are empty. The default retraining mode is full.",
     "Use selector as in rows for calibration and robustness. Predict calibration rows before evaluation rows and keep the requested row order. Repeat the calibration call only for matched recalibration or a refit. Each scenario inherits random_state unless it sets its own. Recipe and operator seeds keep their names.",
     "The table gives the common arguments in call order. Each host signature shows which trailing options it groups. Python passes those options as keywords. JavaScript uses an object. Octave uses name and value pairs, and R accepts named arguments.",
     "A calibration holds its radii, identities and guarantees. apply_calibration returns results containing cells or sets. predict_calibrated attaches intervals to a prediction. These are separate results because a class set has no lower or upper limit.",
@@ -291,7 +290,7 @@
     "chart": {
       "arguments": [
         "name:Text",
-        "result:Value=null",
+        "explanation:Explanation=null",
         "dataset:Data=null",
         "file:Path=null",
         "pipeline:Recipe=null",
@@ -300,12 +299,12 @@
       ],
       "result": "Chart",
       "fields": [],
-      "help": "Describe or draw a chart of results or data. Give folds a dataset and a pipeline to get the fold IDs and training and validation sample IDs before model fitting. Use the same random_state as run. Join scans with by_repetition, repetition_method and repetition_exclude_outliers. In a heatmap, aggregate combines scores in each cell.",
-      "refuses": "Unknown chart, incompatible data, unsupported format or unavailable renderer. A pipeline requires folds with a dataset and no result. A random_state requires a pipeline.",
-      "python": "name result=None dataset=None * pipeline=None random_state=None file=None renderer=None by_repetition=None repetition_method=None repetition_exclude_outliers=None **options",
-      "r": "name result=NULL dataset=NULL file=NULL pipeline=NULL random_state=NULL ... renderer=NULL",
+      "help": "Describe or draw a chart of a dataset, a recipe or an explanation. Results, models and predictions have their own method chart. Give folds a dataset and a pipeline to see the folds before the run, with the random_state of run.",
+      "refuses": "Unknown chart, incompatible data, unsupported format or unavailable renderer.",
+      "python": "name explanation=None dataset=None * pipeline=None random_state=None file=None renderer=None **options",
+      "r": "name explanation=NULL dataset=NULL file=NULL pipeline=NULL random_state=NULL ... renderer=NULL",
       "octave": "name varargin",
-      "javascript": "name, { result, dataset, file, format, ...rest } = {}",
+      "javascript": "name, { explanation, dataset, file, format, ...rest } = {}",
       "command": "chart"
     },
     "command": {
@@ -349,20 +348,18 @@
     },
     "conformal_metrics": {
       "arguments": [
-        "prediction:Prediction",
-        "y_true:Targets",
-        "sample_ids:List=null",
-        "unit_ids:List=null",
-        "groups:List=null"
+        "prediction:Predictions",
+        "measured:Targets=null"
       ],
       "result": "Metrics",
       "fields": [],
-      "help": "Measure coverage and width against observations, using the units and groups of the prediction unless supplied here.",
+      "help": "The coverage and the width of the intervals, on the measured values of the predictions unless others are given.",
       "refuses": "Missing identities, overlapping samples or incompatible prediction shapes.",
-      "python": "prediction y_true * sample_ids=None unit_ids=None groups=None",
-      "r": "prediction y_true sample_ids=NULL unit_ids=NULL groups=NULL",
-      "octave": "prediction y_true varargin",
-      "javascript": "prediction, y_true, options"
+      "python": "prediction measured=None",
+      "r": "prediction measured=NULL",
+      "octave": "prediction measured",
+      "javascript": "prediction, measured",
+      "octave_defaults": "2:measured=[]"
     },
     "controller": {
       "arguments": [
@@ -378,7 +375,7 @@
     "create_workspace": {
       "arguments": [
         "path:Path",
-        "project_id:Text=\"workspace\""
+        "name:Text=\"workspace\""
       ],
       "result": "Workspace",
       "fields": [
@@ -388,9 +385,9 @@
       ],
       "help": "Start a project in a new folder.",
       "refuses": "Missing, damaged or occupied workspace path, or unsupported project format.",
-      "python": "path * project_id='workspace' cli=None",
-      "r": "path project_id=\"workspace\"",
-      "javascript": "path, project_id = 'workspace'",
+      "python": "path * name='workspace' cli=None",
+      "r": "path name=\"workspace\"",
+      "javascript": "path, name = 'workspace'",
       "command": "create_workspace",
       "octave_defaults": "2:project_id='workspace'"
     },
@@ -490,27 +487,6 @@
       "method": "SpectroDataset",
       "command": "declare"
     },
-    "diagnostics": {
-      "arguments": [
-        "request:Record"
-      ],
-      "result": "Metrics",
-      "fields": [],
-      "help": "Compute descriptive scores on arrays or pooled and mean scores for folds.",
-      "refuses": "Unaligned arrays, wrong prediction kind or undefined metric.",
-      "request": [
-        "task",
-        "truth",
-        "predicted",
-        "metric",
-        "folds",
-        "prediction_kind",
-        "class_labels",
-        "multiclass",
-        "decisions_only"
-      ],
-      "command": "diagnostics"
-    },
     "expand_recipe": {
       "arguments": [
         "recipe:Recipe",
@@ -590,14 +566,19 @@
     },
     "export": {
       "arguments": [
-        "object:Value",
-        "path:Path"
+        "model:Model",
+        "path:Path",
+        "contents:Value=\"model\""
       ],
       "result": "Path",
       "fields": [],
-      "help": "Write the trained model and its recipe.",
+      "help": "Write the .n4a file of a model with its recipe. contents chooses its parts, and the file holds no data of the laboratory without it.",
       "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
-      "command": "export"
+      "command": "export",
+      "python": "model path contents='model'",
+      "r": "model path contents=\"model\"",
+      "octave": "model path varargin",
+      "javascript": "model, path, options"
     },
     "generate": {
       "arguments": [
@@ -698,7 +679,7 @@
       ],
       "result": "Model",
       "fields": [],
-      "help": "Read a run, a fit or a multimodal model from its contents, or open a saved experiment folder.",
+      "help": "Read a fitted model from a .n4a, an .onnx or a file of the libraries of the language.",
       "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
       "command": "load_model"
     },
@@ -802,21 +783,6 @@
       "command": "metadata_numeric",
       "octave_defaults": "3:selector=struct() 4:method='label' 5:include_augmented=true"
     },
-    "model": {
-      "arguments": [
-        "object:Value",
-        "row:Value=null"
-      ],
-      "result": "Model",
-      "fields": [],
-      "help": "Select the final model of a result row.",
-      "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
-      "python": "object row=None",
-      "r": "object row=NULL",
-      "javascript": "object, row = {}",
-      "command": "model",
-      "octave_defaults": "2:row=struct()"
-    },
     "native_json": {
       "arguments": [
         "object:Value"
@@ -826,17 +792,18 @@
       "help": "Return the JSON record of a Core answer.",
       "refuses": "Invalid arguments or unavailable host."
     },
-    "open_experiment": {
+    "open_results": {
       "arguments": [
         "path:Path"
       ],
-      "result": "Experiment",
-      "fields": [
-        "index"
-      ],
-      "help": "Open a saved experiment and check its files.",
-      "refuses": "Missing, stale or incompatible project, record or destination.",
-      "command": "open_experiment"
+      "result": "Results",
+      "fields": [],
+      "help": "Open a folder of results, or a .n4a file that holds results. A page takes the bytes of the file.",
+      "refuses": "A path without results, or a damaged file.",
+      "python": "path",
+      "r": "path",
+      "octave": "path",
+      "javascript": "path"
     },
     "open_workspace": {
       "arguments": [
@@ -897,65 +864,51 @@
         "data:Data",
         "sample_ids:List=null"
       ],
-      "result": "Prediction",
-      "fields": [
-        "y_pred",
-        "raw_values",
-        "sample_ids",
-        "y_proba",
-        "class_names"
-      ],
-      "help": "Predict the targets of new rows.",
+      "result": "Predictions",
+      "help": "Predict the targets of new rows. A dataset with measured values gives the scores too.",
       "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
       "python": "model data * sample_ids=None **options",
       "r": "model data sample_ids=NULL",
       "octave": "model data varargin",
       "javascript": "model, data, options",
-      "python_fields": [
-        "y_pred",
-        "metadata",
-        "model_name",
-        "sample_ids",
-        "y_proba",
-        "class_names",
-        "intervals",
-        "raw_values"
-      ],
       "command": "predict",
-      "javascript_fields": [
-        "y_pred",
-        "raw_values",
-        "sample_ids",
-        "target_names",
-        "unnamed_targets",
-        "y_proba",
-        "class_names",
-        "cut_points",
-        "cut_targets",
-        "row_identity",
-        "unnamed_matrix"
-      ]
+      "fields": []
     },
     "predict_calibrated": {
       "arguments": [
         "calibration:Calibration",
-        "prediction:Prediction",
-        "sample_ids:List=null",
-        "unit_ids:List=null",
-        "groups:List=null"
+        "prediction:Predictions"
       ],
-      "result": "Record",
-      "fields": [
-        "y_pred",
-        "sample_ids",
-        "intervals"
-      ],
-      "help": "Attach intervals to predictions.",
+      "result": "Predictions",
+      "fields": [],
+      "help": "The same predictions with their intervals or their class sets.",
       "refuses": "Missing identities, overlapping samples or incompatible prediction shapes.",
-      "python": "calibration prediction sample_ids=None * unit_ids=None groups=None",
-      "r": "calibration prediction sample_ids=NULL unit_ids=NULL groups=NULL",
-      "octave": "calibration prediction varargin",
-      "javascript": "calibration, prediction, options"
+      "python": "calibration prediction",
+      "r": "calibration prediction",
+      "octave": "calibration prediction",
+      "javascript": "calibration, prediction",
+      "command": "predict_calibrated"
+    },
+    "predictions": {
+      "arguments": [
+        "predicted:Targets",
+        "sample_ids:List=null",
+        "measured:Targets=null",
+        "probabilities:Matrix=null",
+        "classes:List=null",
+        "targets:List=null",
+        "metadata:Record=null",
+        "name:Text=null"
+      ],
+      "result": "Predictions",
+      "fields": [],
+      "help": "Make Predictions from arrays, to score them, draw them or add them to Results.",
+      "refuses": "Arrays of different lengths, or classes that the values do not have.",
+      "python": "predicted sample_ids=None * measured=None probabilities=None classes=None targets=None metadata=None name=None",
+      "r": "predicted sample_ids=NULL measured=NULL probabilities=NULL classes=NULL targets=NULL metadata=NULL name=NULL",
+      "octave": "predicted varargin",
+      "javascript": "predicted, options",
+      "command": "predictions"
     },
     "remove_tag": {
       "arguments": [
@@ -969,22 +922,6 @@
       "method": "SpectroDataset",
       "command": "remove_tag"
     },
-    "results": {
-      "arguments": [
-        "object:Value",
-        "what:Text=\"top\""
-      ],
-      "result": "Value",
-      "fields": [],
-      "help": "best, notes and validate give one record. classes gives the class labels. Other requests give lists of rows. choices gives one row per native step that made a choice in a final fit, with run_id, variant_id, node_id, method_id and entries by name. Non-finite scores in entries are the strings Infinity, -Infinity or NaN. models keeps each model name in each run. model_key uses the name when unique, the run ID for a shared name and run_id/model_name if both repeat. Without test rows the test score is missing. top and query include arrays by default. top, best, query and compare accept by_repetition, repetition_method and repetition_exclude_outliers. group_by, by and metrics accept one name or a list.",
-      "refuses": "Unknown question, unavailable score or inconsistent selection.",
-      "python": "object what='top' **options",
-      "r": "object what=\"top\" ...",
-      "octave": "object what varargin",
-      "javascript": "object, what = 'top', options = {}",
-      "command": "results",
-      "octave_defaults": "2:what='top'"
-    },
     "retrain": {
       "arguments": [
         "source:Model",
@@ -993,9 +930,9 @@
         "new_model:Recipe=null",
         "random_state:Integer=null"
       ],
-      "result": "Model",
+      "result": "Value",
       "fields": [],
-      "help": "Train again on new data. Full training uses the folds, repeated scans and aggregation of the new dataset.",
+      "help": "Train again on new data. Full training uses the folds, repeated scans and aggregation of the new dataset. A full training gives Results, a transfer a Model.",
       "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
       "python": "source data * mode='full' new_model=None random_state=None **options",
       "r": "source data mode=\"full\" new_model=NULL random_state=NULL",
@@ -1120,20 +1057,20 @@
         "progress:Function=null",
         "source_id:Text=null",
         "prediction_names:List=null",
-        "test_data:Data=null"
+        "test_data:Data=null",
+        "keep_predictions:Text=\"default\""
       ],
-      "result": "RunResult",
-      "fields": [
-        "run_id"
-      ],
-      "help": "Train each recipe on each dataset with its own tuning budget. An empty refit list skips the final fit. Save charts only with artifacts.",
+      "result": "Results",
+      "fields": [],
+      "help": "Train each recipe on each dataset with its own tuning budget. An empty refit list skips the refit. Save charts only with artifacts. keep_predictions is scores, default or all: default keeps the predictions of the folds and of the refits, all adds those of the training rows of each fold, scores keeps only those of the refitted models.",
       "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
       "python": "pipeline dataset * name='' session=None prediction_names=None **options",
-      "r": "pipeline dataset name=\"\" session=NULL save_artifacts=TRUE workspace_path=NULL save_charts=TRUE random_state=NULL refit=TRUE selection=NULL tuning=NULL n_jobs=NULL checkpoint=NULL results_path=NULL progress=NULL source_id=NULL prediction_names=NULL test_data=NULL",
+      "r": "pipeline dataset name=\"\" session=NULL save_artifacts=TRUE workspace_path=NULL save_charts=TRUE random_state=NULL refit=TRUE selection=NULL tuning=NULL n_jobs=NULL checkpoint=NULL results_path=NULL progress=NULL source_id=NULL prediction_names=NULL test_data=NULL keep_predictions=NULL verbose=1",
       "octave": "pipeline dataset varargin",
       "javascript": "pipeline, dataset, options",
       "options": [
         "checkpoint",
+        "keep_predictions",
         "n_jobs",
         "plots_visible",
         "progress",
@@ -1166,25 +1103,9 @@
         "test_data",
         "source_id",
         "prediction_names",
-        "progress"
+        "progress",
+        "keep_predictions"
       ]
-    },
-    "save_experiment": {
-      "arguments": [
-        "object:Value",
-        "destination:Path",
-        "model_archive:Path=null"
-      ],
-      "result": "Experiment",
-      "fields": [
-        "index"
-      ],
-      "help": "Write the scores and model into a new folder.",
-      "refuses": "Missing, stale or incompatible project, record or destination.",
-      "python": "object destination model_archive=None **identity",
-      "r": "object destination model_archive=NULL",
-      "command": "save_experiment",
-      "octave_defaults": "3:model_archive=''"
     },
     "save_workspace_calibrated_result": {
       "arguments": [
@@ -1221,24 +1142,6 @@
       "octave": "workspace_path report varargin",
       "javascript": "workspace_path, report, { name, robustness_id, metadata } = {}",
       "command": "save_workspace_robustness_report"
-    },
-    "scoring_targets": {
-      "arguments": [
-        "prediction:Prediction",
-        "values:List",
-        "validity_mask:List=null"
-      ],
-      "result": "Record",
-      "fields": [
-        "values",
-        "validity_mask",
-        "task_type"
-      ],
-      "help": "Apply training cuts to target values for scoring.",
-      "refuses": "Invalid arguments or unavailable host.",
-      "python": "prediction values validity_mask=None",
-      "r": "prediction values validity_mask=NULL",
-      "command": "scoring_targets"
     },
     "session": {
       "arguments": [
@@ -1442,6 +1345,1212 @@
       "javascript": "data, selector, include_augmented = true",
       "command": "y",
       "octave_defaults": "2:selector=struct() 3:include_augmented=true"
+    }
+  },
+  "objects": {
+    "Results": {
+      "help": "The answer of run, or what a folder, a file or a workspace holds.",
+      "properties": {
+        "models": [
+          "Models",
+          "All the models, without the base models of a stack."
+        ],
+        "best": [
+          "Model",
+          "The model that the run chose. Nothing is computed again. Results that were put together have no choice: take models.top(1)."
+        ],
+        "runs": [
+          "Table",
+          "One line for each run."
+        ],
+        "datasets": [
+          "Table",
+          "One line for each dataset, with its best model."
+        ],
+        "failures": [
+          "Table",
+          "What failed, at which stage and why."
+        ],
+        "searches": [
+          "Table",
+          "The trials of the searches."
+        ],
+        "choices": [
+          "Table",
+          "What the methods chose inside each fit."
+        ],
+        "fold_samples": [
+          "Table",
+          "Which samples each fold learned and predicted."
+        ],
+        "warnings": [
+          "List",
+          ""
+        ],
+        "notices": [
+          "List",
+          ""
+        ],
+        "random_state": [
+          "Integer",
+          "The seed of the run."
+        ],
+        "transformed": [
+          "Record",
+          "The rows after the steps of a recipe without a model. Otherwise null."
+        ]
+      },
+      "questions": {
+        "best": {
+          "what": "best"
+        },
+        "runs": {
+          "what": "runs"
+        },
+        "datasets": {
+          "what": "datasets"
+        },
+        "failures": {
+          "what": "failures"
+        },
+        "searches": {
+          "what": "searches"
+        },
+        "choices": {
+          "what": "choices"
+        },
+        "fold_samples": {
+          "what": "fold_samples"
+        },
+        "warnings": {
+          "what": "facts"
+        },
+        "notices": {
+          "what": "facts"
+        },
+        "random_state": {
+          "what": "facts"
+        }
+      },
+      "methods": {
+        "join": {
+          "arguments": [
+            "others:List"
+          ],
+          "result": "Results",
+          "help": "One Results from several ones."
+        },
+        "add": {
+          "arguments": [
+            "predictions:Predictions",
+            "name:Text=null",
+            "partition:Text=null",
+            "dataset:Text=null",
+            "scores:Record=null"
+          ],
+          "result": "Results",
+          "help": "A new Results with the predictions of another program beside the run. They are joined by the names of the samples, scored, ranked and drawn as the others. scores gives published scores without predictions."
+        },
+        "validate": {
+          "arguments": [
+            "threshold:Number=0.0",
+            "raise_on_failure:Boolean=false"
+          ],
+          "result": "Record",
+          "ask": {
+            "what": "validate",
+            "threshold": "threshold"
+          },
+          "help": "Check the predictions. threshold is the share of missing predictions that is accepted."
+        },
+        "text": {
+          "arguments": [],
+          "result": "Text",
+          "ask": {
+            "what": "text"
+          },
+          "help": "What a person reads first."
+        },
+        "save": {
+          "arguments": [
+            "path:Path"
+          ],
+          "result": "Path",
+          "help": "Write the results and the models in a folder that open_results reads."
+        },
+        "close": {
+          "arguments": [],
+          "result": "None",
+          "help": "Free the memory, or the temporary folder of R and Octave."
+        },
+        "predict": {
+          "arguments": [
+            "data:Data",
+            "sample_ids:List=null"
+          ],
+          "result": "Predictions",
+          "function": "predict",
+          "help": "Predict new rows. A dataset with measured values gives the scores too."
+        },
+        "transform": {
+          "arguments": [
+            "data:Data",
+            "step:Text=null",
+            "sample_ids:List=null"
+          ],
+          "result": "Record",
+          "function": "transform",
+          "help": "The rows after the fitted steps."
+        },
+        "explain": {
+          "arguments": [
+            "data:Data",
+            "options:Options=null"
+          ],
+          "result": "Explanation",
+          "function": "explain",
+          "help": "Explain the predictions. The options are those of the function."
+        },
+        "retrain": {
+          "arguments": [
+            "data:Data",
+            "mode:Text=\"full\"",
+            "new_model:Recipe=null",
+            "random_state:Integer=null"
+          ],
+          "result": "Value",
+          "function": "retrain",
+          "help": "Train again. A full training gives Results, a transfer a Model."
+        },
+        "calibrate": {
+          "arguments": [
+            "data:Data",
+            "options:Options=null"
+          ],
+          "result": "Calibration",
+          "function": "calibrate",
+          "help": "Calibrate the intervals or the class sets. The options are those of the function."
+        },
+        "robustness": {
+          "arguments": [
+            "data:Data",
+            "scenarios:List=[]",
+            "options:Options=null"
+          ],
+          "result": "Report",
+          "function": "robustness",
+          "help": "Score the model when its spectra change. The options are those of the function."
+        },
+        "export": {
+          "arguments": [
+            "path:Path",
+            "contents:Value=\"model\""
+          ],
+          "result": "Path",
+          "function": "export",
+          "help": "Write the .n4a file of the model with its recipe. contents is a preset (model, results, all), a list of parts, or a record of parts with their options. Without it the file holds no data of the laboratory."
+        },
+        "export_model": {
+          "arguments": [
+            "path:Path"
+          ],
+          "result": "Path",
+          "help": "Write the fitted model alone, without the steps before it. The suffix gives the format of its library."
+        }
+      },
+      "notes": "predict and the other methods of a Model use the model that best predicts with: when its refit failed, the next refitted model, with a warning."
+    },
+    "Models": {
+      "help": "A selection of models. filter, sort, top, get, score_on and average_scans give a new selection and ask nothing. They apply in the order of the calls. The length, the iteration and the index of the language give the models.",
+      "properties": {},
+      "methods": {
+        "filter": {
+          "arguments": [
+            "conditions:Options"
+          ],
+          "result": "Models",
+          "select": {
+            "op": "filter",
+            "where": "conditions"
+          },
+          "help": "Keep the models whose fields have these values. A condition is a value, a list, a pattern such as SNV*, or limits {min, max}. params, choices and scores take a record by name."
+        },
+        "sort": {
+          "arguments": [
+            "by:Text=null",
+            "descending:Boolean=null"
+          ],
+          "result": "Models",
+          "select": {
+            "op": "sort",
+            "by": "by",
+            "descending": "descending"
+          },
+          "help": "Order the models by a score. Without by, by the score that chose."
+        },
+        "top": {
+          "arguments": [
+            "n:Integer",
+            "by:Text=null",
+            "each:List=null"
+          ],
+          "result": "Models",
+          "select": {
+            "op": "top",
+            "n": "n",
+            "by": "by",
+            "each": "each"
+          },
+          "help": "The n best models, or the n best for each value of the fields each."
+        },
+        "get": {
+          "arguments": [
+            "model:Value"
+          ],
+          "result": "Model",
+          "select": {
+            "op": "get",
+            "models": [
+              "model"
+            ]
+          },
+          "help": "The model with this id or at this place."
+        },
+        "score_on": {
+          "arguments": [
+            "unit:Text=null",
+            "target:Text=null",
+            "output:Text=null"
+          ],
+          "result": "Models",
+          "select": {
+            "op": "score_on",
+            "unit": "unit",
+            "target": "target",
+            "output": "output"
+          },
+          "help": "Count the scores by scan or by sample, or on one target."
+        },
+        "average_scans": {
+          "arguments": [
+            "by:List=null",
+            "method:Text=null",
+            "exclude_outliers:Boolean=null",
+            "outlier_level:Number=null",
+            "weights:Text=null"
+          ],
+          "result": "Models",
+          "select": {
+            "op": "average_scans",
+            "by": "by",
+            "method": "method",
+            "exclude_outliers": "exclude_outliers",
+            "outlier_level": "outlier_level",
+            "weights": "weights"
+          },
+          "help": "Join the scans of each sample before the scores. by names metadata columns, weights the column that says how much each scan counts."
+        },
+        "table": {
+          "arguments": [
+            "columns:List=null",
+            "offset:Integer=0",
+            "limit:Integer=null"
+          ],
+          "result": "Table",
+          "ask": {
+            "what": "table",
+            "columns": "columns",
+            "offset": "offset",
+            "limit": "limit"
+          },
+          "help": "One line for each model."
+        },
+        "predictions": {
+          "arguments": [
+            "partition:List=null",
+            "predictor:Text=null"
+          ],
+          "result": "Predictions",
+          "help": "The predictions of these models. Without partition, those that chose the model."
+        },
+        "sample_errors": {
+          "arguments": [
+            "partition:Text=null"
+          ],
+          "result": "Table",
+          "ask": {
+            "what": "sample_errors",
+            "partition": "partition"
+          },
+          "help": "The errors of the models on each sample."
+        },
+        "scores": {
+          "arguments": [
+            "each:List=null"
+          ],
+          "result": "Table",
+          "ask": {
+            "what": "scores",
+            "each": "each"
+          },
+          "help": "All the scores. each adds a line for each target, class or fold."
+        },
+        "folds": {
+          "arguments": [],
+          "result": "Table",
+          "ask": {
+            "what": "folds"
+          },
+          "help": "One line for each fold of each model."
+        },
+        "compare": {
+          "arguments": [
+            "reference:Text=null",
+            "score:Text=null",
+            "test:Text=null",
+            "adjust:Text=null",
+            "group:Text=null",
+            "level:Number=null",
+            "random_state:Integer=null"
+          ],
+          "result": "Table",
+          "ask": {
+            "what": "compare",
+            "reference": "reference",
+            "score": "score",
+            "test": "test",
+            "adjust": "adjust",
+            "group": "group",
+            "level": "level",
+            "random_state": "random_state"
+          },
+          "help": "Compare models with a reference on the samples that they share. reference is an id, or all for each pair."
+        },
+        "summary": {
+          "arguments": [
+            "each:List=null",
+            "scores:List=null",
+            "folds:Boolean=false",
+            "level:Number=null"
+          ],
+          "result": "Table",
+          "ask": {
+            "what": "summary",
+            "each": "each",
+            "scores": "scores",
+            "folds": "folds",
+            "level": "level"
+          },
+          "help": "Count, mean, deviation, quartiles and limits of the scores for each group of models."
+        },
+        "consensus": {
+          "arguments": [
+            "by:Text=null",
+            "over:Text=null",
+            "method:Text=null"
+          ],
+          "result": "Table",
+          "ask": {
+            "what": "consensus",
+            "by": "by",
+            "over": "over",
+            "method": "method"
+          },
+          "help": "One rank of the recipes over several datasets."
+        },
+        "report": {
+          "arguments": [
+            "vocabulary:Text=null"
+          ],
+          "result": "Table",
+          "ask": {
+            "what": "report",
+            "vocabulary": "vocabulary"
+          },
+          "help": "The usual table of a calibration. vocabulary is nirs or ml."
+        },
+        "top_preprocessings": {
+          "arguments": [
+            "n:Integer=null",
+            "by:Text=null",
+            "exclude:List=null"
+          ],
+          "result": "List",
+          "ask": {
+            "what": "top_preprocessings",
+            "n": "n",
+            "by": "by",
+            "exclude": "exclude"
+          },
+          "help": "The best different chains of preprocessing, as steps for a recipe."
+        },
+        "timings": {
+          "arguments": [],
+          "result": "Table",
+          "ask": {
+            "what": "timings"
+          },
+          "help": "The seconds of each step and fold."
+        },
+        "provenance": {
+          "arguments": [],
+          "result": "Table",
+          "ask": {
+            "what": "provenance"
+          },
+          "help": "Where each model comes from, and the versions."
+        },
+        "chart": {
+          "arguments": [
+            "name:Text",
+            "file:Path=null",
+            "options:Options=null"
+          ],
+          "result": "Chart",
+          "ask": {
+            "what": "chart",
+            "name": "name",
+            "options": "options"
+          },
+          "help": "Describe a chart of these models, or write it in file."
+        },
+        "save": {
+          "arguments": [
+            "path:Path",
+            "what:Text=\"table\"",
+            "caption:Text=null",
+            "label:Text=null",
+            "digits:Integer=null",
+            "options:Options=null"
+          ],
+          "result": "Path",
+          "ask": {
+            "what": "save",
+            "content": "what",
+            "caption": "caption",
+            "label": "label",
+            "digits": "digits"
+          },
+          "help": "Write a table: table, report, summary, compare, consensus, scores, folds. The suffix gives the format: csv, parquet, md, tex, html, json. The options are those of the method."
+        },
+        "text": {
+          "arguments": [],
+          "result": "Text",
+          "ask": {
+            "what": "text"
+          },
+          "help": "What a person reads first."
+        }
+      }
+    },
+    "Model": {
+      "help": "One model. Its properties come with it.",
+      "properties": {
+        "id": [
+          "Value",
+          ""
+        ],
+        "name": [
+          "Value",
+          ""
+        ],
+        "operator": [
+          "Value",
+          ""
+        ],
+        "preprocessings": [
+          "Value",
+          ""
+        ],
+        "steps": [
+          "Value",
+          ""
+        ],
+        "branch": [
+          "Value",
+          ""
+        ],
+        "source": [
+          "Value",
+          ""
+        ],
+        "group": [
+          "Value",
+          ""
+        ],
+        "params": [
+          "Value",
+          ""
+        ],
+        "refit_params": [
+          "Value",
+          ""
+        ],
+        "choices": [
+          "Value",
+          ""
+        ],
+        "dataset": [
+          "Value",
+          ""
+        ],
+        "run": [
+          "Value",
+          ""
+        ],
+        "recipe_id": [
+          "Value",
+          ""
+        ],
+        "task": [
+          "Value",
+          ""
+        ],
+        "role": [
+          "Value",
+          ""
+        ],
+        "input_of": [
+          "Value",
+          ""
+        ],
+        "targets": [
+          "Value",
+          ""
+        ],
+        "refitted": [
+          "Value",
+          ""
+        ],
+        "chosen": [
+          "Value",
+          ""
+        ],
+        "selected_by": [
+          "Value",
+          ""
+        ],
+        "state": [
+          "Value",
+          ""
+        ],
+        "error": [
+          "Value",
+          ""
+        ],
+        "seconds": [
+          "Value",
+          ""
+        ],
+        "n_features": [
+          "Value",
+          ""
+        ],
+        "n_train": [
+          "Value",
+          ""
+        ],
+        "n_excluded": [
+          "Value",
+          ""
+        ],
+        "seed": [
+          "Value",
+          ""
+        ],
+        "search": [
+          "Value",
+          ""
+        ],
+        "classes": [
+          "List",
+          "The names of the classes, or null."
+        ],
+        "inputs": [
+          "Models",
+          "The base models of a stack."
+        ]
+      },
+      "questions": {
+        "*": {
+          "what": "models"
+        }
+      },
+      "methods": {
+        "score": {
+          "arguments": [
+            "score:Value=null",
+            "partition:Text=null"
+          ],
+          "result": "Number",
+          "ask": {
+            "what": "score",
+            "score": "score",
+            "partition": "partition",
+            "metric": "score, when it is yours"
+          },
+          "help": "One score, such as test.rmse. Without one, the score that chose the model. score is also a function of measured and predicted values, or an object of yours that computes it."
+        },
+        "scores": {
+          "arguments": [
+            "each:List=null"
+          ],
+          "result": "Table",
+          "ask": {
+            "what": "scores",
+            "each": "each"
+          },
+          "help": "All the scores of the model."
+        },
+        "predictions": {
+          "arguments": [
+            "partition:List=null",
+            "predictor:Text=null"
+          ],
+          "result": "Predictions",
+          "help": "predictor is refit, average, weighted_average or a fold."
+        },
+        "folds": {
+          "arguments": [],
+          "result": "Table",
+          "ask": {
+            "what": "folds"
+          },
+          "help": "One line for each fold."
+        },
+        "timings": {
+          "arguments": [],
+          "result": "Table",
+          "ask": {
+            "what": "timings"
+          },
+          "help": "The seconds of each step and fold."
+        },
+        "report": {
+          "arguments": [
+            "vocabulary:Text=null"
+          ],
+          "result": "Table",
+          "ask": {
+            "what": "report",
+            "vocabulary": "vocabulary"
+          },
+          "help": "The usual table of a calibration."
+        },
+        "score_on": {
+          "arguments": [
+            "unit:Text=null",
+            "target:Text=null",
+            "output:Text=null"
+          ],
+          "result": "Model",
+          "help": "As for Models."
+        },
+        "average_scans": {
+          "arguments": [
+            "by:List=null",
+            "method:Text=null",
+            "exclude_outliers:Boolean=null",
+            "outlier_level:Number=null",
+            "weights:Text=null"
+          ],
+          "result": "Model",
+          "help": "As for Models."
+        },
+        "chart": {
+          "arguments": [
+            "name:Text",
+            "file:Path=null",
+            "options:Options=null"
+          ],
+          "result": "Chart",
+          "ask": {
+            "what": "chart",
+            "name": "name",
+            "options": "options"
+          },
+          "help": "A chart of this model."
+        },
+        "text": {
+          "arguments": [],
+          "result": "Text",
+          "ask": {
+            "what": "text"
+          },
+          "help": "What a person reads first."
+        },
+        "predict": {
+          "arguments": [
+            "data:Data",
+            "sample_ids:List=null"
+          ],
+          "result": "Predictions",
+          "function": "predict",
+          "help": "Predict new rows. A dataset with measured values gives the scores too."
+        },
+        "transform": {
+          "arguments": [
+            "data:Data",
+            "step:Text=null",
+            "sample_ids:List=null"
+          ],
+          "result": "Record",
+          "function": "transform",
+          "help": "The rows after the fitted steps."
+        },
+        "explain": {
+          "arguments": [
+            "data:Data",
+            "options:Options=null"
+          ],
+          "result": "Explanation",
+          "function": "explain",
+          "help": "Explain the predictions. The options are those of the function."
+        },
+        "retrain": {
+          "arguments": [
+            "data:Data",
+            "mode:Text=\"full\"",
+            "new_model:Recipe=null",
+            "random_state:Integer=null"
+          ],
+          "result": "Value",
+          "function": "retrain",
+          "help": "Train again. A full training gives Results, a transfer a Model."
+        },
+        "calibrate": {
+          "arguments": [
+            "data:Data",
+            "options:Options=null"
+          ],
+          "result": "Calibration",
+          "function": "calibrate",
+          "help": "Calibrate the intervals or the class sets. The options are those of the function."
+        },
+        "robustness": {
+          "arguments": [
+            "data:Data",
+            "scenarios:List=[]",
+            "options:Options=null"
+          ],
+          "result": "Report",
+          "function": "robustness",
+          "help": "Score the model when its spectra change. The options are those of the function."
+        },
+        "export": {
+          "arguments": [
+            "path:Path",
+            "contents:Value=\"model\""
+          ],
+          "result": "Path",
+          "function": "export",
+          "help": "Write the .n4a file of the model with its recipe. contents is a preset (model, results, all), a list of parts, or a record of parts with their options. Without it the file holds no data of the laboratory."
+        },
+        "export_model": {
+          "arguments": [
+            "path:Path"
+          ],
+          "result": "Path",
+          "help": "Write the fitted model alone, without the steps before it. The suffix gives the format of its library."
+        },
+        "fitted_step": {
+          "arguments": [
+            "step:Text"
+          ],
+          "result": "Value",
+          "languages": [
+            "python"
+          ],
+          "help": "The fitted object of a step, for an operator of this language."
+        }
+      },
+      "notes": "predict, transform, explain, retrain, calibrate, robustness, export and export_model need a refit. load_model gives a Model from a file: its scores are there when the file holds them."
+    },
+    "Predictions": {
+      "help": "Predicted and measured values of samples: from a run, from predict, or from another program.",
+      "properties": {
+        "sample_ids": [
+          "List",
+          ""
+        ],
+        "scan_ids": [
+          "List",
+          "The names of the scans, when a sample has several."
+        ],
+        "measured": [
+          "List",
+          "Missing for a row without a target."
+        ],
+        "predicted": [
+          "List",
+          "One column for each target."
+        ],
+        "residuals": [
+          "List",
+          "Predicted minus measured."
+        ],
+        "probabilities": [
+          "List",
+          "One column for each class."
+        ],
+        "classes": [
+          "List",
+          ""
+        ],
+        "targets": [
+          "List",
+          ""
+        ],
+        "model": [
+          "List",
+          ""
+        ],
+        "partition": [
+          "List",
+          ""
+        ],
+        "fold": [
+          "List",
+          ""
+        ],
+        "group": [
+          "List",
+          ""
+        ],
+        "repetition": [
+          "List",
+          ""
+        ],
+        "positions": [
+          "List",
+          ""
+        ],
+        "n_scans": [
+          "List",
+          ""
+        ],
+        "n_excluded": [
+          "List",
+          ""
+        ],
+        "metadata": [
+          "List",
+          "The columns of the samples."
+        ],
+        "intervals": [
+          "List",
+          "A table: sample_ids, target, coverage, lower, upper."
+        ],
+        "class_sets": [
+          "List",
+          "A table: sample_ids, coverage, class."
+        ],
+        "unpredicted": [
+          "List",
+          "The rows without a prediction, with the reason."
+        ],
+        "warnings": [
+          "List",
+          ""
+        ]
+      },
+      "questions": {
+        "*": {
+          "what": "predictions"
+        }
+      },
+      "methods": {
+        "filter": {
+          "arguments": [
+            "conditions:Options"
+          ],
+          "result": "Predictions",
+          "help": "Keep rows: sample_ids, fold, group, metadata."
+        },
+        "average_scans": {
+          "arguments": [
+            "by:List=null",
+            "method:Text=null",
+            "exclude_outliers:Boolean=null",
+            "outlier_level:Number=null",
+            "weights:Text=null"
+          ],
+          "result": "Predictions",
+          "help": "One prediction for each sample."
+        },
+        "with_measured": {
+          "arguments": [
+            "values:Targets"
+          ],
+          "result": "Predictions",
+          "help": "Measured values that come after the prediction, in the order of the rows or by the names of samples."
+        },
+        "score": {
+          "arguments": [
+            "metric:Value=null"
+          ],
+          "result": "Number",
+          "ask": {
+            "what": "score",
+            "score": "metric",
+            "metric": "metric, when it is yours"
+          },
+          "help": "One score of these rows: rmse, or a function of yours."
+        },
+        "scores": {
+          "arguments": [
+            "each:List=null"
+          ],
+          "result": "Table",
+          "ask": {
+            "what": "scores",
+            "each": "each"
+          },
+          "help": "All the scores of these rows."
+        },
+        "table": {
+          "arguments": [
+            "layout:Text=\"long\""
+          ],
+          "result": "Table",
+          "ask": {
+            "what": "predictions",
+            "layout": "layout"
+          },
+          "help": "long has a line for each sample and model, wide a column for each model."
+        },
+        "chart": {
+          "arguments": [
+            "name:Text",
+            "file:Path=null",
+            "options:Options=null"
+          ],
+          "result": "Chart",
+          "ask": {
+            "what": "chart",
+            "name": "name",
+            "options": "options"
+          },
+          "help": "A chart of these rows."
+        },
+        "save": {
+          "arguments": [
+            "path:Path",
+            "layout:Text=\"long\"",
+            "digits:Integer=null"
+          ],
+          "result": "Path",
+          "ask": {
+            "what": "save",
+            "content": "predictions",
+            "layout": "layout",
+            "digits": "digits"
+          },
+          "help": "The suffix gives the format: csv, parquet, md, tex, html, json."
+        },
+        "text": {
+          "arguments": [],
+          "result": "Text",
+          "ask": {
+            "what": "text"
+          },
+          "help": "What a person reads first."
+        }
+      }
+    },
+    "Workspace": {
+      "help": "A folder that keeps runs, recipes, records and predictions. open_workspace and create_workspace give it.",
+      "properties": {
+        "path": [
+          "Path",
+          ""
+        ],
+        "workspace_id": [
+          "Text",
+          ""
+        ],
+        "revision": [
+          "Integer",
+          ""
+        ]
+      },
+      "methods": {
+        "results": {
+          "arguments": [
+            "run:List=null",
+            "dataset:List=null",
+            "status:List=null",
+            "project:List=null",
+            "started:Record=null"
+          ],
+          "result": "Results",
+          "help": "The runs with these values. started takes limits {min, max}."
+        },
+        "add": {
+          "arguments": [
+            "results:Value",
+            "project:Text=null"
+          ],
+          "result": "List",
+          "operation": "add",
+          "help": "Keep results, or the folder of Results.save. The answer gives the ids of the runs."
+        },
+        "remove_run": {
+          "arguments": [
+            "run:List"
+          ],
+          "result": "None",
+          "operation": "remove_run",
+          "help": "Remove runs, finished or failed."
+        },
+        "remove_predictions": {
+          "arguments": [
+            "run:Text",
+            "models:List",
+            "dry_run:Boolean=false"
+          ],
+          "result": "Record",
+          "operation": "remove_predictions",
+          "help": "Remove the predictions and the files of models. Their scores stay. The answer counts the bytes."
+        },
+        "set_project": {
+          "arguments": [
+            "run:List",
+            "project:Text"
+          ],
+          "result": "None",
+          "operation": "set_project",
+          "help": "Put runs in a project."
+        },
+        "projects": {
+          "arguments": [],
+          "result": "Table",
+          "operation": "projects",
+          "help": "The projects with their number of runs."
+        },
+        "rename_project": {
+          "arguments": [
+            "project:Text",
+            "name:Text"
+          ],
+          "result": "None",
+          "operation": "rename_project",
+          "help": ""
+        },
+        "save_predictions": {
+          "arguments": [
+            "predictions:Predictions",
+            "name:Text"
+          ],
+          "result": "None",
+          "operation": "save_predictions",
+          "help": "Keep the predictions of new samples."
+        },
+        "load_predictions": {
+          "arguments": [
+            "name:Text"
+          ],
+          "result": "Predictions",
+          "help": ""
+        },
+        "saved_predictions": {
+          "arguments": [],
+          "result": "Table",
+          "operation": "saved_predictions",
+          "help": "The names of the predictions that the workspace keeps."
+        },
+        "save_recipe": {
+          "arguments": [
+            "name:Text",
+            "recipe:Recipe",
+            "options:Options=null"
+          ],
+          "result": "Text",
+          "operation": "save_recipe",
+          "help": "Keep a recipe. The answer is its id."
+        },
+        "recipe": {
+          "arguments": [
+            "recipe_id:Text"
+          ],
+          "result": "Record",
+          "operation": "read_recipe",
+          "help": ""
+        },
+        "find_recipes": {
+          "arguments": [
+            "category:Text=null",
+            "tags:List=null",
+            "text:Text=null"
+          ],
+          "result": "Table",
+          "operation": "find_recipes",
+          "help": ""
+        },
+        "remove_recipe": {
+          "arguments": [
+            "recipe_id:Text"
+          ],
+          "result": "None",
+          "operation": "remove_recipe",
+          "help": ""
+        },
+        "record": {
+          "arguments": [
+            "profile:Text",
+            "record_id:Text"
+          ],
+          "result": "Record",
+          "operation": "read_record",
+          "help": ""
+        },
+        "records": {
+          "arguments": [
+            "profile:Text",
+            "offset:Integer=0",
+            "limit:Integer=null"
+          ],
+          "result": "List",
+          "operation": "read_records",
+          "help": ""
+        },
+        "merge": {
+          "arguments": [
+            "source:Value",
+            "dataset:Text=null"
+          ],
+          "result": "Record",
+          "operation": "merge",
+          "help": "Copy what another workspace has and this one does not."
+        },
+        "backup": {
+          "arguments": [
+            "path:Path"
+          ],
+          "result": "Path",
+          "operation": "backup",
+          "help": "Copy the workspace to a new folder, without the files that nothing uses."
+        },
+        "export": {
+          "arguments": [
+            "path:Path"
+          ],
+          "result": "Path",
+          "operation": "pack",
+          "help": "Write the workspace in one file that import_workspace reads."
+        },
+        "index": {
+          "arguments": [],
+          "result": "Record",
+          "operation": "list",
+          "help": "All the entries of the workspace."
+        },
+        "close": {
+          "arguments": [],
+          "result": "None",
+          "help": ""
+        }
+      }
     }
   }
 }

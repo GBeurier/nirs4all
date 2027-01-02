@@ -38,6 +38,15 @@ pub(crate) fn reader(file: &str) -> Option<&'static str> {
     own.map(|(reader, _)| *reader)
 }
 
+/// The language that alone reads the model file `path`, for a person.
+pub(crate) fn own_language(path: &Path) -> Option<&'static str> {
+    match reader(&path.to_string_lossy())?.split_once(':')?.0 {
+        "python" => Some("Python"),
+        "r" => Some("R"),
+        _ => None,
+    }
+}
+
 fn refused(message: impl std::fmt::Display) -> HostError {
     HostError {
         message: message.to_string(),
@@ -119,7 +128,11 @@ fn matrix(value: &Value) -> Option<NumericMatrix> {
     }
     let cols = values.len().checked_div(rows.len())?;
     let rows = rows.len();
-    Some(NumericMatrix { rows, cols, values })
+    Some(NumericMatrix {
+        rows,
+        cols,
+        values: values.into(),
+    })
 }
 
 fn predict_archive(archive: &OwnedN4a, x: &NumericMatrix) -> Result<Prediction, String> {
@@ -183,7 +196,7 @@ impl Fitted {
         let few = NumericMatrix {
             rows: few,
             cols: x.cols,
-            values: x.values[..few * x.cols].to_vec(),
+            values: x.values[..few * x.cols].to_vec().into(),
         };
         let found = model.predict(&few).map_err(refused)?;
         let known = call.rows.class_names.first();
@@ -278,7 +291,7 @@ impl Fitted {
         Some(NumericMatrix {
             rows: raw.rows,
             cols,
-            values,
+            values: values.into(),
         })
     }
 
@@ -320,7 +333,7 @@ impl Fitted {
         Ok(Some(NumericMatrix {
             rows: values.len(),
             cols: 1,
-            values,
+            values: values.into(),
         }))
     }
 }
@@ -529,7 +542,7 @@ mod onnx {
                 ));
             }
             let input: DynValue = match self.double {
-                true => Tensor::from_array((shape, x.values.clone()))
+                true => Tensor::from_array((shape, x.values.to_vec()))
                     .map_err(failed)?
                     .into_dyn(),
                 false => {
@@ -590,7 +603,7 @@ mod onnx {
                 NumericMatrix {
                     rows: x.rows,
                     cols,
-                    values,
+                    values: values.into(),
                 }
             });
             match found.classes {

@@ -2,11 +2,9 @@
 //! states that a host wrote.
 use super::*;
 use crate::methods_contracts::READ_SOURCES;
-use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
 use crate::pipeline_workflow::dsl_cut_target::{cut_as_learned, CUT_POINTS};
 use crate::pipeline_workflow::dsl_pipeline::LEARNED_TASK;
 use crate::pipeline_workflow::dsl_task::write_task;
-use crate::run_states::trained_record;
 use dag_ml_core::{
     BundleDataRequirement, CampaignSpec, DataBinding, DslTrainingRecipe, TrainingTask,
     DSL_TRAINING_RECIPE_METADATA_KEY,
@@ -111,16 +109,5 @@ impl StoredRecipe {
         }
         cut_as_learned(&mut record, &campaign.metadata).map_err(refused)?;
         Ok(Cow::Owned(record))
-    }
-
-    /// The envelope of the run that made this model.
-    pub(crate) fn record(
-        &self,
-        package: &PortablePredictorPackage,
-        outcome: &TrainingOutcome,
-        source_id: &str,
-    ) -> Value {
-        let config = self.config(&package.template.campaign, source_id);
-        trained_record(DSL_PIPELINE_SCHEMA, config, outcome, Some(package))
     }
 }

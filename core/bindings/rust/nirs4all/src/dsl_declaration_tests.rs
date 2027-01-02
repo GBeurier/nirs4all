@@ -194,7 +194,7 @@ fn part(data: &Value, name: &str) -> Value {
     own
 }
 
-fn recipe(data: &Value, other: Option<(&str, &Value)>) -> Result<Value, String> {
+fn recipe(data: &Value, other: Option<(&str, &Value)>) -> Result<Run, String> {
     let model = json!({"model":{"class":RIDGE,"params":{"alpha":0.5,"scale_x":false}}});
     let split = json!({"split":{"class":"n4m:splitters.kennard_stone","params":{"test_size":0.375}},"group_by":"leaf"});
     let mut request =
@@ -206,7 +206,8 @@ fn recipe(data: &Value, other: Option<(&str, &Value)>) -> Result<Value, String> 
             request["pipeline"]["tuning"] = json!({"engine":"n4m","sampler":"grid","metric":"rmse","space":{"alpha":[0.5,2.0]}});
         }
     }
-    workflow::run(&request, "", &library(), "declarations").map_err(String::from)
+    let run = crate::test_results::run(&request, "", &library(), "declarations");
+    Ok(run?)
 }
 
 type Numbers = BTreeMap<String, f64>;
@@ -243,28 +244,21 @@ fn predictions(
     }
 }
 
-fn scores(out: &mut Numbers, op: &str, data: &Value, run: &Value) {
-    for (partition, fold, metric) in [("val", "avg", "val_score"), ("test", "final", "test_score")]
-    {
-        let rows = run["results"]["predictions"].as_array().unwrap();
-        let row = rows
-            .iter()
-            .find(|r| r["partition"] == partition && r["fold_id"] == fold)
-            .unwrap();
+fn scores(out: &mut Numbers, op: &str, data: &Value, run: &Run) {
+    let targets = run.store().samples.targets.iter();
+    let targets = targets.map(|target| json!(target.name)).collect::<Value>();
+    let choice = run.ask(json!([]), json!({"what": "score"})).unwrap().record;
+    out.insert(format!("{op}/choice"), choice["value"].as_f64().unwrap());
+    for (partition, fold) in [("cv", "folds"), ("test", "refit")] {
         let prefix = format!("{op}/{partition}");
-        out.insert(prefix.clone(), row[metric].as_f64().unwrap());
-        predictions(
-            out,
-            &prefix,
-            data,
-            &row["sample_ids"],
-            &row["y_pred"],
-            &row["target_names"],
-        );
+        out.insert(prefix.clone(), run.score(&format!("{partition}.rmse")));
+        let line = run.line(json!({"partition": partition, "fold": fold}));
+        let (ids, values) = (&line["sample_ids"], &line["predicted"]);
+        predictions(out, &prefix, data, ids, values, &targets);
     }
 }
 
-fn numbers(case: &str, model: &Value) -> Result<Numbers, String> {
+fn numbers(case: &str, model: &Run) -> Result<Numbers, String> {
     let mut out = Numbers::new();
     let data = scans(case);
     let train = part(&data, "train");
@@ -280,7 +274,7 @@ fn numbers(case: &str, model: &Value) -> Result<Numbers, String> {
     };
     scores(&mut out, "run", &data, &run);
     let again = workflow::retrain(json!({"model":model,"dataset":data}), &library(), "retrain")?;
-    scores(&mut out, "retrain", &data, &again);
+    scores(&mut out, "retrain", &data, &Run(again));
     // The third target is a species. Only the two measurements belong to this model.
     let held = if case == "text" {
         part(&scans("mixed"), "test")

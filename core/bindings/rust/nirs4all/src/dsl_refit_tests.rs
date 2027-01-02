@@ -1,24 +1,24 @@
 //! The final models that a recipe asks for with `refit`.
 use super::*;
-use crate::run_result::tests::{data, numbers, ridges, rmse, stored};
+use crate::run_store::tests::{data, ridges, rmse};
+use crate::test_results::score_of;
 
-fn run(dsl: Value, refit: Value) -> Result<Value, String> {
+fn run(dsl: Value, refit: Value) -> Result<Run, String> {
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl, "refit": refit});
     let record = json!({"dataset": data(), "pipeline": recipe});
-    let run = crate::pipeline_workflow::run(&record, "spectra", &library(), "run:refit-test");
+    let run = crate::test_results::run(&record, "spectra", &library(), "run:refit-test");
     run.map_err(String::from)
 }
 
-fn saved(record: &Value) -> crate::results::ExperimentResults {
-    let folder = tempfile::tempdir().unwrap();
-    crate::results::save_run(record, folder.path().join("experiment")).unwrap()
+fn finals(run: &Run) -> Vec<Value> {
+    run.lines(json!({"fold": "refit"}))
 }
 
-fn finals(record: &Value) -> Vec<Value> {
-    let rows = record["results"]["predictions"].as_array().unwrap().iter();
-    rows.filter(|row| row["fold_id"] == "final")
-        .cloned()
-        .collect()
+/// The number of `.n4a` files that the folder of the run has.
+fn archives(run: &Run) -> usize {
+    let files = crate::run_folder::files_of(&run.0).unwrap();
+    let names = files.iter().map(|(name, _)| name);
+    names.filter(|name| name.ends_with(".n4a")).count()
 }
 
 #[test]
@@ -30,22 +30,18 @@ fn a_run_without_refit_has_its_scores_and_no_model() {
         run(ridges(), json!(true)).unwrap(),
         run(ridges(), json!(false)).unwrap(),
     );
-    let folds = |record: &Value| {
-        let rows = record["results"]["predictions"].as_array().unwrap().iter();
-        let rows = rows.filter(|row| row["fold_id"] != "final");
-        rows.map(|row| {
-            let mut row = row.clone();
-            row.as_object_mut().unwrap().remove("score_links");
-            row
-        })
-        .collect::<Vec<_>>()
-    };
     assert!(finals(&without).is_empty() && !finals(&with).is_empty());
-    assert_eq!(folds(&without), folds(&with));
+    // The folds do not change.
+    let mut folds = with.lines(json!({}));
+    folds.retain(|line| line["fold"] != "refit");
+    assert_eq!(without.lines(json!({})), folds);
+    let (scores, all) = (&without.store().scores, &with.store().scores);
+    assert!(!scores.is_empty() && scores.iter().all(|score| all.contains(score)));
+    let [own, other] = [&without, &with].map(|run| run.store().selection.as_ref().unwrap());
+    assert_eq!((own.chosen, &own.ranked), (other.chosen, &other.ranked));
+    assert!(own.refits.is_empty());
     assert_eq!(without["package"], Value::Null);
-    assert_eq!(without["results"]["manifest"]["run"]["refits"], json!([]));
-    stored(&without["results"]);
-    assert!(saved(&without).model_archive.is_none() && saved(&with).model_archive.is_some());
+    assert_eq!((archives(&without), archives(&with)), (0, 1));
     let question = json!({"model": without, "sample_ids": ["q"], "x": [vec![0.5; 7]]});
     let refusal = crate::pipeline_workflow::predict(&question, &library(), "none").unwrap_err();
     assert!(refusal.contains("no fitted model") && refusal.contains("`refit: true`"));
@@ -62,46 +58,49 @@ fn a_ranked_refit_gives_each_of_the_best_pipelines_as_a_model() {
     // Each pipeline alone gives its CV score and its final model.
     let mut alone = alphas.map(|alpha| {
         let one = run(dsl(json!(alpha)), json!(true)).unwrap();
-        let score = finals(&one)[0]["val_score"].as_f64().unwrap();
-        (score, one)
+        (one.score("cv.rmse"), one)
     });
     alone.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let models = [&record, &record["other_refits"][0]];
+    let store = record.store();
+    let selection = store.selection.as_ref().unwrap();
+    let models = [&*record, &record["other_refits"][0]];
     assert_eq!(record["other_refits"].as_array().unwrap().len(), 1);
-    let rows = finals(&record);
-    let refits = &record["results"]["manifest"]["run"]["refits"];
-    assert_eq!(refits.as_array().unwrap().len(), 2);
-    for (rank, model) in models.into_iter().enumerate() {
+    assert_eq!(selection.refits.len(), 2);
+    for (rank, (model, refit)) in models.into_iter().zip(&selection.refits).enumerate() {
         let (score, one) = &alone[rank];
         assert_eq!(predict(model), predict(one), "rank {}", rank + 1);
-        let own = rows.iter().filter(|row| row["variant_id"] == refits[rank]);
-        let own = own.collect::<Vec<_>>();
+        assert_eq!(refit.selected_by, "cv.rmse");
+        assert_eq!(score_of(store, refit.model, "cv.rmse"), Ok(*score));
+        let id = &store.models[refit.model as usize].id;
+        let own = record.lines(json!({"model": id, "fold": "refit"}));
+        let expected = finals(one);
         assert_eq!(
-            own.len(),
-            2,
-            "one row for the training rows and one for the test rows"
+            (own.len(), expected.len()),
+            (2, 2),
+            "one line for the training rows and one for the test rows"
         );
-        for (row, expected) in own.iter().zip(finals(one)) {
-            assert_eq!(row["partition"], expected["partition"]);
-            assert_eq!(numbers(&row["y_pred"]), numbers(&expected["y_pred"]));
-            assert_eq!(row["val_score"], json!(score));
-            let own_score = &row[format!("{}_score", row["partition"].as_str().unwrap())];
-            assert!((own_score.as_f64().unwrap() - rmse(row)).abs() < 1e-12);
+        for (line, expected) in own.iter().zip(&expected) {
+            assert_eq!(line["partition"], expected["partition"]);
+            assert_eq!(line["predicted"], expected["predicted"]);
+            let name = format!("{}.rmse", line["partition"].as_str().unwrap());
+            let found = score_of(store, refit.model, &name).unwrap();
+            assert!((found - rmse(line)).abs() < 1e-12, "{name}");
         }
     }
-    // The mean of the fold models on the test rows names its pipeline, also one without a refit.
-    let averages = record["results"]["predictions"].as_array().unwrap().iter();
-    let averages = averages.filter(|row| row["fold_id"] == "avg" && row["partition"] == "test");
-    let averages = Vec::from_iter(averages.map(|row| &row["variant_id"]));
-    assert_eq!(averages.len(), alphas.len());
-    let refits = refits.as_array().unwrap();
-    assert!(refits.iter().all(|refit| averages.contains(&refit)));
-    let named = crate::results(&record["results"], &json!({"name": "query"})).unwrap();
-    assert!(named.iter().all(|row| row["branch_name"].is_null()));
-    stored(&record["results"]);
+    // Every pipeline has the mean of its fold models on the test rows, also one without a refit.
+    let averages = record.lines(json!({"fold": "average", "partition": "test"}));
+    let averages = averages.iter().map(|line| line["model"].as_str().unwrap());
+    let all = store.models.iter().map(|model| model.id.as_str());
+    let all = all.collect::<BTreeSet<_>>();
+    assert_eq!(all.len(), alphas.len());
+    assert_eq!(averages.collect::<BTreeSet<_>>(), all);
+    assert!(store.models.iter().all(|model| model.branch.is_empty()));
+    assert_eq!(archives(&record), 2);
+    // The best one predicts.
+    let first = selection.refits[0].model;
     assert_eq!(
-        saved(&record).winner_variant_id,
-        refits[0].as_str().unwrap()
+        (selection.chosen, selection.effective),
+        (Some(first), Some(first))
     );
 }
 
@@ -138,7 +137,8 @@ fn a_ranked_refit_needs_several_pipelines_of_a_sweep() {
     }
     let record = run(ridges(), json!({"top_k": 5})).unwrap();
     assert_eq!(record["other_refits"].as_array().unwrap().len(), 1);
-    let warnings = record["results"]["manifest"]["run"]["warnings"].to_string();
+    assert_eq!(record.store().selection.as_ref().unwrap().refits.len(), 2);
+    let warnings = record.store().run.warnings.join("\n");
     assert!(warnings.contains("the 5 best pipelines, but the cross-validation ranks 2"));
     let refusal = run(ridges(), json!({"ranking": "median"})).unwrap_err();
     assert!(refusal.contains("`mean_val`"), "{refusal}");
@@ -156,7 +156,7 @@ fn each_model_of_the_recipe_has_a_final_model() {
     let pls = model(PLS, json!({"n_components": 2}));
     let record = run(json!([{"class": SCALE}, sweep, pls]), json!(true)).unwrap();
     let rows = finals(&record);
-    let names = rows.iter().map(|row| row["model_name"].as_str().unwrap());
+    let names = rows.iter().map(|line| line["name"].as_str().unwrap());
     assert_eq!(
         names.collect::<BTreeSet<_>>(),
         BTreeSet::from(["pls_regression", "ridge"])
@@ -164,57 +164,9 @@ fn each_model_of_the_recipe_has_a_final_model() {
     assert_eq!(record["other_refits"].as_array().unwrap().len(), 1);
     // The final PLS is the one of its recipe alone.
     let alone = run(json!([{"class": SCALE}, pls]), json!(true)).unwrap();
-    let train = |rows: &[Value]| {
-        let mut found = rows
-            .iter()
-            .filter(|row| row["model_name"] == "pls_regression" && row["partition"] == "train");
-        found.next().unwrap()["y_pred"].clone()
+    let train = |run: &Run| {
+        let wanted = json!({"name": "pls_regression", "fold": "refit", "partition": "train"});
+        run.line(wanted)["predicted"].clone()
     };
-    assert_eq!(train(&rows), train(&finals(&alone)));
-}
-
-#[test]
-fn experiment_members_and_identity_are_checked_before_publication() {
-    if !crate::methods::test_runtime::available() {
-        return;
-    }
-    use crate::results::{open_experiment_results, save_experiment_results, save_run};
-    use std::fs;
-    let root = tempfile::tempdir().unwrap();
-    let record = run(ridges(), json!(false)).unwrap();
-    let experiment = save_run(&record, root.path().join("saved")).unwrap();
-    let native = experiment.path.join("results");
-    let target = root.path().join("rejected");
-    for ids in [
-        ("wrong", experiment.winner_variant_id.as_str()),
-        (experiment.run_id.as_str(), "wrong"),
-    ] {
-        assert!(save_experiment_results(&native, &target, None, Some(ids)).is_err());
-        assert!(!target.exists());
-    }
-    assert_eq!(experiment.summary()["validation_level"], "native_results");
-    assert!(experiment
-        .scores(None, None)
-        .unwrap()
-        .iter()
-        .any(|r| r["is_winner"] == true));
-    let path = native.join("manifest.json");
-    for field in ["run_id", "selected_variant_id"] {
-        let mut manifest = experiment.native.manifest.clone();
-        manifest.as_object_mut().unwrap().remove(field);
-        fs::write(&path, manifest.to_string()).unwrap();
-        assert!(save_experiment_results(&native, &target, None, None).is_err());
-        assert!(!target.exists());
-    }
-    #[cfg(unix)]
-    {
-        let file = root.path().join("manifest.json");
-        fs::write(&file, experiment.native.manifest.to_string()).unwrap();
-        fs::rename(&path, root.path().join("original.json")).unwrap();
-        std::os::unix::fs::symlink(file, path).unwrap();
-        assert!(open_experiment_results(&experiment.path)
-            .err()
-            .unwrap()
-            .contains("regular file"));
-    }
+    assert_eq!(train(&record), train(&alone));
 }

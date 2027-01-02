@@ -6,7 +6,9 @@ use crate::methods::{
     configure_methods_runtime_for_source, MethodsCohort, MethodsPredictor, MethodsRuntime,
 };
 use crate::methods_library::{matrix_cohort, MatrixRows};
-use dag_ml_core::{PredictorAnswer, RunId, TrainingReplayOutcome};
+#[cfg(test)]
+use dag_ml_core::TrainingReplayOutcome;
+use dag_ml_core::{PredictorAnswer, RunId};
 
 /// A stored model whose record was validated, and whose fitted states are loaded.
 pub(crate) struct FittedPipeline(MethodsPredictor);
@@ -17,17 +19,6 @@ impl FittedPipeline {
         // Methods is loaded once in a process, so the library of the user comes first.
         let runtime = configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
         Self::with_runtime(validate_pipeline(model)?, runtime, run_id)
-    }
-
-    /// Open the pipeline of an archive.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn of_package(
-        package: PortablePredictorPackage,
-        library: &Path,
-        run_id: &str,
-    ) -> Result<Self, String> {
-        let runtime = configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
-        Self::with_runtime(package, runtime, run_id)
     }
 
     fn with_runtime(
@@ -60,7 +51,8 @@ impl FittedPipeline {
             .map_err(replay_error)
     }
 
-    /// The prediction as a signed record, for a caller that keeps it.
+    /// The prediction as a signed record.
+    #[cfg(test)]
     pub(crate) fn replay(
         &mut self,
         mut rows: NewRows,

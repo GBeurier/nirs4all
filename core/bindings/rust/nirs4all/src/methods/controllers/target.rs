@@ -96,7 +96,7 @@ pub(crate) fn target_unit(
         NumericMatrix {
             rows: 2,
             cols,
-            values,
+            values: values.into(),
         },
     )?;
     let origin = y.values[output];

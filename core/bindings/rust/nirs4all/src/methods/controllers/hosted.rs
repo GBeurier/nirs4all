@@ -395,7 +395,7 @@ impl Fitted {
         }
         let taught = taught.iter().enumerate().filter(|(_, taught)| **taught);
         for ((row, _), values) in taught.zip(trained.values.chunks(trained.cols.max(1))) {
-            every.values[row * trained.cols..][..trained.cols].copy_from_slice(values);
+            every.values.to_mut()[row * trained.cols..][..trained.cols].copy_from_slice(values);
         }
         Ok(Some(every))
     }
@@ -501,7 +501,10 @@ impl Fitted {
                     .map(|labels| labels.into_iter().map(|label| label as f64).collect())
                     .map_err(|error| rows_error("predict_labels", error, &rows.sample_ids))
             }
-            Self::Host(_) => self.predict(context, rows).map(|labels| labels.values),
+            Self::Host(_) => {
+                let labels = self.predict(context, rows)?;
+                Ok(labels.values.into_vec())
+            }
         }
     }
 

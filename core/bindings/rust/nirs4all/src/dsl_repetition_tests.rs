@@ -1,6 +1,9 @@
 //! `rep_to_sources` and `rep_to_pp`: the training on scans is the training on a dataset where
 //! the scans of a sample are the sources of its row.
 use super::*;
+use crate::test_results::numbers;
+use dag_ml_results::read::{JoinBy, Joining, Scans, Wanted};
+use dag_ml_results::store::{Basis, RunStore, ScanMethod, Unit};
 
 /// The spectra of `data` measured `scans` times. Row `12 r + i` is the scan `r` of the row `i`,
 /// and the column `leaf` names it.
@@ -67,10 +70,10 @@ fn by_hand(scans: usize) -> Value {
     hand
 }
 
-fn fit(dsl: Value, data: &Value) -> Result<Value, String> {
+fn fit(dsl: Value, data: &Value) -> Result<Run, String> {
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl});
     let record = json!({"dataset": data, "pipeline": recipe});
-    let run = crate::pipeline_workflow::run(&record, "", &library(), "repetition-test");
+    let run = crate::test_results::run(&record, "", &library(), "repetition-test");
     run.map_err(String::from)
 }
 
@@ -136,9 +139,8 @@ fn the_scans_of_a_sample_give_one_row() {
             }
             let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
             let source_id = record["config"]["source_id"].as_str().unwrap();
-            let again =
-                crate::pipeline_workflow::run(&again, source_id, &library(), "repetition-again")
-                    .unwrap();
+            let again = crate::test_results::run(&again, source_id, &library(), "repetition-again")
+                .unwrap();
             assert_eq!(oof(&again), oof(&record));
         }
     }
@@ -189,7 +191,7 @@ fn the_model_keeps_its_number_of_scans() {
         error.contains("reads 2 repetition(s) of each sample; give `dataset`"),
         "{error}"
     );
-    let mut other = record.clone();
+    let mut other = (*record).clone();
     other["config"]["repetitions"] = json!(3);
     let error = ask(&other, &data).unwrap_err();
     assert!(error.contains("differ from the signed ones"), "{error}");
@@ -202,45 +204,82 @@ fn the_model_keeps_its_number_of_scans() {
     assert!(error.contains("must be the first step"), "{error}");
 }
 
-/// The second half of the rows joins the three scans of each leaf by their median. The leaves of
-/// `short` have two.
-fn check_scores_by_leaf(rows: &[Value], short: &[&str]) {
-    let numbers = |cells: &Value| serde_json::from_value::<Vec<f64>>(cells.clone()).unwrap();
-    let (own, joined) = rows.split_at(rows.len() / 2);
-    for (row, by_sample) in own.iter().zip(joined) {
-        let fold = format!("{}_agg", row["fold_id"].as_str().unwrap());
-        assert_eq!(by_sample["fold_id"], json!(fold));
-        let (y, predicted) = (numbers(&row["y_true"]), numbers(&row["y_pred"]));
-        let mut leaves = BTreeMap::<&str, Vec<f64>>::new();
-        let mut known = BTreeMap::new();
-        for (i, id) in row["sample_ids"].as_array().unwrap().iter().enumerate() {
-            let leaf = id.as_str().unwrap().split('#').next().unwrap();
-            leaves.entry(leaf).or_default().push(predicted[i]);
-            known.insert(leaf, y[i]);
+/// The median prediction of the scans of each leaf of a line, its measured value and the number of
+/// its scans.
+fn medians(line: &Value) -> BTreeMap<String, (f64, f64, usize)> {
+    let [measured, predicted] = ["measured", "predicted"].map(|name| numbers(&line[name]));
+    let mut leaves = BTreeMap::<&str, (Vec<f64>, f64)>::new();
+    for (at, id) in line["sample_ids"].as_array().unwrap().iter().enumerate() {
+        let leaf = id.as_str().unwrap().split('#').next().unwrap();
+        let own = leaves.entry(leaf).or_insert((Vec::new(), measured[at]));
+        own.0.push(predicted[at]);
+    }
+    let leaves = leaves.into_iter().map(|(leaf, (mut scans, y))| {
+        scans.sort_by(f64::total_cmp);
+        let count = scans.len();
+        let median = (scans[(count - 1) / 2] + scans[count / 2]) / 2.0;
+        (leaf.to_string(), (median, y, count))
+    });
+    leaves.collect()
+}
+
+/// The predictions of a line with the scans of each sample as one row.
+fn by_sample(store: &RunStore, line: &Value) -> Wanted {
+    let fold = line["fold"].as_str().filter(|fold| *fold != "folds");
+    Wanted {
+        partition: line["partition"].as_str().unwrap().parse().unwrap(),
+        predictor: fold.map(|fold| store.predictor(fold).unwrap()),
+        scans: store.scans(Unit::Sample),
+        ..Wanted::default()
+    }
+}
+
+/// Each fit joins the three scans of a leaf by their median, then the folds are averaged. The
+/// leaves of `short` have two scans.
+fn check_scores_by_leaf(run: &Run, short: &[&str]) {
+    let store = run.store();
+    for line in run.lines(json!({})) {
+        let fold = line["fold"].as_str().unwrap();
+        let folds: Vec<(f64, Value)> = match fold {
+            "average" | "weighted_average" => {
+                let folds = store.fits.iter().filter_map(|fit| {
+                    let name = &store.folds[fit.fold? as usize].name;
+                    let own = run.line(json!({"partition": line["partition"], "fold": name}));
+                    let weight = match fold {
+                        "average" => 1.0,
+                        _ => fit.weight_test.unwrap(),
+                    };
+                    Some((weight, own))
+                });
+                folds.collect()
+            }
+            _ => vec![(1.0, line.clone())],
+        };
+        let total = folds.iter().map(|(weight, _)| weight).sum::<f64>();
+        let mut expected = BTreeMap::<String, (f64, f64)>::new();
+        for (weight, own) in &folds {
+            for (leaf, (median, y, count)) in medians(own) {
+                assert_eq!(count, 3 - usize::from(short.contains(&leaf.as_str())));
+                expected.entry(leaf).or_insert((0.0, y)).0 += weight / total * median;
+            }
         }
+        let wanted = by_sample(store, &line);
+        let rows = store.rows(&wanted).unwrap();
+        assert_eq!(rows.names.len(), expected.len());
         let mut squares = 0.0;
-        let ids = by_sample["sample_ids"].as_array().unwrap();
-        for (i, id) in ids.iter().enumerate() {
-            let id = id.as_str().unwrap();
-            let scans = leaves.get_mut(id).unwrap();
-            scans.sort_by(f64::total_cmp);
-            let median = match short.contains(&id) {
-                true => (scans[0] + scans[1]) / 2.0,
-                false => scans[1],
-            };
-            assert_eq!(scans.len(), 3 - usize::from(short.contains(&id)));
-            assert!((numbers(&by_sample["y_pred"])[i] - median).abs() < 1e-12);
-            squares += (median - known[id]).powi(2);
+        for (leaf, predicted) in rows.names.iter().zip(rows.predicted.iter()) {
+            let (own, y) = expected[leaf];
+            assert!((predicted[0] - own).abs() < 1e-12);
+            squares += (own - y).powi(2);
         }
-        assert_eq!(ids.len(), leaves.len());
-        let rmse = (squares / leaves.len() as f64).sqrt();
-        let partition = by_sample["partition"].as_str().unwrap();
-        let score = by_sample["scores"][partition]["rmse"].as_f64().unwrap();
+        let rmse = (squares / expected.len() as f64).sqrt();
+        let score = store.score(&wanted, Basis::Pooled, &"rmse".into(), None, None);
+        let score = score.value.unwrap();
         assert!((score - rmse).abs() < 1e-12, "{score} {rmse}");
     }
 }
 
-/// `aggregate` joins the pairs of leaves, and a question about the repetitions joins the leaves.
+/// `aggregate` says which scans are one sample. A question can name the column of the repetitions.
 #[test]
 fn the_declared_repetitions_stay_beside_another_aggregate() {
     if !crate::methods::test_runtime::available() {
@@ -251,26 +290,41 @@ fn the_declared_repetitions_stay_beside_another_aggregate() {
     data["dataset"]["metadata"]["pair"] = pairs.collect();
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"class": SNV}, ridge()]});
     let mut record = json!({"dataset": data, "pipeline": recipe, "aggregate": {"column": "pair"}});
-    for (repetition, joined) in [(json!("leaf"), "leaf"), (Value::Null, "pair")] {
+    let run =
+        |record: &Value| crate::test_results::run(record, "", &library(), "two-columns").unwrap();
+    // The final model predicts the 36 training rows.
+    let joined = |run: &Run, options: Value| {
+        let mut join = json!({"op": "average_scans"});
+        join.as_object_mut()
+            .unwrap()
+            .extend(options.as_object().unwrap().clone());
+        let asked = json!({"what": "predictions", "partition": "train"});
+        let found = run.ask(json!([join]), asked)?;
+        let mut columns = found.tables[0].columns.iter();
+        let predicted = columns.find(|(name, _)| name == "predicted").unwrap();
+        Ok::<_, String>((found.tables[0].rows, predicted.1.clone()))
+    };
+    for repetition in [json!("leaf"), Value::Null] {
         record["repetition"] = repetition;
-        let run = crate::pipeline_workflow::run(&record, "", &library(), "two-columns").unwrap();
-        for (by, column) in [(json!(true), joined), (json!("pair"), "pair")] {
-            let top = json!({"name": "top", "by_repetition": by});
-            let top = crate::results(&run["results"], &top).unwrap();
-            assert_eq!(top[0]["aggregation"]["by"], column);
+        let run = run(&record);
+        for (options, samples) in [
+            (json!({}), 6),
+            (json!({"by": "pair"}), 6),
+            (json!({"by": "leaf"}), 12),
+        ] {
+            assert_eq!(joined(&run, options).unwrap().0, samples);
         }
     }
-    // Without stored scores by sample, the declared column still joins the scans.
+    // Without `aggregate`, the column of the repetitions joins the scans by their mean.
     record.as_object_mut().unwrap().remove("aggregate");
-    let top = json!({"name": "top", "by_repetition": true});
-    let run = |record: &Value| {
-        crate::pipeline_workflow::run(record, "", &library(), "no-aggregate").unwrap()
-    };
-    assert!(crate::results(&run(&record)["results"], &top).is_err());
+    let error = joined(&run(&record), json!({})).unwrap_err();
+    assert!(error.contains("name their column with `by`"), "{error}");
     record["repetition"] = json!("leaf");
-    let top = crate::results(&run(&record)["results"], &top).unwrap();
-    assert_eq!(top[0]["aggregation"]["by"], "leaf");
-    assert_eq!(top[0]["aggregation"]["method"], "mean");
+    let run = run(&record);
+    let found = joined(&run, json!({})).unwrap();
+    assert_eq!(found.0, 12);
+    let mean = joined(&run, json!({"by": "leaf", "method": "mean"})).unwrap();
+    assert_eq!(found, mean);
 }
 
 /// The scans stay rows, and `aggregate` gives the scores of the samples beside theirs.
@@ -289,16 +343,20 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
     let run = |aggregate: Value, data: &Value| {
         let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": recipe});
         let record = json!({"dataset": data, "pipeline": recipe, "aggregate": aggregate});
-        crate::pipeline_workflow::run(&record, "", &library(), "aggregate-test")
+        crate::test_results::run(&record, "", &library(), "aggregate-test")
     };
     let record = run(json!({"column": "leaf", "method": "median"}), &data).unwrap();
     let plain = fit(recipe.clone(), &data).unwrap();
     assert_eq!(oof(&record), oof(&plain));
-    let results = &record["results"];
-    let rows = results["predictions"].as_array().unwrap();
-    let own = plain["results"]["predictions"].as_array().unwrap();
-    assert_eq!(&rows[..own.len()], &own[..]);
-    check_scores_by_leaf(rows, &[]);
+    let scans = |run: &Run| {
+        let lines = run.lines(json!({})).into_iter();
+        let fields = ["partition", "fold", "sample_ids", "measured", "predicted"];
+        let lines = lines.map(|line| fields.map(|name| line[name].clone()));
+        lines.collect::<Vec<_>>()
+    };
+    assert!(!scans(&record).is_empty());
+    assert_eq!(scans(&record), scans(&plain));
+    check_scores_by_leaf(&record, &[]);
     // A scan without a target value takes no part in the run: its leaf has the two others.
     let mut partial = data.clone();
     partial["dataset"]["y"]["values"][0] = Value::Null;
@@ -306,9 +364,8 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
     let partial = run(json!({"column": "leaf", "method": "median"}), &partial).unwrap();
     let told = &partial["training_outcome"]["warnings"];
     assert!(told.to_string().contains("1 without a target"), "{told}");
-    let rows = partial["results"]["predictions"].as_array().unwrap();
     let first = data["dataset"]["metadata"]["leaf"][0].as_str().unwrap();
-    check_scores_by_leaf(rows, &[first]);
+    check_scores_by_leaf(&partial, &[first]);
     // The scans of a leaf on both sides of a split make its score too good.
     let told = |data: &Value| {
         let record = run(json!({"column": "leaf"}), data).unwrap();
@@ -334,46 +391,26 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
         text.starts_with("1 of 2 units") && text.contains("test rows"),
         "{text}"
     );
-    let best = |request: Value| crate::results(results, &request).unwrap();
-    let top = best(json!({"name": "top"}));
-    assert_eq!((top.len(), &top[0]["fold_id"]), (1, &json!("avg")));
-    let top = best(json!({"name": "top", "aggregated": true, "scope": "refit"}));
-    assert_eq!((top.len(), &top[0]["fold_id"]), (1, &json!("final_agg")));
-    assert_eq!(best(json!({"name": "report"})).len(), 1);
-
     // A run without `aggregate` gives the same rows when a question asks for them.
-    let finished = |request: Value| crate::results(&plain["results"], &request);
-    let by = json!({"column": "leaf", "method": "median"});
-    let all = json!({"name": "query", "arrays": true, "by_repetition": "leaf", "repetition_method": "median"});
-    let nameless = |mut rows: Vec<Value>| {
-        rows.iter_mut().for_each(|row| row["run_id"] = Value::Null);
-        rows
-    };
-    let expected = nameless(best(json!({"name": "query", "arrays": true})));
-    assert!(nameless(finished(all).unwrap()) == expected);
-    let asked = finished(json!({"name": "top", "by_repetition": "leaf", "repetition_method": "median", "scope": "refit"})).unwrap();
-    assert_eq!(asked[0]["fold_id"], "final_agg");
-    // A fold has the same name with and without the join.
-    let fold = json!({"name": "top", "by_repetition": "leaf", "scope": "folds", "filters": {"fold_id": "fold0"}});
-    assert_eq!(finished(fold).unwrap()[0]["fold_id"], "fold0_agg");
-    let error =
-        finished(json!({"name":"top","scope":"refit","by_repetition":"nothing"})).unwrap_err();
-    assert!(error.contains("nothing"), "{error}");
-    let error = finished(json!({"name": "top", "by_repetition": "tree"})).unwrap_err();
+    for line in plain.lines(json!({})) {
+        let declared = by_sample(record.store(), &line);
+        let asked = Wanted {
+            scans: Scans::Joined(Joining {
+                by: JoinBy::Metadata(vec!["leaf".into()]),
+                method: ScanMethod::Median,
+                ..Joining::default()
+            }),
+            ..declared.clone()
+        };
+        let expected = record.store().rows(&declared).unwrap();
+        assert_eq!(plain.store().rows(&asked).unwrap(), expected);
+    }
+    let join = json!([{"op": "average_scans", "by": "tree"}]);
+    let error = plain.ask(join, json!({"what": "best"})).unwrap_err();
     assert!(
-        error.contains("no `tree`. Its metadata columns: leaf"),
+        error.contains("`tree`. Its metadata columns: leaf"),
         "{error}"
     );
-    let chart = json!({"chart": "observed_predicted", "result": plain,
-        "options": {"by_repetition": "leaf", "repetition_method": "median", "partition": "val", "scope": "average"}});
-    let chart = crate::charts::describe(&serde_json::from_value(chart).unwrap()).unwrap();
-    let points = serde_json::to_value(chart).unwrap()["panels"][0]["series"].clone();
-    let points = points
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["kind"] == "points");
-    assert_eq!(points.unwrap()["x"].as_array().unwrap().len(), 10);
 
     // Two rows without a name are two samples, and the others keep theirs.
     let mut missing = data.clone();
@@ -382,15 +419,18 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
         missing["dataset"]["metadata"]["leaf"][row] = Value::Null;
         named["dataset"]["metadata"]["leaf"][row] = json!(format!("alone {row}"));
     }
-    let [missing, named] = [&missing, &named].map(|data| run(by.clone(), data).unwrap());
-    let scores = |record: &Value| {
-        let rows = record["results"]["predictions"].as_array().unwrap().iter();
-        let rows = rows.filter(|row| row["fold_id"].as_str().unwrap().ends_with("_agg"));
-        rows.map(|row| row["scores"].clone()).collect::<Vec<_>>()
-    };
-    assert!(!scores(&missing).is_empty());
-    assert_eq!(scores(&missing), scores(&named));
-    let told = missing["results"]["manifest"]["run"]["warnings"].to_string();
+    let [missing, named] = [&missing, &named]
+        .map(|data| run(json!({"column": "leaf", "method": "median"}), data).unwrap());
+    for line in missing.lines(json!({})) {
+        let [alone, expected] = [&missing, &named].map(|run| {
+            let (store, metric) = (run.store(), "rmse".into());
+            let wanted = by_sample(store, &line);
+            let score = store.score(&wanted, Basis::Pooled, &metric, None, None);
+            (store.rows(&wanted).unwrap().predicted, score.value.unwrap())
+        });
+        assert_eq!(alone, expected);
+    }
+    let told = missing.store().run.warnings.join("\n");
     assert!(
         told.contains("2 of 36 rows have no value in `leaf`"),
         "{told}"
@@ -536,7 +576,7 @@ fn the_rows_without_a_sample_name_stay_in_one_part_of_each_fold() {
     let fit = |data: &Value| {
         let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [split, ridge()]});
         let record = json!({"dataset": data, "pipeline": recipe, "repetition": "leaf"});
-        crate::pipeline_workflow::run(&record, "", &library(), "unnamed-test").unwrap()
+        crate::test_results::run(&record, "", &library(), "unnamed-test").unwrap()
     };
     let told = |record: &Value| {
         let mut all = warnings(record).into_iter();
@@ -567,13 +607,13 @@ fn retraining_keeps_the_scores_by_sample() {
     let mut request = json!({"dataset": scanned(3), "repetition": "leaf",
         "aggregate": {"column":"leaf", "method":"median"},
         "pipeline":{"schema":"dag-ml.pipeline-dsl.v1", "dsl":[ridge()]}});
-    let run = crate::pipeline_workflow::run(&request, "", &library(), "by-leaf").unwrap();
+    let run = crate::test_results::run(&request, "", &library(), "by-leaf").unwrap();
     request.as_object_mut().unwrap().remove("pipeline");
-    request["model"] = run.clone();
+    request["model"] = (*run).clone();
     let again = crate::pipeline_workflow::retrain(request, &library(), "by-leaf").unwrap();
-    let rows = &again["results"]["predictions"];
-    check_scores_by_leaf(rows.as_array().unwrap(), &[]);
-    assert_eq!(rows, &run["results"]["predictions"]);
+    let again = Run(again);
+    check_scores_by_leaf(&again, &[]);
+    assert_eq!(again.lines(json!({})), run.lines(json!({})));
 }
 
 #[test]

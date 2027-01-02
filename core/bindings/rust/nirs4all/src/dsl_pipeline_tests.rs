@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_fixture::dense_training_record;
+use crate::test_results::{score_of, Run};
 
 #[path = "dsl_augmentation_tests.rs"]
 mod augmentation;
@@ -69,7 +70,7 @@ fn data() -> Value {
     data
 }
 
-fn run_with(dsl: Value, data: &Value, extra: Value) -> Result<Value, String> {
+fn run_with(dsl: Value, data: &Value, extra: Value) -> Result<Run, String> {
     let mut record = json!({
         "dataset": data,
         "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl},
@@ -77,15 +78,11 @@ fn run_with(dsl: Value, data: &Value, extra: Value) -> Result<Value, String> {
     for (key, value) in extra.as_object().unwrap() {
         record[key] = value.clone();
     }
-    Ok(crate::pipeline_workflow::run(
-        &record,
-        "spectra",
-        &library(),
-        "dsl-test",
-    )?)
+    let run = crate::test_results::run(&record, "spectra", &library(), "dsl-test");
+    Ok(run?)
 }
 
-fn run(dsl: Value, data: &Value) -> Result<Value, String> {
+fn run(dsl: Value, data: &Value) -> Result<Run, String> {
     run_with(dsl, data, json!({}))
 }
 
@@ -280,7 +277,7 @@ fn generated_preprocessing_equals_one_run_for_each_choice() {
 }
 
 #[test]
-fn choices_without_a_splitter_have_distinct_configuration_names() {
+fn choices_without_a_splitter_are_distinct_models() {
     if !crate::methods::test_runtime::available() {
         return;
     }
@@ -290,12 +287,16 @@ fn choices_without_a_splitter_have_distinct_configuration_names() {
         json!({"model": model, "_grid_": {"alpha": [0.1, 5.0]}}),
     ] {
         let run = run(json!([step]), &no_labels(data())).unwrap();
-        let rows = crate::results(&run["results"], &json!({"name": "query"})).unwrap();
-        let names = rows
-            .iter()
-            .map(|r| r["config_name"].as_str().unwrap())
-            .collect::<BTreeSet<_>>();
-        assert_eq!(names.len(), 2);
+        let [first, second] = &run.store().models[..] else {
+            panic!("{:#?}", run.store().models);
+        };
+        assert_ne!(first.id, second.id);
+        assert_ne!(first.recipe_id, second.recipe_id);
+        assert_eq!(
+            [&first.choices["alpha"], &second.choices["alpha"]],
+            [0.1, 5.0]
+        );
+        assert!(!first.choices.contains_key("scale_x"));
     }
 }
 
@@ -358,7 +359,7 @@ fn a_branched_pipeline_predicts_and_retrains_from_its_stored_record() {
     ]);
     let record = run(dsl, &data).unwrap();
     let predicted = predict(&record);
-    let retrained = crate::pipeline_workflow::run(
+    let retrained = crate::test_results::run(
         &json!({"dataset": data, "pipeline": record["config"]["pipeline"]}),
         "spectra",
         &library(),
@@ -368,10 +369,10 @@ fn a_branched_pipeline_predicts_and_retrains_from_its_stored_record() {
     assert_eq!(predict(&retrained), predicted);
     assert_eq!(oof(&retrained), oof(&record));
 
-    let mut forged = record.clone();
+    let mut forged = (*record).clone();
     forged["config"]["pipeline"]["dsl"][2]["model"]["params"]["alpha"]["_or_"][0] = json!(0.75);
     assert!(validate_pipeline(&forged).unwrap_err().contains("signed"));
-    let mut forged = record;
+    let mut forged = (*record).clone();
     forged["config"]["source_id"] = json!("other");
     assert!(validate_pipeline(&forged).unwrap_err().contains("source"));
 }
@@ -395,7 +396,7 @@ fn a_choice_selects_between_a_chain_and_merged_branches() {
     .unwrap();
     let variants = &record["training_outcome"]["effective_plan"]["variants"];
     assert_eq!(variants.as_array().unwrap().len(), 2);
-    let retrained = crate::pipeline_workflow::run(
+    let retrained = crate::test_results::run(
         &json!({"dataset": data, "pipeline": record["config"]["pipeline"]}),
         "spectra",
         &library(),
@@ -684,7 +685,7 @@ fn listed(held: &[&[usize]], outside: &[usize]) -> Value {
 }
 
 /// Two scaled ridges on these folds.
-fn run_listed(folds: &Value, data: &Value) -> Result<Value, RunError> {
+fn run_listed(folds: &Value, data: &Value) -> Result<Run, RunError> {
     // The rows of an independent unit need a model that takes weights.
     let units = data["dataset"]["independent_unit_ids"].is_array();
     let mut dsl = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [
@@ -695,7 +696,7 @@ fn run_listed(folds: &Value, data: &Value) -> Result<Value, RunError> {
         let params = json!({"n_components": {"_or_": [1, 2]}});
         dsl["dsl"] = json!([{"model": {"class": WEIGHTED_PLS, "params": params}}]);
     }
-    crate::pipeline_workflow::run(
+    crate::test_results::run(
         &json!({"dataset": data, "pipeline": dsl, "folds": folds}),
         "spectra",
         &library(),
@@ -708,18 +709,10 @@ fn no_labels(mut data: Value) -> Value {
     data
 }
 
-/// The average block of the outcome and its reported RMSE, for candidate 0.
-fn average(record: &Value) -> (BTreeMap<String, Vec<f64>>, f64) {
-    let outcome = &record["training_outcome"];
-    let variant = &outcome["effective_plan"]["variants"][0]["variant_id"];
-    let reports = outcome["score_set"]["reports"].as_array().unwrap();
-    let report = reports.iter().find(|report| {
-        report["partition"] == "validation"
-            && report["fold_id"] == "avg"
-            && report["variant_id"] == *variant
-    });
-    let rmse = report.unwrap()["metrics"]["rmse"].as_f64().unwrap();
-    (oof(record).swap_remove(0), rmse)
+/// The mean prediction of each row over the folds that hold it out, and its RMSE, for candidate 0.
+fn average(run: &Run) -> (BTreeMap<String, Vec<f64>>, f64) {
+    let rmse = score_of(run.store(), 0, "cv_average.rmse").unwrap();
+    (oof(run).swap_remove(0), rmse)
 }
 
 #[test]
@@ -778,6 +771,29 @@ fn listed_folds_average_the_visits_of_a_row() {
     assert_eq!(predict(&run), predict(&other));
 }
 
+/// Folds that hold a row out several times give two scores: the one of its mean prediction, and
+/// the one that counts each prediction.
+#[test]
+fn the_choice_of_a_model_gives_the_score_that_it_names() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let held: [&[usize]; 3] = [&[0, 1, 2, 3, 4, 5], &[4, 5, 6, 7, 8], &[8, 9, 10, 11, 0]];
+    let run = run_listed(&listed(&held, &[]), &no_labels(data())).unwrap();
+    let store = run.store();
+    let selection = store.selection.as_ref().unwrap();
+    assert_eq!(selection.ranked.len(), 2);
+    for one in &selection.ranked {
+        let score = score_of(store, one.model, &selection.score).unwrap();
+        let name = &selection.score;
+        assert!(
+            (one.value - score).abs() < 1e-12,
+            "{name}: {} {score}",
+            one.value
+        );
+    }
+}
+
 #[test]
 fn listed_folds_of_one_visit_equal_the_fold_labels() {
     if !crate::methods::test_runtime::available() {
@@ -787,7 +803,7 @@ fn listed_folds_of_one_visit_equal_the_fold_labels() {
     let folds = listed(&[&[0, 3, 6, 9], &[1, 4, 7, 10], &[2, 5, 8, 11]], &[]);
     {
         let run = run_listed(&folds, &no_labels(data())).unwrap();
-        let same = crate::pipeline_workflow::run(
+        let same = crate::test_results::run(
             &json!({"dataset": labelled, "pipeline": run["config"]["pipeline"]}),
             "spectra",
             &library(),
@@ -825,8 +841,10 @@ fn one_listed_fold_scores_its_validation_rows_and_refits_on_every_row() {
             squares += (values[&row(i)][0] - truth).powi(2);
         }
         assert!((rmse - (squares / 3.0).sqrt()).abs() < 1e-12);
-        let reports = outcome["score_set"]["reports"].as_array().unwrap();
-        assert!(reports.iter().any(|report| report["fold_id"] == "visit0"));
+        let store = run.store();
+        assert_eq!(store.folds.len(), 1);
+        assert_eq!(store.folds[0].name, "visit0");
+        assert!((score_of(store, 0, "cv.rmse").unwrap() - rmse).abs() < 1e-12);
     }
 }
 
@@ -985,7 +1003,7 @@ fn a_row_branch_puts_every_row_back_in_its_place() {
     // The rows of each mark take their own chain: MSC for one mark moves the result.
     let routed = run(by_filter(leverage(), snv, json!([{"class": MSC}])), &data).unwrap();
     assert_ne!(oof(&routed), oof(&plain));
-    let retrained = crate::pipeline_workflow::run(
+    let retrained = crate::test_results::run(
         &json!({"dataset": data, "pipeline": routed["config"]["pipeline"]}),
         "spectra",
         &library(),
@@ -1021,14 +1039,11 @@ fn a_tag_routes_rows_or_only_counts_them() {
     assert_eq!(predict(&tagged), predict(&filtered));
     assert_eq!(flagged(&tagged), flagged(&filtered));
 
-    let names = |record: &Value| {
-        let report = crate::results(&record["results"], &json!({"name": "report"})).unwrap();
-        report[0]["steps"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|step| step["operator"].as_str().unwrap().contains(":filters."))
-            .map(|step| step["name"].as_str().unwrap().to_string())
+    let names = |run: &Run| {
+        let steps = run.store().models[0].steps.iter();
+        let filters = steps.filter(|step| step.operator.contains(":filters."));
+        filters
+            .map(|step| step.name.clone())
             .collect::<BTreeSet<_>>()
     };
     // Only row 0 lies beyond the IQR fences in the two folds that train on it.
@@ -1045,7 +1060,7 @@ fn a_tag_routes_rows_or_only_counts_them() {
     assert_eq!(average(&tagged).1, average(&excluded).1);
     assert!(names(&tagged).contains("y_outliers"));
 
-    // A filter that reads y, and one that stores no state, can only count.
+    // A filter that reads y can only count.
     let plain = run(json!([{"class": SCALE}, model]), &data).unwrap();
     assert_ne!(oof(&excluded), oof(&plain));
     for (name, filter) in [
@@ -1059,7 +1074,8 @@ fn a_tag_routes_rows_or_only_counts_them() {
         assert_eq!(average(&counted).1, average(&plain).1);
         assert_eq!(names(&counted), BTreeSet::from([name.to_string()]));
         let scale = json!([{"class": SCALE}]);
-        run(by_filter(filter, scale.clone(), scale), &data).unwrap_err();
+        let routed = run(by_filter(filter, scale.clone(), scale), &data);
+        assert_eq!(routed.is_ok(), name == "x_outlier");
     }
     // Two filters are two steps, and no filter sees the marks of the other.
     let target = json!({"class": "n4m:filters.y_outlier"});
@@ -1245,7 +1261,7 @@ fn a_row_branch_refuses_what_it_cannot_do() {
         "cannot choose the branch of new rows: it needs y",
     );
     let x = json!({"class": "n4m:filters.x_outlier"});
-    refused(by_filter(x, snv.clone(), snv.clone()), "x_outlier");
+    run(by_filter(x, snv.clone(), snv.clone()), &data).unwrap();
 
     // The marks of a filter belong to one fit, and a stack has inner folds.
     let mut stack = by_filter(leverage(), snv.clone(), snv);
@@ -1277,7 +1293,7 @@ fn a_run_records_the_default_seed_and_the_constraints_without_effect() {
     assert!(has("_mutex_[0][0]: 'snw' not in choices"), "{told:?}");
     // One notice for the seed of the run, which the choice took too.
     assert!(!has("seed"), "{told:?}");
-    let notices = drawn["results"]["manifest"]["run"]["notices"].to_string();
+    let notices = drawn.store().run.notices.join("\n");
     assert_eq!(notices.matches("Core set it to 91").count(), 1, "{notices}");
 }
 
@@ -1291,7 +1307,7 @@ fn a_repeated_sample_id_is_told() {
     data["origin_ids"] = json!(samples);
     data["dataset"]["metadata"] = json!({"sample_id": samples});
     let record = run_with(steps, &data, json!({"repetition": "sample_id"})).unwrap();
-    let notices = record["results"]["manifest"]["run"]["notices"].to_string();
+    let notices = record.store().run.notices.join("\n");
     let told = "the metadata column `sample_id` names 6 samples for 12 rows";
     assert!(notices.contains(told), "{notices}");
 }

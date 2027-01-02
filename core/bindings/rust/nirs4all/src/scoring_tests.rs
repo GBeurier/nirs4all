@@ -1,6 +1,7 @@
 //! Check the same observations through the array and model reports.
 use super::*;
 use crate::diagnostics::diagnostics;
+use crate::test_results::{line_score, Run};
 
 #[test]
 fn declared_negative() {
@@ -146,6 +147,35 @@ fn check(actual: &Value, expected: &Value, case: &str) {
     }
 }
 
+/// scikit-learn gives 0 or 1 to a score that has nothing to compare. A run gives it no value.
+fn withhold_undefined(
+    expected: &mut Value,
+    truth: &[Value],
+    predicted: &[Value],
+    classes: &[Value],
+) {
+    let one_class = |values: &[Value]| values.iter().all(|value| *value == values[0]);
+    if one_class(truth) || one_class(predicted) {
+        expected["matthews_corrcoef"] = Value::Null;
+    }
+    let no_negative = match classes {
+        [negative, _] => !truth.contains(negative),
+        // The first of the two classes that the rows show is the negative one.
+        [_] => {
+            let seen = Vec::from_iter(truth.iter().chain(predicted));
+            let first = seen
+                .iter()
+                .min_by(|a, b| a.as_f64().partial_cmp(&b.as_f64()).unwrap());
+            let alone = seen.iter().all(|value| *value == seen[0]);
+            alone || first.is_some_and(|first| !truth.contains(first))
+        }
+        _ => one_class(truth),
+    };
+    if no_negative {
+        expected["specificity"] = Value::Null;
+    }
+}
+
 fn probabilities(case: &Value) -> Vec<Vec<f64>> {
     case["probabilities"]
         .as_array()
@@ -214,20 +244,21 @@ fn arrays_and_robustness_match_sklearn() {
                     .collect::<Vec<_>>()
             };
             let labels: Vec<_> = (0..points.classes.len()).map(|i| i as f64).collect();
-            let stored = dag_ml_core::ScoredRows {
+            let rows = dag_ml_core::ScoredRows {
                 truth: &codes(truth),
                 predicted: &codes(predicted),
                 class_labels: Some(&labels),
                 mask: None,
                 width: 1,
                 probabilities: &probabilities(case).concat(),
-            }
-            .further_scores();
-            let mut further = expected.clone();
-            for key in ["f1", "accuracy", "balanced_accuracy"] {
-                further.as_object_mut().unwrap().remove(key);
-            }
-            check(&json!(stored), &further, &format!("stored {i}"));
+                scales: None,
+            };
+            let metrics = dag_ml_core::RegressionMetricKind::for_task(true);
+            let stored = metrics.map(|metric| (metric.name(), rows.score(metric, None).ok()));
+            let stored = json!(BTreeMap::from_iter(stored));
+            let mut wanted = expected.clone();
+            withhold_undefined(&mut wanted, truth, predicted, &points.classes);
+            check(&stored, &wanted, &format!("stored {i}"));
             check(
                 &diagnostics(&array).unwrap(),
                 expected,
@@ -364,12 +395,14 @@ fn run_scores(folds: &[Value], pool: &Value, i: usize) {
                 // A sole class gives no probability for the held-out class.
                 expected["log_loss"] = Value::Null;
             }
+            let [truth, predicted, classes] = ["truth", "predicted", "class_labels"].map(|key| {
+                let codes = codes(&f[key]).into_iter();
+                codes.map(Value::from).collect::<Vec<_>>()
+            });
+            withhold_undefined(&mut expected, &truth, &predicted, &classes);
             distributions.push(probs);
             report
         } else {
-            let mut report =
-                dag::score_regression_prediction_block(&block, &targets, &metrics).unwrap();
-            report.withhold_undefined_fold_r2(&targets);
             if (0..block.target_names.len()).any(|k| {
                 targets
                     .values
@@ -377,8 +410,9 @@ fn run_scores(folds: &[Value], pool: &Value, i: usize) {
                     .all(|row| row[k] == targets.values[0][k])
             }) {
                 expected["r2"] = Value::Null;
+                expected["explained_variance"] = Value::Null;
             }
-            report
+            dag::score_regression_prediction_block(&block, &targets, &metrics).unwrap()
         };
         check(
             &json!(report.metrics),
@@ -482,53 +516,65 @@ fn recipe(case: &Value) -> (Value, Value) {
     (data, json!({"schema":"dag-ml.pipeline-dsl.v1","dsl":steps}))
 }
 
-fn check_run(case: &Value, run: &Value) {
+fn check_run(case: &Value, run: &Run) {
     let name = case["name"].as_str().unwrap();
-    let rows = run["results"]["predictions"].as_array().unwrap();
+    let store = run.store();
+    let target = store.models[0].outputs[0].targets[0] as usize;
+    let classes = store.samples.targets[target].classes.as_ref();
+    let number = |class: &Value| {
+        let mut names = classes.unwrap().iter();
+        names.position(|name| class == name.as_str()).unwrap()
+    };
     for (fold, expected) in case["expected"].as_object().unwrap() {
-        let part = if fold == "final" { "test" } else { "val" };
-        let row = rows
-            .iter()
-            .find(|r| r["fold_id"] == *fold && r["partition"] == part)
-            .unwrap();
-        let mut wanted = expected.clone();
-        let metrics = &row["scores"][part];
+        // The fixture calls `avg` the predictions of all the folds, and `final` the refit.
+        let line = run.line(match fold.as_str() {
+            "final" => json!({"partition":"test","fold":"refit"}),
+            "avg" => json!({"partition":"cv","fold":"folds"}),
+            fold => json!({"partition":"cv","fold":fold}),
+        });
         let keys: &[&str] = if case["model"] == "ridge" {
             &["rmse", "mse", "mae", "r2"]
         } else {
             &["accuracy", "balanced_accuracy", "f1"]
         };
+        let mut wanted = expected.clone();
         wanted
             .as_object_mut()
             .unwrap()
             .retain(|k, _| keys.contains(&k.as_str()));
-        check(metrics, &wanted, &format!("{name} run {fold}"));
-        let matrix = |key: &str, n: usize| {
-            row[key]
-                .as_array()
-                .unwrap()
-                .chunks(n)
-                .map(|r| json!(r))
-                .collect::<Value>()
-        };
-        let indices = row["sample_indices"].as_array().unwrap();
-        let truth: Value = indices
+        let scores = keys.iter().map(|key| (*key, line_score(store, &line, key)));
+        let scores = scores.map(|(key, score)| (key, score.ok()));
+        let scores = json!(BTreeMap::from_iter(scores));
+        check(&scores, &wanted, &format!("{name} run {fold}"));
+        let places = line["places"].as_array().unwrap();
+        let truth: Value = places
             .iter()
             .map(|i| case["truth"][i.as_u64().unwrap() as usize].clone())
             .collect();
         let mut input = match case["classes"].as_array() {
             Some(axis) => {
-                let mut input = json!({"task":"classification","truth":truth,"predicted":row["y_pred"],
+                let predicted = line["predicted"].as_array().unwrap().iter();
+                let predicted = predicted.map(number).collect::<Vec<_>>();
+                let mut input = json!({"task":"classification","truth":truth,"predicted":predicted,
                     "class_labels":(0..axis.len()).collect::<Vec<_>>()});
                 if case["model"] == "pls_logistic" {
-                    input["predicted"] = matrix("y_proba", axis.len());
+                    // A class that a fold did not learn has no column.
+                    let learned = line["probabilities"]["classes"].as_array().unwrap().iter();
+                    let learned = learned.map(number).collect::<Vec<_>>();
+                    let rows = line["probabilities"]["values"].as_array().unwrap().iter();
+                    let rows = rows.map(|row| {
+                        let mut whole = vec![json!(0.); axis.len()];
+                        for (class, value) in learned.iter().zip(row.as_array().unwrap()) {
+                            whole[*class] = value.clone();
+                        }
+                        json!(whole)
+                    });
+                    input["predicted"] = rows.collect();
                     input["prediction_kind"] = json!("probabilities");
                 }
                 input
             }
-            None => {
-                json!({"task":"regression","truth":truth,"predicted":matrix("y_pred",case["columns"].as_array().unwrap().len())})
-            }
+            None => json!({"task":"regression","truth":truth,"predicted":line["predicted"]}),
         };
         if case["kind"] == "masked" && fold == "final" {
             for key in ["truth", "predicted"] {
@@ -602,10 +648,11 @@ fn check_calibration(case: &Value, calibration: Value, prediction: &Value) {
 fn check_operations(case: &Value, library: &Path) {
     use crate::n4a_owner_native::{predict_rows, recipe_archive};
     use crate::pipeline_uncertainty::calibrate;
+    use crate::run_folder::ModelPlace;
     let (data, pipeline) = recipe(case);
     let name = case["name"].as_str().unwrap();
     let request = json!({"dataset":data,"pipeline":pipeline});
-    let run = crate::pipeline_workflow::run(&request, "spectra", library, "scores");
+    let run = crate::test_results::run(&request, "spectra", library, "scores");
     if case["kind"] == "both" {
         let error = run.unwrap_err().to_string();
         assert!(error.contains("one target"), "{name} run: {error}");
@@ -621,7 +668,7 @@ fn check_operations(case: &Value, library: &Path) {
     if repeat {
         let again =
             workflow::retrain(json!({"model":run,"dataset":data}), library, "again").unwrap();
-        check_run(case, &again);
+        check_run(case, &Run(again));
         let mut train = selected(&data, Some(&json!({"partition":"train"}))).unwrap();
         train["fold_ids"] = json!(vec![Value::Null; 9]);
         let (metric, space) = if case["model"] == "ridge" {
@@ -633,7 +680,7 @@ fn check_operations(case: &Value, library: &Path) {
         search["pipeline"]["tuning"] =
             json!({"engine":"n4m","sampler":"grid","metric":metric,"space":space});
         let searched = workflow::run(&search, "spectra", library, "search");
-        let trial = &searched.unwrap()["training_outcome"]["variant_records"][0];
+        let trial = &searched.unwrap().record["training_outcome"]["variant_records"][0];
         check(
             trial,
             &json!({"score":case["expected"]["final"][metric]}),
@@ -643,7 +690,7 @@ fn check_operations(case: &Value, library: &Path) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("model.n4a");
     let archive = recipe_archive(&run, Default::default()).unwrap();
-    crate::results::publish_archive(&archive, &path).unwrap();
+    std::fs::write(&path, archive.archive_bytes()).unwrap();
     let pred = predict_rows(&archive, &json!({"dataset":test}), library, "p").unwrap();
     if repeat {
         let why = workflow::explain(&json!({"model":run,"dataset":test}), library, "why");
@@ -778,13 +825,22 @@ fn check_operations(case: &Value, library: &Path) {
     }
     for (i, (test, file)) in queries
         .iter()
-        .flat_map(|data| [None, Some(path.as_path())].map(|file| (data, file)))
+        .flat_map(|data| {
+            [
+                None,
+                Some(ModelPlace {
+                    path: &path,
+                    id: None,
+                }),
+            ]
+            .map(|file| (data, file))
+        })
         .enumerate()
     {
         let destination = dir.path().join(format!("calibrated-{i}.n4a"));
         let mut request = json!({"dataset":test,"scenarios":[]});
         if file.is_none() {
-            request["model"] = run.clone();
+            request["model"] = (*run).clone();
         }
         let report = robustness(
             &request.to_string(),
@@ -813,10 +869,9 @@ fn check_operations(case: &Value, library: &Path) {
             "cal",
             Default::default(),
         );
-        let refusal = match (case["model"].as_str(), case["kind"].as_str()) {
-            (Some("pls_lda"), _) => Some("no class probabilities"),
-            (_, Some("masked")) => Some("cannot name a group or a class"),
-            (_, Some("missing")) => Some("not a number"),
+        let refusal = match case["kind"].as_str() {
+            Some("masked") => Some("cannot name a group or a class"),
+            Some("missing") => Some("not a number"),
             _ => None,
         };
         if let Some(reason) = refusal {

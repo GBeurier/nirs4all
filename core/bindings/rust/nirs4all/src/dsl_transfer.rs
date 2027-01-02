@@ -372,7 +372,7 @@ fn rows(record: &Value, source: &Value, partition: &str) -> Result<NumericMatrix
     Ok(NumericMatrix {
         rows: kept.len(),
         cols: kept.first().map_or(0, Vec::len),
-        values: kept.concat(),
+        values: kept.concat().into(),
     })
 }
 
@@ -487,7 +487,7 @@ pub(super) fn choose(
             .collect::<Vec<_>>()
     };
     let owned = |x: NumericMatrix| n4m::Matrix {
-        data: x.values,
+        data: x.values.into_vec(),
         rows: x.rows,
         cols: x.cols,
     };

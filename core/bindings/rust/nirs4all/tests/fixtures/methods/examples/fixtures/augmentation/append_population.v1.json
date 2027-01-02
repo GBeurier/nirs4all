@@ -10,16 +10,6 @@
   "description": "Append-mode training augmentation: the same declared population (raw fit rows in scheduler view order, then one generated row per origin) through the Rust native augmenter node and the JS/WASM controller. Expected values are written by the dag-ml-core test appending_population_matches_the_shared_cross_binding_fixture with DAGML_REGENERATE_APPEND_FIXTURE=1.",
   "expected": {
     "fold:0": {
-      "generated_ids": [
-        "aug:61fd0e764c41e5cf0e985d7852e1fa68",
-        "aug:d56199099ec5575a094b20274cb6e564",
-        "aug:7b8720cd3813af924bf8c79be8c4039f",
-        "aug:2dc0f62ee0c54143794a7f6ea27af307",
-        "aug:d2db8ea160284653a01e7d6a099402ec",
-        "aug:e7e9f2d6e28aebc1e486171f66eff3af",
-        "aug:bee470e98e4e2ada0f64444b8b8db8ae",
-        "aug:28ca5475a8f970f6f38c3229ab7f9b8f"
-      ],
       "generated_x_sha256": "0f880eb8c6395386e0d4788a29ed1fca6392f119a5be7e91f4d2ca9471870041",
       "generated_y_sha256": "4dfc21c7dea5e5c58924bbe7005d3bac8936331016816af2740ff9a87d2dfe69",
       "partners": [
@@ -33,24 +23,24 @@
         "sample:9"
       ],
       "primary_weights_sha256": "378dcd42b25558373248c5ca9aa779e9d39c93b6d2fbfcaf19c09c49caedfd9a",
-      "validation_predictions": [
-        3.1704061575969202,
-        3.475217648884676,
-        2.854782500331977,
-        1.6087585385754033
-      ]
-    },
-    "fold:1": {
       "generated_ids": [
-        "aug:3882c2e484d4b571f579ed84594a32d0",
-        "aug:3f1f85dc5c3531bda01d0532cef9c2bd",
-        "aug:6e749f0561670eb97a64a6336ef71b3a",
-        "aug:44296ce63fd5310e94d8f01f0339c13d",
-        "aug:87cf31a6b71d3bee9d36bfe4d8801ba9",
-        "aug:0fc6a7b23c671a4b9f8175b6e701690f",
+        "aug:61fd0e764c41e5cf0e985d7852e1fa68",
+        "aug:d56199099ec5575a094b20274cb6e564",
+        "aug:7b8720cd3813af924bf8c79be8c4039f",
+        "aug:2dc0f62ee0c54143794a7f6ea27af307",
+        "aug:d2db8ea160284653a01e7d6a099402ec",
+        "aug:e7e9f2d6e28aebc1e486171f66eff3af",
         "aug:bee470e98e4e2ada0f64444b8b8db8ae",
         "aug:28ca5475a8f970f6f38c3229ab7f9b8f"
       ],
+      "validation_predictions": [
+        3.17040615759692,
+        3.4752176488846764,
+        2.854782500331976,
+        1.6087585385754029
+      ]
+    },
+    "fold:1": {
       "generated_x_sha256": "eaaab168431010586d60c83f749e2398e9ae6e15c47e7c2dc9ac39e9bdaa5557",
       "generated_y_sha256": "5c5afa072859893aa4fc29c88619f3f832f5e75460d48f91ca0d886836680fe1",
       "partners": [
@@ -64,24 +54,24 @@
         "sample:9"
       ],
       "primary_weights_sha256": "378dcd42b25558373248c5ca9aa779e9d39c93b6d2fbfcaf19c09c49caedfd9a",
+      "generated_ids": [
+        "aug:3882c2e484d4b571f579ed84594a32d0",
+        "aug:3f1f85dc5c3531bda01d0532cef9c2bd",
+        "aug:6e749f0561670eb97a64a6336ef71b3a",
+        "aug:44296ce63fd5310e94d8f01f0339c13d",
+        "aug:87cf31a6b71d3bee9d36bfe4d8801ba9",
+        "aug:0fc6a7b23c671a4b9f8175b6e701690f",
+        "aug:bee470e98e4e2ada0f64444b8b8db8ae",
+        "aug:28ca5475a8f970f6f38c3229ab7f9b8f"
+      ],
       "validation_predictions": [
-        2.129224726728193,
+        2.129224726728194,
         3.433071162592096,
         3.4269164318892407,
         2.213556331243731
       ]
     },
     "fold:2": {
-      "generated_ids": [
-        "aug:3882c2e484d4b571f579ed84594a32d0",
-        "aug:3f1f85dc5c3531bda01d0532cef9c2bd",
-        "aug:6e749f0561670eb97a64a6336ef71b3a",
-        "aug:44296ce63fd5310e94d8f01f0339c13d",
-        "aug:03140cb1dfe77fdfac89dd6b9127b52b",
-        "aug:d56199099ec5575a094b20274cb6e564",
-        "aug:7b8720cd3813af924bf8c79be8c4039f",
-        "aug:6b3376518fb40dac7dd6f95095899571"
-      ],
       "generated_x_sha256": "5f64c45fdd1ee9869e7fcd7e8f614b107162da59b359c349180d300cb41c4fd5",
       "generated_y_sha256": "37392aa35128a702240e1a776214a553ae50fc8f7d3bf0b89d0416e73b79ea7e",
       "partners": [
@@ -95,11 +85,21 @@
         "sample:3"
       ],
       "primary_weights_sha256": "378dcd42b25558373248c5ca9aa779e9d39c93b6d2fbfcaf19c09c49caedfd9a",
+      "generated_ids": [
+        "aug:3882c2e484d4b571f579ed84594a32d0",
+        "aug:3f1f85dc5c3531bda01d0532cef9c2bd",
+        "aug:6e749f0561670eb97a64a6336ef71b3a",
+        "aug:44296ce63fd5310e94d8f01f0339c13d",
+        "aug:03140cb1dfe77fdfac89dd6b9127b52b",
+        "aug:d56199099ec5575a094b20274cb6e564",
+        "aug:7b8720cd3813af924bf8c79be8c4039f",
+        "aug:6b3376518fb40dac7dd6f95095899571"
+      ],
       "validation_predictions": [
         1.1760726122781409,
         0.5858760732815025,
-        -0.09419926757604924,
-        -0.07790820127752446
+        -0.09419926757604935,
+        -0.07790820127752451
       ]
     }
   },

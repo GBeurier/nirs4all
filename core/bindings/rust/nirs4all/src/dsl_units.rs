@@ -4,7 +4,9 @@
 //! learns when every unit has the same number of rows.
 use super::*;
 use crate::methods_contracts::{MethodStep, N4mManifestMethod};
-use dag_ml_core::{ControllerCapability, NodeKind, SampleRelationSet, INDEPENDENT_UNIT_KEY};
+use dag_ml_core::{
+    ControllerCapability, NodeKind, SampleRelationSet, TrainingTask, INDEPENDENT_UNIT_KEY,
+};
 use serde_json::json;
 
 /// Whether an independent unit has several of these rows.
@@ -44,13 +46,29 @@ pub(super) fn weigh_step(method: &N4mManifestMethod, step: &mut MethodStep) -> R
     Ok(())
 }
 
-/// Ask DAG-ML to count each unit once, when a unit has several training or test rows.
+/// The rows of each unit, whose mean prediction or most frequent class has the scores of the results,
+/// as in the choice of the model.
+pub(super) fn units(
+    record: &Value,
+    task: TrainingTask,
+) -> Result<super::dsl_aggregation::Scans, String> {
+    let method = match task {
+        TrainingTask::Classification => "vote",
+        TrainingTask::Regression => "mean",
+    };
+    super::dsl_aggregation::Aggregate::deserialize(&json!({"method": method}))
+        .map_err(|error| error.to_string())?
+        .scans(record)
+}
+
+/// Ask DAG-ML to count each unit once, when a unit has several training or test rows. False when
+/// every row is a unit.
 pub(super) fn count_once(
     request: &mut TrainingRequest,
     provider: &DatasetPackageMethodsProvider,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if !provider.run_relations().into_iter().any(repeats) {
-        return Ok(());
+        return Ok(false);
     }
     for manifest in &mut request.controller_manifests {
         // A step without weights checks the units of its fit. When only test units have several
@@ -64,7 +82,8 @@ pub(super) fn count_once(
     let names = names.flat_map(|output| output.target_names.clone());
     let targets = provider.training_targets(&names.collect::<Vec<_>>())?;
     let counted = request.count_units_once(provider.relations(), &targets);
-    counted.map_err(|error| error.to_string())
+    counted.map_err(|error| error.to_string())?;
+    Ok(true)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

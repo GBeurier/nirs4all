@@ -286,6 +286,7 @@ pub(super) fn search(
     let run = || {
         let search = StructureSearch::new(request, recipe)?;
         let mut controllers = RuntimeControllerRegistry::new();
+        crate::methods::host_metric::register(&mut controllers)?;
         let store = crate::methods::register_host_feature_store(
             &mut controllers,
             runtime,

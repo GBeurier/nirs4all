@@ -444,7 +444,7 @@ fn the_command_explains_an_archive() {
     let folder = tempfile::tempdir().unwrap();
     let path = |name: &str| folder.path().join(name);
     let sealed = crate::n4a_owner_native::recipe_archive(&record, Default::default()).unwrap();
-    crate::results::publish_archive(&sealed, &path("model.n4a")).unwrap();
+    std::fs::write(path("model.n4a"), sealed.archive_bytes()).unwrap();
     let request = json!({"dataset": data, "options": {"group_width": 3}});
     std::fs::write(path("input.json"), request.to_string()).unwrap();
     let mut command: Vec<std::ffi::OsString> = vec!["explain".into()];

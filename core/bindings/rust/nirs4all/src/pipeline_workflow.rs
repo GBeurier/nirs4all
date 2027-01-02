@@ -14,6 +14,7 @@ mod dsl_more_rows;
 #[path = "dsl_pipeline.rs"]
 pub(crate) mod dsl_pipeline;
 pub use dsl_pipeline::pipeline_columns;
+pub(crate) use dsl_sources::training_columns;
 #[path = "dsl_repetitions.rs"]
 pub(crate) mod dsl_repetitions;
 #[path = "dsl_roles.rs"]
@@ -43,6 +44,7 @@ pub(crate) mod pipeline_steps;
 #[path = "training_dataset.rs"]
 mod training_dataset;
 use crate::conformal_rows::RowIdentity;
+use crate::run_output::RunOutput;
 #[cfg(not(target_arch = "wasm32"))]
 pub use dsl_transfer::transfer_choice;
 pub(crate) use fitted_pipeline::FittedPipeline;
@@ -51,13 +53,16 @@ pub use pipeline_explain::explain;
 pub(crate) use pipeline_explain::explanation_summary;
 pub use pipeline_steps::{transform, transform_pipeline_matrix, STEP_ROWS_SCHEMA};
 pub use training_dataset::trained_on;
-pub(crate) use training_dataset::{parent_of_plan, samples_of_plan, unnamed_of_plan};
+pub(crate) use training_dataset::{
+    parent_of_plan, samples_of_plan, unnamed_of_plan, IDENTITY, PARENT,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use dag_ml_core::{
-    ControllerManifest, GraphSpec, PortablePredictorPackage, TrainingOutcome, TrainingRequest,
+    ControllerManifest, DslTrainingRecipe, GraphSpec, PortablePredictorPackage, TrainingOutcome,
+    TrainingRequest,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -115,6 +120,7 @@ fn prepare_operation(
 > {
     use dag_ml_core as dag;
     let mut controllers = dag::RuntimeControllerRegistry::new();
+    crate::methods::host_metric::register(&mut controllers).map_err(|e| e.to_string())?;
     let runtime =
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
     let operands = operand_bindings(request, provider);
@@ -375,7 +381,7 @@ pub fn run(
     source_id: &str,
     library: &Path,
     run_id: &str,
-) -> Result<Value, RunError> {
+) -> Result<RunOutput, RunError> {
     if record.get("retrain_of").is_some() {
         let mut request = record.clone();
         let model = request
@@ -393,19 +399,19 @@ fn run_record(
     source_id: &str,
     library: &Path,
     run_id: &str,
-) -> Result<Value, RunError> {
+) -> Result<RunOutput, RunError> {
     if record.get("pipelines").is_some() || record.get("datasets").is_some() {
         return crate::runs::run_pairs(record, source_id, library, run_id);
     }
-    let run = dsl_pipeline::run_dsl_pipeline(record, source_id, library, run_id)?;
-    Ok(match crate::read_run::inner_output(&record["retrain_of"]) {
-        Some(node) => crate::read_run::with_output(&run, node)?,
-        None => run,
-    })
+    let mut run = dsl_pipeline::run_dsl_pipeline(record, source_id, library, run_id)?;
+    if let Some(node) = crate::run_output::inner_output(&record["retrain_of"]) {
+        run.record = crate::run_output::with_output(&run.record, node)?;
+    }
+    Ok(run)
 }
 
 /// Train the saved recipe again with the folds, operands and seed of this request.
-pub fn retrain(mut request: Value, library: &Path, run_id: &str) -> Result<Value, String> {
+pub fn retrain(mut request: Value, library: &Path, run_id: &str) -> Result<RunOutput, String> {
     use crate::n4a_owner_native::RetrainMode;
     let fields = request
         .as_object_mut()
@@ -446,7 +452,7 @@ fn rerun(
     source_id: &str,
     library: &Path,
     run_id: &str,
-) -> Result<Value, RunError> {
+) -> Result<RunOutput, RunError> {
     let package = validate_pipeline(&model)?;
     let bundle = &package.execution_bundle;
     let states = bundle.refit_artifacts.iter();
@@ -454,14 +460,58 @@ fn rerun(
     let graph = &package.effective_plan.graph_plan.graph;
     crate::n4a_owner_native::keep_trained(graph, &states.collect::<Vec<_>>());
     let config = &model["config"];
-    request["pipeline"] = config["pipeline"].clone();
+    let campaign = &package.effective_plan.campaign;
+    let (pipeline, told) = match campaign.is_without_samples() {
+        true => {
+            let rows = &request["dataset"];
+            recipe_of_file(campaign, &config["pipeline"], rows, rows)?
+        }
+        false => (config["pipeline"].clone(), Vec::new()),
+    };
+    request["pipeline"] = pipeline;
     let source = match source_id {
         "" => config["source_id"].as_str().ok_or("Invalid source ID")?,
         named => named,
     };
     let source = source.to_owned();
     request["retrain_of"] = model;
-    with_options(&request, || run_record(&request, &source, library, run_id))
+    let mut run = with_options(&request, || run_record(&request, &source, library, run_id))?;
+    tell(&mut run, told);
+    Ok(run)
+}
+
+/// The recipe of a model file for a new training, and what the training tells: the file does not
+/// name the samples of the first data. `given` is the dataset of the user, and `rows` the one that
+/// the model reads.
+pub(crate) fn recipe_of_file(
+    campaign: &dag_ml_core::CampaignSpec,
+    recipe: &Value,
+    given: &Value,
+    rows: &Value,
+) -> Result<(Value, Vec<String>), String> {
+    let written = DslTrainingRecipe::deserialize(recipe).map_err(|e| e.to_string())?;
+    if written
+        .tuning
+        .is_some_and(|tuning| tuning.intervals().is_some())
+    {
+        return Err("the rows that calibrated and scored the trials of `tuning` belong to the first data. Run the recipe on the new data with its own `calibration_data` and `score_data`, or retrain with the mode `transfer`, which keeps the parameters".into());
+    }
+    let known = serde_json::json!(campaign.metadata);
+    let first = dsl_rows::first_rows(&Value::Null, &known, given);
+    let joined = nirs4all_io_core::source_scans::joined_record(rows)?;
+    let read = joined.as_ref().map_or(rows, |(rows, _)| rows);
+    let (recipe, other_folds) = dsl_rows::recipe_for_rows(recipe, read, Some(&first))?;
+    let mut told = campaign.left_out_with_samples();
+    told.extend(other_folds);
+    Ok((recipe, told))
+}
+
+/// Write these warnings in the results of a run.
+pub(crate) fn tell(run: &mut RunOutput, warnings: Vec<String>) {
+    for store in &mut run.stores {
+        let told = &mut std::sync::Arc::make_mut(store).run.warnings;
+        told.extend(warnings.iter().cloned());
+    }
 }
 
 /// Prepare the rows and split of one run, before any model learns.
@@ -568,37 +618,9 @@ pub(crate) fn prediction_columns(answer: &mut Value) {
 /// columns are not read. A `dataset` holds the rows with their sources and metadata;
 /// a model of several sources needs it.
 pub fn predict(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
-    if let Some(answer) = predict_unscored(record, None, library, run_id)? {
-        return Ok(answer);
-    }
     runtime_for_series(record, library)?;
     let rows = read_rows(record, "predict", &[], None)?;
     answer_rows(record, rows, library, run_id)
-}
-
-/// The predictions of a run without a score, whose model is an archive.
-fn predict_unscored(
-    record: &Value,
-    x: Option<&dag_ml_core::NumericMatrix>,
-    library: &Path,
-    run_id: &str,
-) -> Result<Option<Value>, String> {
-    let Some(archive) = dsl_unscored::archive_of(&record["model"])? else {
-        return Ok(None);
-    };
-    let budget = crate::n4a::N4aMemoryBudget::host_allocator();
-    let archive = crate::n4a::open_owned_n4a_bytes(archive.into(), budget);
-    let fields = record.as_object().into_iter().flatten();
-    let fields = fields.filter(|(name, _)| *name != "model" && (x.is_none() || *name != "x"));
-    let mut rows: serde_json::Map<_, _> = fields.map(|(k, v)| (k.clone(), v.clone())).collect();
-    if let Some(x) = x {
-        let values = x.values.chunks(x.cols.max(1)).collect::<Vec<_>>();
-        rows.insert("x".into(), serde_json::json!(values));
-    }
-    let archive = archive.map_err(|error| error.to_string())?;
-    crate::n4a_owner_native::predict_rows(&archive, &rows.into(), library, run_id)
-        .map(Some)
-        .map_err(|error| error.to_string())
 }
 
 /// The predictions of the `rows` of a request, with what tells these rows from others.
@@ -613,7 +635,7 @@ fn answer_rows(
         FittedPipeline::open(&record["model"], library, run_id)?.answer(rows, run_id)?;
     identity.write_to(&mut answer);
     prediction_columns(&mut answer);
-    answer["model_name"] = crate::read_run::model_name(&record["model"]).into();
+    answer["model_name"] = crate::run_output::model_name(&record["model"]).into();
     Ok(answer)
 }
 
@@ -626,9 +648,6 @@ pub fn predict_pipeline_matrix(
 ) -> Result<Value, String> {
     if record.get("mask").is_some() {
         return pipeline_explain::predict_masks(record, x, library, run_id);
-    }
-    if let Some(answer) = predict_unscored(record, Some(&x), library, run_id)? {
-        return Ok(answer);
     }
     let rows = read_rows(record, "predict", &[], Some(x))?;
     answer_rows(record, rows, library, run_id)
@@ -666,8 +685,9 @@ fn read_rows(
     };
     if record.as_object().is_none_or(|fields| {
         let is_known = |name: &str| known.contains(&name) || optional.contains(&name);
-        known[..2].iter().any(|name| !fields.contains_key(*name))
-            || !fields.keys().all(|name| is_known(name))
+        // A matrix comes beside the request.
+        let is_given = |name: &str| fields.contains_key(name) || name == "x" && x.is_some();
+        !known[..2].iter().all(|name| is_given(name)) || !fields.keys().all(|name| is_known(name))
     }) {
         return Err(invalid_rows(record, &format!(
             "{command} requires model and dataset, or model and x, and then accepts sample_ids and metadata"

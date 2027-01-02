@@ -3,12 +3,12 @@
 
 #![allow(clippy::useless_conversion)] // PyO3's exported-function wrapper converts PyErr to itself.
 
-mod fitted;
 mod generation;
 mod host;
 mod methods;
 mod onnx_linear;
 mod onnx_neural;
+mod results;
 mod roles;
 use std::borrow::Cow;
 use std::io::{Read, Write};
@@ -25,7 +25,6 @@ use nirs4all::n4a_file::{
     N4aMemberReader, N4aMemberSource, N4aStreamBase, N4aStreamInput, N4aStreamRequest,
 };
 use nirs4all::n4a_owner_portable::n4a_container_view;
-use nirs4all::RetrainMode;
 use pyo3::{
     buffer::PyBuffer,
     exceptions::{PyKeyError, PyTypeError, PyValueError},
@@ -222,12 +221,6 @@ fn payload<'a>(item: &'a Bound<'_, PyAny>) -> PyResult<Payload<'a>> {
         .map_err(|_| PyTypeError::new_err("a member must be bytes or an os.PathLike"))
 }
 
-/// Replay one n4a entrypoint through Core's owner admission. `record=None`
-/// selects the stored input; bytes select an external record. The training
-/// schema policy never ignores a present bad anchor. `sample_ids` are the
-/// selected partition's IDs in IO record order, outside the signed replay.
-mod experiment;
-
 /// The format and bytes of a chart description or picture.
 #[pyfunction]
 #[pyo3(signature = (input, format, methods_library_path=None, hosts=Vec::new()))]
@@ -244,35 +237,25 @@ fn chart_json<'py>(
         .transpose()
         .map_err(|error| PyValueError::new_err(error.to_string()))?;
     let (kind, chart) = host::run_with(py, hosts, || {
-        nirs4all::charts::chart_output(input, format).map_err(Into::into)
+        nirs4all::charts::chart_output(input, None, format).map_err(Into::into)
     })?;
     Ok((kind, PyBytes::new(py, &chart)))
 }
 
 /// Shared Rust dispatcher used when no external CLI was requested.
-/// `hosts` run the operators that Methods does not have. With `states`, the files of the
-/// command have `null` for each fitted state: these are the ones of its input, and the answer
-/// gives the ones of its output by their SHA-256. Without `states`, the files are complete.
+/// `hosts` run the operators that Methods does not have.
 #[pyfunction]
-#[pyo3(signature = (args, hosts=Vec::new(), states=None))]
-fn execute_archive_command<'py>(
-    py: Python<'py>,
+#[pyo3(signature = (args, hosts=Vec::new()))]
+fn execute_archive_command(
+    py: Python<'_>,
     args: Vec<String>,
     hosts: Vec<Bound<'_, PyAny>>,
-    states: Option<Vec<pyo3::pybacked::PyBackedBytes>>,
-) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
+) -> PyResult<()> {
     let args = args.into_iter().map(std::ffi::OsString::from);
-    let run = || {
-        host::attempt(py, hosts, || {
-            nirs4all::archive_command::execute_archive_command(args).map_err(|e| e.to_string())
-        })?
-        .map_err(|message| host::command_refused(py, message))
-    };
-    let Some(states) = states else {
-        return run().map(|()| None);
-    };
-    let (_, made) = host::beside(py, states, || run().map(|()| String::new()))?;
-    Ok(Some(made))
+    host::attempt(py, hosts, || {
+        nirs4all::archive_command::execute_archive_command(args).map_err(|e| e.to_string())
+    })?
+    .map_err(|message| host::command_refused(py, message))
 }
 
 /// File-backed validated owner-neutral `.n4a` container.
@@ -707,8 +690,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(chart_json, module)?)?;
     module.add_function(wrap_pyfunction!(execute_archive_command, module)?)?;
     generation::register(module)?;
-    fitted::register(module)?;
-    module.add_class::<experiment::Experiment>()?;
+    results::register(module)?;
     module.add_class::<N4aFileHandle>()?;
     module.add_class::<N4aMemberStream>()?;
     module.add_function(wrap_pyfunction!(write_n4a_container, module)?)?;

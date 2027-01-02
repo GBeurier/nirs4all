@@ -315,7 +315,7 @@ fn param_value(kind: ParamType, value: &Value) -> Option<ParamValue> {
 }
 
 /// A context on the library of the runs: a direct call may be the first one of the process.
-fn context() -> Result<Context, String> {
+pub(crate) fn context() -> Result<Context, String> {
     crate::methods_library::select_methods_library()?;
     Context::new().map_err(native)
 }
@@ -1078,12 +1078,6 @@ mod tests {
         fixture(text).get("feature_names").is_none()
     }
 
-    fn methods110_predictions() -> Value {
-        fixture(include_str!(
-            "../tests/parity/expected/n4m_roles_methods110.json"
-        ))
-    }
-
     #[test]
     fn python_trained_named_envelope_keeps_column_identity_and_training_rows() {
         if !configured() {
@@ -1126,19 +1120,7 @@ mod tests {
         .unwrap();
         assert_eq!(refit.feature_names(), Some(names.as_slice()));
         let predicted = values(refit.predict(&x_test, m, Some(&refs(&names))).unwrap());
-        let fresh = super::tests::fixture(include_str!(
-            "../tests/parity/expected/n4m_roles_v8_named_refit_methods139.json"
-        ));
-        assert_eq!(
-            format!(
-                "{:x}",
-                Sha256::digest(include_bytes!(
-                    "../tests/parity/fixtures/n4m_roles_v8_python_named.json"
-                ))
-            ),
-            fresh["input_sha256"].as_str().unwrap()
-        );
-        assert!(max_diff(&predicted, &numbers(&fresh["predict"])) <= 1e-9);
+        assert!(max_diff(&predicted, &expected) <= 1e-9);
     }
 
     #[test]
@@ -1202,12 +1184,7 @@ mod tests {
             panic!("expected values");
         };
         assert_eq!(*cols, 2);
-        assert!(
-            max_diff(
-                data,
-                &rows(&methods110_predictions()["multi_target"]["predict"]).0
-            ) <= 1e-9
-        );
+        assert!(max_diff(data, &rows(&case["predict"]).0) <= 1e-9);
         let replayed = N4mRolePipeline::from_json(&fitted.to_json(false).unwrap()).unwrap();
         assert_eq!(replayed.predict(&x_test, m, None).unwrap(), predicted);
     }

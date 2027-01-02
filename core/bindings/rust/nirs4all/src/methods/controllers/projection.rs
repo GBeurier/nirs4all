@@ -805,7 +805,12 @@ impl Layout {
         if !method.roles.contains(&N4mRole::Augmenter) {
             for (column, name) in rows.target_names.iter().enumerate() {
                 if let Some(labels) = self.data.classes.get(name) {
-                    for row in y.to_mut().values.chunks_mut(rows.target_names.len()) {
+                    for row in y
+                        .to_mut()
+                        .values
+                        .to_mut()
+                        .chunks_mut(rows.target_names.len())
+                    {
                         row[column] = labels.partition_point(|v| *v < row[column]) as f64;
                     }
                 }
@@ -1165,7 +1170,7 @@ impl Layout {
                 Ok(NumericMatrix {
                     cols: values.len() / n,
                     rows: n,
-                    values,
+                    values: values.into(),
                 })
             })
             .transpose()?;
@@ -1267,7 +1272,7 @@ mod tests {
             x: NumericMatrix {
                 rows: ids.len(),
                 cols: 1,
-                values: vec![0.; ids.len()],
+                values: vec![0.; ids.len()].into(),
             },
             y: None,
             target_names: vec![],

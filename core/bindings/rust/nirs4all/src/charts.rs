@@ -10,8 +10,10 @@ use dag_ml_core::DslChartRenderer;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::ask::Results;
+
 #[path = "charts/data.rs"]
-mod data;
+pub(crate) mod data;
 #[path = "charts/diagram.rs"]
 mod diagram;
 #[path = "charts/draw.rs"]
@@ -20,13 +22,11 @@ mod draw;
 pub(crate) mod explanation;
 pub use explanation::explanation_figures;
 #[path = "charts/numbers.rs"]
-mod numbers;
-#[path = "charts/predictions.rs"]
-mod predictions;
+pub(crate) mod numbers;
+#[path = "charts/of_run.rs"]
+pub(crate) mod of_run;
 #[path = "charts/preprocessings.rs"]
 mod preprocessings;
-#[path = "charts/scores.rs"]
-mod scores;
 #[path = "charts/steps.rs"]
 mod steps;
 
@@ -35,7 +35,7 @@ pub use preprocessings::{
     PreprocessingMeasures, PreprocessingPair, PreprocessingPlane, PreprocessingSets,
     PreprocessingSummary,
 };
-pub(crate) use steps::{Rows, StepCharts};
+pub(crate) use steps::{removed_rows, Rows, StepCharts};
 
 pub const CHART_SCHEMA: &str = "nirs4all.chart.v1";
 
@@ -169,8 +169,7 @@ pub enum Marks {
     Cells { texts: Vec<Vec<String>> },
 }
 
-/// The choices of a chart. A chart ignores the names that it does not use, except `by_repetition`,
-/// which is refused on a chart without predictions.
+/// The choices of a chart. A chart ignores the names that it does not use.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ChartOptions {
@@ -179,42 +178,19 @@ pub struct ChartOptions {
     /// The recipe whose folds to show, with the same optional seed as a run.
     pub pipeline: Option<Value>,
     pub random_state: Option<u64>,
-    /// Metric shown, and used to rank. By default the selection metric of the run.
-    pub metric: Option<String>,
-    /// Partition that ranks the models: `val` by default.
-    pub rank_partition: Option<String>,
     /// Partition shown: `train`, `val` or `test`.
     pub partition: Option<String>,
-    /// `refit`, `cv` (each fold), `average` (of the folds) or `all`.
-    pub scope: Option<String>,
-    /// Number of models: 5 by default.
-    pub k: Option<usize>,
-    /// Keeps the results of one dataset or one model.
+    /// The dataset of the run to show, when the results have several.
     pub dataset: Option<String>,
-    pub model: Option<String>,
-    /// Axes of the heatmap: `dataset`, `model`, `steps` (those before the model), `branch`,
-    /// `config`, `variant`, `fold` or `partition`. The candlestick chart has `x` alone.
-    pub x: Option<String>,
-    pub y: Option<String>,
-    /// How a cell joins its scores: `mean` (default), `median`, `best` or `worst`.
-    pub aggregate: Option<String>,
-    /// Bars of the histogram: 20 by default.
-    pub bins: Option<usize>,
     /// Explanation bins count input columns, rounded to whole groups.
     pub bin_size: Option<f64>,
     pub bin_stride: Option<f64>,
     pub bin_aggregation: Option<String>,
     pub max_display: Option<usize>,
-    /// Shows one prediction for the rows of each sample.
-    #[serde(flatten)]
-    pub repetition: crate::results_read::Repetition,
 }
 
-/// A chart name with its options and its source. `result` is a run, an opened experiment,
-/// an explanation or the answer of [`compare_preprocessings`]. `dataset` is a dataset item
-/// or its public record.
-/// A list of answers in `result` shows the models of several runs. A chart of one run, such as
-/// `pipeline_diagram`, shows the winner on the requested dataset.
+/// A chart name with its options and its source. `result` is an explanation or the answer of
+/// [`compare_preprocessings`]. `dataset` is a dataset item or its public record.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChartRequest {
@@ -223,12 +199,17 @@ pub struct ChartRequest {
     pub options: ChartOptions,
     #[serde(default)]
     pub result: Value,
+    /// A folder of results, for a program that does not hold them.
+    #[serde(default)]
+    pub results: Option<std::path::PathBuf>,
     #[serde(default)]
     pub dataset: Value,
 }
 
-/// Describe one chart. Bins, means and quantiles need a configured Methods runtime.
-pub fn describe(request: &ChartRequest) -> Result<Chart> {
+/// Describe one chart of a dataset, of a recipe or of an explanation. `results` are those of a run
+/// on this dataset, for its folds and the rows that it removed. The charts of results alone are
+/// answers of [`crate::ask::ask`]. Bins, means and quantiles need a configured Methods runtime.
+pub fn describe(request: &ChartRequest, results: Option<&Results>) -> Result<Chart> {
     let options = &request.options;
     let result = &request.result;
     if options.pipeline.is_some() {
@@ -241,82 +222,21 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
     } else if options.random_state.is_some() {
         return Err("`random_state` needs a `pipeline`".into());
     }
-    let runs = result["runs"]
-        .as_array()
-        .or_else(|| result.as_array())
-        .map_or_else(|| std::slice::from_ref(result), Vec::as_slice);
-    let asked = |run: &&Value| {
-        let dataset = &run["results"]["predictions"][0]["dataset"];
-        dataset
-            .as_str()
-            .is_some_and(|name| options.names_dataset(name))
-    };
-    let selected;
-    let run = if runs.len() > 1
-        && matches!(
-            request.chart.as_str(),
-            "pipeline_diagram" | "folds" | "targets" | "spectral_distribution" | "exclusion_chart"
-        ) {
-        let eligible = runs
-            .iter()
-            .filter(|run| options.dataset.is_none() || asked(run));
-        selected = crate::read_run::final_model(
-            &serde_json::json!({"runs":eligible.collect::<Vec<_>>()}),
-            None,
-        )?;
-        &selected
-    } else {
-        runs.first().unwrap_or(&Value::Null)
-    };
     let dataset = &request.dataset;
     let record = if dataset.get("schema").is_some() {
         dataset
     } else {
         &dataset["dataset"]
     };
-    let folds = run["training_outcome"]["effective_plan"]["fold_set"]
-        .get("folds")
-        .unwrap_or(&dataset["folds"]);
-    let by = options.repetition.requested()?;
-    let joins = [
-        "observed_predicted",
-        "residuals",
-        "top_models",
-        "confusion_matrix",
-        "score_heatmap",
-        "score_distribution",
-        "candlestick",
-        "branch_summary",
-    ];
-    if by.is_some() && !joins.contains(&request.chart.as_str()) {
-        return Err(format!(
-            "`{}` shows no predictions: `by_repetition` is for the charts {}",
-            request.chart,
-            joins.join(", ")
-        ));
-    }
-    let read = |run: &Value| predictions::read(run)?.level(by);
-    let result = || {
-        let mut others = runs.iter().enumerate();
-        let first = others.next().map_or(&Value::Null, |(_, run)| run);
-        others.try_fold(read(first)?, |all, (at, run)| all.with(read(run)?, at))
-    };
+    let run = results.map(|results| of_run::run_of(results, options.dataset.as_deref()));
+    let run = run.transpose()?;
+    let of_run = run.map(of_run::folds);
+    let folds = of_run.as_ref().unwrap_or(&dataset["folds"]);
     let mut chart = match request.chart.as_str() {
-        "observed_predicted" => result()?.models(options, true, false),
-        "residuals" => result()?.models(options, false, true),
-        "top_models" => result()?.models(options, true, true),
-        "confusion_matrix" => result()?.confusion_matrix(options),
-        "score_heatmap" => scores::heatmap(&result()?, options),
-        "score_distribution" => scores::distribution(&result()?, options),
-        "candlestick" => scores::candlestick(&result()?, options),
-        "branch_summary" => scores::branches(&result()?, options),
-        "pipeline_diagram" if options.pipeline.is_none() => {
-            diagram::pipeline(&read(run)?, run, options)
-        }
         name @ ("spectral" | "beeswarm" | "waterfall") => {
-            explanation::check(name, run["additive"] != false)?;
+            explanation::check(name, result["additive"] != false)?;
             explanation::check_bins(name, options)?;
-            explanation::chart(name, run, options)
+            explanation::chart(name, result, options)
         }
         "spectra" => {
             let table = data::read(record, None, &request.chart)?;
@@ -343,6 +263,10 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
                     options.random_state,
                     &library,
                 )
+            } else if name == "pipeline_diagram" {
+                let text =
+                    "give the recipe as `pipeline`, or ask the result of a run for this chart";
+                return Err(text.into());
             } else {
                 let mut samples = data::read(record, None, &request.chart)?.samples;
                 samples.place_validation(folds);
@@ -353,7 +277,7 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
             }
         }
         name @ ("preprocessing_planes" | "preprocessing_measures" | "dataset_distances") => {
-            let comparison = Deserialize::deserialize(run).map_err(|error| {
+            let comparison = Deserialize::deserialize(result).map_err(|error| {
                 format!("`{name}` draws the answer of `compare_preprocessings`: {error}")
             })?;
             match name {
@@ -362,20 +286,19 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
                 _ => preprocessings::distances(&comparison),
             }
         }
-        "exclusion_chart" => steps::exclusion(record, run),
+        "exclusion_chart" => {
+            let run = run.ok_or("this chart needs the result of a run beside its `dataset`")?;
+            steps::exclusion(record, run)
+        }
         name @ ("augment_chart" | "augment_details_chart") => Err(format!(
             "`{name}` shows the copies that a run makes, and no result keeps their spectra: write \
              the step `{name}` in the recipe, after its `sample_augmentation`"
         )),
-        name => Err(format!("unknown chart `{name}`")),
+        name => Err(format!(
+            "no dataset and no recipe has the chart `{name}`. Those of results are made from the \
+             models of a run: `result.models.chart(...)`"
+        )),
     }?;
-    if let Some(by) = by {
-        chart.title.push_str(", scans joined");
-        if let Some(column) = by.by_repetition.as_str() {
-            chart.title.push_str(" by ");
-            chart.title.push_str(column);
-        }
-    }
     chart.chart.clone_from(&request.chart);
     chart.renderer.clone_from(&options.renderer);
     Ok(chart)
@@ -399,7 +322,7 @@ pub(crate) fn preview(
     for fold in folds.as_array_mut().into_iter().flatten() {
         // The names of the results of a run.
         let name = fold["fold_id"].as_str().unwrap_or_default();
-        fold["fold_id"] = crate::run_result::shown_name(name).into();
+        fold["fold_id"] = crate::run_store::fold_name(name).into();
     }
     let mut chart = data::folds(samples, &folds)?;
     chart.folds = folds;
@@ -408,11 +331,15 @@ pub(crate) fn preview(
 
 /// A chart from JSON: a [`ChartRequest`], or a description to draw.
 pub fn chart_json(input: &str, format: &str) -> Result<Vec<u8>> {
-    chart_output(input, format).map(|(_, bytes)| bytes)
+    chart_output(input, None, format).map(|(_, bytes)| bytes)
 }
 
 /// The file type and its content. With `auto`, use the renderer's format, PNG by default.
-pub fn chart_output(input: &str, format: &str) -> Result<(String, Vec<u8>)> {
+pub fn chart_output(
+    input: &str,
+    results: Option<&Results>,
+    format: &str,
+) -> Result<(String, Vec<u8>)> {
     let json = |error: serde_json::Error| error.to_string();
     let mut input: Value = serde_json::from_str(input).map_err(json)?;
     let chart = if input["schema"] == CHART_SCHEMA {
@@ -438,7 +365,9 @@ pub fn chart_output(input: &str, format: &str) -> Result<(String, Vec<u8>)> {
                 request.dataset = Value::Null;
             }
         }
-        describe(&request)?
+        let stored = request.results.as_deref().map(crate::run_folder::open);
+        let stored = stored.transpose()?;
+        describe(&request, results.or(stored.as_ref()))?
     };
     if format == "description" {
         return Ok((format.into(), serde_json::to_vec(&chart).map_err(json)?));
@@ -446,7 +375,7 @@ pub fn chart_output(input: &str, format: &str) -> Result<(String, Vec<u8>)> {
     picture(&chart, format)
 }
 
-fn picture(chart: &Chart, asked: &str) -> Result<(String, Vec<u8>)> {
+pub(crate) fn picture(chart: &Chart, asked: &str) -> Result<(String, Vec<u8>)> {
     let format = if asked == "auto" { "png" } else { asked };
     if let Some(renderer) = &chart.renderer {
         let name = renderer.name();
@@ -496,7 +425,7 @@ fn picture(chart: &Chart, asked: &str) -> Result<(String, Vec<u8>)> {
 }
 
 /// The colours of nirs4all-ui: one for each partition, then those of other categories.
-fn figure(title: String, columns: usize, panels: Vec<Panel>) -> Chart {
+pub(crate) fn figure(title: String, columns: usize, panels: Vec<Panel>) -> Chart {
     const OTHERS: [&str; 10] = [
         "#0d9488", "#2563eb", "#d97706", "#e11d48", "#7c3aed", "#059669", "#ea580c", "#0284c7",
         "#db2777", "#65a30d",
@@ -515,7 +444,7 @@ fn figure(title: String, columns: usize, panels: Vec<Panel>) -> Chart {
                 "increase" => "#ff0051",
                 "decrease" => "#008bfb",
                 "train" => "#0d9488",
-                "validation" => "#4f46e5",
+                "validation" | "cv" => "#4f46e5",
                 "test" => "#d97706",
                 "ideal" => "#6b7280",
                 "original" => "#94a3b8",
@@ -547,7 +476,7 @@ fn figure(title: String, columns: usize, panels: Vec<Panel>) -> Chart {
     }
 }
 
-fn axis(label: &str, categories: Option<Vec<String>>) -> Axis {
+pub(crate) fn axis(label: &str, categories: Option<Vec<String>>) -> Axis {
     Axis {
         label: label.into(),
         categories,
@@ -555,7 +484,7 @@ fn axis(label: &str, categories: Option<Vec<String>>) -> Axis {
     }
 }
 
-fn series(marks: Marks, color: &str, names: Vec<String>) -> Series {
+pub(crate) fn series(marks: Marks, color: &str, names: Vec<String>) -> Series {
     let color = Color::Category(color.into());
     Series {
         marks,
@@ -577,7 +506,7 @@ fn strings(value: &Value) -> Vec<String> {
     items(value).iter().map(text).collect()
 }
 
-fn range(values: impl IntoIterator<Item = f64>) -> Option<(f64, f64)> {
+pub(crate) fn range(values: impl IntoIterator<Item = f64>) -> Option<(f64, f64)> {
     let finite = values.into_iter().filter(|value| value.is_finite());
     finite.fold(None, |seen, value| {
         let (low, high) = seen.unwrap_or((value, value));

@@ -1,7 +1,7 @@
 //! What preprocessings change in the geometry of some datasets, and how far they leave the
 //! datasets from each other. Methods computes every measure.
 use n4m::roles::{run_procedure, FitInputs, MethodResult, Params};
-use n4m::{Context, MatrixRef};
+use n4m::MatrixRef;
 
 use super::numbers::{principal_places, principal_scores};
 use super::*;
@@ -307,9 +307,9 @@ fn transfer(
             .collect()
     };
     let flat = [padded(a), padded(b)];
+    let ctx = crate::n4m_roles::context()?;
     let run = || {
         let name = "utilities.transfer_metrics";
-        let ctx = Context::new()?;
         let mut params = Params::new(&ctx, name)?;
         params.set_int("n_components", components as i64)?;
         params.set_int("seed", 0)?;

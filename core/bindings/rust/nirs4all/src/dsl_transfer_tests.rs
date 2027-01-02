@@ -55,12 +55,11 @@ fn the_steps_that_align_the_instruments_take_the_place_of_the_search() {
         written["config"]["pipeline"]["dsl"]
     );
     assert_eq!(predict(&record), predict(&written));
-    let notices = |run: &Value| run["results"]["manifest"]["run"]["notices"].to_string();
+    let notices = |run: &Run| run.store().run.notices.join("\n");
     let told = "`auto_transfer_preproc` chose `snv` from the spectra of the training rows and of the 6 test rows, without any target";
     assert!(notices(&record).contains(told));
     // The model of the result shows the chosen step.
-    let shown = record["results"]["manifest"].to_string();
-    assert!(shown.contains(r#""preprocessings":"snv""#), "{shown}");
+    assert_eq!(record.store().models[0].preprocessings, "snv");
     assert!(!notices(&written).contains("auto_transfer_preproc"));
     let choice = choice(&record);
     assert_eq!(
@@ -209,10 +208,10 @@ fn two_sensors() -> Value {
 }
 
 /// Without a name of a source: the run reads all.
-fn trained(steps: Value, data: &Value) -> Result<Value, crate::runs::RunError> {
+fn trained(steps: Value, data: &Value) -> Result<Run, crate::runs::RunError> {
     let pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
     let record = json!({"dataset": data, "pipeline": pipeline});
-    crate::pipeline_workflow::run(&record, "", &library(), "dsl-test")
+    crate::test_results::run(&record, "", &library(), "dsl-test")
 }
 
 /// One choice for all the sources: a candidate changes each one alone, as in the run.
@@ -344,10 +343,7 @@ fn the_comparison_alone_is_the_one_of_the_run() {
     )
     .unwrap();
     assert_eq!(json!(alone), choice(&record));
-    assert_eq!(
-        record["results"]["manifest"]["run"]["transfer_choice"],
-        choice(&record)
-    );
+    assert_eq!(record.store().run.extra["transfer_choice"], choice(&record));
     assert_eq!(oof(&run(json!(steps), &data).unwrap()), oof(&record));
 }
 

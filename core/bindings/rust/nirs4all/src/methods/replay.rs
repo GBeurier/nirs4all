@@ -482,7 +482,7 @@ mod cohort_identity_tests {
             x: NumericMatrix {
                 rows: 3,
                 cols: 1,
-                values: vec![99.0, 3.0, 8.0],
+                values: vec![99.0, 3.0, 8.0].into(),
             },
             y: None,
             target_names: vec!["protein".into()],
@@ -539,7 +539,7 @@ mod cohort_identity_tests {
         assert_eq!(expected.x.values, vec![8.0, 3.0]);
         let dataset = Arc::get_mut(provider.inputs.get_mut("model:base.x").unwrap()).unwrap();
         dataset.sample_ids.reverse();
-        dataset.x.values.reverse();
+        dataset.x.values.to_mut().reverse();
         assert_eq!(provider.numeric_view(&request).unwrap().fit, expected);
         request.fit_view.sample_ids = Some(vec![SampleId::new("sample:one").unwrap()]);
         let subset = provider.numeric_view(&request).unwrap().fit;

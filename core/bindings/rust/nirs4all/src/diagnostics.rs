@@ -1,13 +1,13 @@
 //! Descriptive diagnostics. DAG-ML aligns and reduces the rows, Methods scores them.
-use crate::n4m_roles::{recipe_step, scalars};
+use crate::n4m_roles::{context, recipe_step, scalars};
 use n4m::{
     roles::{self, FitInputs},
-    Context, MatrixRef,
+    MatrixRef,
 };
 use serde_json::{json, Value};
 
 pub fn diagnostics(request: &Value) -> Result<Value, String> {
-    let context = Context::new().map_err(|e| e.to_string())?;
+    let context = context()?;
     dag_ml_core::array_diagnostics(request, &|kind, truth, points| {
         let step = if kind == "regression" {
             json!({"class":"n4m:diagnostics.regression_metrics","params":{"conventions":"descriptive"}})

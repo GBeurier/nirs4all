@@ -55,7 +55,7 @@ fn each_step_gives_the_columns_that_a_run_gives() {
         "{answer}"
     );
     let run = run(dsl.clone(), &data()).unwrap();
-    let shapes = &run["results"]["manifest"]["run"]["shapes"];
+    let shapes = &run.store().run.extra["shapes"];
     let given = shapes.as_object().unwrap().values();
     let mut given = given.map(|shape| shape[1].as_u64()).collect::<Vec<_>>();
     given.sort();

@@ -1,25 +1,33 @@
 //! Append-only local project history. The catalog contains references, never
 //! executable paths. Only an explicit native prediction may load Methods.
-pub(crate) mod experiment;
 mod failed_runs;
 mod merge;
-mod predictions;
 mod recipes;
 mod records;
-mod run_list;
+pub(crate) mod runs;
+mod saved_predictions;
 mod snapshot;
-mod standalone;
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use crate::ask::question::OneOrMore;
+use crate::ask::Results;
+use crate::open_model::OpenModel;
+pub use runs::{Dates, Filter, Order, Status};
+
 pub(crate) const SCHEMA: &str = "nirs4all.native-workspace.v1";
 pub(crate) const CATALOG: &str = "catalog.sqlite";
+/// The form of the tables and of the entries.
+const LAYOUT: i64 = 3;
+/// A file among the objects, see [`in_use`].
+const LOCK: &str = "lock";
 const WORKSPACE_TABLE: &str = "CREATE TABLE workspace(id TEXT PRIMARY KEY, project TEXT NOT NULL)";
 // One public revision names one committed publication. A run and its
 // companion record have distinct kinds but become visible together.
@@ -30,7 +38,7 @@ const ENTRIES_TABLE: &str = "CREATE TABLE entries(
 
 fn catalog_layout(db: &Connection) -> Result<()> {
     match db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? {
-        2 => Ok(()),
+        LAYOUT => Ok(()),
         version => Err(unsupported("unsupported_workspace_version", version)),
     }
 }
@@ -78,11 +86,18 @@ fn expected_revision<'de, D: serde::Deserializer<'de>>(
     Ok(Some(revision))
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum RunIds {
-    One(String),
-    Several(Vec<String>),
+/// The state of the catalogue that a reader saw.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Pins {
+    /// Refuse when the workspace has changed since.
+    #[serde(deserialize_with = "expected_revision")]
+    pub expected_revision: Option<i64>,
+    /// Read the workspace as it was at this revision.
+    #[serde(deserialize_with = "expected_revision")]
+    pub at_revision: Option<i64>,
+    #[serde(deserialize_with = "expected_workspace_id")]
+    pub expected_workspace_id: Option<String>,
 }
 
 // Keep the wire name and catalog access mode with the request fields.
@@ -124,7 +139,8 @@ workspace_operations! {
         project_id: String,
         #[serde(default)]
         allow_existing_directory: bool,
-        experiments: Option<Vec<PathBuf>>,
+        /// Folders of results to add. The workspace appears with all of them, or not at all.
+        folders: Option<Vec<PathBuf>>,
     },
     write "register_dataset" => RegisterDataset {
         dataset_id: String,
@@ -156,7 +172,24 @@ workspace_operations! {
     },
     write "remove_run" => RemoveRun {
         workspace_id: Option<String>,
-        run_id: String,
+        run: OneOrMore<String>,
+    },
+    write "remove_predictions" => RemovePredictions {
+        run: String,
+        models: OneOrMore<String>,
+        /// Only count the bytes.
+        #[serde(default)]
+        dry_run: bool,
+    },
+    write "set_project" => SetProject {
+        run: OneOrMore<String>,
+        /// Null takes the runs out of their project.
+        project: Option<String>,
+    },
+    read "projects" => Projects {},
+    write "rename_project" => RenameProject {
+        old: String,
+        new: String,
     },
     write "retire_referenced_runs" => RetireReferencedRuns(records::Record),
     read "verify_objects" => VerifyObjects {},
@@ -169,25 +202,27 @@ workspace_operations! {
     write "unpack" => Unpack {
         archive: PathBuf,
     },
-    // `unscored_prediction` declares the final output's points for rows
-    // without targets. It is published in the import transaction only.
-    write "import_experiment" => ImportExperiment {
-        artifact: PathBuf,
-        companion: Option<records::Record>,
-        unscored_prediction: Option<Box<standalone::Unscored>>,
+    write "add" => Add {
+        folder: PathBuf,
+        /// A record that refers to these runs, visible with them.
+        record: Option<records::Record>,
     },
     write "record_failed_run" => RecordFailedRun(failed_runs::FailedRun),
     write "merge" => Merge {
         source: PathBuf,
+        /// Only what was made on these datasets.
+        dataset: Option<OneOrMore<String>>,
     },
     read "export_run" => ExportRun {
-        run_id: String,
+        run: String,
         destination: PathBuf,
-        experiment_sha256: Option<String>,
     },
     read "export_model" => ExportModel {
-        run_id: String,
-        row: Option<Value>,
+        run: String,
+        /// The one that `best` predicts with, when absent.
+        model: Option<String>,
+        #[serde(default)]
+        contents: crate::model_contents::Contents,
         destination: PathBuf,
     },
     read "export_state" => ExportState {
@@ -199,30 +234,16 @@ workspace_operations! {
         #[serde(default)]
         verify_objects: bool,
     },
-    read "find_runs" => FindRuns {
-        dataset: Option<String>,
-    },
-    read "experiment_entry" => ExperimentEntry {
-        run_id: String,
+    read "find_runs" => FindRuns(runs::Filter),
+    // The name of the operation is in `name`, so that of the predictions has its own field.
+    write "save_predictions" => SavePredictions {
+        predictions: String,
+        /// A folder of results with the predictions of one model.
+        folder: PathBuf,
         #[serde(default)]
-        session: bool,
+        metadata: Value,
     },
-    read "query" => Query {
-        run_id: Option<RunIds>,
-        // Only an experiment has arrays. `false` leaves them out of its rows.
-        arrays: Option<bool>,
-    },
-    read "query_score_summaries" => QueryScoreSummaries {
-        run_id: String,
-    },
-    read "query_predictions" => QueryPredictions(Box<predictions::Query>),
-    write "append_prediction" => AppendPrediction(Box<standalone::Append>),
-    read "read_prediction" => ReadPrediction {
-        prediction_id: String,
-    },
-    read "read_predictions" => ReadPredictions {
-        prediction_id: Option<String>,
-    },
+    read "saved_predictions" => SavedPredictions {},
     write "append_record" => AppendRecord(records::Record),
     read "read_record" => ReadRecord {
         profile: String,
@@ -235,7 +256,8 @@ workspace_operations! {
         limit: Option<u64>,
     },
     read "predict_matrix" => PredictMatrix {
-        run_id: String,
+        run: String,
+        model: Option<String>,
         x: Option<Vec<Vec<f64>>>,
         // Without them, `predict:1`, `predict:2`...
         sample_ids: Option<Vec<String>>,
@@ -317,7 +339,7 @@ fn create(root: &Path, project: &str, allow_existing_directory: bool) -> Result<
     };
     let stage = tempfile::tempdir_in(parent)?;
     let db = Connection::open(stage.path().join(CATALOG))?;
-    db.execute_batch("BEGIN; PRAGMA user_version=2;")?;
+    db.execute_batch(&format!("BEGIN; PRAGMA user_version={LAYOUT};"))?;
     db.execute_batch(WORKSPACE_TABLE)?;
     db.execute_batch(ENTRIES_TABLE)?;
     db.execute(
@@ -327,8 +349,7 @@ fn create(root: &Path, project: &str, allow_existing_directory: bool) -> Result<
     db.execute_batch("COMMIT")?;
     drop(db);
     if existing {
-        let objects = root.join("objects");
-        fs::create_dir(&objects)?;
+        let objects = new_objects(root)?;
         let (catalog, target) = (stage.path().join(CATALOG), root.join(CATALOG));
         let published = match fs::hard_link(&catalog, &target) {
             // No hard links on this disk. `objects` reserves the project, so no other writer is here.
@@ -336,16 +357,55 @@ fn create(root: &Path, project: &str, allow_existing_directory: bool) -> Result<
             linked => linked,
         };
         if let Err(error) = published {
+            let _ = fs::remove_file(objects.join(LOCK));
             let _ = fs::remove_dir(&objects);
             return Err(error.into());
         }
         crate::durability::sync_directory(root)?;
         return Ok(());
     }
-    fs::create_dir(stage.path().join("objects"))?;
+    new_objects(stage.path())?;
     crate::durability::sync_directory(stage.path())?;
     crate::publication::publish_directory_noreplace(stage.path(), root)?;
     crate::durability::sync_directory(parent)?;
+    Ok(())
+}
+
+/// Make the folder of the objects.
+fn new_objects(root: &Path) -> Result<PathBuf> {
+    let objects = root.join("objects");
+    fs::create_dir(&objects)?;
+    fs::File::create_new(objects.join(LOCK))?;
+    Ok(objects)
+}
+
+/// While a program holds this file, no other one deletes an object. Who writes objects holds it
+/// until the catalogue names them, and who copies objects until it has them.
+fn in_use(root: &Path) -> Result<fs::File> {
+    let path = root.join("objects").join(LOCK);
+    let file = fs::File::open(&path).or_else(|_| fs::File::create(&path));
+    let file = file.map_err(|error| format!("{}: {error}", path.display()))?;
+    // A disk without locks also refuses the one of `delete_unused`, which then deletes nothing.
+    let _ = file.lock_shared();
+    Ok(file)
+}
+
+/// Delete those of these objects that no entry names. This comes after the commit that removed
+/// them: a crash between the two leaves files without a use, that `backup` does not copy.
+fn delete_unused(root: &Path, hashes: &BTreeSet<String>) -> Result<()> {
+    if hashes.is_empty() {
+        return Ok(());
+    }
+    let lock = fs::File::create(root.join("objects").join(LOCK))?;
+    if lock.lock().is_err() {
+        return Ok(());
+    }
+    let view = list(&connect(root, false)?)?.complete()?;
+    let used = references(&view)?;
+    for hash in hashes.iter().filter(|hash| !used.contains(hash.as_str())) {
+        // Windows keeps a file that a program reads.
+        let _ = fs::remove_file(root.join("objects").join(hash));
+    }
     Ok(())
 }
 
@@ -425,6 +485,15 @@ fn publish_file(
     Ok(())
 }
 
+/// Refuse a link and a folder.
+fn regular_file(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(found) if found.is_file() => Ok(()),
+        Ok(_) => Err(format!("{} is not a regular file", path.display()).into()),
+        Err(error) => Err(format!("{}: {error}", path.display()).into()),
+    }
+}
+
 fn verified_size(path: &Path, expected: &str) -> Result<u64> {
     let mut hash = Sha256::new();
     let bytes = std::io::copy(&mut fs::File::open(path)?, &mut hash)?;
@@ -459,19 +528,6 @@ fn export_object(root: &Path, entry: &Value, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The stored results of one run. `summaries` adds the score summaries, from the same reading.
-fn query_run(root: &Path, entry: &Value, arrays: bool, summaries: bool) -> Result<Value> {
-    known_run(entry)?;
-    experiment::query(root, entry, arrays, summaries)
-}
-
-fn known_run(run: &Value) -> Result<()> {
-    if run["profile"] != experiment::PROFILE {
-        return Err(unsupported("unsupported_run_profile", &run["profile"]));
-    }
-    Ok(())
-}
-
 fn backup_catalog(db: Connection, path: &Path) -> Result<Connection> {
     let mut saved = Connection::open(path)?;
     // The existing read transaction pins the revision in the response.
@@ -490,9 +546,8 @@ fn backup(root: &Path, db: Connection, destination: &Path) -> Result<()> {
     let saved = backup_catalog(db, &stage.path().join(CATALOG))?;
     let view = list(&saved)?.complete()?;
     drop(saved);
-    let objects = stage.path().join("objects");
-    fs::create_dir(&objects)?;
-    visit_objects(root, &view, |source, hash| {
+    let objects = new_objects(stage.path())?;
+    visit_objects(root, &references(&view)?, |source, hash| {
         copy_verified(source, &objects.join(hash), hash, false)
     })?;
     crate::durability::sync_directory(&objects)?;
@@ -502,47 +557,45 @@ fn backup(root: &Path, db: Connection, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-// Use only the committed references. Staged and abandoned files are outside
-// this revision, even if an append publishes them while the visitor runs.
+/// The objects that an entry names.
+fn objects_of<'a>(entry: &'a Value) -> Result<Vec<&'a str>> {
+    if let Some(members) = entry["members"].as_object() {
+        let hash = |member: &'a Value| member.as_str().filter(|hash| is_digest(hash));
+        let hashes = members
+            .values()
+            .map(|member| hash(member).ok_or("invalid_reference"));
+        return Ok(hashes.collect::<std::result::Result<_, _>>()?);
+    }
+    // The state of a model of another program, or a dataset that is only registered.
+    let named = [entry, &entry["state"]].into_iter();
+    let named = named.filter(|entry| entry.get("sha256").is_some());
+    named.map(reference).collect()
+}
+
+/// The objects of these entries. A staged or an abandoned file is in none of them, even when a
+/// writer publishes it while the objects are read.
+fn references(view: &Catalog) -> Result<BTreeSet<&str>> {
+    let (datasets, others) = (view.datasets.iter(), view.unavailable.iter());
+    let entries = datasets.chain(&view.runs).chain(&view.predictions);
+    let mut hashes = BTreeSet::new();
+    for entry in entries.chain(&view.records).chain(others) {
+        hashes.extend(objects_of(entry)?);
+    }
+    Ok(hashes)
+}
+
 fn visit_objects(
     root: &Path,
-    view: &Catalog,
+    hashes: &BTreeSet<&str>,
     mut visit: impl FnMut(&Path, &str) -> Result<()>,
 ) -> Result<()> {
     let objects = root.join("objects");
     if !fs::symlink_metadata(&objects)?.is_dir() {
         return Err("invalid_object_directory".into());
     }
-    let mut hashes = std::collections::BTreeSet::new();
-    for dataset in &view.datasets {
-        if dataset.get("sha256").is_some() {
-            hashes.insert(reference(dataset)?);
-        }
-    }
-    for entry in view.predictions.iter().chain(&view.records) {
-        hashes.insert(reference(entry)?);
-    }
-    for run in view.runs.iter().chain(&view.experiment_variants) {
-        if known_run(run).is_err() {
-            continue; // Named in `unsupported`: its members are not known.
-        }
-        hashes.insert(reference(run)?);
-        for member in run["members"]
-            .as_object()
-            .ok_or("invalid_reference")?
-            .values()
-        {
-            hashes.insert(reference(member)?);
-        }
-    }
-    for external in &view.unavailable {
-        if let Some(state) = external.get("state") {
-            hashes.insert(reference(state)?);
-        }
-    }
     for hash in hashes {
         let path = objects.join(hash);
-        crate::results::regular_file(&path)?;
+        regular_file(&path)?;
         visit(&path, hash)?;
     }
     Ok(())
@@ -558,14 +611,15 @@ fn checked_revision(db: &Connection, expected: Option<i64>) -> Result<i64> {
     Ok(current)
 }
 
-// Entries are immutable, so an earlier state is the rows up to its revision.
-// Removing an entry is the exception: it rewrites that entry's older rows.
+// An earlier state is the rows up to its revision. A removal, and a change of
+// the entry of a run, rewrite older rows: no state before them is left.
 // Unqualified queries on this connection then see the view, not the table.
 fn select_revision(db: &Connection, revision: i64) -> Result<i64> {
     let rewritten = db
         .prepare(
-            "SELECT 1 FROM entries WHERE kind LIKE 'removed\\_%' ESCAPE '\\'
-             AND json_extract(metadata,'$.removed_revision')>?1",
+            "SELECT 1 FROM entries WHERE
+             (kind LIKE 'removed\\_%' ESCAPE '\\' AND json_extract(metadata,'$.removed_revision')>?1)
+             OR (kind IN ('run','failed_run') AND json_extract(metadata,'$.revised')>?1)",
         )?
         .exists([revision])?;
     if rewritten || revision > checked_revision(db, None)? {
@@ -660,7 +714,7 @@ fn stage_dataset(
     expected_hash: Option<&str>,
 ) -> Result<Value> {
     identifier(dataset_id)?;
-    crate::results::regular_file(artifact)?;
+    regular_file(artifact)?;
     let bytes = fs::read(artifact)?;
     let mut entry = json!({
         "dataset_id":dataset_id, "input_content_fingerprint":dataset_fingerprint(&bytes)?
@@ -676,12 +730,7 @@ fn stage_dataset(
     Ok(entry)
 }
 
-fn read_json_object(root: &Path, entry: &Value) -> Result<Value> {
-    Ok(serde_json::from_slice(&read_object(root, entry)?)?)
-}
-
-fn read_object(root: &Path, entry: &Value) -> Result<Vec<u8>> {
-    let hash = reference(entry)?;
+fn read_object(root: &Path, hash: &str) -> Result<Vec<u8>> {
     let bytes = fs::read(root.join("objects").join(hash))?;
     if digest(&bytes) != hash {
         return Err("object_integrity".into());
@@ -703,8 +752,6 @@ struct Catalog {
     records: Vec<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed_runs: Vec<Value>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    experiment_variants: Vec<Value>,
     unavailable: Vec<Value>,
     /// Entries of another version: named, so that the others stay readable.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -715,9 +762,6 @@ impl Catalog {
     /// Refuse to verify or copy a project with objects that this version cannot find.
     fn complete(self) -> Result<Self> {
         match self.unsupported.first() {
-            Some(entry) if entry["kind"] == "run" => {
-                Err(unsupported("unsupported_run_profile", entry))
-            }
             Some(entry) => Err(unsupported("unsupported_entry", entry)),
             None => Ok(self),
         }
@@ -734,7 +778,6 @@ fn list(db: &Connection) -> Result<Catalog> {
     let mut predictions = Vec::new();
     let mut records = Vec::new();
     let mut removed_runs = Vec::new();
-    let mut experiment_variants = Vec::new();
     let mut unavailable = Vec::new();
     let mut unsupported = Vec::new();
     while let Some(row) = rows.next()? {
@@ -742,20 +785,13 @@ fn list(db: &Connection) -> Result<Catalog> {
         match row.get::<_, String>(0)?.as_str() {
             "dataset" => datasets.push(value),
             "recipe" => recipes.push(value),
-            "run" => {
-                if known_run(&value).is_err() {
-                    let (id, profile) = (&value["run_id"], &value["profile"]);
-                    unsupported.push(json!({"id":id, "kind":"run", "profile":profile}));
-                }
-                runs.push(value);
-            }
+            runs::KIND => runs.push(value),
             failed_runs::KIND => failed_runs.push(value),
             // The name is free again, so nothing is left to list.
             "removed_recipe" | "removed_failed_run" => {}
             "prediction" => predictions.push(value),
             "record" => records.push(value),
             "removed_run" => removed_runs.push(value),
-            "experiment_variant" => experiment_variants.push(value),
             "external" => unavailable.push(value),
             kind => unsupported.push(json!({"id":row.get::<_, String>(2)?, "kind":kind})),
         }
@@ -768,7 +804,6 @@ fn list(db: &Connection) -> Result<Catalog> {
         predictions,
         records,
         removed_runs,
-        experiment_variants,
         unavailable,
         unsupported,
     })
@@ -777,7 +812,7 @@ fn list(db: &Connection) -> Result<Catalog> {
 fn verified_inventory(root: &Path, view: &Catalog) -> Result<(usize, u64)> {
     let mut count = 0usize;
     let mut bytes = 0u64;
-    visit_objects(root, view, |path, hash| {
+    visit_objects(root, &references(view)?, |path, hash| {
         bytes = bytes
             .checked_add(verified_size(path, hash)?)
             .ok_or("object_bytes_overflow")?;
@@ -789,43 +824,52 @@ fn verified_inventory(root: &Path, view: &Catalog) -> Result<(usize, u64)> {
 
 // Reserve the run ID permanently. Readers can continue streaming objects
 // from a previous snapshot after they release their SQLite transaction.
-fn remove_run(
+fn remove_runs(
     db: &mut Connection,
     root: &Path,
     workspace_id: &str,
-    run_id: &str,
+    runs: &[String],
     expected: Option<i64>,
-) -> Result<(i64, Value)> {
+) -> Result<(i64, Vec<Value>)> {
     let previous = expected.ok_or("revision_required")?;
-    let (tx, revision) = publication(db, root, Some(previous))?;
+    let (tx, mut next) = publication(db, root, Some(previous))?;
     if !tx
         .prepare("SELECT 1 FROM workspace WHERE id=?1")?
         .exists([workspace_id])?
     {
         return Err("workspace_identity_mismatch".into());
     }
-    if let Some(receipt) = lookup_optional(&tx, run_id, "removed_run")? {
-        return Ok((
-            receipt["removed_revision"]
-                .as_i64()
-                .ok_or("invalid_reference")?,
-            receipt,
-        ));
+    if runs.is_empty() {
+        return Err("name the runs to remove".into());
     }
-    let attempts = failed_runs::remove(&tx, run_id, revision)?;
-    if let (Some(receipt), None) = (attempts, lookup_optional(&tx, run_id, "run")?) {
-        tx.commit()?;
-        return Ok((revision, receipt));
+    let (mut revision, mut receipts) = (0, Vec::new());
+    for run_id in runs {
+        let receipt = remove_run(&tx, run_id, next)?;
+        let removed = receipt["removed_revision"].as_i64();
+        revision = revision.max(removed.ok_or("invalid_reference")?);
+        next = next.max(revision + 1);
+        receipts.push(receipt);
     }
-    let receipt = retirement_receipt(&tx, run_id, revision)?;
+    tx.commit()?;
+    Ok((revision, receipts))
+}
+
+fn remove_run(tx: &rusqlite::Transaction<'_>, run_id: &str, revision: i64) -> Result<Value> {
+    if let Some(receipt) = lookup_optional(tx, run_id, "removed_run")? {
+        return Ok(receipt);
+    }
+    let attempts = failed_runs::remove(tx, run_id, revision)?;
+    if let (Some(receipt), None) = (attempts, lookup_optional(tx, run_id, runs::KIND)?) {
+        return Ok(receipt);
+    }
+    let receipt = retirement_receipt(tx, run_id, revision)?;
     // This receipt publishes the new revision even when a complementary
     // index used to hold the highest revision.
     tx.execute(
         "UPDATE entries SET revision=?1,kind='removed_run',metadata=?2 WHERE id=?3",
         params![revision, receipt.to_string(), run_id],
     )?;
-    tx.commit()?;
-    Ok((revision, receipt))
+    Ok(receipt)
 }
 
 fn retirement_receipt(
@@ -833,20 +877,103 @@ fn retirement_receipt(
     run_id: &str,
     revision: i64,
 ) -> Result<Value> {
-    let entry = lookup(tx, run_id, "run")?;
-    let mut receipt = json!({
-        "run_id":run_id, "profile":entry["profile"], "sha256":reference(&entry)?,
-        "removed_revision":revision
-    });
-    known_run(&entry)?;
-    if let Some(other) = experiment::variant(tx, run_id)? {
-        receipt["variant_sha256"] = json!(reference(&other)?);
-        tx.execute(
-            "DELETE FROM entries WHERE kind='experiment_variant' AND id=?1",
-            [experiment::variant_key(run_id)],
-        )?;
+    let entry = lookup(tx, run_id, runs::KIND)?;
+    Ok(json!({"run_id":run_id, "sha256":reference(&entry)?, "removed_revision":revision}))
+}
+
+/// The results of the runs that `filter` accepts, opened as they are at `pins`. Their predictions
+/// are read when a question needs them. A failed run has its error and its trials.
+pub fn results(root: &Path, pins: &Pins, filter: &Filter) -> Result<Results> {
+    runs::results(root, pins, filter)
+}
+
+/// A fitted model of a run: the one with this id, or the one that `best` predicts with.
+pub fn model(root: &Path, run: &str, id: Option<&str>) -> Result<OpenModel> {
+    let root = folder_of(root);
+    let opened = open_catalog(root, false, &Pins::default())?;
+    runs::model(root, &runs::entry(&opened.db, run)?, id)
+}
+
+/// Keep the predictions that a model made of new samples. `metadata` is what the user says of them.
+pub fn save_predictions(
+    root: &Path,
+    name: &str,
+    store: &dag_ml_results::store::RunStore,
+    metadata: Value,
+) -> Result<()> {
+    saved_predictions::save(folder_of(root), name, store, metadata)
+}
+
+/// The predictions that the workspace keeps under `name`.
+pub fn load_predictions(root: &Path, pins: &Pins, name: &str) -> Result<Results> {
+    saved_predictions::load(root, pins, name)
+}
+
+/// The file of the catalog names its folder.
+fn folder_of(root: &Path) -> &Path {
+    match root.parent() {
+        Some(folder) if root.ends_with(CATALOG) && root.is_file() => folder,
+        _ => root,
     }
-    Ok(receipt)
+}
+
+struct Opened {
+    db: Connection,
+    /// Held until this is dropped: no other program deletes an object.
+    in_use: fs::File,
+    id: String,
+    project: String,
+    revision: i64,
+}
+
+fn connect(root: &Path, write: bool) -> Result<Connection> {
+    // A writer killed during its commit leaves a journal, which SQLite cannot roll back read-only.
+    let interrupted = root.join(format!("{CATALOG}-journal")).exists();
+    let flags = if write || interrupted {
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    };
+    let db = Connection::open_with_flags(root.join(CATALOG), flags)?;
+    catalog_layout(&db)?;
+    Ok(db)
+}
+
+/// Open the catalog. A reader keeps one revision until it drops the connection.
+fn open_catalog(root: &Path, write: bool, pins: &Pins) -> Result<Opened> {
+    if !root.join(CATALOG).try_exists()? {
+        return Err(format!("{} holds no workspace", root.display()).into());
+    }
+    // Before the revision, so that the objects of this revision are all there.
+    let in_use = in_use(root)?;
+    let db = connect(root, write)?;
+    if !write {
+        db.execute_batch("BEGIN")?;
+    }
+    let (id, project): (String, String) =
+        db.query_row("SELECT id,project FROM workspace", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+    if pins
+        .expected_workspace_id
+        .as_ref()
+        .is_some_and(|own| *own != id)
+    {
+        return Err("workspace_identity_mismatch".into());
+    }
+    // A writer compares the revision again when it takes its lock.
+    let revision = match (write, pins.at_revision) {
+        (true, _) => 0,
+        (false, Some(revision)) => select_revision(&db, revision)?,
+        (false, None) => checked_revision(&db, pins.expected_revision)?,
+    };
+    Ok(Opened {
+        db,
+        in_use,
+        id,
+        project,
+        revision,
+    })
 }
 
 /// Execute one versioned request. The caller supplies local paths separately.
@@ -879,27 +1006,20 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
     if request.at_revision.is_some() && (write || expected.is_some() || whole) {
         return Err("revision_not_applicable".into());
     }
-    // The file of the catalog names its folder.
-    let root = match root.parent() {
-        Some(folder) if root.ends_with(CATALOG) && root.is_file() => folder,
-        _ => root,
-    };
+    let root = folder_of(root);
     match &request.operation {
         Create {
             project_id,
             allow_existing_directory,
-            experiments,
+            folders,
         } => {
-            if let Some(paths) = experiments {
+            if let Some(folders) = folders {
                 let scratch = tempfile::tempdir_in(parent_directory(root))?;
                 let stage = scratch.path().join("project");
                 create(&stage, project_id, false)?;
                 let mut db = Connection::open(stage.join(CATALOG))?;
-                for path in paths {
-                    experiment::import(&mut db, &stage, path, None, None, None)?;
-                }
-                if list(&db)?.runs.len() != paths.len() {
-                    return Err("Duplicate native workspace run".into());
+                for folder in folders {
+                    runs::add(&mut db, &stage, folder, None, None)?;
                 }
                 backup(&stage, db, root)?;
             } else {
@@ -907,42 +1027,20 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             }
         }
         Unpack { archive } => snapshot::unpack(archive, root)?,
-        _ if !root.join(CATALOG).try_exists()? => {
-            return Err(format!("{} holds no workspace", root.display()).into());
-        }
         _ => {}
     }
-    // A writer killed during its commit leaves a journal, which SQLite cannot roll back read-only.
-    let interrupted = root.join(format!("{CATALOG}-journal")).exists();
-    let flags = if write || interrupted {
-        OpenFlags::SQLITE_OPEN_READ_WRITE
-    } else {
-        OpenFlags::SQLITE_OPEN_READ_ONLY
+    let pins = Pins {
+        expected_revision: expected,
+        at_revision: request.at_revision,
+        expected_workspace_id: request.expected_workspace_id.clone(),
     };
-    let mut db = Connection::open_with_flags(root.join(CATALOG), flags)?;
-    catalog_layout(&db)?;
-    if !write {
-        db.execute_batch("BEGIN")?;
-    }
-    let (id, project): (String, String) =
-        db.query_row("SELECT id,project FROM workspace", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?;
-    if request
-        .expected_workspace_id
-        .as_deref()
-        .is_some_and(|expected| expected != id)
-    {
-        return Err("workspace_identity_mismatch".into());
-    }
-    // Reads pin one revision. Immutable object reads and inference need no SQL lock.
-    let mut revision = if write {
-        0
-    } else if let Some(revision) = request.at_revision {
-        select_revision(&db, revision)?
-    } else {
-        checked_revision(&db, expected)?
-    };
+    let Opened {
+        mut db,
+        in_use,
+        id,
+        project,
+        mut revision,
+    } = open_catalog(root, write, &pins)?;
     let expected_workspace_id = request.expected_workspace_id.as_deref();
     let identity = |given: Option<String>| {
         given
@@ -977,7 +1075,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         } => {
             let entry = lookup(&db, &dataset_id, "dataset")?;
             drop(db);
-            crate::results::regular_file(&artifact)?;
+            regular_file(&artifact)?;
             if entry["input_content_fingerprint"] != dataset_fingerprint(&fs::read(artifact)?)? {
                 return Err("dataset_mismatch".into());
             }
@@ -1011,8 +1109,10 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             revision = committed;
             entry
         }
-        Merge { source } => {
-            let (committed, receipt) = merge::merge(&mut db, root, &source, expected)?;
+        Merge { source, dataset } => {
+            let datasets = dataset.map(|dataset| dataset.to_vec());
+            let (committed, receipt) =
+                merge::merge(&mut db, root, &source, datasets.as_deref(), expected)?;
             revision = committed;
             receipt
         }
@@ -1038,14 +1138,38 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             revision = insert(&mut db, root, &artifact_id, "external", metadata, expected)?;
             Value::Null
         }
-        RemoveRun {
-            workspace_id,
-            run_id,
-        } => {
-            let (committed, receipt) =
-                remove_run(&mut db, root, &identity(workspace_id)?, &run_id, expected)?;
+        RemoveRun { workspace_id, run } => {
+            let id = identity(workspace_id)?;
+            let (committed, mut receipts) =
+                remove_runs(&mut db, root, &id, &run.to_vec(), expected)?;
             revision = committed;
-            receipt
+            match run {
+                OneOrMore::One(_) => receipts.remove(0),
+                OneOrMore::More(_) => receipts.into(),
+            }
+        }
+        RemovePredictions {
+            run,
+            models,
+            dry_run,
+        } => {
+            let models = models.to_vec();
+            let freed = runs::remove_predictions(&mut db, root, &run, &models, dry_run, expected)?;
+            // The deletion waits for the programs that use the objects: this one has finished.
+            drop((db, in_use));
+            delete_unused(root, &freed.objects)?;
+            revision = freed.revision;
+            freed.answer
+        }
+        SetProject { run, project } => {
+            let runs = run.to_vec();
+            revision = runs::set_project(&mut db, root, &runs, project.as_deref(), expected)?;
+            Value::Null
+        }
+        Projects {} => runs::projects(&db)?,
+        RenameProject { old, new } => {
+            revision = runs::rename_project(&mut db, root, &old, &new, expected)?;
+            Value::Null
         }
         RetireReferencedRuns(marker) => {
             expected_workspace_id.ok_or("workspace_identity_required")?;
@@ -1081,57 +1205,30 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             Value::Null
         }
         Pack { destination } => snapshot::pack(root, db, &destination)?,
-        ImportExperiment {
-            artifact,
-            companion,
-            unscored_prediction,
-        } => {
-            let (committed, receipt) = experiment::import(
-                &mut db,
-                root,
-                &artifact,
-                companion,
-                unscored_prediction,
-                expected,
-            )?;
+        Add { folder, record } => {
+            let (committed, added) = runs::add(&mut db, root, &folder, record, expected)?;
             revision = committed;
-            receipt
+            added
         }
-        ExportRun {
-            run_id,
-            destination,
-            experiment_sha256,
-        } => {
-            let entry = experiment::select_export(&db, &run_id, experiment_sha256.as_deref())?;
+        ExportRun { run, destination } => {
+            let entry = runs::entry(&db, &run)?;
             drop(db);
-            experiment::export(root, &entry, &destination)?;
-            entry
+            runs::export(root, &entry, &destination)?;
+            json!(entry)
         }
         ExportModel {
-            run_id,
-            row,
+            run,
+            model,
+            contents,
             destination,
         } => {
-            let entry = experiment::select_for_prediction(&db, &run_id)?;
+            let entry = runs::entry(&db, &run)?;
             drop(db);
-            let model = entry["members"].get(experiment::MODEL).ok_or_else(|| {
-                format!("model_not_retained: the run `{run_id}` was saved without a model. Run the recipe with `refit: true`")
-            })?;
             fs::create_dir_all(parent_directory(&destination))?;
             outside_workspace(root, &destination)?;
-            let bytes = read_object(root, model)?;
-            if let Some(row) = row {
-                let budget = crate::n4a::N4aMemoryBudget::host_allocator();
-                let file = crate::n4a::open_n4a_bytes(&bytes, budget)?;
-                let run = crate::n4a_owner_native::recipe_record(&file)?;
-                let selected = crate::read_run::final_model(&run, Some(&row))?;
-                let archive = crate::n4a_owner_native::recipe_archive(&selected, budget)?;
-                crate::results::publish_archive(&archive, &destination)?;
-                json!({"sha256":archive.receipt().container_sha256})
-            } else {
-                crate::results::publish_model(&bytes, &destination)?;
-                model.clone()
-            }
+            let folder = runs::linked(root, &entry)?;
+            let source = crate::run_folder::model(folder.path(), model.as_deref())?;
+            crate::model_contents::export(&source, &contents, &destination)?
         }
         ExportState {
             artifact_id,
@@ -1151,12 +1248,18 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             }
             serde_json::to_value(view)?
         }
-        FindRuns { dataset } => {
-            let view = list(&db)?;
-            drop(db);
-            run_list::find(root, &view, dataset.as_deref())?
+        FindRuns(filter) => runs::find(&db, &filter)?.into(),
+        SavePredictions {
+            predictions,
+            folder,
+            metadata,
+        } => {
+            let (committed, entry) =
+                saved_predictions::add(&mut db, root, &predictions, &folder, metadata, expected)?;
+            revision = committed;
+            entry
         }
-        QueryPredictions(query) => query.page(db, root, &id, revision)?,
+        SavedPredictions {} => saved_predictions::all(&db)?,
         AppendRecord(record) => {
             let staged = record.stage(root)?;
             let (tx, next) = publication(&mut db, root, expected)?;
@@ -1187,100 +1290,35 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
                 .collect::<Result<Vec<_>>>()?;
             Value::Array(records)
         }
-        AppendPrediction(request) => {
-            let (published, entry) =
-                request.insert(root, &mut db, expected_workspace_id, expected)?;
-            revision = published;
-            entry
-        }
-        ReadPredictions { prediction_id } => {
-            let entries = standalone::entries(&db, prediction_id.as_deref())?;
-            drop(db);
-            let records = entries
-                .into_iter()
-                .map(|(id, entry)| standalone::read(root, &id, &entry))
-                .collect::<Result<Vec<_>>>()?;
-            Value::Array(records)
-        }
-        ReadPrediction { prediction_id } => {
-            let entry = lookup(&db, &prediction_id, "prediction")?;
-            drop(db);
-            standalone::read(root, &prediction_id, &entry)?
-        }
-        QueryScoreSummaries { run_id } => {
-            let entry = lookup(&db, &run_id, "run")?;
-            drop(db);
-            known_run(&entry)?;
-            let view = experiment::native_results(root, &entry)?;
-            serde_json::to_value(view.linked_score_summaries()?)?
-        }
-        ExperimentEntry { run_id, session } => {
-            let entry = experiment::select_for_prediction(&db, &run_id)?;
-            if session {
-                experiment::require_model(&entry)?;
-            }
-            if entry["members"].get(experiment::MODEL).is_some() {
-                entry["sha256"].clone()
-            } else {
-                Value::Null
-            }
-        }
-        Query { run_id, arrays } => {
-            let arrays = arrays.unwrap_or(true);
-            let one = matches!(run_id, Some(RunIds::One(_)));
-            let entries = match run_id {
-                Some(RunIds::One(id)) => vec![lookup(&db, &id, "run")?],
-                Some(RunIds::Several(ids)) => ids
-                    .iter()
-                    .map(|id| lookup(&db, id, "run"))
-                    .collect::<Result<Vec<_>>>()?,
-                None => list(&db)?
-                    .runs
-                    .into_iter()
-                    .filter(|run| known_run(run).is_ok())
-                    .collect(),
-            };
-            drop(db);
-            if one {
-                query_run(root, &entries[0], arrays, false)?
-            } else {
-                entries
-                    .iter()
-                    .map(|entry| query_run(root, entry, arrays, true))
-                    .collect::<Result<Vec<_>>>()?
-                    .into()
-            }
-        }
         PredictMatrix {
-            run_id,
+            run,
+            model,
             x,
             sample_ids,
             metadata,
             dataset,
         } => {
-            let entry = experiment::select_for_prediction(&db, &run_id)?;
+            let entry = runs::entry(&db, &run)?;
             drop(db);
-            use crate::conformal_rows::RowIdentity;
-            let (rows, identity) = match (dataset, x, sample_ids, metadata) {
-                (Some(dataset), None, None, None) => {
-                    let identity = RowIdentity::of_dataset(&dataset);
-                    (experiment::Rows::Dataset(dataset), identity)
-                }
+            let (rows, x) = match (dataset, x, sample_ids, metadata) {
+                (Some(dataset), None, None, None) => (json!({"dataset": dataset}), None),
                 (None, Some(x), ids, metadata) => {
-                    use crate::pipeline_workflow::dsl_sources::names_of_new_rows;
-                    let given = json!({"sample_ids": ids, "metadata": metadata});
-                    let ids = names_of_new_rows(&given, x.len());
-                    let identity = RowIdentity::of_new_rows(&given, x.len());
-                    (
-                        experiment::Rows::Matrix(x, Vec::deserialize(ids)?, metadata),
-                        identity,
-                    )
+                    let x = crate::methods_library::matrix_from_rows(x, "prediction X");
+                    let x = x.map_err(|error| error.to_string())?;
+                    let mut rows = json!({});
+                    if let Some(ids) = ids {
+                        rows["sample_ids"] = json!(ids);
+                    }
+                    if let Some(metadata) = metadata {
+                        rows["metadata"] = metadata;
+                    }
+                    (rows, Some(x))
                 }
                 _ => return Err("give `dataset`, or `x` with `sample_ids` and `metadata`".into()),
             };
-            let mut answer = experiment::predict_matrix(root, &entry, library, rows)?;
-            identity.write_to(&mut answer);
-            answer
+            let library = library.ok_or("methods_library_required")?;
+            let model = runs::model(root, &entry, model.as_deref())?;
+            model.predict(rows, x, library, &format!("predict:{run}"))?
         }
     };
     Ok(
@@ -1337,16 +1375,29 @@ mod tests {
         );
         assert_eq!(description["request_schema"], SCHEMA);
         let operations = &description["operations"];
-        assert_eq!(operations.as_object().unwrap().len(), 35);
+        assert_eq!(operations.as_object().unwrap().len(), 34);
         for (request, read_only) in [
             (json!({"name":"identity"}), true),
-            (json!({"name":"experiment_entry","run_id":"run"}), true),
+            (json!({"name":"find_runs","order":"best"}), true),
+            (json!({"name":"add","folder":"run"}), false),
             (
-                json!({"name":"append_prediction","prediction_id":"p","prediction":{"schema_version":1,"points":[[1.0]]}}),
+                json!({"name":"save_predictions","predictions":"plot 7","folder":"run"}),
                 false,
             ),
-            (json!({"name":"read_prediction","prediction_id":"p"}), true),
-            (json!({"name":"read_predictions"}), true),
+            (json!({"name":"saved_predictions"}), true),
+            (
+                json!({"name":"remove_predictions","run":"a","models":["m"],"dry_run":true}),
+                false,
+            ),
+            (
+                json!({"name":"set_project","run":"a","project":null}),
+                false,
+            ),
+            (json!({"name":"projects"}), true),
+            (
+                json!({"name":"export_model","run":"a","destination":"file"}),
+                true,
+            ),
             (
                 json!({"name":"append_record","profile":"host.v1","record_id":"s","fingerprint":"f","payload_json":"{}"}),
                 false,
@@ -1371,18 +1422,13 @@ mod tests {
             ),
             (json!({"name":"verify_objects"}), true),
             (
-                json!({"name":"remove_run", "workspace_id":"id", "run_id":"run"}),
+                json!({"name":"remove_run", "workspace_id":"id", "run":"run"}),
                 false,
             ),
             (
                 json!({"name":"retire_referenced_runs","profile":"host.end.v1",
                     "record_id":"g","fingerprint":"f","payload_json":"{}"}),
                 false,
-            ),
-            (json!({"name":"query_score_summaries","run_id":"run"}), true),
-            (
-                json!({"name":"query_predictions","run_ids":["run"],"limit":1}),
-                true,
             ),
         ] {
             let op: Operation = serde_json::from_value(request.clone()).unwrap();
@@ -1411,32 +1457,22 @@ mod tests {
                 root,
                 id,
                 "run",
-                json!({"run_id":id,"profile":experiment::PROFILE,
-                "sha256":id.repeat(64)}),
+                json!({"run_id":id,"sha256":id.repeat(64)}),
                 None,
             )?;
         }
-        let (tx, revision) = publication(&mut db, root, Some(3))?;
-        insert_entry(
-            &tx,
-            revision,
-            &experiment::variant_key("a"),
-            "experiment_variant",
-            json!({"run_id":"a","profile":experiment::PROFILE,"sha256":"c".repeat(64)}),
-        )?;
-        tx.commit()?;
         let before = list(&db)?;
-        let request = json!({"schema":SCHEMA,"expected_revision":4,
+        let request = json!({"schema":SCHEMA,"expected_revision":3,
         "expected_workspace_id":created["workspace_id"],"operation":{
             "name":"retire_referenced_runs","profile":"retired.v1","record_id":"g",
             "fingerprint":"f","payload_json":"{}","references":[
                 {"kind":"record","profile":"group.v1","record_id":"g","sha256":header["result"]["sha256"]},
-                {"kind":"run","run_id":"a","sha256":"c".repeat(64)},
+                {"kind":"run","run_id":"a","sha256":"a".repeat(64)},
                 {"kind":"run","run_id":"b","sha256":"b".repeat(64)}
             ]}});
         for (key, value) in [
             ("/expected_workspace_id", json!("foreign")),
-            ("/expected_revision", json!(3)),
+            ("/expected_revision", json!(2)),
             ("/operation/references/2/run_id", json!("a")),
             ("/operation/references/2/run_id", json!("unknown")),
             ("/operation/references/0/sha256", json!("f".repeat(64))),
@@ -1450,19 +1486,20 @@ mod tests {
             );
         }
         let outcome = call(request.clone())?;
-        assert_eq!(outcome["revision"], 5);
+        assert_eq!(outcome["revision"], 4);
         assert_eq!(outcome["result"]["retired_count"], 2);
         let after = list(&db)?;
-        assert!(after.runs.is_empty() && after.experiment_variants.is_empty());
+        assert!(after.runs.is_empty());
         assert_eq!(after.records.len(), 2);
         assert_eq!(after.removed_runs.len(), 2);
         assert!(after
             .removed_runs
             .iter()
-            .all(|r| r["removed_revision"] == 5));
-        assert!(after.removed_runs.iter().any(|r| r["run_id"] == "a"
-            && r["sha256"] == "a".repeat(64)
-            && r["variant_sha256"] == "c".repeat(64)));
+            .all(|r| r["removed_revision"] == 4));
+        assert!(after
+            .removed_runs
+            .iter()
+            .any(|r| r["run_id"] == "a" && r["sha256"] == "a".repeat(64)));
         assert_eq!(call(request).unwrap_err().to_string(), "revision_conflict");
         Ok(())
     }
@@ -1579,7 +1616,7 @@ mod tests {
                 root,
                 id,
                 "run",
-                json!({"run_id":id,"profile":experiment::PROFILE,"sha256":id.repeat(64)}),
+                json!({"run_id":id,"sha256":id.repeat(64)}),
                 None,
             )?;
         }
@@ -1633,11 +1670,11 @@ mod tests {
         }
         assert!(!target.exists());
 
-        remove_run(
+        remove_runs(
             &mut db,
             root,
             created["workspace_id"].as_str().unwrap(),
-            "a",
+            &["a".into()],
             Some(4),
         )?;
         refused(list_only.clone(), at(4), "revision_conflict");

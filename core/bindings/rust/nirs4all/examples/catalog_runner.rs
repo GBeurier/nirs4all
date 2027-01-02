@@ -298,7 +298,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             return Ok(json!([{"sample_ids":result.sample_ids,"outputs":result.outputs}]));
         }
-        let record = nirs4all::pipeline_workflow::run(case, "spectra", &path, "catalog")?;
+        let record = nirs4all::pipeline_workflow::run(case, "spectra", &path, "catalog")?.record;
         if case.get("stack").is_some() {
             return stack::sdk(case, &record, &path);
         }

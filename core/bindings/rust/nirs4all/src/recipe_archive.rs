@@ -1,162 +1,207 @@
-//! The `.n4a` of a run of a DSL recipe: written from the record of the run, read back as
-//! that record, and trained again on new data.
+//! The `.n4a` of a model of a DSL recipe: written from the record of its run without the samples
+//! that trained it, read back as a record that predicts, and trained again on new data.
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use super::*;
+use crate::methods_contracts::READ_SOURCES;
 use crate::n4a::N4aMemberBytes;
-use crate::native_pipeline_contract::{validate_parts, validate_run, DSL_PIPELINE_SCHEMA};
-use crate::pipeline_workflow::dsl_pipeline::{fit_dsl_pipeline, DslFit};
+use crate::native_pipeline_contract::validate_pipeline;
+use crate::pipeline_workflow::dsl_pipeline::{
+    fit_dsl_pipeline, DslFit, CLASS_VALUES, LEARNED_TASK,
+};
 use crate::pipeline_workflow::dsl_repetitions::sources_before;
-use crate::pipeline_workflow::dsl_rows::{first_rows, recipe_for_rows};
-use crate::pipeline_workflow::run;
-use dag_ml_core::{DslTrainingRecipe, GraphSpec, NodeKind, StateBytes, DSL_TRAINING_RECIPE_SCHEMA};
-use nirs4all_io_core::source_scans::joined_record;
-use serde::{Deserialize, Serializer};
+use crate::pipeline_workflow::dsl_rows::{recipe_for_rows, EXCLUDED_ROWS};
+use crate::pipeline_workflow::dsl_unscored::OUTPUTS;
+use crate::pipeline_workflow::{recipe_of_file, run, tell, IDENTITY, PARENT};
+use crate::run_states::stored_record;
+use crate::run_store::{RANDOM_STATE, TRANSFER_CHOICE};
+use dag_ml_core::{
+    DslExcludeStep, DslTrainingRecipe, ExecutionPlan, GraphSpec, HostRecord,
+    InitialFullRefitPackage, NodeKind, SampleId, StateBytes, DSL_TRAINING_RECIPE_SCHEMA,
+};
+use nirs4all_io_core::public_dataset::UNNAMED_TARGETS;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 fn untrained(error: impl std::fmt::Display) -> NativeActionError {
     NativeActionError::Producer(NativePipelineProducerError::Training(error.to_string()))
 }
 
-/// The signed parts of a record supplied by the caller.
-pub(crate) fn proofs(
-    record: &Value,
-) -> ActionResult<(ValidatedOwnerArtifact, ValidatedOwnerArtifact)> {
-    if record["schema"] != DSL_PIPELINE_SCHEMA {
-        return Err(unsupported("only a run has this archive"));
+/// What the campaign keeps in a file: what a prediction or a new training reads. The other entries
+/// name the samples of the training.
+const KEPT_METADATA: &[&str] = &[
+    CLASS_VALUES,
+    "native_pipeline_target_names",
+    "raw_source_schema",
+    IDENTITY,
+    PARENT,
+    UNNAMED_TARGETS,
+    LEARNED_TASK,
+    CUT_POINTS,
+    CUT_TARGETS,
+    RANDOM_STATE,
+    TRANSFER_CHOICE,
+    READ_SOURCES,
+    OUTPUTS,
+    PREDICTION_NAMES_METADATA,
+    CLASS_LABELS_METADATA,
+    TRANSFER_OF_METADATA,
+];
+
+/// The steps of a recipe.
+fn steps_of(dsl: &mut Value) -> Option<&mut Vec<Value>> {
+    let steps = match dsl {
+        Value::Object(fields) => {
+            let mut keys = ["pipeline", "steps"].into_iter();
+            let key = keys.find(|key| fields.contains_key(*key))?;
+            fields.get_mut(key)?
+        }
+        steps => steps,
+    };
+    steps.as_array_mut()
+}
+
+/// Whether a parameter of this step is one of these names.
+fn names_one(step: &Value, names: &BTreeSet<&str>) -> bool {
+    match step {
+        Value::String(text) => names.contains(text.as_str()),
+        Value::Number(number) => names.contains(number.to_string().as_str()),
+        Value::Array(items) => items.iter().any(|item| names_one(item, names)),
+        Value::Object(fields) => fields.values().any(|value| names_one(value, names)),
+        _ => false,
     }
-    crate::native_pipeline_contract::validate_envelope(record).map_err(untrained)?;
-    let states = crate::run_states::read(record).map_err(untrained)?;
-    let (result, model) =
-        training_proofs_from_record(&record["training_outcome"], &record["package"], &states)
-            .map_err(untrained)?;
-    validate_parts(
-        record,
-        result.training_outcome().unwrap(),
-        model.predictor_package().unwrap(),
-    )
-    .map_err(untrained)?;
-    Ok((result, model))
+}
+
+/// The recipe for the file of a model, and what left it with the samples that it named. `trained`
+/// are those of the training.
+fn recipe_for_file(
+    recipe: &Value,
+    plan: &ExecutionPlan,
+    trained: &[SampleId],
+) -> ActionResult<(DslTrainingRecipe, Vec<String>)> {
+    let recipe = DslTrainingRecipe::deserialize(recipe).map_err(untrained)?;
+    let (mut recipe, mut notes) = recipe.without_samples()?;
+    let excluded = plan.campaign.metadata.get(EXCLUDED_ROWS);
+    let excluded = excluded.and_then(Value::as_object).into_iter().flatten();
+    let names = excluded.map(|(name, _)| name.as_str());
+    let names = names.chain(trained.iter().map(SampleId::as_str));
+    let names = names.collect::<BTreeSet<_>>();
+    let in_graph = |step: &DslExcludeStep| {
+        let mut nodes = plan.graph_plan.graph.nodes.iter();
+        let reference = step
+            .filters
+            .first()
+            .map(|(reference, _)| reference.as_str());
+        nodes.any(|node| node.operator.as_ref().and_then(Value::as_str) == reference)
+    };
+    // A step of the graph filters inside each fold, and the fitted model has it.
+    let steps = recipe.host_needs()?.excludes.into_iter();
+    let steps = steps.filter(|step| names_one(&step.step, &names) && !in_graph(step));
+    let steps = steps.map(|step| step.step).collect::<Vec<_>>();
+    if !steps.is_empty() {
+        let mut dsl = json!(recipe.dsl);
+        for step in steps_of(&mut dsl).into_iter().flatten() {
+            if steps.contains(step) {
+                // An empty step keeps the place of the others.
+                *step = Value::Null;
+            }
+        }
+        recipe.dsl = serde_json::from_value(dsl).map_err(untrained)?;
+        notes.push("an `exclude` of the recipe names samples of the first data, and the file of the model does not have it: take these samples out of the dataset before a new training, if it has them".into());
+    }
+    Ok((recipe, notes))
 }
 
 /// The archive of a fit without folds.
 pub(crate) fn unscored_archive(
-    package: &dag_ml_core::InitialFullRefitPackage,
+    package: &InitialFullRefitPackage,
     recipe: &Value,
     id: &str,
 ) -> ActionResult<OwnedN4a> {
+    let plan = &package.effective_plan;
+    let (recipe, notes) = recipe_for_file(recipe, plan, &package.training_sample_ids)?;
+    let package = package.without_samples(HostRecord {
+        metadata_keys: KEPT_METADATA,
+        recipe: Some((&recipe, &notes)),
+    })?;
     compose(
-        build_initial_refit_artifact_facets(package)?,
+        build_initial_refit_artifact_facets(&package)?,
         id,
         N4aMemoryBudget::host_allocator(),
-        attachments(recipe, None)?,
+        vec![recipe_member(&recipe)?],
     )
 }
 
-/// The archive of a run. It holds no row of the dataset beyond the predictions of the run.
+/// The archive of the model of a run: its recipe, its fitted states, its outputs and its scores. It
+/// names no sample of the training and has none of their values.
 pub fn recipe_archive(record: &Value, budget: N4aMemoryBudget) -> ActionResult<OwnedN4a> {
     let unscored = crate::pipeline_workflow::dsl_unscored::archive_of(record);
     if let Some(bytes) = unscored.map_err(untrained)? {
         return Ok(crate::n4a::open_owned_n4a_bytes(bytes.into(), budget)?);
     }
-    archive_from_proofs(record, proofs(record)?, budget)
-}
-
-pub(crate) fn archive_from_proofs(
-    record: &Value,
-    (outcome, package): (ValidatedOwnerArtifact, ValidatedOwnerArtifact),
-    budget: N4aMemoryBudget,
-) -> ActionResult<OwnedN4a> {
-    let id = format!("archive:{}", outcome.training_outcome().unwrap().run_id);
-    let facets = build_training_proofs(outcome, package)?;
+    let package = validate_pipeline(record).map_err(untrained)?;
+    let plan = &package.effective_plan;
+    let trained = plan.fold_set.as_ref();
+    let trained = trained.map_or(&[][..], |folds| &folds.sample_ids);
+    let (recipe, notes) = recipe_for_file(&record["config"]["pipeline"], plan, trained)?;
+    let package = package.without_samples(HostRecord {
+        metadata_keys: KEPT_METADATA,
+        recipe: Some((&recipe, &notes)),
+    })?;
     compose(
-        facets,
-        &id,
+        build_model_artifact_facets(&package)?,
+        &format!("archive:{}", run_of(&package)),
         budget,
-        attachments(&record["config"]["pipeline"], record.get("other_refits"))?,
+        vec![recipe_member(&recipe)?],
     )
 }
 
-const REFITS_MEMBER: &str = "other_refits.json";
-
-/// Keep the recipe and any other final models beside the selected model.
-fn attachments(
-    recipe: &Value,
-    others: Option<&Value>,
-) -> ActionResult<Vec<(N4aArtifact, &'static str, StateBytes)>> {
-    let mut attachments = vec![(
-        "recipe-as-written",
-        DSL_TRAINING_RECIPE_SCHEMA,
-        RECIPE_MEMBER,
-        serde_json::to_vec(recipe).map_err(untrained)?,
-    )];
-    if let Some(others) = others {
-        let Some(models) = others.as_array() else {
-            return Err(untrained(Vec::<Value>::deserialize(others).unwrap_err()));
-        };
-        let mut bytes = vec![b'['];
-        for (i, model) in models.iter().enumerate() {
-            if i != 0 {
-                bytes.push(b',');
-            }
-            // Only the states need to change form. Borrow both large signed fields.
-            let mut fields = json!({"states": model["states"]});
-            if let Some(nested) = model.get("other_refits") {
-                fields["other_refits"] = nested.clone();
-            }
-            let fields = crate::run_states::complete(fields).map_err(untrained)?;
-            let record = model.as_object().unwrap().iter();
-            serde_json::Serializer::new(&mut bytes)
-                .collect_map(record.map(|(k, v)| (k, fields.get(k).unwrap_or(v))))
-                .map_err(untrained)?;
-        }
-        bytes.push(b']');
-        attachments.push((
-            "other-refits",
-            "nirs4all.other-refits.v1",
-            REFITS_MEMBER,
-            bytes,
-        ));
-    }
-    attachments
-        .into_iter()
-        .map(|(id, schema, path, bytes)| {
-            let bytes = StateBytes::from(bytes);
-            let sha256 = bytes.sha256();
-            let artifact = json!({
-                "id": id, "kind": "attachment", "owner": "nirs4all-core",
-                "content_type": {"id": schema, "version": 1},
-                "identity": {"owner": "nirs4all-core", "schema": schema,
-                    "schema_version": 1, "fingerprint_profile": "sha256", "fingerprint": sha256},
-                "storage": {"kind": "embedded", "root_member": path, "member_paths": [path]},
-                "requirements": null,
-            });
-            Ok((
-                serde_json::from_value(artifact).map_err(untrained)?,
-                path,
-                bytes,
-            ))
-        })
-        .collect()
+/// The recipe as the user wrote it, beside the signed one.
+fn recipe_member(
+    recipe: &DslTrainingRecipe,
+) -> ActionResult<(N4aArtifact, &'static str, StateBytes)> {
+    let bytes = serde_json::to_vec(recipe).map_err(untrained)?;
+    let bytes = StateBytes::from(bytes);
+    let schema = DSL_TRAINING_RECIPE_SCHEMA;
+    let paths = vec![RECIPE_MEMBER.into()];
+    let artifact = attachment("recipe-as-written", schema, paths, bytes.sha256());
+    Ok((artifact, RECIPE_MEMBER, bytes))
 }
 
-/// The record of the run that made this archive, without its result rows.
+/// Members that Core owns. The first one is the root.
+pub(crate) fn attachment(id: &str, schema: &str, paths: Vec<String>, sha256: &str) -> N4aArtifact {
+    N4aArtifact {
+        id: id.into(),
+        kind: ArtifactKind::Attachment,
+        owner: "nirs4all-core".into(),
+        content_type: ContentType {
+            id: schema.into(),
+            version: 1,
+        },
+        identity: crate::n4a::OwnerIdentity {
+            owner: "nirs4all-core".into(),
+            schema: schema.into(),
+            schema_version: 1,
+            fingerprint_profile: "sha256".into(),
+            fingerprint: sha256.into(),
+        },
+        storage: N4aStorage::Embedded {
+            root_member: paths[0].clone(),
+            member_paths: paths,
+        },
+        requirements: None,
+    }
+}
+
+/// The record of the model of this archive, for the functions that predict, explain and train
+/// with the model of a run.
 pub fn recipe_record<C: N4aMemberBytes>(container: &C) -> ActionResult<Value> {
     let stored = read_stored_training(container, container.metadata().memory_budget())?;
-    let (outcome, package) = stored.fit.scored()?;
+    let package = stored.fit.scored()?;
     let (_, source_id) = stored.recipe.bindings(&package.template.campaign)?;
-    let mut record = stored.recipe.record(package, outcome, source_id);
-    validate_parts(&record, outcome, package).map_err(untrained)?;
-    if container.metadata().member_digest(REFITS_MEMBER).is_some() {
-        let models: Vec<Value> =
-            serde_json::from_slice(&container.member_bytes(REFITS_MEMBER)?).map_err(untrained)?;
-        // A pipeline whose refit failed has its cross-validation only.
-        for model in models.iter().filter(|model| !model["package"].is_null()) {
-            validate_run(model).map_err(untrained)?;
-        }
-        record["other_refits"] = Value::Array(models);
-    }
-    Ok(record)
+    let config = stored.recipe.config(&package.template.campaign, source_id);
+    Ok(stored_record(config, package))
 }
 
 /// The pipeline of the winner, with its model or `new_model`.
@@ -179,14 +224,7 @@ fn winning_recipe(
             Value::String(_) => json!({"model": model}),
             _ => return Err(NEW_MODEL.into()),
         };
-        let steps = match &mut dsl {
-            Value::Object(fields) => ["pipeline", "steps"]
-                .into_iter()
-                .find_map(|key| fields.get(key).map(|_| key))
-                .and_then(|key| fields.get_mut(key)),
-            steps => Some(steps),
-        };
-        let last = steps.and_then(|steps| steps.as_array_mut()?.last_mut());
+        let last = steps_of(&mut dsl).and_then(|steps| steps.last_mut());
         // A trained recipe ends in its model, which can be an operator without the key `model`.
         let is_model = |step: &Value| {
             step.is_string() || ["model", "class"].iter().any(|key| step.get(key).is_some())
@@ -310,8 +348,7 @@ fn refit(
         false => Ok(UnscoredRetrain::default()),
     };
     let mut record = json!({"dataset": rows, "pipeline": recipe});
-    let outputs = crate::pipeline_workflow::dsl_unscored::OUTPUTS;
-    if let Some(names) = stored.fit.plan().campaign.metadata.get(outputs) {
+    if let Some(names) = stored.fit.plan().campaign.metadata.get(OUTPUTS) {
         record["prediction_names"] = names.clone();
     }
     let fit = fit_dsl_pipeline(
@@ -321,14 +358,15 @@ fn refit(
         request.run_id,
         Some(&keep),
     );
-    let DslFit::Unscored(package, recipe, warnings) = fit.map_err(untrained)? else {
+    let DslFit::Unscored(package, recipe, mut warnings) = fit.map_err(untrained)? else {
         unreachable!("a fit without folds has no score")
     };
+    warnings.extend(stored.fit.plan().campaign.left_out_with_samples());
     let recipe = serde_json::to_value(recipe).map_err(untrained)?;
     Ok(NativeRetrained {
-        container: unscored_archive(&package, &recipe, request.container_id)?,
+        container: Some(unscored_archive(&package, &recipe, request.container_id)?),
         source_id: stored.source_id.clone(),
-        outcome: None,
+        run: None,
         warnings,
     })
 }
@@ -359,58 +397,31 @@ pub(super) fn retrain(
     configure_attested_methods_runtime(request.runtime.library, request.runtime.expected_sha256)?;
     if !matches!(
         (&stored.fit, &request.mode),
-        (StoredFit::Scored { .. }, RetrainMode::Full)
+        (StoredFit::Scored(_), RetrainMode::Full)
     ) {
         let recipe = seeded(recipe, request.random_state).map_err(untrained)?;
         return refit(stored, &recipe, &rows, &request);
     }
-    let recipe = &seeded(recipe, request.random_state).map_err(untrained)?;
-    let written = DslTrainingRecipe::deserialize(recipe).map_err(untrained)?;
-    let tuning = written.tuning.as_ref();
-    if tuning.is_some_and(|tuning| tuning.intervals().is_some()) {
-        let detail = "the rows that calibrated and scored the trials of `tuning` belong to the first data. Run the recipe on the new data with its own `calibration_data` and `score_data`, or retrain with the mode `transfer`, which keeps the parameters";
-        return Err(untrained(detail));
-    }
-    let (written, scored) = written.for_other_rows();
-    let recipe = match scored {
-        0 => recipe.clone(),
-        _ => json!(written),
-    };
-    let plan = stored.fit.plan();
-    let known = json!(plan.campaign.metadata);
-    let first = first_rows(&json!(plan.fold_set), &known, &value);
-    let joined = joined_record(&rows).map_err(untrained)?;
-    let read = joined.as_ref().map_or(&*rows, |(rows, _)| rows);
-    let (recipe, other_folds) = recipe_for_rows(&recipe, read, Some(&first)).map_err(untrained)?;
-    let recipe = &recipe;
-    let run = run(
+    let recipe = seeded(recipe, request.random_state).map_err(untrained)?;
+    let campaign = &stored.fit.plan().campaign;
+    let (recipe, told) = recipe_of_file(campaign, &recipe, &value, &rows).map_err(untrained)?;
+    let mut run = run(
         &json!({"dataset": rows, "pipeline": recipe}),
         &stored.source_id,
         request.runtime.library,
         request.run_id,
     )
     .map_err(untrained)?;
-    let run = match &stored.inner_output {
-        Some(node) => crate::read_run::with_output(&run, node.as_str()).map_err(untrained)?,
-        None => run,
-    };
-    let (outcome, package) = validate_run(&run).map_err(untrained)?;
-    let facets = build_training_artifact_facets(&outcome, &package)?;
-    let container = compose(
-        facets,
-        request.container_id,
-        request.memory_budget,
-        attachments(recipe, run.get("other_refits"))?,
-    )?;
-    let mut warnings = outcome.warnings.clone();
-    warnings.extend(other_folds);
-    if scored > 0 {
-        warnings.push(format!("the {scored} rows that scored the trials belong to the first data: the search scores on folds of the new rows"));
+    tell(&mut run, told);
+    if let Some(node) = &stored.inner_output {
+        let inner = crate::run_output::with_output(&run.record, node.as_str());
+        run.record = inner.map_err(untrained)?;
     }
+    let warnings = run.stores.iter().flat_map(|store| &store.run.warnings);
     Ok(NativeRetrained {
-        container,
+        container: None,
         source_id: stored.source_id.clone(),
-        warnings,
-        outcome: Some(outcome),
+        warnings: warnings.cloned().collect(),
+        run: Some(run),
     })
 }
