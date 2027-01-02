@@ -5,6 +5,7 @@ use crate::ask::{ask, Question, Results};
 use crate::conformal_rows::PredictionCalibration;
 use crate::given_results::Said;
 use crate::native_workspace::{self, Filter, Pins};
+use crate::open_model::Retrained;
 use crate::open_results::OpenResults;
 use crate::run_folder;
 use crate::run_output::RunOutput;
@@ -17,7 +18,7 @@ pub(super) fn options(command: &str) -> Option<&'static [&'static str]> {
             &["input", "output", "destination"]
         }
         "save" => &["input", "output", "destination"],
-        "export" => &["input", "output", "destination"],
+        "export" => &["input", "output", "destination", "archive", "model"],
         "run" => &[
             "input",
             "output",
@@ -34,6 +35,7 @@ pub(super) fn options(command: &str) -> Option<&'static [&'static str]> {
             "output",
             "destination",
             "archive",
+            "model",
             "methods-library",
             "run-id",
         ],
@@ -95,10 +97,15 @@ pub(super) fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Res
             )
         }
         "export" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Exported {
+                #[serde(default)]
+                contents: crate::model_contents::Contents,
+            }
             let asked: Exported = serde_json::from_value(input)?;
             let target = model_file(Path::new(required(values, "destination")?))?;
-            let source = run_folder::model(&asked.results, asked.model.as_deref())?;
-            let receipt = crate::model_contents::export(&source, &asked.contents, &target)?;
+            let receipt = super::models::open(values)?.export(&target, &asked.contents)?;
             emit_json(values, &receipt)
         }
         "run" => {
@@ -121,21 +128,23 @@ pub(super) fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Res
             crate::n4a_owner_native::model_fields("retrain", &input)?;
             let library = Path::new(required(values, "methods-library")?);
             let run_id = text_option(values, "run-id")?;
-            let budget = N4aMemoryBudget::host_allocator();
-            let archive = Path::new(required(values, "archive")?);
-            let archive = open_n4a_file(archive, budget)?.into_owned(budget)?;
-            let made =
-                crate::n4a_owner_native::retrain_request(Some(&archive), &input, library, run_id)?;
-            for warning in &made.warnings {
-                eprintln!("{warning}");
+            match super::models::open(values)?.retrain(input, library, run_id)? {
+                Retrained::Run(run) => {
+                    say(run
+                        .results()
+                        .stores
+                        .iter()
+                        .flat_map(|store| &store.run.warnings));
+                    put(values, &run)
+                }
+                // A transfer, or a model without folds, gives one fit without a score.
+                Retrained::Model(model, warnings) => {
+                    say(warnings.iter());
+                    let path = model_file(Path::new(required(values, "destination")?))?;
+                    crate::publication::publish_model(model.file()?.archive_bytes(), &path)?;
+                    emit_json(values, &json!({"model": path}))
+                }
             }
-            if let Some(run) = &made.run {
-                return written(values, run);
-            }
-            // A transfer, or a model without folds, gives one fit without a score.
-            let path = model_file(Path::new(required(values, "destination")?))?;
-            crate::publication::publish_model(made.file()?.archive_bytes(), &path)?;
-            emit_json(values, &json!({"model": path}))
         }
         _ => unreachable!("only these commands have options here"),
     }
@@ -172,16 +181,11 @@ pub(super) fn put(values: &BTreeMap<String, OsString>, results: &OpenResults) ->
     emit_json(values, &json!({"results": folder}))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Exported {
-    /// A folder of results.
-    results: PathBuf,
-    /// The id of a model. The one that `best` predicts with, when absent.
-    #[serde(default)]
-    model: Option<String>,
-    #[serde(default)]
-    contents: crate::model_contents::Contents,
+/// Tell each warning once on the error stream.
+fn say<'a>(warnings: impl Iterator<Item = &'a String>) {
+    for warning in warnings.collect::<std::collections::BTreeSet<_>>() {
+        eprintln!("{warning}");
+    }
 }
 
 /// The answer of a question is a frame, and not JSON.
@@ -228,12 +232,10 @@ fn answer(values: &BTreeMap<String, OsString>, input: Value) -> Result<()> {
 /// Write the folder of a run and say where it is. The error stream has the warnings.
 fn written(values: &BTreeMap<String, OsString>, output: &RunOutput) -> Result<()> {
     let call = output.record["warnings"].as_array().into_iter().flatten();
-    let call = call.filter_map(Value::as_str);
+    let call = call.filter_map(|one| one.as_str().map(str::to_owned));
+    let call = call.collect::<Vec<_>>();
     let runs = output.stores.iter().flat_map(|store| &store.run.warnings);
-    let warnings = call.chain(runs.map(String::as_str));
-    for warning in warnings.collect::<std::collections::BTreeSet<_>>() {
-        eprintln!("{warning}");
-    }
+    say(call.iter().chain(runs));
     if output.stores.is_empty() {
         // A recipe without a model gives the rows after its steps.
         return emit_json(values, &output.record);
@@ -242,3 +244,7 @@ fn written(values: &BTreeMap<String, OsString>, output: &RunOutput) -> Result<()
     run_folder::save(output, folder)?;
     emit_json(values, &json!({"results": folder}))
 }
+
+#[cfg(test)]
+#[path = "results_tests.rs"]
+mod tests;
