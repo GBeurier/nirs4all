@@ -18,6 +18,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import interval, searches
 
 _RNG = np.random.default_rng(1)
 X = _RNG.normal(size=(40, 4))
@@ -55,7 +56,7 @@ def _tune(model: Any, path: str, values: list[float], workspace: Path, data: Any
 
 def _trial_scores(result: Any) -> dict[float, float]:
     """Score of each value of the one searched parameter. The grid sampler visits the values in its own order."""
-    return {next(iter(trial["params"].values())): trial["score"] for trial in result.searches[0]["trials"]}
+    return {next(iter(trial["params"].values())): trial["score"] for trial in searches(result)[0]["trials"]}
 
 
 def _rmse(truth: np.ndarray, prediction: np.ndarray) -> float:
@@ -81,7 +82,7 @@ def test_training_identities_do_not_reach_a_scikit_learn_model(model: Any, path:
     result = _tune([{"model": model}], path, values, tmp_path, NAMED)
 
     assert _trial_scores(result) == pytest.approx(dict(zip(values, scores, strict=True)), rel=1e-9)
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(result, X[HELD_OUT]).y_pred), expected, rtol=1e-9)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(result, X[HELD_OUT]).predicted), expected, rtol=1e-9)
 
 
 class _IdentityPredictor(_IdentityRidge):
@@ -168,13 +169,13 @@ def test_scored_groups_and_metadata_reach_a_model_that_names_them(column: Any, t
     # The chosen model later, from its run and from its file.
     rows = _labelled(HELD_OUT, 5.0)
     for model in (result, result.export(tmp_path / "model.n4a")):
-        np.testing.assert_array_equal(np.ravel(nirs4all.predict(model, {name: part for name, part in rows.items() if name != "y"}).y_pred), 5.0)
+        np.testing.assert_array_equal(np.ravel(nirs4all.predict(model, {name: part for name, part in rows.items() if name != "y"}).predicted), 5.0)
 
 
 def test_calibration_groups_and_metadata_reach_a_model_that_names_them() -> None:
     model = _LabelledPredictor(5.0).fit(X[TRAIN], Y[TRAIN])
     calibration = nirs4all.calibrate(model, _labelled(SCORE, 5.0), coverages=0.5, training_ids=())
-    assert nirs4all.predict_calibrated(calibration, [0.0], ["new"]).interval(0.5).upper[0] == 0.0
+    assert interval(nirs4all.predict_calibrated(calibration, nirs4all.predictions([0.0], ["new"])), 0.5).upper[0] == 0.0
 
 
 def _calibrated_radius(predictor: Any) -> float:
@@ -184,13 +185,13 @@ def _calibrated_radius(predictor: Any) -> float:
     dataset.add_metadata(np.array([[f"scored-{index}"] for index in range(8)], dtype=object), headers=["sample"])
     dataset.set_identity_columns(sample_id="sample")
     calibration = nirs4all.calibrate(predictor, dataset, coverages=0.5, training_ids=())
-    return float(nirs4all.predict_calibrated(calibration, [0.0], ["new"]).interval(0.5).upper[0])
+    return float(interval(nirs4all.predict_calibrated(calibration, nirs4all.predictions([0.0], ["new"])), 0.5).upper[0])
 
 
 def test_training_identities_reach_a_model_that_names_them(tmp_path: Path) -> None:
     _IdentityRidge.received.clear()
     result = _tune([StandardScaler(), {"model": _IdentityRidge()}], "model.alpha", [0.5], tmp_path, NAMED)
-    assert [trial["status"] for trial in result.searches[0]["trials"]] == ["scored"]
+    assert [trial["state"] for trial in searches(result)[0]["trials"]] == ["completed"]
     assert _IdentityRidge.received and all(list(received) == SAMPLES for received in _IdentityRidge.received)
 
 

@@ -12,6 +12,7 @@ from sklearn.pipeline import make_pipeline
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
 
 
 def test_plain_dag_preprocessing_reads_each_of_unequal_sources():
@@ -31,7 +32,7 @@ def test_plain_dag_preprocessing_reads_each_of_unequal_sources():
     separately_normalized = np.hstack([roles.SNV().fit_transform(fused[:, :7]), roles.SNV().fit_transform(fused[:, 7:])])
     per_source = Ridge(0.2).fit(separately_normalized[:36], stored_target[:36])
     expected = root_mean_squared_error(stored_target[36:], per_source.predict(separately_normalized[36:]))
-    np.testing.assert_allclose(result.best_rmse, expected, rtol=1e-6, atol=1e-7)
+    np.testing.assert_allclose(result.best.score("test.rmse"), expected, rtol=1e-6, atol=1e-7)
     joined = make_pipeline(roles.SNV(), Ridge(0.2)).fit(fused[:36], stored_target[:36])
     different = root_mean_squared_error(stored_target[36:], joined.predict(fused[36:]))
     assert abs(expected - different) > 0.1, "witness must distinguish both scientific contracts"
@@ -60,7 +61,7 @@ def test_explicit_source_concat_uses_each_transformed_source_once():
     ])
     reference = RandomForestRegressor(**model_params).fit(transformed[:36], stored_target[:36])
     expected = root_mean_squared_error(stored_target[36:], reference.predict(transformed[36:]))
-    np.testing.assert_allclose(result.best_rmse, expected, rtol=1e-6, atol=1e-7)
+    np.testing.assert_allclose(result.best.score("test.rmse"), expected, rtol=1e-6, atol=1e-7)
     duplicated = np.hstack([transformed, transformed[:, 7:]])
     historical = RandomForestRegressor(**model_params).fit(duplicated[:36], stored_target[:36])
     wrong = root_mean_squared_error(stored_target[36:], historical.predict(duplicated[36:]))
@@ -107,18 +108,16 @@ def test_distinct_source_final_captures_upstream_prefix_and_cold_replay(tmp_path
 
     workspace = tmp_path / "workspace"
     with nirs4all.run(pipeline, dataset, workspace_path=workspace, save_charts=False, verbose=0) as result:
-        (final,) = result.predictions.filter_predictions(partition="test", fold_id="final")
-        np.testing.assert_array_equal(final["sample_indices"], np.arange(36, 48))
-        np.testing.assert_allclose(np.ravel(final["y_pred"]), oracle, rtol=1e-5, atol=1e-8)
-        np.testing.assert_allclose(result.best_rmse, root_mean_squared_error(targets[36:], oracle), rtol=1e-5, atol=1e-8)
+        (final,) = lines(result, partition="test", fold="refit")
+        np.testing.assert_array_equal(final["positions"], np.arange(36, 48))
+        np.testing.assert_allclose(np.ravel(final["predicted"]), oracle, rtol=1e-5, atol=1e-8)
+        np.testing.assert_allclose(result.best.score("test.rmse"), root_mean_squared_error(targets[36:], oracle), rtol=1e-5, atol=1e-8)
         archive = result.export(tmp_path / "final.n4a")
 
     with open_workspace(workspace) as stored:
-        (run,) = stored.runs()
-        assert run["model_retained"]
-        (row,) = [r for r in stored.query_predictions(run["run_id"]) if r["partition"] == "test" and r["fold_id"] == "final"]
-        assert row["sample_indices"] == list(range(36, 48))
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), oracle, rtol=1e-5, atol=1e-8)
+        (row,) = lines(stored.results(), partition="test", fold="refit")
+        assert list(row["positions"]) == list(range(36, 48))
+        np.testing.assert_allclose(np.ravel(row["predicted"]), oracle, rtol=1e-5, atol=1e-8)
 
     ids = [f"sample-{i}" for i in range(47, 35, -1)]
     np.savez(tmp_path / "inputs.npz", **{f"x{index}": block[36:][::-1] for index, block in enumerate(blocks)}, ids=np.asarray(ids), expected=oracle[::-1])
@@ -148,7 +147,7 @@ with np.load(sys.argv[3]) as values:
     ids = values["ids"].tolist()
     result = nirs4all.predict(sys.argv[2], {"X": [values[f"x{index}"] for index in range(3)]}, sample_ids=ids)
     assert list(result.sample_ids) == ids
-    np.testing.assert_allclose(np.ravel(result.y_pred), values["expected"], rtol=1e-5, atol=1e-8)
+    np.testing.assert_allclose(result.predicted, values["expected"], rtol=1e-5, atol=1e-8)
 """
     completed = run_cold_replay(script, [str(workspace), str(archive), str(tmp_path / "inputs.npz")], tmp_path)
     assert completed.returncode == 0, completed.stdout + completed.stderr

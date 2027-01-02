@@ -8,8 +8,13 @@ use dag_ml_results::store::{
     RunHeader, RunStore, Samples, Selection, Target, Task,
 };
 use nirs4all::ask::{ask_json, Results};
-use nirs4all::charts::{chart_json, describe, Chart, Color, Marks};
+use nirs4all::charts::{chart_json, describe, Chart, ChartRequest, Color, Marks};
+use nirs4all::request::{self, Request};
 use serde_json::{json, Value};
+
+#[path = "../src/test_fixture.rs"]
+#[allow(dead_code)]
+mod test_fixture;
 
 /// Bins, means and quantiles come from Methods.
 fn methods() -> nirs4all::MethodsRuntime {
@@ -17,12 +22,16 @@ fn methods() -> nirs4all::MethodsRuntime {
     nirs4all::methods::configure_methods_runtime_for_source(std::path::Path::new(&library)).unwrap()
 }
 
+fn asked_of(request: Value) -> ChartRequest {
+    ChartRequest::read(&test_fixture::request(request)).unwrap()
+}
+
 fn chart(request: Value) -> Chart {
-    describe(&serde_json::from_value(request).unwrap(), None).unwrap()
+    describe(&asked_of(request), None).unwrap()
 }
 
 fn refusal(request: Value) -> String {
-    describe(&serde_json::from_value(request).unwrap(), None).unwrap_err()
+    describe(&asked_of(request), None).unwrap_err()
 }
 
 /// A run on `dataset`, with the score that chose its models. Each of the `folds` predicts its rows,
@@ -135,7 +144,7 @@ fn results(runs: impl IntoIterator<Item = RunStore>) -> Results {
     });
     Results {
         stores: stores.collect(),
-        call: None,
+        ..Default::default()
     }
 }
 
@@ -518,8 +527,7 @@ fn folds_and_targets_count_each_sample_once() {
     let mut of_run = run("corn", "cv.rmse", &[0.0; 4], &[&[3]]);
     of_run.folds[0].learned = [1, 2].into();
     let request = json!({"chart": "targets", "dataset": regression()});
-    let request = serde_json::from_value(request).unwrap();
-    let targets = describe(&request, Some(&results([of_run]))).unwrap();
+    let targets = describe(&asked_of(request), Some(&results([of_run]))).unwrap();
     assert_eq!(targets.panels.len(), 2);
     let fold = bars(&targets, 0);
     let samples = [0, 1].map(|side: usize| fold[side].1.iter().sum::<f64>());
@@ -561,14 +569,18 @@ fn a_description_draws_the_same_svg_after_its_json() {
     let mut drawn = chart(request);
     drawn.title = "a < b & c".into();
     let json = serde_json::to_string(&drawn).unwrap();
-    let svg = String::from_utf8(chart_json(&json, "svg").unwrap()).unwrap();
+    let request = Request::of_json(serde_json::from_str(&json).unwrap()).unwrap();
+    let svg = String::from_utf8(chart_json(&request, "svg").unwrap()).unwrap();
     assert!(svg.starts_with("<svg") && svg.trim_end().ends_with("</svg>"));
     assert!(svg.contains("a &lt; b &amp; c") && svg.contains("Wavenumber (cm-1)"));
 
-    assert_eq!(chart_json(&json, "description").unwrap(), json.as_bytes());
-    let png = chart_json(&json, "png").unwrap();
+    assert_eq!(
+        chart_json(&request, "description").unwrap(),
+        json.as_bytes()
+    );
+    let png = chart_json(&request, "png").unwrap();
     assert_eq!(png[..8], *b"\x89PNG\r\n\x1a\n");
-    assert!(chart_json(&json, "pdf").is_err());
+    assert!(chart_json(&request, "pdf").is_err());
     assert!(
         refusal(json!({"chart": "pie"})).contains("no dataset and no recipe has the chart `pie`")
     );
@@ -773,14 +785,9 @@ fn a_preprocessing_is_compared_with_the_raw_spectra_and_between_datasets() {
         "preprocessing_measures",
         "dataset_distances",
     ] {
-        assert!(
-            String::from_utf8(
-                chart_json(&json!({"chart": name, "result": found}).to_string(), "svg").unwrap()
-            )
-            .unwrap()
-            .contains("ten times"),
-            "{name}"
-        );
+        let request = Request::of_json(json!({"chart": name, "result": found})).unwrap();
+        let svg = String::from_utf8(chart_json(&request, "svg").unwrap()).unwrap();
+        assert!(svg.contains("ten times"), "{name}");
     }
 
     // Eight columns hold no more than eight components.

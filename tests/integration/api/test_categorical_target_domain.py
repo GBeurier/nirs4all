@@ -14,6 +14,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 
 import nirs4all
+from tests._core_reads import lines, numbers
 
 
 @pytest.fixture
@@ -34,10 +35,10 @@ def test_scoring_targets_on_a_bin_edge_keep_the_training_class(tmp_path: Path):
     with nirs4all.run(pipeline, {"x_train": x, "y_train": y, "x_test": x[:9], "y_test": y[:9]},
                       save_artifacts=False, save_charts=False, verbose=0) as result:
         archive = result.export(tmp_path / "bins.n4a")
-        row, = result.predictions.filter_predictions(partition="test", fold_id="final")
-    np.testing.assert_array_equal(np.ravel(row["y_true"]), (np.r_[y, y[:9]][row["sample_indices"]] >= 0.7).astype(float))
+        row, = lines(result, partition="test", fold="refit")
+    np.testing.assert_array_equal(np.ravel(row["measured"]), (np.r_[y, y[:9]][row["positions"]] >= 0.7).astype(float))
     classes = LogisticRegression().fit(x, y >= 0.7).predict(x)
-    np.testing.assert_array_equal(np.ravel(nirs4all.predict(archive, x).y_pred), classes.astype(float))
+    np.testing.assert_array_equal(numbers(nirs4all.predict(archive, x).predicted), classes.astype(float))
 
 
 @pytest.mark.parametrize("mode", ["fixed", "fixed_multiclass", "uniform", "quantile"])
@@ -57,12 +58,12 @@ def test_native_class_scores_and_archive_replay_keep_class_ids(mode, data, tmp_p
     result = nirs4all.run(pipeline, dataset, save_artifacts=False, save_charts=False, verbose=0)
     assert result.best.get("metric") == "balanced_accuracy"
     assert result.best.get("task_type") == "classification"
-    for row in result.predictions.filter_predictions():
-        truth = np.asarray(row["y_true"]).reshape(-1)
-        prediction = np.asarray(row["y_pred"]).reshape(-1)
+    for row in lines(result):
+        truth = np.asarray(row["measured"]).reshape(-1)
+        prediction = np.asarray(row["predicted"]).reshape(-1)
         assert set(np.unique(truth)) <= classes
         assert set(np.unique(prediction)) <= classes
-        np.testing.assert_array_equal(truth, labels[np.asarray(row["sample_indices"], dtype=int)])
+        np.testing.assert_array_equal(truth, labels[np.asarray(row["positions"], dtype=int)])
         score = balanced_accuracy_score(truth, prediction)
         native = row.get(f"{row['partition']}_score")
         if native is not None:
@@ -71,7 +72,7 @@ def test_native_class_scores_and_archive_replay_keep_class_ids(mode, data, tmp_p
     archive = tmp_path / f"{mode}.n4a"
     result.export(archive)
     predicted = nirs4all.predict(archive, x[36:])
-    np.testing.assert_array_equal(np.ravel(predicted.y_pred), LogisticRegression().fit(x[:36], labels[:36]).predict(x[36:]))
+    np.testing.assert_array_equal(numbers(predicted.predicted), LogisticRegression().fit(x[:36], labels[:36]).predict(x[36:]))
     np.testing.assert_array_equal(y, original)
 
 
@@ -90,7 +91,7 @@ def test_the_folds_share_the_cut_points_of_the_training_rows(operator, model, da
     result = nirs4all.run([{"y_processing": operator}, KFold(3), model], dataset, save_artifacts=False, save_charts=False, verbose=0)
     assert any("learned the points of its cut once, from the 36 training rows" in notice for notice in result.notices), result.notices
     held_out = cross_val_predict(LogisticRegression(), x[:36], classes, cv=KFold(3))
-    scores = [row["val_score"] for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"] == "LogisticRegression"]
+    scores = [row["score"] for row in lines(result, partition="cv", fold="folds") if row["name"] == "LogisticRegression"]
     assert scores == pytest.approx([balanced_accuracy_score(classes, held_out)])
 
 
@@ -107,18 +108,18 @@ def test_two_tasks_need_two_pipelines(data):
         nirs4all.run([KFold(3), Ridge(), bins, LogisticRegression()], data[2], save_artifacts=False, save_charts=False, verbose=0)
     result = nirs4all.run([[KFold(3), Ridge()], [bins, KFold(3), LogisticRegression()]], data[2],
                           save_artifacts=False, save_charts=False, verbose=0)
-    rows = result.predictions.filter_predictions()
-    assert {row["task_type"] for row in rows} == {"regression", "classification"}
-    assert {row["metric"] for row in rows} == {"rmse", "balanced_accuracy"}
+    rows = lines(result)
+    assert {row["model"].task for row in rows} == {"regression", "classification"}
+    assert {metric for row in rows for metric in row["model"].scores()["metric"]} == {"rmse", "balanced_accuracy"}
 
 
 def test_fixed_bin_cv_without_refit_matches_original_studio_trigger(data):
     result = nirs4all.run([{"y_processing": roles.RangeDiscretizer(edges=[0.])}, KFold(3), LogisticRegression()], data[2],
                          refit=False, save_artifacts=False, save_charts=False, verbose=0)
-    assert result.final is None and not result.filter(fold_id="final")
-    assert result.best["task_type"] == "classification"
-    assert result.best["metric"] == "balanced_accuracy"
-    assert np.isfinite(result.cv_best_score)
-    for row in result.predictions.filter_predictions():
-        assert set(np.unique(row["y_true"])) <= {0, 1}
-        assert set(np.unique(row["y_pred"])) <= {0, 1}
+    assert not result.best.refitted and not lines(result, fold="refit")
+    assert result.best.task == "classification"
+    assert set(result.best.scores()["metric"]) == {"balanced_accuracy"}
+    assert np.isfinite(result.best.score())
+    for row in lines(result):
+        assert set(np.unique(row["measured"])) <= {0, 1}
+        assert set(np.unique(row["predicted"])) <= {0, 1}

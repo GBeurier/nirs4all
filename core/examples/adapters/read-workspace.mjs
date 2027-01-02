@@ -10,7 +10,7 @@ if (!project || extra.length) {
 }
 const cli = process.env.NIRS4ALL_CORE_CLI || 'nirs4all-core-archive';
 const schema = 'nirs4all.native-workspace.v1';
-const operation = run_id === undefined ? { name: 'list' } : { name: 'query', run_id };
+const operation = run_id === undefined ? { name: 'list' } : { name: 'find_runs', run: run_id };
 const tmp = mkdtempSync(join(tmpdir(), 'nirs4all-'));
 try {
   const request = join(tmp, 'request.json');

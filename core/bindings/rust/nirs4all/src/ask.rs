@@ -44,6 +44,8 @@ pub struct Results {
     /// The choice between the runs of one call of `run`. Results that are put together later have
     /// none.
     pub call: Option<CallSelection>,
+    /// What the call says beside the warnings of its runs: the recipes that failed.
+    pub warnings: Vec<String>,
 }
 
 /// The choice of one call of `run` between its runs. Each run keeps its own choice.
@@ -81,7 +83,10 @@ pub struct ExcludedRun {
 impl Results {
     /// The answer of one call of `run`, with its choice between the runs when they compare.
     pub fn of_call(stores: Vec<Arc<RunStore>>) -> Self {
-        let mut results = Self { stores, call: None };
+        let mut results = Self {
+            stores,
+            ..Self::default()
+        };
         if results.stores.len() > 1 {
             results.call = CallSelection::of(&results).ok();
         }

@@ -95,8 +95,8 @@ The spectra are synthetic. They show how the work goes, and say nothing about a 
 import nirs4all
 
 result = nirs4all.run("ridge.recipe.json", "dataset.json", random_state=17)
-for row in result.top(2):
-    print("alpha", row["params"]["alpha"], "RMSE", row["val_score"])
+for model in result.models.sort():
+    print("alpha", model.params["alpha"], "RMSE", model.score("cv.rmse"))
 result.export("model.n4a")
 ```
 
@@ -109,9 +109,9 @@ result.export("model.n4a")
 library(nirs4all)
 
 result <- nirs4all_run("ridge.recipe.json", "dataset.json", random_state = 17)
-for (row in nirs4all_results(result, "top", n = 2))
-  cat("alpha", row$params$alpha, "RMSE", row$rank_score, "\n")
-nirs4all_export(result, "model.n4a")
+for (model in as.list(result$models$sort()))
+  cat("alpha", model$params$alpha, "RMSE", model$score("cv.rmse"), "\n")
+result$export("model.n4a")
 ```
 
 :::
@@ -121,9 +121,9 @@ nirs4all_export(result, "model.n4a")
 
 ```matlab
 result = nirs4all.run('ridge.recipe.json', 'dataset.json', 'random_state', 17);
-rows = nirs4all.results(result, 'top', 'n', 2);
-for k = 1:2, fprintf('alpha %g RMSE %g\n', rows{k}.params.alpha, rows{k}.rank_score); end
-nirs4all.export(result, 'model.n4a');
+models = result.models.sort();
+for k = 1:2, fprintf('alpha %g RMSE %g\n', models(k).params.alpha, models(k).score('cv.rmse')); end
+result.export('model.n4a');
 ```
 
 :::
@@ -132,18 +132,18 @@ nirs4all.export(result, 'model.n4a');
 :sync: javascript
 
 ```javascript
-import { run, results, export as save } from 'nirs4all';
+import { run } from 'nirs4all';
 
 const result = await run('ridge.recipe.json', 'dataset.json', { random_state: 17 });
-for (const row of await results(result, 'top', { n: 2 })) console.log('alpha', row.params.alpha, 'RMSE', row.rank_score);
-await save(result, 'model.n4a');
+for await (const model of result.models.sort()) console.log('alpha', model.params.alpha, 'RMSE', await model.score('cv.rmse'));
+await result.export('model.n4a');
 ```
 
 :::
 
 ::::
 
-**Expected result:** `alpha` 1 has an error (RMSE) of 0.589 % of protein, and `alpha` 0.1 of 0.592 %. The file `model.n4a` holds the standardization and the Ridge model that learned on the 60 scans.
+**Expected result:** `alpha` 1 has an error (RMSE) of 0.589 % of protein, and `alpha` 0.1 of 0.592 %. The file `model.n4a` holds the standardization and the Ridge model that learned on the 60 scans, but not these scans.
 
 ## Step 4 · Reload and predict
 
@@ -159,7 +159,7 @@ Close the program, open a new one in the same folder, and predict:
 import nirs4all
 
 prediction = nirs4all.predict("model.n4a", "new.json")
-for name, value in zip(prediction.sample_ids, prediction.y_pred):
+for name, value in zip(prediction.sample_ids, prediction.predicted):
     print(name, value)
 ```
 
@@ -182,7 +182,7 @@ as.data.frame(prediction)
 
 ```matlab
 prediction = nirs4all.predict('model.n4a', 'new.json');
-[prediction.sample_ids(:), num2cell(prediction.y_pred)]
+[prediction.sample_ids(:), num2cell(prediction.predicted)]
 ```
 
 :::
@@ -194,7 +194,7 @@ prediction = nirs4all.predict('model.n4a', 'new.json');
 import { predict } from 'nirs4all';
 
 const prediction = await predict('model.n4a', 'new.json');
-prediction.sample_ids.forEach((name, row) => console.log(name, prediction.y_pred[row]));
+for (const row of await prediction.table()) console.log(row.sample_ids, row.predicted);
 ```
 
 :::

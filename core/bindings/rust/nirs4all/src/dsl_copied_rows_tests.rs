@@ -101,7 +101,7 @@ fn equal_copies_give_the_numbers_of_an_augmentation_that_changes_nothing() {
     );
 }
 
-fn close_rows(left: &Value, right: &Value) {
+fn close_rows(left: &Trained, right: &Trained) {
     let (left_rows, right_rows) = (oof(left), oof(right));
     assert_eq!(left_rows.len(), right_rows.len());
     for (left, right) in left_rows.iter().zip(&right_rows) {
@@ -110,7 +110,7 @@ fn close_rows(left: &Value, right: &Value) {
             assert!((values[0] - right[id][0]).abs() < 1e-9, "{id}");
         }
     }
-    let values = |run: &Value| serde_json::from_value::<Vec<Vec<f64>>>(predict(run)).unwrap();
+    let values = |run: &Trained| serde_json::from_value::<Vec<Vec<f64>>>(predict(run)).unwrap();
     for (left, right) in values(left).iter().zip(values(right)) {
         assert!((left[0] - right[0]).abs() < 1e-9);
     }

@@ -454,8 +454,8 @@ pipeline = [
 result = nirs4all.run(pipeline=pipeline, dataset="data/")
 
 # Compare results
-for pred in result.top(5):
-    print(f"{pred['branch_name']}: RMSE={pred['scores']['val']['rmse']:.4f}")
+for model in result.models.sort():
+    print(f"{model.branch}: RMSECV={model.score('cv.rmse'):.4f}")
 ```
 
 ## Framework Comparison

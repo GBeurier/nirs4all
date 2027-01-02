@@ -143,20 +143,7 @@ fn one_source(features: &Arc<FeatureSet>, name: &str) -> Result<Arc<FeatureSet>>
         .map(|source| source.columns)
         .sum::<usize>();
     let range = start..start + sources[position].columns;
-    let take = |rows: &NumericView| {
-        let lines = rows.x.values.chunks(rows.x.cols);
-        with_features(
-            rows,
-            NumericMatrix {
-                values: lines
-                    .flat_map(|line| &line[range.clone()])
-                    .copied()
-                    .collect(),
-                rows: rows.x.rows,
-                cols: range.len(),
-            },
-        )
-    };
+    let take = |rows: &NumericView| with_features(rows, pick_columns(&rows.x, range.clone()));
     Ok(Arc::new(FeatureSet {
         layout: features.layout.source(position, range.clone()),
         fit: take(&features.fit),

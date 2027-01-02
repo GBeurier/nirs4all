@@ -17,6 +17,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from tests._core_reads import lines
 
 
 def _run(pipeline: list, dataset, workspace: Path, **options):
@@ -50,7 +51,7 @@ def test_every_trial_selects_features_on_its_own_training_rows(
         scoped.setattr(Ridge, "fit", observe)
         pipeline = [KFold(3), SelectKBest(f_regression, k=2), {"model": Ridge(), "finetune_params": tuning}]
         with _run(pipeline, (x, y), tmp_path, refit=False, save_artifacts=False) as result:
-            validation = {row["fold_id"]: row for row in result.predictions.filter_predictions(partition="val")}
+            validation = {row["fold"]: row for row in lines(result, partition="cv")}
 
     outer = [(set(train), held) for train, held in KFold(3).split(x)]
     scopes = {frozenset(train): 0 for train, _ in outer}
@@ -70,10 +71,10 @@ def test_every_trial_selects_features_on_its_own_training_rows(
     assert inner_fits >= len(outer) * (2 if phases else 1)
     for fold, (train, held) in enumerate(KFold(3).split(x)):
         row = validation[f"fold{fold}"]
-        ids = np.asarray(row["sample_indices"])
+        ids = np.asarray(row["positions"])
         np.testing.assert_array_equal(np.sort(ids), held)
         expected = make_pipeline(SelectKBest(f_regression, k=2), Ridge(alpha=1.0)).fit(x[train], y[train]).predict(x[ids])
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(np.ravel(row["predicted"]), expected, rtol=1e-5, atol=1e-5)
 
 
 def _latent_data() -> tuple[np.ndarray, np.ndarray]:
@@ -99,19 +100,20 @@ def test_binary_search_keeps_the_best_measured_component_count(tmp_path: Path, c
 
     def execute(label: str) -> tuple[dict, dict[str, np.ndarray]]:
         with _run(pipeline, (x, y, {"train": 48}), tmp_path / label) as result:
-            (final,) = result.predictions.filter_predictions(partition="test", fold_id="final")
-            folds = {row["fold_id"]: np.ravel(row["y_pred"]) for row in result.predictions.filter_predictions(partition="val")}
+            (final,) = lines(result, partition="test", fold="refit")
+            folds = {row["fold"]: np.ravel(row["predicted"]) for row in lines(result, partition="cv")}
+            assert final["model"].search["params"]
             return final, folds
 
     final, folds = execute("first")
-    params = final["best_params"]
+    params = final["model"].search["params"]
     components = params["n_components"]
     assert 1 <= components <= 12
     if case == "categorical":
         assert params["scale"] in (True, False)
     # The final model is the declared recipe with the reported parameters.
     expected = make_pipeline(StandardScaler(), PLSRegression(**params)).fit(x[:48], y[:48]).predict(x[48:])
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), np.ravel(expected), rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(np.ravel(final["predicted"]), np.ravel(expected), rtol=1e-5, atol=1e-5)
     # An exhaustive scikit-learn search finds nothing much better on the same folds.
     def error(count: int) -> float:
         candidate = make_pipeline(StandardScaler(), PLSRegression(count))
@@ -124,8 +126,8 @@ def test_binary_search_keeps_the_best_measured_component_count(tmp_path: Path, c
     assert errors[components] <= 1.15 * min(errors.values()) < 0.5 * errors[1]
 
     again, repeated = execute("second")
-    assert again["best_params"] == params
-    np.testing.assert_array_equal(again["y_pred"], final["y_pred"])
+    assert again["model"].search["params"] == params
+    np.testing.assert_array_equal(again["predicted"], final["predicted"])
     assert folds.keys() == repeated.keys()
     for fold, values in folds.items():
         np.testing.assert_array_equal(repeated[fold], values)

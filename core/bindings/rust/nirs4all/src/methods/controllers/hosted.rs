@@ -8,11 +8,21 @@ use crate::methods::host::{
     HostTask, ReceivedSeed, HOST_ESTIMATOR_ARTIFACT_KIND, HOST_METHOD_KIND, HOST_SEED_PARAM,
     LABELLED_ROWS, TRAINED, WATCHED_TRAINING,
 };
-use crate::methods::NotGiven;
+use crate::methods::{keeps_training_rows, NotGiven};
 
 /// Whether an artifact holds the state of an estimator, native or of a host.
 pub(crate) fn is_estimator_artifact(artifact: &ArtifactRef) -> bool {
     [NATIVE_ESTIMATOR_ARTIFACT_KIND, HOST_ESTIMATOR_ARTIFACT_KIND].contains(&artifact.kind.as_str())
+}
+
+/// Whether this native state is made of training rows. One that Methods cannot read counts as such.
+pub(crate) fn contains_training_rows(state: &[u8]) -> bool {
+    let read = || {
+        let context = crate::n4m_roles::context().ok()?;
+        let estimator = Estimator::from_n4me(&context, state).ok()?;
+        estimator.contains_training_rows().ok()
+    };
+    read().unwrap_or(true)
 }
 
 /// The operator that left this state.
@@ -563,6 +573,13 @@ impl Fitted {
         };
         let (bytes, descriptor) = match self {
             Self::Native(estimator) => {
+                // Some methods keep training rows with some of their parameters only.
+                let keeps = estimator.contains_training_rows();
+                let keeps = keeps.map_err(|error| native_error("training_rows", error))?;
+                if keeps && !method.allow_training_rows {
+                    let refused = keeps_training_rows(&method.method_id);
+                    return Err(DagMlError::RuntimeValidation(refused));
+                }
                 let bytes = estimator
                     .to_n4me(context, method.allow_training_rows)
                     .map_err(|error| native_error("export_n4me", error))?;

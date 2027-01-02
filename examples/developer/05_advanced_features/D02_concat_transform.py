@@ -107,7 +107,7 @@ result = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nPredictions: {result.num_predictions}")
+print(f"\nModels: {len(result.models)}")
 print("Features: 30 (PCA) + 20 (SVD) = 50 total")
 
 # =============================================================================
@@ -147,7 +147,7 @@ result_chained = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nPredictions: {result_chained.num_predictions}")
+print(f"\nModels: {len(result_chained.models)}")
 print("Features: 25 (PCA direct) + 15 (scaled PCA) = 40 total")
 
 # =============================================================================
@@ -187,7 +187,7 @@ result_multi = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nPredictions: {result_multi.num_predictions}")
+print(f"\nModels: {len(result_multi.models)}")
 print("Features: 20 + 20 + 10 = 50 total")
 
 # =============================================================================
@@ -253,7 +253,7 @@ result_augment = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nPredictions: {result_augment.num_predictions}")
+print(f"\nModels: {len(result_augment.models)}")
 print("New processings added alongside original")
 
 # =============================================================================

@@ -91,11 +91,11 @@ test('a saved record keeps copies and missing targets separate from measured val
 for (const config of ['leaves/dataset.json', 'digits/held.yaml']) test('a page reads ' + config + ' and its neighbours', { skip }, async () => {
   const names = config.startsWith('leaves') ? ['x.csv', 'y.csv', 'scans.csv'] : ['held_x.csv', 'held_y.csv'];
   const files = [file(config), ...names.map(name => file(config.split('/')[0] + '/' + name))];
-  const expected = await n4a.dataset(path(config));
+  const expected = await n4a.dataset(path(config)), summary = await n4a.dataset_summary(expected);
   n4a.use_wasm();
   const data = await n4a.dataset(basename(config), null, { files });
   assert.deepEqual(data.toJSON(), expected.toJSON());
-  assert.deepEqual(data.beside, expected.beside);
+  assert.deepEqual(await n4a.dataset_summary(data), summary);
 });
 
 test('missing and duplicate names do not silently select a table', async () => {

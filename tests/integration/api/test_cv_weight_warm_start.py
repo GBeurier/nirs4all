@@ -18,6 +18,7 @@ from sklearn.neural_network import MLPRegressor
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from tests._core_reads import numbers
 
 RNG = np.random.default_rng(41)
 X = RNG.normal(scale=0.5, size=(30, 3))
@@ -40,7 +41,7 @@ def _run(steps: list[Any], tmp_path: Path, y: np.ndarray = Y, **options: Any) ->
 
 
 def _predicted(result: Any, tmp_path: Path) -> np.ndarray:
-    return np.ravel(nirs4all.predict(result.export(tmp_path / "model.n4a"), NEW, verbose=0).y_pred)
+    return numbers(nirs4all.predict(result.export(tmp_path / "model.n4a"), NEW, verbose=0).predicted)
 
 
 @pytest.mark.parametrize("schedule", ["constant", "invscaling"])
@@ -48,7 +49,7 @@ def _predicted(result: Any, tmp_path: Path) -> np.ndarray:
 def test_the_final_fit_starts_from_the_weights_of_the_named_fold(tmp_path: Path, fold: int, schedule: str) -> None:
     model = _model(learning_rate=schedule)
     with _run([SPLIT, {"model": model, "refit_params": _start(f"fold{fold}", max_iter=3)}], tmp_path) as result:
-        numbers, score = _predicted(result, tmp_path), result.cv_best_score
+        numbers, score = _predicted(result, tmp_path), result.best.score()
     source = clone(model).fit(X[TRAIN[fold]], Y[TRAIN[fold]])
     final = clone(model).set_params(max_iter=3)
     expected = clone(final).fit(X, Y, coef_init=source.coef_, intercept_init=source.intercept_).predict(NEW)
@@ -74,15 +75,16 @@ def test_the_steps_before_the_model_learn_from_every_row(tmp_path: Path) -> None
 def test_each_variant_starts_from_its_own_fold(tmp_path: Path) -> None:
     alphas = [0.01, 2.0]
     with _run([SPLIT, {"alpha": {"_or_": alphas}, "model": _model(), "refit_params": _start()}], tmp_path, refit={"top_k": 2}) as result:
-        found = {run.params["alpha"]: np.ravel(run.predict(NEW)) for run in result.refits} if hasattr(result, "refits") else {}
+        found = {model.params["alpha"]: model.predict(NEW).predicted for model in result.models.filter(refitted=True)}
         best = _predicted(result, tmp_path)
     expected = {}
     for alpha in alphas:
         source = _model(alpha=alpha).fit(X[TRAIN[1]], Y[TRAIN[1]])
         expected[alpha] = _model(alpha=alpha).fit(X, Y, coef_init=source.coef_, intercept_init=source.intercept_).predict(NEW)
     np.testing.assert_allclose(best, expected[0.01], rtol=1e-12)
-    for alpha, numbers in found.items():
-        np.testing.assert_allclose(numbers, expected[alpha], rtol=1e-12)
+    assert found.keys() == expected.keys()
+    for alpha, values in found.items():
+        np.testing.assert_allclose(values, expected[alpha], rtol=1e-12)
 
 
 @pytest.mark.filterwarnings("ignore:Stochastic Optimizer")
@@ -128,7 +130,7 @@ def test_a_request_without_a_sound_start_is_refused_before_any_fit(
 def test_an_option_warm_start_of_the_model_starts_no_fit_from_another(tmp_path: Path) -> None:
     step = {"model": _model(), "train_params": {"warm_start": True}, "refit_params": {"warm_start": False}}
     with _run([SPLIT, step], tmp_path) as result:
-        numbers, score = _predicted(result, tmp_path), result.cv_best_score
+        numbers, score = _predicted(result, tmp_path), result.best.score()
         assert joblib.load(result.export_model(tmp_path / "model.joblib")).warm_start is True
     np.testing.assert_allclose(numbers, _model().fit(X, Y).predict(NEW), rtol=1e-12)
     errors = [_model().fit(X[train], Y[train]).predict(X[held]) - Y[held] for train, held in SPLIT.split(X)]
@@ -152,7 +154,7 @@ import nirs4all
 from sklearn.linear_model import SGDRegressor
 SGDRegressor.fit = lambda *args, **kwargs: sys.exit("a prediction made a fit")
 folder = sys.argv[1]
-np.save(folder + "/out.npy", np.ravel(nirs4all.predict(folder + "/model.n4a", np.load(folder + "/new.npy"), verbose=0).y_pred))
+np.save(folder + "/out.npy", nirs4all.predict(folder + "/model.n4a", np.load(folder + "/new.npy"), verbose=0).predicted)
 """
     subprocess.run([sys.executable, "-c", code, str(tmp_path)], check=True, timeout=100)
     np.testing.assert_array_equal(np.load(tmp_path / "out.npy"), expected)

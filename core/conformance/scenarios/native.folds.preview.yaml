@@ -20,5 +20,5 @@ expect:
   preview: true
   fit_scope: {folds: anchor, groups: declared}
   cross_host:
-    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    fields: [recipe_id, dataset_id, folds_id]
     numeric_atol: 0.0

@@ -59,18 +59,18 @@ fn one(set: usize, bands: &[u32]) -> Value {
     dataset(set, json!([source(set, "nir", bands)]))
 }
 
-fn fit(data: &Value) -> Value {
+fn fit(data: &Value) -> Trained {
     let pls = json!([{"model": {"class": PLS, "params": {"n_components": 4}}}]);
     let record =
         json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": pls}});
     let run = crate::test_results::run(&record, "", &library(), "bands");
-    run.unwrap().0.record
+    run.unwrap().0.runs.remove(0).models.remove(0)
 }
 
 /// The predictions of the model for a dataset, and the warnings.
-fn ask(record: &Value, data: &Value) -> Result<(Rows, Vec<String>), String> {
-    let request = json!({"model": record, "dataset": data});
-    let answer = crate::pipeline_workflow::predict(&request, &library(), "bands-replay")?;
+fn ask(model: &Trained, data: &Value) -> Result<(Rows, Vec<String>), String> {
+    let rows = request(json!({ "dataset": data }));
+    let answer = crate::pipeline_workflow::predict(model, &rows, &library(), "bands-replay")?;
     let block = &answer["outputs"][0]["predictions"][0];
     let ids: Vec<String> = serde_json::from_value(block["sample_ids"].clone()).unwrap();
     let values: Vec<Vec<f64>> = serde_json::from_value(block["values"].clone()).unwrap();
@@ -133,9 +133,8 @@ fn a_matrix_is_read_by_position_with_a_notice() {
     let record = fit(&one(0, &TRAINED));
     let matrix = |bands: &[u32]| {
         let source = source(1, "nir", bands);
-        let request = json!({"model": record, "sample_ids": source["sample_ids"],
-            "x": source["array"]["values"]});
-        crate::pipeline_workflow::predict(&request, &library(), "bands-matrix")
+        let rows = json!({"sample_ids": source["sample_ids"], "x": source["array"]["values"]});
+        crate::pipeline_workflow::predict(&record, &request(rows), &library(), "bands-matrix")
     };
     let answer = matrix(&TRAINED).unwrap();
     let value = answer["outputs"][0]["predictions"][0]["values"][3][0].as_f64();
@@ -174,8 +173,9 @@ fn each_of_several_sources_has_its_bands() {
 #[test]
 fn an_explanation_names_the_bands_of_the_training() {
     let record = fit(&one(0, &TRAINED));
-    let request = json!({"model": record, "dataset": one(1, &TURNED), "options": {}});
-    let answer = crate::pipeline_workflow::explain(&request, &library(), "bands-explain").unwrap();
+    let rows = request(json!({"dataset": one(1, &TURNED), "options": {}}));
+    let answer = crate::pipeline_workflow::explain(&record, &rows, &library(), "bands-explain");
+    let answer = answer.unwrap();
     let names = TRAINED.map(|band| band.to_string());
     assert_eq!(answer["feature_names"], json!(names));
     assert_eq!(answer["warnings"], json!([LEFT_OUT]));
@@ -194,10 +194,10 @@ fn an_explanation_names_the_bands_of_the_training() {
 fn a_calibration_and_its_intervals_read_the_bands_of_the_training() {
     let record = fit(&one(0, &TRAINED));
     let ask = |set, key: &str, value: Value| {
-        let request = json!({"model": record, "dataset": one(set, &TURNED), key: value});
+        let rows = request(json!({"dataset": one(set, &TURNED), key: value}));
         calibrate(
-            &request.to_string(),
-            None,
+            (&record).into(),
+            &rows,
             None,
             &library(),
             "bands-calibration",
@@ -224,11 +224,11 @@ fn a_calibration_and_its_intervals_read_the_bands_of_the_training() {
 fn a_scenario_changes_the_columns_in_the_order_of_the_model() {
     let record = fit(&one(0, &TRAINED));
     for bands in [&TRAINED[..], &TURNED] {
-        let request = json!({"model": record, "dataset": one(1, bands), "mode": "clean_frozen",
-            "scenarios": [{"kind": "spectral_slope", "severity": 0.3}]});
+        let rows = request(json!({"dataset": one(1, bands), "mode": "clean_frozen",
+            "scenarios": [{"kind": "spectral_slope", "severity": 0.3}]}));
         let report = robustness(
-            &request.to_string(),
-            None,
+            (&record).into(),
+            &rows,
             &library(),
             "bands-robustness",
             budget(),

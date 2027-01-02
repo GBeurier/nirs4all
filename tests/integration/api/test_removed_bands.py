@@ -13,6 +13,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import interval
 
 BANDS = ["1000", "1100", "1200", "1300", "1400"]
 COEFFICIENTS = np.array([100.0, 400.0, -250.0, 0.0, 150.0])
@@ -68,13 +69,13 @@ def test_predict(trained, tmp_path, source):
     held.add_samples(NEW[BANDS[::-1]].to_numpy(), {"partition": "test"}, wavelengths=BANDS[::-1], unit="nm")
     files = [(NEW, "1300"), (NEW, None), (NEW[BANDS[::-1]], "1300"), (NEW[KEPT], None), (NEW.add_prefix("X"), "X1300")]
     for data in (*(_data(tmp_path, "test", frame, gap=gap) for frame, gap in files), held):
-        np.testing.assert_allclose(np.ravel(nirs4all.predict(model, data).y_pred), _expected(), atol=1e-3)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(model, data).predicted), _expected(), atol=1e-3)
     assert held.headers(0) == BANDS[::-1]
     with pytest.warns(UserWarning, match=r"1 column\(s\) of the source `spectra` are left out.*: 1300"):
         nirs4all.predict(model, _data(tmp_path, "test", NEW))
     with pytest.warns(UserWarning, match="cannot check the bands"):
         predicted = nirs4all.predict(model, NEW[KEPT].to_numpy())
-    np.testing.assert_allclose(np.ravel(predicted.y_pred), _expected(), atol=1e-3)
+    np.testing.assert_allclose(np.ravel(predicted.predicted), _expected(), atol=1e-3)
     for frame, gap, refusal in ((NEW, "1100", REFUSED), (RENAMED, None, OTHER)):
         with pytest.raises(ValueError, match=refusal):
             nirs4all.predict(model, _data(tmp_path, "test", frame, gap=gap))
@@ -97,9 +98,9 @@ def test_calibration(trained, tmp_path, source):
     """The interval half-width is the largest residual, which is near 0 only for the right bands."""
     def calibrate(frame, gap=None):
         calibration = nirs4all.calibrate(trained[source == "archive"], _data(tmp_path, "train", frame, NEW_Y, gap), coverages=0.8)
-        return nirs4all.predict_calibrated(calibration, [0.0], ["new"])
+        return nirs4all.predict_calibrated(calibration, nirs4all.predictions([0.0], ["new"]))
 
-    np.testing.assert_allclose(calibrate(NEW[BANDS[::-1]]).interval(0.8).upper, 0.0, atol=1e-2)
+    np.testing.assert_allclose(interval(calibrate(NEW[BANDS[::-1]]), 0.8).upper, 0.0, atol=1e-2)
     with pytest.raises(ValueError, match=REFUSED):
         calibrate(NEW, "1100")
 
@@ -119,7 +120,7 @@ def test_transfer_reads_the_bands_of_the_frozen_preprocessing(trained, tmp_path)
     for frame in (NEW, NEW[BANDS[::-1]]):
         with nirs4all.retrain(trained[1], _data(tmp_path, "train", frame, NEW_Y), mode="transfer") as result:
             archive = str(result.export(tmp_path / "transferred.n4a"))
-        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, _data(tmp_path, "test", TRAIN)).y_pred), expected, atol=1e-2)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, _data(tmp_path, "test", TRAIN)).predicted), expected, atol=1e-2)
     other = _data(tmp_path, "train", NEW, NEW_Y, "1100")
     with pytest.raises(ValueError, match=REFUSED):
         nirs4all.retrain(trained[1], other, mode="transfer")
@@ -137,10 +138,10 @@ def test_tuning_score_data(tmp_path):
         })
 
     tuned = tune("reversed", NEW[BANDS[::-1]])
-    assert tuned.tuning_best_value == pytest.approx(np.sqrt(np.mean((_expected(Ridge(alpha=1e-6)) - NEW_Y) ** 2)), abs=1e-3)
+    assert tuned.best.search["score"] == pytest.approx(np.sqrt(np.mean((_expected(Ridge(alpha=1e-6)) - NEW_Y) ** 2)), abs=1e-3)
     # The model knows its bands: it reads new files by them.
     new = nirs4all.predict(tuned, _data(tmp_path, "test", NEW[BANDS[::-1]]))
-    np.testing.assert_allclose(np.ravel(new.y_pred), _expected(Ridge(alpha=1e-6)), atol=1e-3)
+    np.testing.assert_allclose(np.ravel(new.predicted), _expected(Ridge(alpha=1e-6)), atol=1e-3)
     with pytest.raises(ValueError, match=REFUSED):
         tune("other", NEW, "1100")
 
@@ -156,7 +157,7 @@ def test_each_source_has_its_bands(tmp_path):
 
         def predict(model, *files):
             paths = [_file(tmp_path / f"new_{index}.csv", *item) for index, item in enumerate(files)]
-            return np.ravel(nirs4all.predict(model, {"test_x": paths, "global_params": REMOVE}).y_pred)
+            return np.ravel(nirs4all.predict(model, {"test_x": paths, "global_params": REMOVE}).predicted)
 
         for model in (result, archive):
             for files in (((NEW,), (second_new, "2300")), ((NEW[BANDS[::-1]],), (second_new[names[::-1]],))):
@@ -171,8 +172,8 @@ def test_frame_bands_follow_the_model_through_test_and_replay(tmp_path):
     pipeline = [StandardScaler(), KFold(3), {"model": LinearRegression()}]
     with nirs4all.run(pipeline, (TRAIN, TRAIN_Y), test_data=(query, NEW_Y), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         prediction = nirs4all.predict(result, query)
-        np.testing.assert_allclose(np.ravel(prediction.y_pred), NEW_Y, atol=1e-3)
-        assert prediction.sample_ids != query.index.tolist()
+        np.testing.assert_allclose(np.ravel(prediction.predicted), NEW_Y, atol=1e-3)
+        assert list(prediction.sample_ids) != query.index.tolist()
         [forward] = nirs4all.transform(result, NEW)
         [reverse] = nirs4all.transform(result, query)
         np.testing.assert_allclose(reverse.values, forward.values)

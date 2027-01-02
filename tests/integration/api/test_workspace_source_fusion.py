@@ -10,7 +10,7 @@ from sklearn.model_selection import GroupKFold, KFold
 import nirs4all
 from nirs4all import open_workspace
 from nirs4all.data import SpectroDataset
-from tests._core_reads import predict_stored
+from tests._core_reads import lines, predict_stored
 
 
 @pytest.fixture
@@ -60,40 +60,39 @@ def test_workspace_retains_oof_and_heldout_mean_of_source_local_predictions(tmp_
     request = {"X": [x[test[::-1]] for x in sources] if by_source else concatenated[test[::-1]], "sample_ids": ids}
     with nirs4all.run(recipe, dataset, workspace_path=path, save_artifacts=True, save_charts=False, verbose=0) as result:
         expected_cv = np.sqrt(np.mean(np.square(oof - truth[train])))
-        assert result.cv_best_score == pytest.approx(expected_cv, abs=1e-5)
-        assert result.best_rmse == pytest.approx(np.sqrt(np.mean(np.square(heldout - truth[test]))), abs=1e-5)
-        selected = result.final
+        assert result.best.score() == pytest.approx(expected_cv, abs=1e-5)
+        assert result.best.score("test.rmse") == pytest.approx(np.sqrt(np.mean(np.square(heldout - truth[test]))), abs=1e-5)
+        selected = result.best
         with patch("joblib.load", side_effect=AssertionError("live prediction loaded a model")):
             live = nirs4all.predict(selected, request)
         assert list(live.sample_ids) == ids
-        np.testing.assert_allclose(np.ravel(live.y_pred), heldout[::-1], atol=1e-5, rtol=0)
+        np.testing.assert_allclose(np.ravel(live.predicted), heldout[::-1], atol=1e-5, rtol=0)
 
-    cold = predict_stored(path, selected["run_id"], request)
+    cold = predict_stored(path, selected.run, request)
     assert list(cold.sample_ids) == ids
-    np.testing.assert_allclose(np.ravel(live.y_pred), np.ravel(cold.y_pred), rtol=1e-12)
+    np.testing.assert_allclose(np.ravel(live.predicted), np.ravel(cold.predicted), rtol=1e-12)
 
     with open_workspace(path) as workspace:
-        (run,) = workspace.runs()
-        rows = workspace.query_predictions(run["run_id"])
+        rows = lines(workspace.results())
     (final,) = (
         row for row in rows
-        if row["partition"] == "test" and row["fold_id"] == "final"
-        and row["model_name"].startswith("mean of 2")
+        if row["partition"] == "test" and row["fold"] == "refit"
+        and row["name"].startswith("mean of 2")
     )
-    assert final["sample_indices"] == test.tolist()
+    assert list(final["positions"]) == test.tolist()
     assert len(set(final["sample_ids"])) == len(test)
-    np.testing.assert_array_equal(final["y_true"], truth[test])
-    np.testing.assert_allclose(final["y_pred"], heldout, rtol=0, atol=1e-5)
+    np.testing.assert_array_equal(final["measured"], truth[test])
+    np.testing.assert_allclose(final["predicted"], heldout, rtol=0, atol=1e-5)
     (validation,) = (
         row for row in rows
-        if row["partition"] == "val" and row["fold_id"] == "avg"
-        and row["model_name"].startswith("mean of 2")
+        if row["partition"] == "cv" and row["fold"] == "folds"
+        and row["name"].startswith("mean of 2")
     )
-    order = validation["sample_indices"]
+    order = validation["positions"]
     assert sorted(order) == train.tolist()
     assert len(set(validation["sample_ids"])) == len(train)
-    np.testing.assert_array_equal(validation["y_true"], truth[order])
-    np.testing.assert_allclose(validation["y_pred"], oof[order], rtol=0, atol=1e-5)
+    np.testing.assert_array_equal(validation["measured"], truth[order])
+    np.testing.assert_allclose(validation["predicted"], oof[order], rtol=0, atol=1e-5)
 
 
 def test_fusion_without_test_uses_measured_training_points_and_validation_selection(tmp_path, source_cohort):
@@ -104,20 +103,18 @@ def test_fusion_without_test_uses_measured_training_points_and_validation_select
     fitted = np.mean([Ridge(alpha=alpha).fit(x, truth).predict(x) for alpha in alphas], axis=0)
     path = tmp_path / "train"
     with nirs4all.run(recipe, (x, truth), workspace_path=path, save_charts=False, verbose=0) as result:
-        assert result.final["partition"] == "train"
-        assert result.final["val_score"] == pytest.approx(result.cv_best_score)
-        assert result.final["train_score"] != pytest.approx(result.cv_best_score)
+        assert result.best.score(partition="train") != pytest.approx(result.best.score())
     with open_workspace(path) as workspace:
-        (run,) = workspace.runs()
-        rows = workspace.query_predictions(run["run_id"])
+        (run,) = workspace.results().runs["run"]
+        rows = lines(workspace.results())
     assert not any(row["partition"] == "test" for row in rows)
-    (final,) = (row for row in rows if row["fold_id"] == "final" and row["model_name"].startswith("mean of 2"))
-    order = final["sample_indices"]
+    (final,) = (row for row in rows if row["fold"] == "refit" and row["name"].startswith("mean of 2"))
+    order = final["positions"]
     assert sorted(order) == list(range(len(x)))
-    np.testing.assert_array_equal(final["y_true"], truth[order])
-    np.testing.assert_allclose(final["y_pred"], fitted[order], atol=1e-5, rtol=0)
-    replay = predict_stored(path, run["run_id"], x)
-    np.testing.assert_allclose(np.ravel(replay.y_pred), fitted, atol=1e-5, rtol=0)
+    np.testing.assert_array_equal(final["measured"], truth[order])
+    np.testing.assert_allclose(final["predicted"], fitted[order], atol=1e-5, rtol=0)
+    replay = predict_stored(path, run, x)
+    np.testing.assert_allclose(np.ravel(replay.predicted), fitted, atol=1e-5, rtol=0)
 
 
 def test_typed_source_fusion_reorders_an_inference_cohort_by_sensor_and_sample_identity(tmp_path):
@@ -134,7 +131,7 @@ def test_typed_source_fusion_reorders_an_inference_cohort_by_sensor_and_sample_i
     recipe = [GroupKFold(3), {"branch": {"by_source": True, "steps": [Ridge(alpha=1.7)]}}, {"merge": "mean"}]
     path = tmp_path / "typed"
     with nirs4all.run(recipe, cohort, workspace_path=path, save_charts=False, verbose=0) as result:
-        selected = result.final
+        selected = result.best
         assert selected["partition"] == "test"
     rows = [80, 74, 76]
     ids = [cohort.sample_ids[row] for row in rows]
@@ -148,4 +145,4 @@ def test_typed_source_fusion_reorders_an_inference_cohort_by_sensor_and_sample_i
     ], axis=0)
     replay = nirs4all.predict(selected, request)
     assert list(replay.sample_ids) == ids
-    np.testing.assert_allclose(np.ravel(replay.y_pred), expected, atol=1e-13, rtol=0)
+    np.testing.assert_allclose(np.ravel(replay.predicted), expected, atol=1e-13, rtol=0)

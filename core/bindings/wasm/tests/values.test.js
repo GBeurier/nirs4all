@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import * as n4a from '../src/index.js';
 import { exactJson, parseExact } from '../src/json.js';
+import { Request } from '../src/core.js';
+import { addDataset, newRows } from '../src/dataset.js';
 import { recipeText } from '../src/recipe.js';
 
 const recordOf = async (...given) => (await n4a.dataset(...given)).toJSON();
@@ -84,7 +86,7 @@ test('IO reads files, and has the rules on groups and partitions', { skip }, asy
   const parts = (await recordOf(X, y, { partition: { test: [0], train: [1, 2] } })).dataset;
   assert.deepEqual([parts.partitions.values, parts.y.values], [['test', 'train', 'train'], [1, 2, 3]]);
   const folds = [{ fold_id: 'mine', train_sample_ids: ['s0', 's1'], validation_sample_ids: ['s2'] }];
-  assert.deepEqual(JSON.parse((await n4a.dataset(X, y, { folds })).beside.folds), folds);
+  assert.deepEqual((await n4a.dataset_summary(await n4a.dataset(X, y, { folds }))).folds, folds);
   await refused([await n4a.dataset(X, y), y], /already holds/);
   assert.equal((await n4a.dataset({ X, y, folds })).record, (await n4a.dataset(X, y, { folds })).record);
 });
@@ -92,8 +94,42 @@ test('IO reads files, and has the rules on groups and partitions', { skip }, asy
 test('Core gives back every digit, and names in UTF-8', { skip }, async () => {
   const digits = [1 / 3, 1 + 2 ** -52, 2 ** -60, Math.PI * 1e-300], name = 'blé "1"';
   const [back] = await n4a.change_spectra(await n4a.dataset([digits], [1], { sample_ids: [name] }), { kind: 'spectral_offset', severity: 0 });
-  const { dataset } = JSON.parse(back);
+  const { dataset } = back.toJSON();
   assert.deepEqual([dataset.sources[0].array.values, dataset.sample_ids], [[digits], [name]]);
+});
+
+test('a call names its rows, and no number of them is in its text', { skip }, async () => {
+  const X = [[1.25, 2], [3, 4]], request = new Request(), data = await n4a.dataset(X, [1, 2]);
+  await addDataset(request, data);
+  await addDataset(request, data);
+  assert.equal(request.text, '{"dataset":{"frame":0}}');
+  const [first] = await request.made(), [again] = await request.made();
+  assert.equal(first, again);
+  const rows = new Request();
+  await newRows(rows, { X, metadata: { site: ['n', null] } }, ['a', 'b']);
+  assert.equal(rows.text, '{"x":{"frame":0}}');
+  // Cells of several kinds have no column of one type.
+  const mixed = new Request();
+  await newRows(mixed, { X, metadata: { lot: ['a', 2] } });
+  assert.deepEqual(JSON.parse(mixed.text), { x: X, metadata: { lot: ['a', 2] } });
+  await assert.rejects(newRows(new Request(), { X, metadata: { site: ['n'] } }), /'site' needs one value for each of the 2 samples/);
+});
+
+test('a metadata column keeps cells of several kinds', { skip }, async () => {
+  const lot = ['a', 2, true, null], data = await n4a.dataset([[1], [2], [3], [4]], [1, 2, 3, 4], { metadata: { site: ['n', 'n', 's', 's'], lot } });
+  assert.deepEqual(data.toJSON().dataset.metadata.lot, lot);
+  assert.deepEqual((await n4a.metadata(data)).lot, lot);
+  assert.deepEqual((await n4a.rows(data, { lot: 2 })).position, [1]);
+});
+
+test('a fold says the number of its cross-validation', { skip }, async () => {
+  const X = [[1], [2], [3], [4]], y = [1, 2, 3, 4], sides = [['s0', 's1'], ['s2', 's3'], ['s0', 's2'], ['s1', 's3']];
+  const folds = sides.map((validation_sample_ids, at) => ({
+    fold_id: `f${at}`, train_sample_ids: ['s0', 's1', 's2', 's3'].filter((id) => !validation_sample_ids.includes(id)), validation_sample_ids,
+    ...at > 1 && { metadata: { repetition: 1 } },
+  }));
+  for (const data of [await n4a.dataset(X, y, { folds }), await n4a.set_folds(await n4a.dataset(X, y), folds), await n4a.dataset(await n4a.dataset(X, y), undefined, { folds })])
+    assert.deepEqual((await n4a.dataset_summary(data)).folds, folds);
 });
 
 test('a step names its method as a class, and a stack keeps its own', async () => {
@@ -120,7 +156,6 @@ test('renaming keeps the folds, source order and integer sample names', { skip }
   const first = await n4a.dataset({ A: [[1], [2]], B: [[11], [12]] }, [1, 2], { sample_ids, folds });
   const named = await n4a.dataset(first, undefined, { name: 'new' });
   assert.equal(named.toJSON().dataset.name, 'new');
-  assert.deepEqual(JSON.parse(named.beside.folds), folds);
   assert.deepEqual((await n4a.dataset_summary(named)).folds, folds);
   assert.deepEqual(await n4a.x_rows(named, sample_ids), [[1, 11], [2, 12]]);
   const more = await n4a.add_samples(named, { B: [[13]], A: [[3]] });

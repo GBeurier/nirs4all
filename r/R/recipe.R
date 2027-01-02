@@ -15,6 +15,7 @@
 
 # The same recipe without R objects. A model that stands alone in a list of steps goes under `model`, and folds under `split`.
 .nirs4all_write <- function(value, under = "") {
+  if (under == "metric") return(.nirs4all_metric(value))
   if (.nirs4all_is_object(value)) {
     if (under == "renderer") return(.nirs4all_save_object(value, "renderer"))
     kind <- if (under == "model") "model" else .nirs4all_kind(value)
@@ -38,8 +39,8 @@
   if (!is.list(value)) return(if (is.object(value)) as.vector(value) else value)
   names <- names(value)
   written <- lapply(seq_along(value), function(i)
-    .nirs4all_write(value[[i]], if (!is.null(names) && names[i] %in% c("preprocessing", "y_processing")) "transform" else if (is.null(names) || !names[i] %in% c("model", "new_model", "base", "learner", "split", "renderer")) under else
-      if (names[i] %in% c("split", "renderer")) names[i] else "model"))
+    .nirs4all_write(value[[i]], if (!is.null(names) && names[i] %in% c("preprocessing", "y_processing")) "transform" else if (is.null(names) || !names[i] %in% c("model", "new_model", "base", "learner", "split", "renderer", "metric")) under else
+      if (names[i] %in% c("split", "renderer", "metric")) names[i] else "model"))
   if (!is.null(names)) {
     names(written) <- names
     if ("params" %in% names) written$params <- .nirs4all_params(written$params)
@@ -113,13 +114,12 @@ nirs4all_expand_recipe <- function(recipe, random_state = NULL, sample = NULL, s
 #' @export
 nirs4all_pipeline_columns <- function(recipe, data, source_id = NULL) {
   counted <- is.numeric(data) && is.null(dim(data)) || is.list(data) && length(data) > 0L && all(vapply(data, is.numeric, NA) & lengths(data) == 1L)
-  # As an integer, 2e+05 is written 200000. Core refuses a number that is not whole.
-  whole <- function(n) if (isTRUE(n == trunc(n)) && abs(n) <= .Machine$integer.max) as.integer(n) else n
-  widths <- lapply(as.list(data)[counted], whole)
-  given <- if (!counted) .nirs4all_dataset_members(data) else
+  widths <- lapply(as.list(data)[counted], .nirs4all_whole)
+  given <- if (!counted) list(dataset = .nirs4all_frames(1L)) else
     list(columns = .nirs4all_json(if (is.null(names(data))) unlist(widths) else widths))
   .nirs4all_call("pipeline_columns", list(source_id = source_id, methods_library = .nirs4all_library()),
-                 do.call(.nirs4all_object, c(given, list(pipeline = as.vector(.nirs4all_recipe(recipe))))))
+                 do.call(.nirs4all_object, c(given, list(pipeline = as.vector(.nirs4all_recipe(recipe))))),
+                 data = if (!counted) list(.nirs4all_as_dataset(data)))
 }
 
 #' The words of the recipe language

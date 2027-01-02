@@ -13,6 +13,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines, numbers, searches
 
 RNG = np.random.default_rng(3)
 X = RNG.normal(size=(60, 6)).astype(np.float32)
@@ -49,11 +50,11 @@ def test_regression_is_tuned_on_the_measured_values(given: np.ndarray, measured:
     best = min(grid, key=lambda alpha: rmse(alpha, "val"))
     result = _tune(given, Ridge(), "model.alpha", grid, "rmse", "minimize", tmp_path)
 
-    assert result.tuning_best_params == {"model.alpha": best}
-    for trial in result.searches[0]["trials"]:
+    assert result.best.search["params"] == {"model.alpha": best}
+    for trial in searches(result)[0]["trials"]:
         assert trial["score"] == pytest.approx(rmse(trial["params"]["model.alpha"], "val"), rel=1e-5)
-    assert result.best_score == pytest.approx(rmse(best, "test"), rel=1e-5)
-    np.testing.assert_allclose(np.ravel(result.filter(partition="test", fold_id="final")[0]["y_true"]), measured[ROWS["test"]], rtol=1e-6)
+    assert result.best.score(partition="test") == pytest.approx(rmse(best, "test"), rel=1e-5)
+    np.testing.assert_allclose(np.ravel(lines(result, partition="test", fold="refit")[0]["measured"]), measured[ROWS["test"]], rtol=1e-6)
 
 
 @pytest.mark.parametrize("mapping", [False, True], ids=["pairs", "mappings"])
@@ -73,9 +74,9 @@ def test_arrays_with_numbers_as_text_are_tuned_on_the_numbers(mapping: bool, dty
         tuning={"engine": "optuna", "sampler": "grid", "n_trials": 3, "space": {"model.alpha": grid}, "metric": "rmse", "direction": "minimize",
                 "score_data": pair[1]},
     )
-    assert result.tuning_best_params == {"model.alpha": best}
-    assert {trial["params"]["model.alpha"]: trial["score"] for trial in result.searches[0]["trials"]} == pytest.approx({alpha: scores[0] for alpha, scores in expected.items()}, rel=1e-5)
-    predicted = np.ravel(nirs4all.predict(result, X[test]).y_pred)
+    assert result.best.search["params"] == {"model.alpha": best}
+    assert {trial["params"]["model.alpha"]: trial["score"] for trial in searches(result)[0]["trials"]} == pytest.approx({alpha: scores[0] for alpha, scores in expected.items()}, rel=1e-5)
+    predicted = numbers(nirs4all.predict(result, X[test]).predicted)
     assert np.sqrt(np.mean((predicted - PROTEIN[test]) ** 2)) == pytest.approx(expected[best][1], rel=1e-5)
 
 
@@ -84,5 +85,5 @@ def test_classifier_keeps_its_classes(tmp_path: Path) -> None:
     model = make_pipeline(StandardScaler(), LogisticRegression()).fit(X[ROWS["train"]], classes[ROWS["train"]])
     accuracy = {part: float(np.mean(model.predict(X[rows]) == classes[rows])) for part, rows in ROWS.items()}
     result = _tune(classes, LogisticRegression(), "model.C", [1.0], "accuracy", "maximize", tmp_path)
-    assert result.tuning_best_value == pytest.approx(accuracy["val"])
-    assert result.best_score == pytest.approx(accuracy["test"])
+    assert result.best.search["score"] == pytest.approx(accuracy["val"])
+    assert result.best.score(partition="test") == pytest.approx(accuracy["test"])

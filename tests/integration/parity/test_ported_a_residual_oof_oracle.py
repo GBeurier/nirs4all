@@ -20,6 +20,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.parity
 
@@ -102,9 +103,9 @@ def test_residual_choices_rank_on_the_fused_out_of_fold_error(tmp_path) -> None:
     }}]
     with nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
         names = {"Residual_PLSRegression+Ridge", "Residual_Ridge+Ridge"}
-        rows = [row for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"] in names]
-        np.testing.assert_allclose(sorted(row["val_score"] for row in rows), sorted(scores), rtol=0, atol=1e-6)
-        assert result.cv_best_score == pytest.approx(min(scores), abs=1e-6)
+        rows = [row for row in lines(result, partition="cv", fold="folds") if row["name"] in names]
+        np.testing.assert_allclose(sorted(row["score"] for row in rows), sorted(scores), rtol=0, atol=1e-6)
+        assert result.best.score() == pytest.approx(min(scores), abs=1e-6)
         archive = result.export(tmp_path / "winner.n4a")
-    replay = np.ravel(nirs4all.predict(archive, x_test).y_pred)
+    replay = np.ravel(nirs4all.predict(archive, x_test).predicted)
     np.testing.assert_allclose(replay, winner.predict(np.arange(_N_TRAIN), x_test), rtol=0, atol=1e-5)

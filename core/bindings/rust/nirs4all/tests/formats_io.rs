@@ -1,6 +1,8 @@
+use dag_ml_core::{FoldAssignment, SampleId};
 use nirs4all::formats;
 use nirs4all::pipeline_workflow::run;
-use serde_json::{json, Value};
+use nirs4all::request::Request;
+use serde_json::json;
 use std::fs;
 use std::path::PathBuf;
 #[test]
@@ -55,16 +57,18 @@ fn real_spectrum_file_trains_archive_reloads_and_fresh_predicts() {
         ),
     )
     .expect("write real supported spectrum file");
-    let (mut request, _) = nirs4all::dataset_read::read_dataset(json!({
+    let (dataset, _) = nirs4all::dataset_read::read_dataset(json!({
         "input": spectrum_path, "target":"protein", "metadata":["sample_id"]
     }))
     .unwrap();
-    request["pipeline"] = json!({"schema":"dag-ml.pipeline-dsl.v1","dsl":[
+    let recipe = json!({"schema":"dag-ml.pipeline-dsl.v1","dsl":[
         {"model":{"class":"n4m:models.pls.pls_regression","params":{"n_components":1}}}
     ]});
+    let request = json!({"dataset": {"frame": 0}, "pipeline": recipe});
+    let request = Request::new(request, vec![dataset]).unwrap();
     let run = run(&request, "", &library, "run:spectrum").unwrap();
-    let archive =
-        nirs4all::n4a_owner_native::recipe_archive(&run.record, Default::default()).unwrap();
+    let trained = run.model(None).unwrap();
+    let archive = nirs4all::n4a_owner_native::recipe_archive(&trained, Default::default()).unwrap();
     let model = directory.path().join("model.n4a");
     fs::write(&model, archive.archive_bytes()).unwrap();
     let file =
@@ -72,8 +76,9 @@ fn real_spectrum_file_trains_archive_reloads_and_fresh_predicts() {
             .unwrap();
     let rows = json!({"sample_ids":["fresh:1","fresh:2"],
         "x":[[4.5, 5.1, 5.7, 6.8, 7.2], [4.9, 5.7, 5.4, 7.1, 7.6]]});
+    let request = Request::of_json(rows.clone()).unwrap();
     let replay =
-        nirs4all::n4a_owner_native::predict_rows(&file, &rows, &library, "run:fresh").unwrap();
+        nirs4all::n4a_owner_native::predict_rows(&file, &request, &library, "run:fresh").unwrap();
     let block = &replay["outputs"][0]["predictions"][0];
     assert_eq!(block["sample_ids"], rows["sample_ids"]);
     assert_eq!(block["target_names"], json!(["protein"]));
@@ -95,7 +100,7 @@ s4,o5,c,1.0,0.4,0.05,0.49,0.66
 ";
 
 /// The training and validation rows of each fold, for a file with the lines `text`.
-fn folds(text: &str, declared: bool) -> Vec<[Value; 2]> {
+fn folds(text: &str, declared: bool) -> Vec<[Vec<String>; 2]> {
     let directory = tempfile::tempdir().unwrap();
     fs::write(directory.path().join("rows.csv"), text).unwrap();
     let mut spec = json!({"name":"rows","task_type":"regression",
@@ -114,23 +119,27 @@ fn folds(text: &str, declared: bool) -> Vec<[Value; 2]> {
             json!({"by":"column","column":"set","train_values":["train"],"test_values":["test"]});
     }
     let request = json!({"input": spec, "base_dir": directory.path()});
-    let (mut request, _) = nirs4all::dataset_read::read_dataset(request).unwrap();
-    request["pipeline"] = json!([{"model":{"class":"n4m:models.pls.pls_regression",
+    let (dataset, _) = nirs4all::dataset_read::read_dataset(request).unwrap();
+    let recipe = json!([{"model":{"class":"n4m:models.pls.pls_regression",
         "params":{"n_components":1}}}]);
+    let request = json!({"dataset": {"frame": 0}, "pipeline": recipe});
+    let request = Request::new(request, vec![dataset]).unwrap();
     let library = std::env::var_os("N4M_LIBRARY_PATH").expect("Methods library");
     let run = run(&request, "", &PathBuf::from(library), "run:folds").unwrap();
-    let plan = &run.record["training_outcome"]["effective_plan"];
-    let folds = plan["fold_set"]["folds"].as_array().unwrap().iter();
-    let rows =
-        |fold: &Value| ["train_sample_ids", "validation_sample_ids"].map(|k| fold[k].clone());
-    folds.map(rows).collect()
+    let outcome = run.runs[0].models[0].outcome.as_ref().unwrap();
+    let folds = &outcome.effective_plan.fold_set.as_ref().unwrap().folds;
+    let names = |ids: &[SampleId]| Vec::from_iter(ids.iter().map(ToString::to_string));
+    let rows = |fold: &FoldAssignment| {
+        [&fold.train_sample_ids, &fold.validation_sample_ids].map(|ids| names(ids))
+    };
+    folds.iter().map(rows).collect()
 }
 
 /// scikit-learn: PredefinedSplit([0, 1, 0, 1, 0, 1, 0, 1]) over the rows of the file.
 #[test]
 fn default_folds_hold_the_rows_of_the_file() {
-    let even = json!(["s7", "s10", "s5", "s12"]);
-    let odd = json!(["s2", "s1", "s3", "s4"]);
+    let even = ["s7", "s10", "s5", "s12"].map(String::from).to_vec();
+    let odd = ["s2", "s1", "s3", "s4"].map(String::from).to_vec();
     let expected = [[odd.clone(), even.clone()], [even, odd]];
     assert_eq!(folds(ROWS, false), expected);
     // Test rows between the training rows change no fold.
@@ -145,18 +154,9 @@ fn default_folds_hold_the_rows_of_the_file() {
 #[test]
 fn declared_folds_hold_the_rows_that_the_file_declares() {
     let expected = [
-        [
-            json!(["s10", "s1", "s3", "s12", "s4"]),
-            json!(["s7", "s2", "s5"]),
-        ],
-        [
-            json!(["s7", "s2", "s5", "s3", "s4"]),
-            json!(["s10", "s1", "s12"]),
-        ],
-        [
-            json!(["s7", "s2", "s10", "s1", "s5", "s12"]),
-            json!(["s3", "s4"]),
-        ],
+        [vec!["s10", "s1", "s3", "s12", "s4"], vec!["s7", "s2", "s5"]],
+        [vec!["s7", "s2", "s5", "s3", "s4"], vec!["s10", "s1", "s12"]],
+        [vec!["s7", "s2", "s10", "s1", "s5", "s12"], vec!["s3", "s4"]],
     ];
     assert_eq!(folds(ROWS, true), expected);
 }

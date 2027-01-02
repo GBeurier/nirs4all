@@ -145,7 +145,6 @@ class PipelineTestResult:
         self.name = name
         self.success = False
         self.error: str | None = None
-        self.num_predictions = 0
         self.num_models = 0
         self.duration: float = 0.0
 
@@ -153,7 +152,7 @@ class PipelineTestResult:
         status = "✓" if self.success else "✗"
         msg = f"{status} {self.name}"
         if self.success:
-            msg += f" ({self.num_predictions} predictions, {self.duration:.1f}s)"
+            msg += f" ({self.num_models} models, {self.duration:.1f}s)"
         else:
             msg += f" - {self.error}"
         return msg
@@ -198,15 +197,12 @@ def run_pipeline_test(
                 plots_visible=False,
             )
 
-            predictions = run_result.predictions
-
             # Check results
-            result.num_predictions = predictions.num_predictions if predictions else 0
-            result.num_models = len(predictions.get_unique_values("model_name")) if predictions else 0
-            result.success = result.num_predictions > 0
+            result.num_models = len(run_result.models)
+            result.success = run_result.validate()["valid"]
 
             if not result.success:
-                result.error = "No predictions generated"
+                result.error = run_result.failures.to_string() if len(run_result.failures) else "The run is not complete"
 
         finally:
             os.chdir(original_dir)

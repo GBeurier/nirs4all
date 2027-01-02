@@ -47,4 +47,4 @@ def test_a_run_accepts_canonical_na_file_configuration(tmp_path, monkeypatch):
         ["sklearn.preprocessing.StandardScaler", {"class": "sklearn.model_selection.StratifiedKFold", "params": {"n_splits": 3}}, "sklearn.linear_model.LogisticRegression"],
         dataset, workspace_path=tmp_path / "workspace", verbose=0, save_charts=False,
     ) as result:
-        assert np.isfinite(result.cv_best_score)
+        assert np.isfinite(result.best.score())

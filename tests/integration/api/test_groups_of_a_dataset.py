@@ -10,6 +10,7 @@ from sklearn.model_selection import GroupKFold, KFold, LeaveOneGroupOut, cross_v
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
 
 RNG = np.random.default_rng(3)
 # 12 specimens with 3 shuffled rows each. The target is constant in a specimen.
@@ -46,8 +47,8 @@ def test_group_splitters_use_the_groups_of_the_dataset(form, splitter, groups):
     result, unused = _run(splitter, FORMS[form](groups))
     named, _ = _run({"split": splitter, "group_by": "groups"}, FORMS[form](groups))
 
-    assert result.cv_best_score == pytest.approx(expected, rel=1e-6)
-    assert named.cv_best_score == pytest.approx(expected, rel=1e-6)
+    assert result.best.score() == pytest.approx(expected, rel=1e-6)
+    assert named.best.score() == pytest.approx(expected, rel=1e-6)
     assert unused == []
 
 
@@ -57,7 +58,7 @@ def test_a_splitter_without_groups_keeps_its_folds_and_warns(form):
 
     result, unused = _run(splitter, FORMS[form](LABELS))
 
-    assert result.cv_best_score == pytest.approx(_rmsecv(splitter), rel=1e-6)
+    assert result.best.score() == pytest.approx(_rmsecv(splitter), rel=1e-6)
     assert len(unused) == 1
     assert "'groups'" in unused[0] and "KFold" in unused[0]
     assert "GroupKFold" in unused[0] and "group_by" in unused[0]
@@ -69,9 +70,9 @@ def test_groups_follow_the_rows_of_declared_partitions():
 
     result, unused = _run(GroupKFold(3), (X, Y, {"test": test, "train": train, "groups": LABELS}))
 
-    assert result.cv_best_score == pytest.approx(_rmsecv(GroupKFold(3), LABELS[train], train), rel=1e-6)
+    assert result.best.score() == pytest.approx(_rmsecv(GroupKFold(3), LABELS[train], train), rel=1e-6)
     expected_test = np.sqrt(np.mean((Ridge().fit(X[train], Y[train]).predict(X[test]) - Y[test]) ** 2))
-    assert result.best_rmse == pytest.approx(expected_test, rel=1e-6)
+    assert result.best.score("test.rmse") == pytest.approx(expected_test, rel=1e-6)
     assert unused == []
 
 
@@ -82,7 +83,7 @@ def test_rows_without_a_group_are_one_block_and_a_warning_counts_them(missing):
     known = np.where(np.isin(np.arange(36), [1, 9, 17]), "train rows without groups", LABELS)
     with pytest.warns(UserWarning, match="3 of 36 training rows have no label in 'groups'"):
         result = nirs4all.run([GroupKFold(3), Ridge()], (X, Y, {"groups": groups}), verbose=0, save_charts=False)
-    assert result.cv_best_score == pytest.approx(_rmsecv(GroupKFold(3), known), rel=1e-6)
+    assert result.best.score() == pytest.approx(_rmsecv(GroupKFold(3), known), rel=1e-6)
 
 
 def test_rows_without_a_specimen_name_are_not_one_specimen():
@@ -97,7 +98,7 @@ def test_rows_without_a_specimen_name_are_not_one_specimen():
     data.set_repetition("specimen")
     result = nirs4all.run([KFold(3), Ridge()], data, verbose=0, save_charts=False)
     block = {4, 5, 20}
-    held = [set(row["sample_indices"]) for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] in ("fold0", "fold1", "fold2")]
+    held = [set(row["positions"]) for row in lines(result, partition="cv") if row["fold"] in ("fold0", "fold1", "fold2")]
     assert len(held) == 3 and all(block <= rows or not block & rows for rows in held)
 
 
@@ -113,7 +114,7 @@ def test_keys_that_no_run_reads_are_named_and_the_others_are_kept():
     result, unused = _run({"split": GroupKFold(3), "group_by": "specimen"}, dataset)
 
     # SDK 1.10.0 lost ``metadata`` as soon as another key stood beside it.
-    assert result.cv_best_score == pytest.approx(_rmsecv(GroupKFold(3), LABELS), rel=1e-6)
+    assert result.best.score() == pytest.approx(_rmsecv(GroupKFold(3), LABELS), rel=1e-6)
     assert len(unused) == 1
     assert "'sample_weight', 'wavelength'" in unused[0]
     assert "'specimen'" not in unused[0] and "'task_type'" in unused[0]

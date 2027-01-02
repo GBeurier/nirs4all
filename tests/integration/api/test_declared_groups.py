@@ -14,6 +14,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.models.meta import MetaModel
+from tests._core_reads import lines
 
 PATIENT = np.arange(40) // 2
 STACK = [{"branch": [[Ridge(1.0)], [KNeighborsRegressor(3)]]}, {"merge": "predictions"}, Ridge(0.1)]
@@ -49,12 +50,12 @@ def test_branches_keep_a_declared_group_whole(tmp_path: Path, steps: list[Any]) 
         folder.mkdir()
         recipe = [{"split": GroupKFold(4), **split}, *steps]
         with nirs4all.run(recipe, _data(folder, declared), workspace_path=folder / "workspace", save_charts=False, verbose=0) as result:
-            rows = result.predictions.filter_predictions()
+            rows = lines(result)
         for row in rows:
-            fold = str(row["fold_id"]).removeprefix("fold")
-            if row["partition"] == "val" and fold.isdigit():
-                np.testing.assert_array_equal(np.sort(row["sample_indices"]), expected[int(fold)])
-        values.append({(row["model_name"], row["branch_name"], row["partition"], row["fold_id"]): np.ravel(row["y_pred"]) for row in rows})
+            fold = str(row["fold"]).removeprefix("fold")
+            if row["partition"] == "cv" and fold.isdigit():
+                np.testing.assert_array_equal(np.sort(row["positions"]), expected[int(fold)])
+        values.append({(row["name"], row["branch"], row["partition"], row["fold"]): np.ravel(row["predicted"]) for row in rows})
     assert values[0] and values[0].keys() == values[1].keys()
     for key, predicted in values[0].items():
         np.testing.assert_array_equal(predicted, values[1][key])
@@ -79,10 +80,10 @@ def test_new_rows_keep_their_groups_and_names(tmp_path: Path) -> None:
     train = (x[:24], y[:24], {"groups": g[:24]})
     result = nirs4all.run([GroupKFold(3), GroupModel()], train, workspace_path=tmp_path, save_charts=False, verbose=0)
     rows = (x[24:], y[24:], {"groups": g[24:]})
-    np.testing.assert_allclose(nirs4all.predict(result, rows).y_pred, y[24:])
+    np.testing.assert_allclose(nirs4all.predict(result, rows).predicted, y[24:])
     names = [f"leaf{i}" for i in range(6)]
     data = {"X": x[24:], "groups": g[24:], "metadata": {"offset": np.arange(6)}, "sample_ids": names}
-    expected = nirs4all.predict(result, data).y_pred
+    expected = nirs4all.predict(result, data).predicted
     np.testing.assert_allclose(expected, y[24:] + 2 * np.arange(6))
     why = nirs4all.explain(result, data, sample_indices=[4, 1], n_permutations=3, plots_visible=False, verbose=0)
     np.testing.assert_allclose(np.ravel(why.base_value) + why.values.sum(axis=1), expected[[4, 1]])

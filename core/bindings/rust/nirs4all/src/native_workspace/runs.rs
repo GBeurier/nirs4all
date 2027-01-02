@@ -12,12 +12,14 @@ use std::sync::Arc;
 
 use dag_ml_core::MetricObjective;
 use dag_ml_results::files::Parts;
+use dag_ml_results::read::Missing;
 use dag_ml_results::store::{
     Column, Failure, Kept, RunHeader, RunStore, Search, Task, Trial, Unit,
 };
 use dag_ml_results::table::Table;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 
 use super::{
@@ -28,7 +30,7 @@ use super::{
 use crate::ask::question::OneOrMore;
 use crate::ask::{ask, Ask, Question, Results};
 use crate::open_model::OpenModel;
-use crate::run_folder::{model_file, run_name, RUN};
+use crate::run_folder::{check_model_file, model_file, run_name, RUN};
 
 pub(super) const KIND: &str = "run";
 
@@ -73,8 +75,8 @@ pub(super) struct Entry {
     best: Option<Best>,
     n_models: usize,
     n_failed: usize,
-    /// The digest of `run.json` as the run wrote it. It names the run in a record, also after
-    /// its predictions were removed.
+    /// The digest of `run.json` as the run wrote it, see [`digest_of_run`]. It names the run in a
+    /// record, also after its predictions were removed.
     sha256: String,
     members: Members,
     /// The revision that last changed this entry.
@@ -88,10 +90,25 @@ pub(super) struct Entry {
 pub struct Filter {
     pub run: Option<OneOrMore<String>>,
     pub dataset: Option<OneOrMore<String>>,
-    pub status: Option<Status>,
+    #[serde(deserialize_with = "one_or_more_statuses")]
+    pub status: Option<Vec<Status>>,
     pub project: Option<OneOrMore<String>>,
     pub started: Option<Dates>,
     pub order: Order,
+}
+
+/// A wrong status is named in the error, which [`OneOrMore`] does not do.
+fn one_or_more_statuses<'de, D: Deserializer<'de>>(
+    given: D,
+) -> std::result::Result<Option<Vec<Status>>, D::Error> {
+    let all = match Value::deserialize(given)? {
+        Value::Null => return Ok(None),
+        Value::Array(all) => all,
+        one => vec![one],
+    };
+    let all = all.into_iter().map(serde_json::from_value::<Status>);
+    let all = all.collect::<std::result::Result<_, _>>();
+    all.map(Some).map_err(D::Error::custom)
 }
 
 /// Both days are included: `{"min": "2026-12-01", "max": "2026-12-31"}`.
@@ -135,7 +152,8 @@ impl Filter {
             && one_of(&self.project, "project")
             && self
                 .status
-                .is_none_or(|status| entry["status"] == json!(status))
+                .as_ref()
+                .is_none_or(|wanted| wanted.iter().any(|own| entry["status"] == json!(own)))
             && self
                 .started
                 .as_ref()
@@ -230,7 +248,7 @@ pub(super) fn results(root: &Path, pins: &Pins, filter: &Filter) -> Result<Resul
     };
     Ok(Results {
         stores: entries.into_iter().map(store).collect::<Result<_>>()?,
-        call: None,
+        ..Results::default()
     })
 }
 
@@ -291,7 +309,7 @@ fn describe(root: &Path, members: Members) -> Result<Entry> {
     };
     let only = Results {
         stores: vec![store.clone()],
-        call: None,
+        ..Results::default()
     };
     let answer = ask(&only, &question)?;
     let cell = |name: &str| first(&answer.tables[0], name);
@@ -306,6 +324,7 @@ fn describe(root: &Path, members: Members) -> Result<Entry> {
         unit: selection.map(|own| own.unit).unwrap_or_default(),
     });
     let run = &store.run;
+    let text = members.get(RUN).ok_or("the run has no `run.json`")?;
     Ok(Entry {
         run_id: run.id.clone(),
         name: run.name.clone(),
@@ -323,10 +342,18 @@ fn describe(root: &Path, members: Members) -> Result<Entry> {
         best,
         n_models: store.models.len(),
         n_failed: cell("n_failed").as_f64().unwrap_or_default() as usize,
-        sha256: members.get(RUN).ok_or("the run has no `run.json`")?.clone(),
+        sha256: digest_of_run(&read_object(root, text)?)?,
         members,
         revised: None,
     })
+}
+
+/// The digest of `run.json` without what it knows of the model files: a model that is fitted later
+/// belongs to the same run.
+fn digest_of_run(text: &[u8]) -> Result<String> {
+    let mut run: serde_json::Map<String, Value> = serde_json::from_slice(text)?;
+    run.shift_remove("model_files");
+    Ok(digest(&serde_json::to_vec(&run)?))
 }
 
 /// Refuse an entry that does not say what its files say.
@@ -344,10 +371,13 @@ pub(super) fn admit(root: &Path, entry: &Value) -> Result<()> {
     }
 }
 
-/// Each model is a complete `.n4a` file.
+/// Each model is a complete `.n4a` file, and the one that the run wrote.
 fn check_models(root: &Path, members: &Members) -> Result<()> {
     let budget = crate::n4a::N4aMemoryBudget::host_allocator();
+    let run = members.get(RUN).ok_or("the run has no `run.json`")?;
+    let run = read_object(root, run)?;
     for (name, hash) in members.iter().filter(|(name, _)| name.ends_with(".n4a")) {
+        check_model_file(&run, name, hash)?;
         let path = root.join("objects").join(hash);
         crate::n4a_file::open_n4a_file(&path, budget)
             .map_err(|error| format!("`{name}`: {error}"))?;
@@ -366,12 +396,23 @@ pub(super) fn publish_all(root: &Path, files: &[(String, Vec<u8>)]) -> Result<Me
     Ok(members)
 }
 
+/// Refuse results whose predictions cannot be read. Opening them read their other files.
+fn check_predictions(store: &RunStore) -> Result<()> {
+    for at in 0..store.evaluations.len() {
+        if let Err(error @ Missing::Unreadable(_)) = store.block(at) {
+            return Err(format!("the run `{}`: {error}", store.run.id).into());
+        }
+    }
+    Ok(())
+}
+
 /// Keep the files of the folder of `store`: its results, and the models that it has.
 pub(super) fn stage_folder(root: &Path, folder: &Path, store: &RunStore) -> Result<Members> {
     #[derive(Deserialize)]
     struct Written {
         files: Vec<String>,
     }
+    check_predictions(store)?;
     let written: Written = serde_json::from_slice(&fs::read(folder.join(RUN))?)?;
     let models = store.models.iter().map(|model| model_file(&model.id));
     let models = models.filter(|name| folder.join(name).is_file());
@@ -402,15 +443,17 @@ pub(crate) fn save(root: &Path, files: &[(String, Vec<u8>)]) -> Result<()> {
     Ok(())
 }
 
-/// Add the runs of a folder of [`crate::run_folder`], all of them or none. `record` can refer to
-/// these runs: both become visible together.
+/// Add the runs of a folder of [`crate::run_folder`], all of them or none, in `project` when one is
+/// named. `record` can refer to these runs: both become visible together.
 pub(super) fn add(
     db: &mut Connection,
     root: &Path,
     folder: &Path,
+    project: Option<&str>,
     record: Option<records::Record>,
     expected: Option<i64>,
 ) -> Result<(i64, Value)> {
+    check_project(project)?;
     let found = crate::run_folder::open(folder)?;
     let several = !folder.join(RUN).is_file();
     let mut entries = Vec::new();
@@ -419,7 +462,9 @@ pub(super) fn add(
             true => folder.join(run_name(&store.run.id)),
             false => folder.to_owned(),
         };
-        entries.push(describe(root, stage_folder(root, &own, store)?)?);
+        let mut entry = describe(root, stage_folder(root, &own, store)?)?;
+        entry.project = project.map(str::to_owned);
+        entries.push(entry);
     }
     let record = record.map(|record| record.stage(root)).transpose()?;
     let (tx, first) = publication(db, root, expected)?;
@@ -443,7 +488,8 @@ pub(super) fn add(
 }
 
 /// Insert a run. The workspace can have it already: it then gets the files that it misses, those
-/// of a model that was refitted later or of predictions that were removed.
+/// of a model that was refitted later or of predictions that were removed, and the project that is
+/// named.
 fn put(tx: &Transaction<'_>, next: i64, entry: Entry) -> Result<(i64, Entry)> {
     let id = entry.run_id.clone();
     identifier(&id)?;
@@ -476,9 +522,10 @@ fn put(tx: &Transaction<'_>, next: i64, entry: Entry) -> Result<(i64, Entry)> {
         )
         .into());
     };
-    let known = stored.members.clone();
+    let known = stored.clone();
     stored.members.extend(entry.members);
-    if stored.members == known {
+    stored.project = entry.project.or(stored.project);
+    if stored == known {
         return Ok((revision, stored));
     }
     stored.revised = Some(next);
@@ -549,9 +596,14 @@ pub(super) fn remove_predictions(
         "The predictions and the model files of {names} were removed from the workspace. Their \
          scores are those of the run."
     ));
-    let written = store.files(&Parts::all())?;
+    let mut written = store.files(&Parts::all())?;
     let models = kept.into_iter().filter(|(name, _)| name.ends_with(".n4a"));
     let mut members: Members = models.collect();
+    for (_, text) in written.iter_mut().filter(|(name, _)| name == RUN) {
+        let mut run: Value = serde_json::from_slice(text)?;
+        run["model_files"] = json!(members);
+        *text = serde_json::to_vec_pretty(&run)?;
+    }
     for (name, bytes) in &written {
         members.insert(name.clone(), digest(bytes));
     }
@@ -590,6 +642,15 @@ pub(super) fn remove_predictions(
     })
 }
 
+fn check_project(project: Option<&str>) -> Result<()> {
+    match project {
+        Some(name) if name.trim().is_empty() => {
+            Err("give the project a name, or null to take the runs out of theirs".into())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Put runs in a project, or take them out of theirs.
 pub(super) fn set_project(
     db: &mut Connection,
@@ -598,9 +659,7 @@ pub(super) fn set_project(
     project: Option<&str>,
     expected: Option<i64>,
 ) -> Result<i64> {
-    if project.is_some_and(|name| name.trim().is_empty()) {
-        return Err("give the project a name, or null to take the runs out of theirs".into());
-    }
+    check_project(project)?;
     let (tx, mut next) = publication(db, root, expected)?;
     for run in runs {
         let (id, mut entry) = match lookup_optional(&tx, run, KIND)? {

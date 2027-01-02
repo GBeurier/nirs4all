@@ -56,7 +56,7 @@ def test_public_dagml_run_executes_model_fit_on_requested_cuda_device() -> None:
         verbose=0,
     )
     try:
-        assert result.cv_best_score < 1.0e-3
+        assert result.best.score() < 1.0e-3
         assert _TorchCudaRegressor.observed_devices == {"cuda:0"}
     finally:
         result.close()

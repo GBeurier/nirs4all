@@ -25,6 +25,7 @@ from sklearn.preprocessing import FunctionTransformer, MinMaxScaler
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -62,7 +63,7 @@ def _fit(name: str, x: np.ndarray, y: np.ndarray, model: Any = None) -> Any:
 
 
 def _same(observed: Any, expected: Any) -> None:
-    np.testing.assert_allclose(np.ravel(observed.y_pred), np.ravel(expected), rtol=5e-6, atol=5e-6)
+    np.testing.assert_allclose(np.ravel(observed.predicted), np.ravel(expected), rtol=5e-6, atol=5e-6)
 
 
 @pytest.fixture(scope="module", params=RECIPES)
@@ -89,7 +90,7 @@ def test_row_and_bundle_predict_unseen_data_without_fitting(trained: dict[str, A
         for data in _data_forms(unseen, tmp_path).values():
             _same(nirs4all.predict(trained["row"], data), expected)
             _same(nirs4all.predict(trained["archive"], data), expected)
-        repeated = [np.asarray(nirs4all.predict(trained["row"], unseen).y_pred) for _ in range(2)]
+        repeated = [np.asarray(nirs4all.predict(trained["row"], unseen).predicted) for _ in range(2)]
         np.testing.assert_array_equal(*repeated)
 
 
@@ -129,26 +130,26 @@ def test_unsupported_retraining_is_refused_before_any_fit(options: dict[str, Any
 
 
 def test_every_row_of_a_model_replays_its_refit(cohort: dict[str, np.ndarray], tmp_path: Path) -> None:
-    """The models of the folds are not stored: a row of one fold is refused, and the final model answers for the mean of the folds."""
+    """The models of the folds are not stored: a prediction by one of them is refused."""
     folds = RepeatedKFold(n_splits=2, n_repeats=1, random_state=42)
     steps: list[Any] = [MinMaxScaler(), SCALED_TARGET, folds, *({"model": PLSRegression(count), "name": f"PLS_{count}"} for count in (5, 8))]
     result = nirs4all.run(steps, (cohort["x"], cohort["y"], {"train": TRAIN}), refit={"top_k": 2}, workspace_path=tmp_path, save_charts=False, verbose=0)
-    rows = result.predictions.filter_predictions()
+    rows = lines(result)
 
-    def replay(row: dict[str, Any]) -> Any:
-        return nirs4all.predict(row, cohort["unseen"])
+    def replay(row: dict[str, Any], **options: Any) -> Any:
+        return nirs4all.predict(row["model"], cohort["unseen"], **options)
 
-    final = {row["model_name"]: row for row in rows if row["partition"] == "test" and row["fold_id"] == "final"}
+    final = {row["name"]: row for row in rows if row["partition"] == "test" and row["fold"] == "refit"}
     assert set(final) == {"PLS_5", "PLS_8"}
     for count in (5, 8):
         model = TransformedTargetRegressor(make_pipeline(MinMaxScaler(), PLSRegression(count)), transformer=MinMaxScaler())
         _same(replay(final[f"PLS_{count}"]), model.fit(cohort["x"][:TRAIN], cohort["y"][:TRAIN]).predict(cohort["unseen"]))
     for row in rows:
-        if str(row["fold_id"]) in ("fold0", "fold1"):
-            with pytest.raises(ValueError, match=f"the model of the fold `{row['fold_id']}` alone"):
-                replay(row)
+        if str(row["fold"]) in ("fold0", "fold1"):
+            with pytest.raises(ValueError, match=row["fold"]):
+                replay(row, predictor=row["fold"])
         else:
-            _same(replay(row), np.ravel(replay(final[row["model_name"]]).y_pred))
+            _same(replay(row), np.ravel(replay(final[row["name"]]).predicted))
 
 
 def test_a_full_retraining_uses_the_folds_that_the_dataset_declares() -> None:
@@ -168,4 +169,4 @@ def test_a_full_retraining_uses_the_folds_that_the_dataset_declares() -> None:
     with nirs4all.run([DummyRegressor()], in_turn, random_state=1, **options) as first:
         with nirs4all.retrain(first, halves, mode="full", **options) as result:
             # The mean of one half is 6 away from the mean of the other one.
-            assert result.cv_best_score == pytest.approx(np.sqrt(6**2 + np.var(rows[:6])))
+            assert result.best.score() == pytest.approx(np.sqrt(6**2 + np.var(rows[:6])))

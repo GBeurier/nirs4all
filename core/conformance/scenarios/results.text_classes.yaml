@@ -1,0 +1,26 @@
+schema: nirs4all.test-scenario.v0
+id: results.text_classes
+title: "Scores and predictions with named classes"
+families: [T07]
+origin:
+  kind: new
+  ref: "tools/derive_result_scenarios.py"
+route: calls
+data: data/native_spectra_text_classes.json
+operations: [run, predictions]
+recipe:
+  pipeline:
+    schema: dag-ml.pipeline-dsl.v1
+    dsl:
+      - {class: "n4m:preprocessing.scatter.snv"}
+      - {model: {class: "n4m:models.classification.pls_logistic", params: {n_components: 3}}}
+  steps:
+    - {from: results, chain: [{name: models}, {name: table, args: {columns: [cv.accuracy, cv.balanced_accuracy]}}], answer: scores}
+    - {from: results, chain: [{name: best}, {name: predictions, args: {partition: [cv]}}], answer: rows}
+    - {call: predictions, args: {predicted: [low, high, high, medium, low], sample_ids: [e, d, c, b, a], measured: [low, medium, high, medium, high]}, keep: given}
+    - {from: given, chain: [{name: score, args: {metric: accuracy}}], answer: other_program}
+expect:
+  outcome: run
+  anchor: anchors/results.text_classes.json
+  atol: 1.0e-9
+  cross_host: {numeric_atol: 1.0e-9}

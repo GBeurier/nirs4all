@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 
 from nirs4all.data.config import DatasetConfigs
+from tests._core_reads import lines
 
 
 def _float32_cell(cell: str) -> str:
@@ -61,10 +62,10 @@ def assert_float64_targets(result: Any, path: str | Path, **dataset_kwargs: Any)
     assert not np.array_equal(y, y.astype(np.float32)), "the source targets must not be float32-representable"
     by_id = dict(enumerate(y))  # `sample_indices` are the places of the rows.
     checked = 0
-    for row in result.predictions.filter_predictions():
-        samples = [int(sample) for sample in row["sample_indices"]]
-        assert samples, f"{row['partition']} fold {row['fold_id']} has no sample identities"
-        y_true = np.asarray(row["y_true"]).reshape(len(samples), -1)
+    for row in lines(result):
+        samples = [int(sample) for sample in row["positions"]]
+        assert samples, f"{row['partition']} fold {row['fold']} has no sample identities"
+        y_true = np.asarray(row["measured"]).reshape(len(samples), -1)
         for sample, value in zip(samples, y_true, strict=True):
             if sample in by_id:
                 np.testing.assert_array_equal(value, by_id[sample], err_msg=f"{row['partition']} sample {sample}")
@@ -76,12 +77,12 @@ def assert_complete_oof_rows(result: Any, path: str | Path, variants: int) -> No
     """Every row carries its arrays, and each variant's OOF row covers the training pool and yields its score."""
     dataset = DatasetConfigs(str(path)).get_dataset_at(0)
     training = {int(sample) for sample in dataset.index_column("sample", {"partition": "train"})}
-    rows = result.predictions.filter_predictions()
+    rows = lines(result)
     assert rows
-    assert all(len(row["y_true"]) == len(row["y_pred"]) == len(row["sample_indices"]) > 0 for row in rows)
-    oof = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == "avg"]
+    assert all(len(row["measured"]) == len(row["predicted"]) == len(row["positions"]) > 0 for row in rows)
+    oof = [row for row in rows if row["partition"] == "cv" and str(row["fold"]) == "folds"]
     assert len(oof) == variants
     for row in oof:
-        assert sorted(int(sample) for sample in row["sample_indices"]) == sorted(training)
-        error = np.asarray(row["y_true"]).reshape(-1) - np.asarray(row["y_pred"]).reshape(-1)
-        np.testing.assert_allclose(np.sqrt(np.mean(error**2)), row["val_score"], rtol=0, atol=1e-12)
+        assert sorted(int(sample) for sample in row["positions"]) == sorted(training)
+        error = np.asarray(row["measured"]).reshape(-1) - np.asarray(row["predicted"]).reshape(-1)
+        np.testing.assert_allclose(np.sqrt(np.mean(error**2)), row["score"], rtol=0, atol=1e-12)

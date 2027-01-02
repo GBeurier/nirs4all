@@ -1,8 +1,7 @@
 //! `rep_to_sources` and `rep_to_pp`: DAG-ML names the step, and IO puts the scans of each
 //! sample side by side before the training or the prediction.
 use dag_ml_core::repetition_step;
-use nirs4all_io_core::public_dataset as io;
-use nirs4all_io_core::repetitions::{first_scan_name, reshape_repetitions, Repetitions};
+use nirs4all_io_core::dataset::{first_scan_name, CheckedDataset, Reshaped};
 use serde_json::{json, Value};
 
 /// The step of the recipe `dsl`, as the training facts name it.
@@ -29,23 +28,21 @@ pub(crate) fn sources_before(config: &Value) -> Option<Vec<String>> {
 /// The dataset with one row for each sample, when the recipe has the step. An empty
 /// `source_id` keeps every source. A fitted model gives its number of scans in `trained`.
 pub(crate) fn one_row_per_sample(
-    dataset: &Value,
+    dataset: &CheckedDataset,
     dsl: &Value,
     source_id: &str,
     trained: Option<usize>,
-) -> Result<Option<Repetitions>, String> {
+) -> Result<Option<Reshaped>, String> {
     let Some((step, options)) = repetition_step(dsl) else {
         return Ok(None);
     };
-    let mut record = io::normalize_dataset(dataset)?;
-    if let (false, Some(sources)) = (
-        source_id.is_empty(),
-        record["dataset"]["sources"].as_array_mut(),
-    ) {
-        sources.retain(|source| source["name"] == source_id);
-        if sources.is_empty() {
-            return Err(format!("the dataset has no source `{source_id}`"));
-        }
+    if source_id.is_empty() {
+        return dataset
+            .reshape_repetitions(step, options, trained)
+            .map(Some);
     }
-    reshape_repetitions(&record, step, options, trained).map(Some)
+    let source = dataset.source(source_id);
+    let source = source.ok_or_else(|| format!("the dataset has no source `{source_id}`"))?;
+    let alone = dataset.with_sources(vec![source.clone()])?;
+    alone.reshape_repetitions(step, options, trained).map(Some)
 }

@@ -50,10 +50,10 @@ def test_feature_augmentation_resampler_receives_axis_and_replays(
     held_out = cross_val_predict(Ridge(), views[:16], y[:16], cv=KFold(2))
     tested = Ridge().fit(views[:16], y[:16]).predict(views[16:])
     native = nirs4all.run(pipeline, dataset(), workspace_path=tmp_path / "run", save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(root_mean_squared_error(y[:16], held_out), abs=1e-8)
-    assert native.best_rmse == pytest.approx(root_mean_squared_error(y[16:], tested), abs=1e-8)
+    assert native.best.score() == pytest.approx(root_mean_squared_error(y[:16], held_out), abs=1e-8)
+    assert native.best.score("test.rmse") == pytest.approx(root_mean_squared_error(y[16:], tested), abs=1e-8)
     archive = native.export(tmp_path / f"feature_augmentation_resampler_{action}.n4a")
-    assert np.asarray(nirs4all.predict(archive, x[16:]).y_pred).shape == (4,)
+    assert np.asarray(nirs4all.predict(archive, x[16:]).predicted).shape == (4,)
     native.close()
 
 
@@ -87,10 +87,10 @@ def test_width_change_before_optional_selector_uses_legacy_index_axis(
         ("mcuve", "resample"): 1.4684249842975559,
     }[selector, width_step]
     native = nirs4all.run(pipeline, dataset(), workspace_path=tmp_path / "run", save_artifacts=False, verbose=0)
-    assert np.isfinite(native.cv_best_score)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
+    assert np.isfinite(native.best.score())
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / f"{width_step}_{selector}.n4a")
-    assert np.asarray(nirs4all.predict(archive, x[14:]).y_pred).shape == (4,)
+    assert np.asarray(nirs4all.predict(archive, x[14:]).predicted).shape == (4,)
     native.close()
 
 
@@ -118,10 +118,10 @@ def test_resampler_crop_range_keeps_target_grid_for_legacy_and_dag(
     pipeline = [operator, KFold(2), {"model": Ridge()}]
     historical_cv, historical_rmse = 0.9102532331015843, 2.1673985736703894
     native = nirs4all.run(pipeline, dataset(), workspace_path=tmp_path / "run", save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-5)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
+    assert native.best.score() == pytest.approx(historical_cv, abs=1e-5)
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / "cropped_resampler.n4a")
-    assert np.asarray(nirs4all.predict(archive, x[14:]).y_pred).shape == (4,)
+    assert np.asarray(nirs4all.predict(archive, x[14:]).predicted).shape == (4,)
     native.close()
 
 
@@ -147,7 +147,7 @@ def test_each_source_drops_invalidated_wavelengths_independently(tmp_path) -> No
     pipeline = [roles.CropTransformer(start=2, end=14), roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1), KFold(2), {"model": Ridge()}]
     historical_rmse = 0.3015077659862509
     native = nirs4all.run(pipeline, dataset(), workspace_path=tmp_path / "run", save_artifacts=False, verbose=0)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / "multisource.n4a")
-    assert np.asarray(nirs4all.predict(archive, {"X": [left[14:], right[14:]]}).y_pred).shape == (4,)
+    assert np.asarray(nirs4all.predict(archive, {"X": [left[14:], right[14:]]}).predicted).shape == (4,)
     native.close()

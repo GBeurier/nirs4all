@@ -221,7 +221,7 @@ result7 = nirs4all.run(
     verbose=0
 )
 print("   ✓ nirs4all.run() with direct array input")
-print(f"     Generated {result7.num_predictions} predictions")
+print(f"     Compared models: {len(result7.models)}")
 
 # =============================================================================
 # Summary

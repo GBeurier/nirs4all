@@ -151,12 +151,10 @@ pipeline = [
 with tempfile.TemporaryDirectory() as workspace:
     result = nirs4all.run(pipeline, dataset, 
                          workspace_path=workspace, save_charts=False, verbose=0)
-    rows = result.filter(partition="val", fold_id="avg")
-    assert len(rows) == 6
-    for row in rows:
-        print(row["model_name"], row["params"], row["scores"]["val"]["rmse"])
-    print("Best validation score:", result.cv_best_score)
-    print("Selected model test RMSE:", result.best_rmse)
+    assert len(result.models) == 6
+    for model in result.models.sort("cv.rmse"):
+        print(model.preprocessings, model.params, model.score("cv.rmse"))
+    print("Test RMSE:", result.best.score("test.rmse"))
     result.close()
 ```
 :::

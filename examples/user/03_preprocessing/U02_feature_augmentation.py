@@ -29,7 +29,6 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all import chart
 from nirs4all.visualization import show_figures
 
 parser = argparse.ArgumentParser(description="U02 Feature Augmentation Example")
@@ -67,7 +66,7 @@ recipes = {
 }
 for name, steps in recipes.items():
     result = train(*steps)
-    print(f"   {name:<16} validation RMSE {result.cv_best_score:6.2f}   {result.best['n_features'] // BANDS} view(s)")
+    print(f"   {name:<16} validation RMSE {result.best.score('cv.rmse'):6.2f}   {result.best.n_features // BANDS} view(s)")
 
 # =============================================================================
 # Section 2: A second augmentation, and its action
@@ -89,7 +88,7 @@ and its SNV, and the second step has one operator, the derivative:
 
 for action in ("extend", "add", "replace"):
     result = train({"feature_augmentation": [roles.SNV()]}, {"feature_augmentation": [derivative], "action": action})
-    print(f"   {action:<8} {result.best['n_features'] // BANDS} views   validation RMSE {result.cv_best_score:6.2f}")
+    print(f"   {action:<8} {result.best.n_features // BANDS} views   validation RMSE {result.best.score('cv.rmse'):6.2f}")
 
 print("""
 With `extend`, the derivative reads the spectrum only: three views. With `add` it reads the
@@ -105,15 +104,15 @@ print("-" * 60)
 
 search = train({"feature_augmentation": {"_or_": [roles.SNV(), roles.MSC(), roles.Detrend(), derivative], "pick": 2}})
 print("\nSix pairs of four operators, beside the spectrum:")
-for row in search.top(3):
-    print(f"   {row['preprocessings']:<28} validation RMSE {row['val_score']:.2f}   R2 {row['scores']['val']['r2']:.2f}")
+for model in search.models.top(3):
+    print(f"   {model.preprocessings:<28} validation RMSE {model.score('cv.rmse'):.2f}   R2 {model.score('cv.r2'):.2f}")
 
 best = search.best
-print(f"\nThe final model reads: {best['preprocessings']}")
-print(f"   test RMSE {best['test_score']:.2f} on {best['n_samples']} rows, R2 {best['scores']['test']['r2']:.2f}")
+print(f"\nThe final model reads: {best.preprocessings}")
+print(f"   test RMSE {best.score('test.rmse'):.2f} on {len(best.predictions('test'))} rows, R2 {best.score('test.r2'):.2f}")
 
 if args.plots or args.show:
-    picture = chart("score_heatmap", search, x="model", y="steps", scope="cv")
+    picture = search.models.chart("score_heatmap", x="name", y="preprocessings")
     if args.plots:
         print(f"\nChart: {picture.save('feature_views.svg')}")
     if args.show:

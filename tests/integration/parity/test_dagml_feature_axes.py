@@ -12,6 +12,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.parity
 
@@ -41,12 +42,12 @@ def test_resampler_matches_legacy_and_archive(tmp_path):
     native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
     assert historical_cv == pytest.approx(3.382102416, abs=1e-6)
     assert historical_rmse == pytest.approx(1.209796885, abs=1e-6)
-    assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-6)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-6)
+    assert native.best.score() == pytest.approx(historical_cv, abs=1e-6)
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-6)
     archive = native.export(tmp_path / "resampler.n4a")
     replay = nirs4all.predict(archive, held_out)
-    assert np.asarray(replay.y_pred).shape == (4,)
-    assert np.isfinite(replay.y_pred).all()
+    assert np.asarray(replay.predicted).shape == (4,)
+    assert np.isfinite(replay.predicted).all()
 
 
 def test_resampler_keeps_distinct_source_axes(tmp_path):
@@ -69,11 +70,11 @@ def test_resampler_keeps_distinct_source_axes(tmp_path):
     ]
     historical_cv, historical_rmse = 3.14601469885514, 1.4957199227243372
     native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-6)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-6)
+    assert native.best.score() == pytest.approx(historical_cv, abs=1e-6)
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-6)
     archive = native.export(tmp_path / "source_resampler.n4a")
-    (final,) = native.predictions.filter_predictions(partition="test", fold_id="final")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, dataset).y_pred)[-4:], np.ravel(final["y_pred"]), rtol=1e-9)
+    (final,) = lines(native, partition="test", fold="refit")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, dataset).predicted)[-4:], np.ravel(final["predicted"]), rtol=1e-9)
 
 
 @pytest.mark.parametrize("resampled", ["nm", "cm-1"])
@@ -90,9 +91,9 @@ def test_one_source_is_resampled_on_its_own_axis(tmp_path, resampled):
     with nirs4all.run([{"branch": {"by_source": True, "steps": steps}}, {"merge": {"sources": "concat"}}, KFold(2), Ridge()], dataset) as result:
         archive = result.export(tmp_path / "resampled.n4a")
         for number, (train, held) in enumerate(KFold(2).split(kept)):
-            row, = result.filter(fold_id=f"fold{number}", partition="val")
-            np.testing.assert_allclose(np.ravel(row["y_pred"])[np.argsort(row["sample_indices"])], Ridge().fit(kept[train], y[train]).predict(kept[held]), atol=1e-9)
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, dataset).y_pred), Ridge().fit(kept, y).predict(kept), atol=1e-9)
+            row, = lines(result, fold=f"fold{number}", partition="cv")
+            np.testing.assert_allclose(np.ravel(row["predicted"])[np.argsort(row["positions"])], Ridge().fit(kept[train], y[train]).predict(kept[held]), atol=1e-9)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, dataset).predicted), Ridge().fit(kept, y).predict(kept), atol=1e-9)
 
 
 def test_chained_resamplers_match_legacy(tmp_path):
@@ -105,10 +106,10 @@ def test_chained_resamplers_match_legacy(tmp_path):
     ]
     historical_cv, historical_rmse = 3.0548395377565134, 1.6177539662616267
     native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-6)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-6)
+    assert native.best.score() == pytest.approx(historical_cv, abs=1e-6)
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-6)
     archive = native.export(tmp_path / "chained_resamplers.n4a")
-    assert np.asarray(nirs4all.predict(archive, held_out).y_pred).shape == (4,)
+    assert np.asarray(nirs4all.predict(archive, held_out).predicted).shape == (4,)
 
 
 def test_resampler_converts_nm_headers_like_legacy(tmp_path):
@@ -122,12 +123,12 @@ def test_resampler_converts_nm_headers_like_legacy(tmp_path):
     pipeline = [roles.Resampler(axis_unit="cm-1", target_wavelengths=np.linspace(1010, 1190, 8)), KFold(2), {"model": Ridge()}]
     historical_cv, historical_rmse = _LINEAR_REFERENCE
     native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-6)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-6)
+    assert native.best.score() == pytest.approx(historical_cv, abs=1e-6)
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-6)
     archive = native.export(tmp_path / "nm_resampler.n4a")
     replay = nirs4all.predict(archive, x[14:])
-    assert np.asarray(replay.y_pred).shape == (4,)
-    assert np.isfinite(replay.y_pred).all()
+    assert np.asarray(replay.predicted).shape == (4,)
+    assert np.isfinite(replay.predicted).all()
 
 
 @pytest.mark.parametrize("method", ["nearest", "cubic", "quadratic", "linear", "zero"])
@@ -146,11 +147,11 @@ def test_resampler_interpolation_methods_match_legacy_and_replay(tmp_path, metho
         "zero": (2.1380674579351786, 0.9394342178694469),
     }[method]
     native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-6)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-6)
+    assert native.best.score() == pytest.approx(historical_cv, abs=1e-6)
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-6)
     replay = nirs4all.predict(native.export(tmp_path / f"resampler_{method}.n4a"), held_out)
-    assert np.asarray(replay.y_pred).shape == (4,)
-    assert np.isfinite(replay.y_pred).all()
+    assert np.asarray(replay.predicted).shape == (4,)
+    assert np.isfinite(replay.predicted).all()
 
 
 def test_resampler_outside_fill_matches_legacy(tmp_path):
@@ -162,8 +163,8 @@ def test_resampler_outside_fill_matches_legacy(tmp_path):
     ]
     historical_cv, historical_rmse = 1.0252501182565386, 0.6913608816316096
     native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-6)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-6)
+    assert native.best.score() == pytest.approx(historical_cv, abs=1e-6)
+    assert native.best.score("test.rmse") == pytest.approx(historical_rmse, abs=1e-6)
     replay = nirs4all.predict(native.export(tmp_path / "resampler_fill_value.n4a"), held_out)
-    assert np.asarray(replay.y_pred).shape == (4,)
-    assert np.isfinite(replay.y_pred).all()
+    assert np.asarray(replay.predicted).shape == (4,)
+    assert np.isfinite(replay.predicted).all()

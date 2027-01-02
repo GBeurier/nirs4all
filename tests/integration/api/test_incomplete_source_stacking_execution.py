@@ -12,6 +12,7 @@ from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from tests._core_reads import lines
 
 
 def _cohort(*, classification: bool, source_count: int = 2, prediction: bool = False,
@@ -63,12 +64,12 @@ def _run(cohort: MultimodalDataset, workspace: Path, *, tuning: dict[str, Any] |
 
 def _assert_same_rows(left, right, fold: str) -> None:
     """The models of the two sources and the final model predict the same values."""
-    before, after = (run.predictions.filter_predictions(fold_id=fold, partition="val") for run in (left, right))
-    assert len({row["model_id"] for row in before}) == 3
+    before, after = (lines(run, fold=fold, partition="cv") for run in (left, right))
+    assert len({row["id"] for row in before}) == 3
     for expected, actual in zip(before, after, strict=True):
-        assert expected["model_id"] == actual["model_id"]
-        np.testing.assert_array_equal(expected["sample_indices"], actual["sample_indices"])
-        np.testing.assert_array_equal(expected["y_pred"], actual["y_pred"])
+        assert expected["id"] == actual["id"]
+        np.testing.assert_array_equal(expected["positions"], actual["positions"])
+        np.testing.assert_array_equal(expected["predicted"], actual["predicted"])
 
 
 def test_all_scope_admission_refuses_empty_intersection_before_any_fit_or_trial(tmp_path, monkeypatch):

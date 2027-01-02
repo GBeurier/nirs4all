@@ -16,11 +16,14 @@ pytest.importorskip("sklearn")
 roles = pytest.importorskip("n4m.roles")
 from nirs4all_core._conformal import calibrate_pipeline
 from nirs4all_core._dataset import dataset
-from nirs4all_core._native_pipeline import NativePipeline, run_pipeline, run_pipelines
+from nirs4all_core._models import load_model
+from nirs4all_core._native_pipeline import run_pipeline, run_pipelines
 from nirs4all_core._recipe import write_recipe
-from nirs4all_core._run_result import RunResult
+from nirs4all_core._sdk import Sdk
 from nirs4all_core._sklearn_host import SklearnHost
 from nirs4all_core._workspace import open_workspace
+from reads import fits, folds, numbers
+from reads import held_out as by_name
 from scipy.sparse import csr_matrix
 from sklearn import config_context
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
@@ -59,13 +62,12 @@ Y = np.asarray(RECORD["dataset"]["y"]["values"])[:12]
 
 
 def held_out(result):
-    block = next(block["predictions"] for block in result.outcome["oof_averages"] if block["predictions"]["fold_id"] == "avg")
-    rows = {unit["id"]: value[0] for unit, value in zip(block["unit_ids"], block["values"], strict=True)}
+    rows = by_name(result.best)
     return np.array([rows[f"r{i}"] for i in range(12)])
 
 
 def predicted(result, x):
-    return np.array(result.predict(x)["outputs"][0]["predictions"][0]["values"])[:, 0]
+    return result.predict(x).predicted
 
 
 def by_hand(model, folds=FOLDS):
@@ -75,14 +77,19 @@ def by_hand(model, folds=FOLDS):
     return out
 
 
-def seeds(result):
-    return [warning for warning in result.outcome["warnings"] if " received " in warning]
+def renamed(record):
+    """The rows of a dataset as new ones, under other names."""
+    return json.loads(re.sub(r'"r(\d+)"', r'"n\1"', json.dumps(record)))
+
+
+def told(result, words):
+    """What the run says with these words."""
+    return [text for text in [*result.warnings, *result.notices] if words in text]
 
 
 def received(result, operator):
     """The seeds that the fits of an operator received, and the parameters that took them."""
-    fits = result._record["results"]["manifest"]["run"]["random_state"]["fits"]
-    return [(fit["seed"], fit["received"]) for fit in fits if operator in json.dumps(fit)]
+    return [(fit["seed"], fit["received"]) for fit in fits(result) if operator in json.dumps(fit)]
 
 
 @pytest.mark.parametrize("steps, model", [
@@ -147,7 +154,7 @@ def test_a_spectral_density_goes_to_wavenumbers_and_back():
     back = roles.AxisUnitConversion(source_unit="cm-1", target_unit="nm", spectral_density=True)
     for steps, values, unit, axis in (([there], x * nm**2 / 1e7, "cm-1", 1e7 / nm), ([there, back], x, "nm", nm)):
         result = run_pipeline(data, [KFold(3), *steps, Ridge()], host=SklearnHost())
-        rows, = result.transform(dataset=data.to_dict())
+        rows, = result.transform(data.to_dict())
         order = np.argsort(rows.sources[0]["coordinates"])
         assert rows.sources[0]["unit"] == unit
         np.testing.assert_allclose(np.array(rows.sources[0]["coordinates"])[order], np.sort(axis), rtol=1e-12)
@@ -163,10 +170,10 @@ def test_the_references_of_validation_rows_do_not_teach_their_model(around):
     moved = master.copy()
     moved[:8] += 50
 
-    def folds(reference):
-        result = RunResult(run_pipeline(spectra(master=reference)[2], [KFold(3), around(direct), Ridge()], host=SklearnHost()))
-        return [result.filter(partition="val", fold_id=f"fold{fold}")[0]["y_pred"] for fold in range(3)]
-    before, after = folds(master), folds(moved)
+    def of_folds(reference):
+        result = run_pipeline(spectra(master=reference)[2], [KFold(3), around(direct), Ridge()], host=SklearnHost())
+        return [result.best.predictions("cv", f"fold{fold}").predicted for fold in range(3)]
+    before, after = of_folds(master), of_folds(moved)
     np.testing.assert_array_equal(before[0], after[0])
     assert np.abs(before[1] - after[1]).max() > 0.01
 
@@ -179,12 +186,12 @@ def test_each_trial_of_a_sparse_group_pls_reads_the_groups_of_the_columns():
         return {"model": {"class": "n4m:models.sparse.group_sparse_pls", "params": {"n_components": 1, **inputs, **more}}}
     search = {"sampler": "grid", "n_trials": 3, "model_params": {"keep_groups": [[0], [1], [2]]}}
     groups = [0, 0, 1, 1, 2, 2]
-    result = RunResult(run_pipeline(data, [KFold(3), pls(groups) | {"finetune_params": search}], host=SklearnHost()))
-    trials = result.searches[-1]["trials"]
+    result = run_pipeline(data, [KFold(3), pls(groups) | {"finetune_params": search}], host=SklearnHost())
+    trials = result.searches.to_dict("records")[-3:]
     for kept, trial in enumerate(trials):
-        alone = RunResult(run_pipeline(data, [KFold(3), pls(groups, keep_groups=[kept])], host=SklearnHost()))
-        scores = [alone.filter(partition="val", fold_id=f"fold{fold}")[0]["val_score"] for fold in range(3)]
-        assert trial["params"] == {"keep_groups": [kept]} and trial["score"] == pytest.approx(np.mean(scores), rel=1e-12)
+        alone = run_pipeline(data, [KFold(3), pls(groups, keep_groups=[kept])], host=SklearnHost())
+        scores = [alone.best.predictions("cv", f"fold{fold}").score() for fold in range(3)]
+        assert json.loads(trial["params.keep_groups"]) == [kept] and trial["score"] == pytest.approx(np.mean(scores), rel=1e-12)
     assert len({trial["score"] for trial in trials}) == 3
     with pytest.raises((RuntimeError, ValueError), match="requires fit input feature_groups"):
         run_pipeline(data, [KFold(3), pls(None) | {"finetune_params": search}], host=SklearnHost())
@@ -218,16 +225,16 @@ def test_a_model_without_a_base_class_runs():
     [{"class": "n4m:preprocessing.scatter.snv"}, {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 2}}}],
     [StandardScaler(), Ridge(alpha=0.25)],
 ])
-def test_a_matrix_of_numpy_predicts_as_its_rows_in_json(steps, monkeypatch):
+def test_a_matrix_of_numpy_predicts_as_the_rows_of_a_dataset(steps, monkeypatch):
     monkeypatch.delenv("NIRS4ALL_CORE_CLI", raising=False)
     model = run_pipeline(RECORD, steps, host=SklearnHost())
-    expected = model.predict(X.tolist())["outputs"]
+    expected = predicted(model, renamed(RECORD))[:12]
     # Another layout, a view with steps and other numbers are read as rows of float64.
     wide = np.repeat(X, 2, axis=0)
     for matrix in (X, np.asfortranarray(X), wide[::2]):
-        assert model.predict(matrix)["outputs"] == expected
+        np.testing.assert_array_equal(predicted(model, matrix), expected)
     whole = np.round(X * 100).astype("int32")
-    assert model.predict(whole)["outputs"] == model.predict(whole.astype(float).tolist())["outputs"]
+    np.testing.assert_array_equal(predicted(model, whole), predicted(model, whole.astype(float)))
     hole = X.copy()
     hole[3, 1] = np.nan
     with pytest.raises((ValueError, RuntimeError), match="missing values|contains NaN"):
@@ -242,8 +249,7 @@ def test_each_generated_value_is_a_model():
     recipe = [{"_range_": [1, 3, 1], "param": "n_components", "model": PLSRegression}]
     result = run_pipeline(RECORD, recipe, host=SklearnHost())
     scores = [np.sqrt(np.mean((by_hand(lambda n=n: PLSRegression(n)) - Y) ** 2)) for n in (1, 2, 3)]
-    selection, = result.outcome["execution_bundle"]["selections"].values()
-    np.testing.assert_allclose([row["score"] for row in selection["ranked_candidates"]], sorted(scores), rtol=0, atol=1e-9)
+    np.testing.assert_allclose([model.score() for model in result.models.sort()], sorted(scores), rtol=0, atol=1e-9)
 
 
 @pytest.mark.parametrize("step", [RFE(Ridge(), n_features_to_select=2), make_pipeline(StandardScaler(), RFE(Ridge(), n_features_to_select=2)),
@@ -252,8 +258,7 @@ def test_a_model_that_also_transforms_is_a_step_in_a_choice(step):
     """Beside a transformer, or when the recipe says so. It ran as one more final model."""
     result = run_pipeline(RECORD, [{"_or_": [step, MinMaxScaler()]}, Ridge()], host=SklearnHost())
     scores = [np.sqrt(np.mean((by_hand(lambda first=first: make_pipeline(first, Ridge())) - Y) ** 2)) for first in (step, MinMaxScaler())]
-    selection, = result.outcome["execution_bundle"]["selections"].values()
-    np.testing.assert_allclose([row["score"] for row in selection["ranked_candidates"]], sorted(scores), rtol=0, atol=1e-9)
+    np.testing.assert_allclose([model.score() for model in result.models.sort()], sorted(scores), rtol=0, atol=1e-9)
     declared = run_pipeline(RECORD, [{"preprocessing": step}, Ridge()], host=SklearnHost())
     np.testing.assert_allclose(held_out(declared), by_hand(lambda: make_pipeline(step, Ridge())), rtol=0, atol=1e-9)
 
@@ -341,9 +346,8 @@ def test_a_classifier_gives_its_probabilities():
     y = np.asarray(CLASSES["dataset"]["y"]["values"])[:12]
     model = RandomForestClassifier(n_estimators=5, random_state=1).fit(X, y)
     answer = result.predict(X)
-    np.testing.assert_array_equal(np.array(answer["outputs"][0]["predictions"][0]["values"])[:, 0], model.predict(X))
-    block, = answer["classification_probabilities"]
-    np.testing.assert_allclose(block["values"], model.predict_proba(X), rtol=0, atol=1e-12)
+    np.testing.assert_array_equal(numbers(answer.predicted), model.predict(X))
+    np.testing.assert_allclose(answer.probabilities, model.predict_proba(X), rtol=0, atol=1e-12)
 
 
 def test_a_fold_model_gives_no_probability_to_a_class_that_it_never_saw():
@@ -352,11 +356,17 @@ def test_a_fold_model_gives_no_probability_to_a_class_that_it_never_saw():
     record["fold_ids"] = ["f0" if row in held else f"f{1 + row % 2}" for row in range(12)] + [None] * 2
     y = np.asarray(record["dataset"]["y"]["values"])[:12]
     result = run_pipeline(record, [LogisticRegression()], host=SklearnHost())
-    row, = RunResult(result).predictions.filter_predictions(fold_id="fold0", partition="val")
+    rows = result.best.predictions("cv", "fold0")
     train = np.setdiff1d(np.arange(12), held)
     expected = LogisticRegression().fit(X[train], y[train]).predict_proba(X[sorted(held)])
-    places = np.asarray(row["sample_indices"])
-    np.testing.assert_allclose(np.asarray(row["y_proba"])[np.argsort(places)], np.column_stack([np.zeros(4), expected]), rtol=0, atol=1e-9)
+    # The fold has the two classes that it learned, and every class of the run has a column in the held-out predictions.
+    np.testing.assert_allclose(rows.probabilities[np.argsort(rows.positions)], expected, rtol=0, atol=1e-9)
+    together = result.best.predictions("cv")
+    seen = [together.positions.tolist().index(row) for row in sorted(held)]
+    np.testing.assert_allclose(together.probabilities[seen], np.column_stack([np.zeros(4), expected]), rtol=0, atol=1e-9)
+    # `classes` names the columns of `probabilities`.
+    assert together.classes == ["2", "5", "9"]
+    assert rows.classes == ["5", "9"]
 
 
 @pytest.mark.parametrize("names", [["no", "yes"], ["b", "c", "a"], [0, 1, 2, 3]], ids=["two", "three", "four"])
@@ -378,10 +388,9 @@ def test_a_stack_of_classifiers_equals_that_of_scikit_learn(names):
     last = LogisticRegression(C=0.7, max_iter=2000)
     result = run_pipeline(record, [{"branch": [[model] for model in bases]}, {"merge": "predictions"}, last], host=SklearnHost())
     new = rng.normal(size=(20, 6)) + 0.8
-    block, = result.predict(new)["classification_probabilities"]
     named = [(str(place), model) for place, model in enumerate(bases)]
     expected = StackingClassifier(named, last, cv=folds, stack_method="predict_proba").fit(x, y).predict_proba(new)
-    np.testing.assert_allclose(block["values"], expected, rtol=0, atol=1e-9)
+    np.testing.assert_allclose(result.predict(new).probabilities, expected, rtol=0, atol=1e-9)
 
 
 def test_a_stored_stacking_classifier_keeps_its_probabilities(tmp_path):
@@ -392,13 +401,13 @@ def test_a_stored_stacking_classifier_keeps_its_probabilities(tmp_path):
     model = StackingClassifier([("a", GaussianNB()), ("b", LogisticRegression())], LogisticRegression(C=0.7), cv=2)
     run_pipeline(record, [model], host=SklearnHost(), run_id="run:stack", workspace=tmp_path / "workspace")
     with open_workspace(tmp_path / "workspace") as workspace:
-        row, = workspace.predictions().filter_predictions(partition="test", fold_id="final")
+        rows = workspace.results().best.predictions("test")
     expected = clone(model).fit(x[~test], y[~test])
-    np.testing.assert_allclose(row["y_proba"], expected.predict_proba(x[test]), rtol=0, atol=1e-12)
-    assert row["sample_ids"] == [name for name, held in zip(inner["sample_ids"], test) if held]
-    np.testing.assert_array_equal(row["sample_indices"], np.flatnonzero(test))
-    np.testing.assert_array_equal(row["y_true"], y[test])
-    np.testing.assert_array_equal(row["y_pred"], expected.predict(x[test]))
+    np.testing.assert_allclose(rows.probabilities, expected.predict_proba(x[test]), rtol=0, atol=1e-12)
+    assert rows.sample_ids.tolist() == [name for name, held in zip(inner["sample_ids"], test) if held]
+    np.testing.assert_array_equal(rows.positions, np.flatnonzero(test))
+    np.testing.assert_array_equal(numbers(rows.measured), y[test])
+    np.testing.assert_array_equal(numbers(rows.predicted), expected.predict(x[test]))
 
 
 def test_a_stacking_estimator_without_a_final_model_is_a_model():
@@ -415,10 +424,9 @@ def test_a_run_without_a_seed_is_repeated_and_says_the_seeds():
     first, second = (run_pipeline(RECORD, recipe, host=SklearnHost()) for _ in range(2))
     np.testing.assert_array_equal(held_out(first), held_out(second))
     np.testing.assert_array_equal(predicted(first, X), predicted(second, X))
-    notice, = seeds(first)
+    notice, = told(first, " received ")
     assert notice.startswith("no random_state given: seed 91 used for the run; each fit of `python:")
-    fits = first._record["results"]["manifest"]["run"]["random_state"]["fits"]
-    assert fits[0]["received"] == ["pca__random_state", "randomforestregressor__random_state"]
+    assert fits(first)[0]["received"] == ["pca__random_state", "randomforestregressor__random_state"]
     seeded = {"pipeline": recipe, "root_seed": 5}
     other = run_pipeline(RECORD, {"schema": "dag-ml.pipeline-dsl.v1", "dsl": seeded}, host=SklearnHost())
     assert not np.array_equal(held_out(first), held_out(other))
@@ -442,7 +450,7 @@ def test_a_global_generator_is_seeded_then_put_back():
     assert np.random.rand() == expected
     second = run_pipeline(RECORD, [GlobalNoise(), Ridge(random_state=0)], host=SklearnHost())
     np.testing.assert_array_equal(held_out(first), held_out(second))
-    assert "GlobalNoise` received" in seeds(first)[0] and all("global NumPy generator" in names for _, names in received(first, "GlobalNoise"))
+    assert "GlobalNoise` received" in told(first, " received ")[0] and all("global NumPy generator" in names for _, names in received(first, "GlobalNoise"))
 
 
 class Broken(RegressorMixin, BaseEstimator):
@@ -472,7 +480,7 @@ def test_an_error_of_the_library_keeps_its_text():
         run_pipeline(RECORD, [Broken()], host=SklearnHost())
     # A choice goes on without parameters that the data refuse, not without a broken model.
     result = run_pipeline(RECORD, [{"model": {"_or_": [PLSRegression(n_components=50), Ridge()]}}], host=SklearnHost())
-    assert any("upper bound" in warning for warning in result.outcome["warnings"])
+    assert told(result, "upper bound")
 
 
 class FailsAtTheSecondFit(Ridge):
@@ -492,15 +500,20 @@ class FailsAtTheSecondFit(Ridge):
 def test_the_models_that_ended_stay_when_another_one_fails(error, tmp_path, monkeypatch):
     monkeypatch.setattr(FailsAtTheSecondFit, "fits", [])
     monkeypatch.setattr(FailsAtTheSecondFit, "error", error)
-    (run,) = run_pipelines([{"dataset": RECORD}], [[Ridge(), FailsAtTheSecondFit()]], host=SklearnHost(), workspace=tmp_path / "workspace")
-    assert any(str(error) in warning for warning in run.outcome["warnings"])
+    run, _ = run_pipelines([{"dataset": RECORD}], [[Ridge(), FailsAtTheSecondFit()]], sdk=Sdk(SklearnHost()), workspace=tmp_path / "workspace")
+    assert told(run, str(error))
     expected = Ridge().fit(X, Y).predict(X)
     np.testing.assert_allclose(predicted(run, X), expected, rtol=1e-9)
     with open_workspace(tmp_path / "workspace") as workspace:
-        (row,) = workspace.predictions().filter_predictions(partition="val", fold_id="avg")
-        assert row["model_name"] == "Ridge"
-        path = workspace.export_model(row["run_id"], tmp_path / "model.n4a")
-    np.testing.assert_allclose(predicted(NativePipeline.load(path, host=SklearnHost()), X), expected, rtol=1e-9)
+        results = workspace.results()
+        # The model that failed stays in the table, without a score and with its error.
+        assert {model.name: bool(np.isfinite(model.score())) for model in results.models} == {"Ridge": True, "FailsAtTheSecondFit": False}
+        (failure,) = results.failures.to_dict("records")
+        assert failure["name"] == "FailsAtTheSecondFit" and str(error) in failure["message"]
+        (model,) = results.models.filter(refitted=True)
+        assert model.name == "Ridge" and model.id == results.best.id
+        path = model.export(tmp_path / "model.n4a")
+    np.testing.assert_allclose(predicted(load_model(path, Sdk(SklearnHost())), X), expected, rtol=1e-9)
 
 
 @pytest.mark.parametrize("error", [RuntimeError("CUDA out of memory"), RuntimeError("DefaultCPUAllocator: can't allocate memory"), ValueError("Unable to allocate 3 GiB"), KeyError("no such column"), RecursionError("too deep")])
@@ -508,7 +521,7 @@ def test_an_error_that_is_not_about_the_rows_stops_the_run(error, monkeypatch):
     monkeypatch.setattr(FailsAtTheSecondFit, "fits", [])
     monkeypatch.setattr(FailsAtTheSecondFit, "error", error)
     with pytest.raises(ValueError, match=str(error.args[0])):
-        run_pipelines([{"dataset": RECORD}], [[Ridge(), FailsAtTheSecondFit()]], host=SklearnHost())
+        run_pipelines([{"dataset": RECORD}], [[Ridge(), FailsAtTheSecondFit()]], sdk=Sdk(SklearnHost()))
 
 
 @pytest.mark.parametrize(("steps", "message"), [
@@ -585,10 +598,11 @@ def test_an_operator_that_loses_rows_or_values_is_refused_by_its_name(change, st
         run_pipeline(RECORD, [MappedModel(change)], host=SklearnHost())
 
 
-def test_a_stored_model_needs_its_host(tmp_path):
-    path = run_pipeline(RECORD, [Ridge()], host=SklearnHost()).export(tmp_path / "model.json")
+def test_a_stored_model_needs_its_host(tmp_path, monkeypatch):
+    path = run_pipeline(RECORD, [Ridge()], host=SklearnHost()).export(tmp_path / "model.n4a")
+    monkeypatch.delenv("NIRS4ALL_HOST_PYTHON", raising=False)  # Core starts a Python itself when it has the name of one.
     with pytest.raises((RuntimeError, ValueError), match="needs a `python` host that has it"):
-        NativePipeline.load(path).predict(X)
+        load_model(path, Sdk()).predict(X)
 
 
 def test_a_list_is_a_tuple_where_the_operator_has_one():
@@ -600,8 +614,7 @@ def test_a_list_is_a_tuple_where_the_operator_has_one():
             step = {"class": "python:sklearn.preprocessing.MinMaxScaler", "params": {"feature_range": ends}}
             np.testing.assert_allclose(held_out(run_pipeline(RECORD, [step, Ridge()], host=SklearnHost())), held, rtol=1e-9)
         sweep = {"class": "python:sklearn.preprocessing.MinMaxScaler", "_grid_": {"feature_range": values}}
-        warnings = run_pipeline(RECORD, [sweep, Ridge()], host=SklearnHost()).outcome["warnings"]
-        assert not any("failed" in warning for warning in warnings)
+        assert not told(run_pipeline(RECORD, [sweep, Ridge()], host=SklearnHost()), "failed")
 
 
 def test_a_number_keeps_its_type():
@@ -611,7 +624,7 @@ def test_a_number_keeps_its_type():
     made = host._make(recipe["class"].removeprefix("python:"), json.loads(json.dumps(recipe["params"])))
     assert repr(made.max_samples) == "1.0"
     generated = run_pipeline(RECORD, pipeline=[{"_range_": [1, 3], "param": "max_depth", "model": DecisionTreeRegressor(random_state=1)}], host=host)
-    assert len(generated.outcome["oof_averages"]) >= 1
+    assert len(generated.models) >= 1
 
 
 class Bent(TransformerMixin, BaseEstimator):
@@ -886,12 +899,15 @@ def test_a_splitter_that_repeats_or_leaves_out_rows(splitter):
     record = json.loads(json.dumps(RECORD))
     record["fold_ids"] = [None] * 14
     result = run_pipeline(record, [splitter, Ridge()], host=SklearnHost())
-    given = [(sorted(fold["train_sample_ids"]), sorted(fold["validation_sample_ids"])) for fold in result.outcome["effective_plan"]["fold_set"]["folds"]]
+    given = [(sorted(train), sorted(held)) for train, held in folds(result)]
     names = [f"r{row}" for row in range(12)]
     expected = [(sorted(names[row] for row in train), sorted(names[row] for row in held)) for train, held in splitter.split(X, Y)]
     assert given == expected
+    # The splitter that repeats says so. Random draws are no repetitions.
+    count = 3 if isinstance(splitter, RepeatedKFold) else len(given)
+    assert list(result.best.folds()["cv_repetition"]) == [fold // count for fold in range(len(given))]
     kept = sorted({row for rows in splitter.split(X, Y) for part in rows for row in part})
-    said = [warning for warning in result.outcome["warnings"] if "in no fold" in warning]
+    said = told(result, "in no fold")
     absent = 12 - len(kept)
     assert said == [f"{absent} of 12 training rows are in no fold, so the final model does not learn from them either"] * (absent > 0)
     np.testing.assert_allclose(predicted(result, X), Ridge().fit(X[kept], Y[kept]).predict(X), rtol=0, atol=1e-9)
@@ -901,7 +917,7 @@ def test_a_splitter_that_leaves_out_rows_tells_its_seed():
     record = json.loads(json.dumps(RECORD))
     record["fold_ids"] = [None] * 14
     result = run_pipeline(record, [ShuffleSplit(2, train_size=4, test_size=2), Ridge()], host=SklearnHost())
-    assert any("rows are in no fold" in warning for warning in result.outcome["warnings"])
+    assert told(result, "rows are in no fold")
     assert received(result, "ShuffleSplit") == [(91, ["random_state"])]
 
 
@@ -940,16 +956,14 @@ def test_a_branch_can_have_any_name(names):
     np.testing.assert_array_equal(scores(names), scores(("nir", "mir")))
     groups = [names[row % 2] for row in range(12)]
     steps = [{"branch": {"by_metadata": "site", "steps": dict(zip(names, chains, strict=True))}}, {"merge": "concat"}]
-    result = RunResult(run_pipeline(without_folds(site=groups) | {"fold_ids": RECORD["fold_ids"]}, steps, host=SklearnHost()))
-    (row,) = [row for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["branch_name"] is None]
-    found = np.ravel(row["y_pred"])[np.argsort([int(name[1:]) for name in row["sample_ids"]])]
+    result = run_pipeline(without_folds(site=groups) | {"fold_ids": RECORD["fold_ids"]}, steps, host=SklearnHost())
     expected = np.empty(12)
     for train, held in FOLDS:
         for name, chain in zip(names, chains, strict=True):
             own = [row for row in train if groups[row] == name]
             rows = [row for row in held if groups[row] == name]
             expected[rows] = np.ravel(make_pipeline(*map(clone, chain)).fit(X[own], Y[own]).predict(X[rows]))
-    np.testing.assert_allclose(found, expected, rtol=1e-8)
+    np.testing.assert_allclose(held_out(result), expected, rtol=1e-8)
 
 
 def without_folds(**metadata):
@@ -961,8 +975,7 @@ def without_folds(**metadata):
 
 
 def folds_of(result):
-    folds = result.outcome["effective_plan"]["fold_set"]["folds"]
-    return [([int(name[1:]) for name in fold["train_sample_ids"]], [int(name[1:]) for name in fold["validation_sample_ids"]]) for fold in folds]
+    return [tuple([int(name[1:]) for name in names] for names in sides) for sides in folds(result)]
 
 
 @pytest.mark.parametrize("splitter", [KFold(3), KFold(3, shuffle=True, random_state=2), GroupKFold(3), GroupShuffleSplit(3, test_size=0.3, random_state=2)])
@@ -970,14 +983,14 @@ def test_no_splitter_separates_the_groups_of_a_column(splitter):
     batch = np.array([row % 6 for row in range(12)])
     record = without_folds(batch=[f"lot {label}" for label in batch])
     result = run_pipeline(record, [{"split": splitter, "group_by": "batch"}, Ridge()], host=SklearnHost())
-    folds = folds_of(result)
-    assert len(folds) == 3
-    for train, held in folds:
+    found = folds_of(result)
+    assert len(found) == 3
+    for train, held in found:
         assert not set(batch[train]) & set(batch[held])
     if isinstance(splitter, KFold):
         # The splitter of rows receives one row for each group.
         parts = [set(held) for _, held in splitter.split(np.zeros((6, 1)))]
-        assert [set(batch[held]) for _, held in folds] == parts
+        assert [set(batch[held]) for _, held in found] == parts
 
 
 def test_a_stratified_splitter_reads_the_classes():
@@ -1006,11 +1019,11 @@ def test_the_best_pipelines_are_refitted():
     of = lambda refit: run_pipeline(RECORD, {"schema": "dag-ml.pipeline-dsl.v1", "dsl": recipe, "refit": refit}, host=SklearnHost())
     scores = {n: np.sqrt(np.mean((by_hand(lambda n=n: PLSRegression(n)) - Y) ** 2)) for n in (1, 2, 3)}
     best = sorted(scores, key=scores.get)[:2]
-    found = of({"top_k": 2}).refits
+    found = of({"top_k": 2}).models.filter(refitted=True).sort()
     assert len(found) == 2
     for n, model in zip(best, found, strict=True):
         np.testing.assert_allclose(predicted(model, X), np.ravel(PLSRegression(n).fit(X, Y).predict(X)), rtol=0, atol=1e-9)
-    assert of(False).refits == []
+    assert len(of(False).models.filter(refitted=True)) == 0
 
 
 def test_a_target_cut_at_written_points_trains_a_classifier_of_python():
@@ -1022,7 +1035,7 @@ def test_a_target_cut_at_written_points_trains_a_classifier_of_python():
     expected = np.empty(12)
     for train, held in FOLDS:
         expected[held] = LogisticRegression().fit(X[train], classes[train]).predict(X[held])
-    np.testing.assert_array_equal(held_out(result), expected)
+    np.testing.assert_array_equal(numbers(held_out(result)), expected)
 
 
 def test_a_model_of_scikit_learn_is_explained():
@@ -1097,9 +1110,8 @@ def test_the_groups_that_share_a_sample_are_joined(declared):
     result = run_pipeline(record, [split, Ridge()], host=SklearnHost())
     expected = [(list(train), list(held)) for train, held in GroupKFold(3).split(X, Y, joined)]
     assert [(sorted(train), sorted(held)) for train, held in folds_of(result)] == expected
-    told = [warning for warning in result.outcome["warnings"] if "share samples" in warning]
     name = "groups" if declared else "site"
-    assert told == [
+    assert told(result, "share samples") == [
         f"3 of 5 groups of '{name}' share samples with another one, so they are joined into 1: "
         "the scans of one sample stay on one side of each fold. 3 groups remain"
     ]
@@ -1133,8 +1145,7 @@ class SinglePrecision(GaussianNB):
 def test_probabilities_of_single_precision_are_kept_as_they_are():
     result = run_pipeline(CLASSES, [SinglePrecision()], host=SklearnHost())
     y = np.asarray(CLASSES["dataset"]["y"]["values"])[:12]
-    block = result.predict(X)["classification_probabilities"][0]
-    np.testing.assert_allclose(block["values"], SinglePrecision().fit(X, y).predict_proba(X), rtol=0, atol=1e-12)
+    np.testing.assert_allclose(result.predict(X).probabilities, SinglePrecision().fit(X, y).predict_proba(X), rtol=0, atol=1e-12)
 
 
 class WithoutProbabilities(GaussianNB):
@@ -1146,8 +1157,8 @@ class WithoutProbabilities(GaussianNB):
 
 def test_probabilities_that_are_not_finite_are_left_out_with_a_warning():
     result = run_pipeline(CLASSES, [WithoutProbabilities()], host=SklearnHost())
-    assert "classification_probabilities" not in result.predict(X) or not result.predict(X)["classification_probabilities"]
-    assert "probabilities" in " ".join(result.outcome["warnings"])
+    assert result.predict(X).probabilities is None
+    assert told(result, "probabilities")
 
 
 class Exponent(IntEnum):
@@ -1297,8 +1308,11 @@ def test_a_pipeline_has_the_weights_and_the_metadata_of_its_rows_together():
     record["dataset"]["y"]["values"] = [*y.tolist(), 1.0, 2.0]
     result = run_pipeline(record, [make_pipeline(ScalesByLot(), StandardScaler(), Ridge(5.0))], host=SklearnHost())
     scaled = StandardScaler().fit(X / lots, sample_weight=weights).transform(X / lots)
-    values = result.predict(dataset=json.loads(re.sub(r'"r(\d+)"', r'"n\1"', json.dumps(record))))["outputs"][0]["predictions"][0]["values"]
-    np.testing.assert_allclose(np.ravel(values)[:12], Ridge(5.0).fit(scaled, y, sample_weight=weights).predict(scaled), rtol=0, atol=1e-9)
+    each = Ridge(5.0).fit(scaled, y, sample_weight=weights).predict(scaled)
+    # The scans of a sample have one prediction, their mean. The two last samples are those of the test rows.
+    answer = result.predict(renamed(record))
+    assert answer.sample_ids.tolist() == [f"u{unit}" for unit in [0, 1, 2, 3, 4, 8, 9]]
+    np.testing.assert_allclose(answer.predicted[:5], np.bincount(units, each) / np.bincount(units), rtol=0, atol=1e-9)
 
 
 class Settings:
@@ -1358,12 +1372,11 @@ def test_a_prediction_receives_the_groups_and_the_metadata_of_its_rows(place):
     result = run_pipeline(record, [place(Labelled())], host=SklearnHost())
     np.testing.assert_allclose(held_out(result), by_hand(Ridge), rtol=0, atol=1e-9)
     # New rows have their own names.
-    later = json.loads(re.sub(r'"r(\d+)"', r'"n\1"', json.dumps(record)))
+    later = renamed(record)
     lots = list(range(20, 34))
     later["dataset"]["groups"]["values"] = [f"lot {lot}" for lot in lots]
     later["dataset"]["metadata"] = {"lot": lots}
-    values = result.predict(dataset=later)["outputs"][0]["predictions"][0]["values"]
-    np.testing.assert_allclose(np.ravel(values)[:12], Ridge().fit(X, Y).predict(X).ravel(), rtol=0, atol=1e-9)
+    np.testing.assert_allclose(predicted(result, later)[:12], Ridge().fit(X, Y).predict(X).ravel(), rtol=0, atol=1e-9)
 
 
 class MinusLot(TransformerMixin, BaseEstimator):
@@ -1434,10 +1447,9 @@ def test_a_transform_receives_the_metadata_of_its_rows_wherever_it_is(steps):
     for train, held in FOLDS:
         expected[held] = np.ravel(Ridge().fit(less[train], Y[train]).predict(less[held]))
     np.testing.assert_allclose(held_out(result), expected, rtol=0, atol=1e-9)
-    later = json.loads(re.sub(r'"r(\d+)"', r'"n\1"', json.dumps(record)))
+    later = renamed(record)
     later["dataset"]["metadata"]["lot"] = list(range(14))
-    values = result.predict(dataset=later)["outputs"][0]["predictions"][0]["values"]
-    np.testing.assert_allclose(np.ravel(values)[:12], np.ravel(Ridge().fit(less, Y).predict(X - np.arange(12)[:, None])), rtol=0, atol=1e-9)
+    np.testing.assert_allclose(predicted(result, later)[:12], np.ravel(Ridge().fit(less, Y).predict(X - np.arange(12)[:, None])), rtol=0, atol=1e-9)
 
 
 @pytest.mark.parametrize("cv", [GroupKFold(2), KFold(2)], ids=["groups", "rows"])
@@ -1581,9 +1593,8 @@ def test_a_search_receives_the_groups_and_its_folds_of_rows_have_a_warning():
     np.testing.assert_allclose(held_out(result), expected, rtol=0, atol=1e-9)
     inside = run_pipeline(record, [in_pipelines(search(GroupKFold(2)))], host=SklearnHost())
     np.testing.assert_allclose(held_out(inside), expected, rtol=0, atol=1e-9)
-    told = lambda result: [text for text in result._record["results"]["manifest"]["run"]["warnings"] if "own `cv`" in text]
-    assert not told(result)
-    assert len(told(run_pipeline(record, [search(3)], host=SklearnHost()))) == 1
+    assert not told(result, "own `cv`")
+    assert len(told(run_pipeline(record, [search(3)], host=SklearnHost()), "own `cv`")) == 1
 
 
 class TwiceItsArgument:

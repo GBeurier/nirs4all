@@ -306,7 +306,7 @@ result = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nTotal predictions: {result.num_predictions}")
+print(f"\nCompared models: {len(result.models)}")
 
 # =============================================================================
 # Summary

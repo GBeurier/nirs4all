@@ -22,6 +22,7 @@ from sklearn.pipeline import make_pipeline, make_union
 from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 
 import nirs4all
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -102,16 +103,16 @@ def test_the_error_of_the_folds_chooses_the_candidate(case: str, tmp_path: Path)
 
     result = nirs4all.run([{"split": splitter}, *recipe], (x_train, y_train), workspace_path=tmp_path / "workspace", verbose=0, save_charts=False, plots_visible=False)
 
-    averages = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] == "avg"]
-    found = averages or result.predictions.filter_predictions(partition="val")
-    np.testing.assert_allclose(sorted(row["val_score"] for row in found), sorted(errors), rtol=1e-9)
-    assert result.cv_best_score == pytest.approx(errors[best], rel=1e-9)
-    (chosen,) = [row for row in found if row["config_name"] == result.cv_best["config_name"]]
+    averages = [row for row in lines(result, partition="cv") if row["fold"] == "folds"]
+    found = averages or lines(result, partition="cv")
+    np.testing.assert_allclose(sorted(row["score"] for row in found), sorted(errors), rtol=1e-9)
+    assert result.best.score() == pytest.approx(errors[best], rel=1e-9)
+    (chosen,) = [row for row in found if row["id"] == result.best.id]
     order = np.argsort(rows)
-    np.testing.assert_array_equal(np.sort(chosen["sample_indices"]), rows[order])
-    np.testing.assert_allclose(np.ravel(chosen["y_pred"])[np.argsort(chosen["sample_indices"])], held_out[best][order], rtol=1e-9)
+    np.testing.assert_array_equal(np.sort(chosen["positions"]), rows[order])
+    np.testing.assert_allclose(np.ravel(chosen["predicted"])[np.argsort(chosen["positions"])], held_out[best][order], rtol=1e-9)
 
     final = clone(candidates[best]).fit(x_train, y_train).predict(x[TRAIN:])
     archive = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[TRAIN:]).y_pred), np.ravel(final), rtol=1e-9)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[TRAIN:]).predicted), np.ravel(final), rtol=1e-9)
     result.close()

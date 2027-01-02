@@ -24,13 +24,13 @@ result = nirs4all.run(
     dataset=dataset,
     verbose=1,
 )
-print(f"RMSE: {result.best_rmse:.4f}")
+print(f"RMSE: {result.best.score('test.rmse'):.4f}")
 ```
 
 `sample_data/regression.yaml` names the folder of the spectra and targets and says how to
 read the files. The pipeline is a plain Python list containing a single model --
-nirs4all auto-detects the step type. After training, the `result` object gives you
-`best_rmse`, `best_r2`, and other score accessors.
+nirs4all auto-detects the step type. After training, `result.best` is the best model, and
+`test.rmse` its error on the test spectra.
 
 ---
 
@@ -52,7 +52,7 @@ result = nirs4all.run(pipeline=[
     MinMaxScaler(),
     PLSRegression(n_components=10),
 ], dataset=dataset, verbose=1)
-print(f"RMSE: {result.best_rmse:.4f}")
+print(f"RMSE: {result.best.score('test.rmse'):.4f}")
 ```
 
 Steps execute in order: `roles.SNV` removes scatter effects, `MinMaxScaler` scales
@@ -81,14 +81,14 @@ result = nirs4all.run(pipeline=[
     ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     {"model": PLSRegression(n_components=10)},
 ], dataset=dataset, verbose=1)
-print(f"RMSE: {result.best_rmse:.4f}")
-print(f"R2:   {result.best_r2:.4f}")
+print(f"Cross-validation: RMSE {result.best.score('cv.rmse'):.4f}")
+print(f"Test samples:     RMSE {result.best.score('test.rmse'):.4f}, R2 {result.best.score('test.r2'):.4f}")
 ```
 
 `ShuffleSplit` creates 5 random train/validation splits. Each fold trains a
-separate model and predicts on held-out samples. The reported scores are
-aggregated across all folds, giving a more trustworthy estimate than a single
-split.
+separate model and predicts on held-out samples. `cv.rmse` puts the predictions of
+all the folds together, which is more trustworthy than a single split. Use it to
+choose, and read `test.rmse` once, at the end.
 
 :::{note}
 Once a splitter is present, wrapping the model with `{"model": ...}` makes the
@@ -121,18 +121,18 @@ pipeline = [
 
 result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=1)
 
-print("Top 3 configurations:")
-for pred in result.top(n=3, fold_id="avg"):
-    print(f"  {pred['preprocessings']}: validation RMSE={pred['val_score']:.4f}")
-    if "test" in pred["scores"]:
-        print(f"    test RMSE={pred['scores']['test']['rmse']:.4f}, test R2={pred['scores']['test']['r2']:.4f}")
+for model in result.models.top(3):
+    print(f"{model.preprocessings}: RMSECV={model.score('cv.rmse'):.4f}")
+
+best = result.best
+print(f"The best on the test spectra: RMSE={best.score('test.rmse'):.4f}, R2={best.score('test.r2'):.4f}")
 ```
 
 `_or_` takes a list of classes or configured instances, creating 3 pipeline
-variants that are all evaluated. `fold_id="avg"` keeps one row per variant.
-The rows are ranked by validation score. Only the variant with the best
-validation score has test scores: `run` does not predict the test samples with
-the others.
+variants that are all evaluated. `result.models` has one model for each variant, and
+`top` ranks them by the cross-validation. Only the best one is trained again on all
+the training spectra and predicts the test spectra. `result.models.table()` shows
+them all.
 
 ---
 
@@ -155,7 +155,8 @@ result = nirs4all.run(pipeline=[
     {"n_components": {"_range_": [2, 20, 3]}, "model": PLSRegression},
 ], dataset=dataset, verbose=1)
 
-print(f"Validation RMSE of the best variant: {result.cv_best_score:.4f}")
+result.models.sort().table(columns=["name", "params.n_components", "cv.rmse", "cv.r2"])
+print(f"Best: {result.best.params['n_components']} components")
 ```
 
 `{"_range_": [2, 20, 3]}` generates the values `[2, 5, 8, 11, 14, 17, 20]`
@@ -163,24 +164,6 @@ print(f"Validation RMSE of the best variant: {result.cv_best_score:.4f}")
 `PLSRegression` variant. Note that the model is passed as a class (`PLSRegression`)
 rather than an instance, because nirs4all constructs each variant with the
 swept parameter.
-
-The result rows do not show the swept value. To read which value won, name each
-candidate:
-
-```python
-result = nirs4all.run(pipeline=[
-    roles.SNV(),
-    ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
-    {"_or_": [
-        {"model": PLSRegression(n_components=n), "name": f"PLS-{n}"}
-        for n in range(2, 21, 3)
-    ]},
-], dataset=dataset, verbose=1)
-
-print("Top 3 component counts:")
-for pred in result.top(n=3, fold_id="avg"):
-    print(f"  {pred['model_name']}: validation RMSE={pred['val_score']:.4f}")
-```
 
 You can combine `_or_` on preprocessing with `_range_` on model parameters to
 search a larger space. nirs4all evaluates the full Cartesian product of all
@@ -215,8 +198,9 @@ pipeline = [
 ]
 
 result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=1)
-print(f"Stacked RMSE: {result.best_rmse:.4f}")
-print(f"Stacked R2:   {result.best_r2:.4f}")
+print(f"Stacked RMSE: {result.best.score('test.rmse'):.4f}")
+for base in result.best.inputs:
+    print(f"{base.name}: RMSECV={base.score('cv.rmse'):.4f}")
 ```
 
 Here is what happens step by step:
@@ -258,14 +242,15 @@ result = nirs4all.run(pipeline=[
 result.export("my_model.n4a")
 
 # Later: load and predict. Give the path of your new spectra here.
-predictions = nirs4all.predict(model="my_model.n4a", data="sample_data/regression.yaml")
-print(f"Predicted {len(predictions)} samples")
-print(f"First 5 predictions: {predictions.y_pred[:5]}")
+prediction = nirs4all.predict(model="my_model.n4a", data="sample_data/regression.yaml")
+print(f"Predicted {len(prediction)} samples")
+prediction.table().head()
 ```
 
 The `.n4a` bundle contains the full preprocessing chain and the trained model.
 `nirs4all.predict()` replays every step in the correct order, so new data
-receives the exact same transformations that were applied during training.
+receives the exact same transformations that were applied during training. It
+holds no spectra and no measured values: you can give it to a colleague.
 
 ---
 

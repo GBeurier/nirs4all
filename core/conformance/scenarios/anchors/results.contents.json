@@ -1,0 +1,50 @@
+{
+ "provenance": {
+  "tool": "tools/derive_result_scenarios.py",
+  "method": "scikit-learn 'Ridge' on the declared folds, scores by definition"
+ },
+ "answers": {
+  "default_score": 5.245543396934621,
+  "default_rows": {
+   "refused": "does not hold"
+  },
+  "default_new": {
+   "table": {
+    "sample_ids": [
+     "new2",
+     "new1"
+    ],
+    "predicted": [
+     3.413720587343299,
+     -5.660549742005632
+    ]
+   }
+  },
+  "whole_rows": {
+   "table": {
+    "sample_ids": [
+     "k11",
+     "k09",
+     "k03",
+     "k12"
+    ],
+    "measured": [
+     0.5,
+     4.3,
+     -2.7,
+     0.5
+    ],
+    "predicted": [
+     -0.4338708285377084,
+     4.454966921504802,
+     -3.587763552867244,
+     -9.910506640867377
+    ]
+   }
+  },
+  "whole_cv": 0.7346176649311572,
+  "unknown_part": {
+   "refused": "`contents` has no preset `everything`"
+  }
+ }
+}

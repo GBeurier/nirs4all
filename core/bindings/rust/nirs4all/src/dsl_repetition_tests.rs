@@ -1,7 +1,9 @@
 //! `rep_to_sources` and `rep_to_pp`: the training on scans is the training on a dataset where
 //! the scans of a sample are the sources of its row.
 use super::*;
+use crate::test_fixture::request;
 use crate::test_results::numbers;
+use crate::trained::Trained;
 use dag_ml_results::read::{JoinBy, Joining, Scans, Wanted};
 use dag_ml_results::store::{Basis, RunStore, ScanMethod, Unit};
 
@@ -53,6 +55,7 @@ pub(super) fn declared_scans() -> Value {
     }))
     .unwrap()
     .0
+    .item()
 }
 
 /// The same data with one row for each sample and one source for each scan.
@@ -77,10 +80,9 @@ fn fit(dsl: Value, data: &Value) -> Result<Run, String> {
     run.map_err(String::from)
 }
 
-fn ask(record: &Value, data: &Value) -> Result<Value, String> {
-    let stored = crate::native_pipeline_contract::read_pipeline(&record.to_string());
-    let request = json!({"model": stored?, "dataset": data});
-    crate::pipeline_workflow::predict(&request, &library(), "repetition-replay")
+fn ask(model: &Trained, data: &Value) -> Result<Value, String> {
+    let asked = request(json!({ "dataset": data }));
+    crate::pipeline_workflow::predict(model, &asked, &library(), "repetition-replay")
 }
 
 fn ridge() -> Value {
@@ -137,8 +139,8 @@ fn the_scans_of_a_sample_give_one_row() {
             for i in 5..12 {
                 assert_eq!(turned[&row(i)], kept[&row(i)]);
             }
-            let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
-            let source_id = record["config"]["source_id"].as_str().unwrap();
+            let again = json!({"dataset": data, "pipeline": record.config["pipeline"]});
+            let source_id = record.config["source_id"].as_str().unwrap();
             let again = crate::test_results::run(&again, source_id, &library(), "repetition-again")
                 .unwrap();
             assert_eq!(oof(&again), oof(&record));
@@ -174,7 +176,7 @@ fn the_model_keeps_its_number_of_scans() {
         warning.contains("`truncate` reads the first 2 repetitions; 12 sample(s) have more"),
         "{warning}"
     );
-    assert_eq!(record["config"]["repetitions"], json!(2));
+    assert_eq!(record.config["repetitions"], json!(2));
     let replay = ask(&record, &data).unwrap();
     assert!(replay
         .to_string()
@@ -184,16 +186,17 @@ fn the_model_keeps_its_number_of_scans() {
         error.contains("has 1 repetition(s); the model needs 2"),
         "{error}"
     );
-    let request = json!({"model": record, "sample_ids": ["q"], "x": [[1, 2, 3, 4, 5, 6, 7]]});
-    let error =
-        crate::pipeline_workflow::predict(&request, &library(), "repetition-replay").unwrap_err();
+    let asked = request(json!({"sample_ids": ["q"], "x": [[1, 2, 3, 4, 5, 6, 7]]}));
+    let error = crate::pipeline_workflow::predict(&record, &asked, &library(), "repetition-replay");
+    let error = error.unwrap_err();
     assert!(
         error.contains("reads 2 repetition(s) of each sample; give `dataset`"),
         "{error}"
     );
-    let mut other = (*record).clone();
-    other["config"]["repetitions"] = json!(3);
-    let error = ask(&other, &data).unwrap_err();
+    let mut other = Value::clone(&record.config);
+    other["repetitions"] = json!(3);
+    let package = record.package().unwrap();
+    let error = crate::native_pipeline_contract::validate_package(&other, package).unwrap_err();
     assert!(error.contains("differ from the signed ones"), "{error}");
 
     let error = fit(
@@ -362,17 +365,15 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
     partial["dataset"]["y"]["values"][0] = Value::Null;
     partial["dataset"]["target_mask"] = json!({"dtype": "bool", "shape": [36], "values": (0..36).map(|row| row != 0).collect::<Vec<_>>()});
     let partial = run(json!({"column": "leaf", "method": "median"}), &partial).unwrap();
-    let told = &partial["training_outcome"]["warnings"];
-    assert!(told.to_string().contains("1 without a target"), "{told}");
+    let told = warnings(&partial).join("\n");
+    assert!(told.contains("1 without a target"), "{told}");
     let first = data["dataset"]["metadata"]["leaf"][0].as_str().unwrap();
     check_scores_by_leaf(&partial, &[first]);
     // The scans of a leaf on both sides of a split make its score too good.
     let told = |data: &Value| {
         let record = run(json!({"column": "leaf"}), data).unwrap();
-        let warnings = record["training_outcome"]["warnings"].as_array().unwrap();
-        let mut told = warnings.iter().filter_map(Value::as_str);
+        let mut told = warnings(&record).into_iter();
         told.find(|text| text.contains("units of `leaf`"))
-            .map(String::from)
     };
     assert_eq!(told(&data), None);
     let mut divided = data.clone();
@@ -451,7 +452,10 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
         "36 row(s) have no value in `note`",
     );
     refused(json!({}), "the dataset has no `independent_unit_ids`");
-    refused(json!({"method": "max"}), "unknown variant `max`");
+    refused(
+        json!({"method": "max"}),
+        "aggregate.method: 'max' is not valid; expected one of 'mean', 'median', 'vote'",
+    );
 }
 
 #[test]
@@ -479,7 +483,7 @@ fn classes_have_no_median_across_scans() {
 
 #[test]
 fn a_calibration_has_one_score_for_each_sample() {
-    use crate::pipeline_uncertainty::calibrate;
+    use crate::pipeline_uncertainty::{calibrate, ModelAt};
     let dsl = json!([{"rep_to_sources": "leaf"}, {"model": {"class": RIDGE}}]);
     let model = fit(dsl, &scanned(2)).unwrap();
     let mut new = scanned(2);
@@ -491,9 +495,16 @@ fn a_calibration_has_one_score_for_each_sample() {
     new["dataset"]["sample_ids"] = json!(ids);
     new["dataset"]["sources"][0]["sample_ids"] = json!(ids);
     let ask = |dataset: &Value, more: &str, value: Value| {
-        let request = json!({"model": model, "dataset": dataset, more: value}).to_string();
+        let asked = request(json!({"dataset": dataset, more: value}));
         let budget = crate::n4a::N4aMemoryBudget::host_allocator();
-        calibrate(&request, None, None, &library(), "calibration", budget)
+        calibrate(
+            ModelAt::from(&*model),
+            &asked,
+            None,
+            &library(),
+            "calibration",
+            budget,
+        )
     };
     let options = json!({"coverages": [0.5], "multi_target_policy": "marginal", "small_sample_policy": "error"});
     let calibration = ask(&new, "options", options.clone()).unwrap();
@@ -516,13 +527,21 @@ fn a_calibration_has_one_score_for_each_sample() {
     named["dataset"]["target_names"] = json!(["protein"]);
     let recipe = json!([{"rep_to_sources": "leaf"}, {"model": {"class": RIDGE}}]);
     let named = fit(recipe, &named).unwrap();
-    let request = json!({"model": named, "dataset": new, "options": options}).to_string();
+    let asked = request(json!({"dataset": new, "options": options}));
     let budget = crate::n4a::N4aMemoryBudget::host_allocator();
-    let other = calibrate(&request, None, None, &library(), "calibration", budget);
+    let other = calibrate(
+        ModelAt::from(&*named),
+        &asked,
+        None,
+        &library(),
+        "calibration",
+        budget,
+    );
     let other = other.unwrap();
     assert_eq!(other["guarantee"], "active", "{}", other["warnings"]);
     let again = crate::pipeline_workflow::retrain(
-        json!({"model": &named, "dataset": &new}),
+        &named,
+        request(json!({ "dataset": new })),
         &library(),
         "other-name",
     );
@@ -536,18 +555,20 @@ fn a_calibration_has_one_score_for_each_sample() {
 #[test]
 fn a_scenario_changes_each_scan() {
     use crate::pipeline_robustness::robustness;
+    use crate::pipeline_uncertainty::ModelAt;
     let dsl = json!([{"rep_to_sources": "leaf"}, {"class": SNV}, ridge()]);
     let model = fit(dsl, &scanned(2)).unwrap();
     let scenarios = json!([{"kind": "spectral_offset", "severity": 0.5},
         {"kind": "spectral_scale", "severity": 0.5}, {"kind": "spectral_shift", "severity": 1.0}]);
     for mode in ["clean_frozen", "structural_refit"] {
-        let mut request =
-            json!({"model": model, "dataset": scanned(2), "mode": mode, "scenarios": scenarios});
+        let mut asked = json!({"dataset": scanned(2), "mode": mode, "scenarios": scenarios});
         if mode == "structural_refit" {
-            request["training"] = scanned(2);
+            asked["training"] = scanned(2);
         }
+        let asked = request(asked);
         let budget = crate::n4a::N4aMemoryBudget::host_allocator();
-        let report = robustness(&request.to_string(), None, &library(), "scans", budget).unwrap();
+        let report =
+            robustness(ModelAt::from(&*model), &asked, &library(), "scans", budget).unwrap();
         let rmse = |case: &Value| case["metrics"][0]["metrics"]["rmse"].as_f64().unwrap();
         let clean = &report["reference"];
         assert_eq!(clean["n_samples"], 12, "a leaf is one row");
@@ -578,7 +599,7 @@ fn the_rows_without_a_sample_name_stay_in_one_part_of_each_fold() {
         let record = json!({"dataset": data, "pipeline": recipe, "repetition": "leaf"});
         crate::test_results::run(&record, "", &library(), "unnamed-test").unwrap()
     };
-    let told = |record: &Value| {
+    let told = |record: &Trained| {
         let mut all = warnings(record).into_iter();
         all.find(|text| text.contains("have no label in 'leaf'"))
             .unwrap()
@@ -587,7 +608,7 @@ fn the_rows_without_a_sample_name_stay_in_one_part_of_each_fold() {
     assert!(
         told(&record).starts_with("3 of 12 training rows") && told(&record).contains("one block")
     );
-    let of = |record: &Value, i: usize| {
+    let of = |record: &Trained, i: usize| {
         oof(record)
             .iter()
             .position(|fold| fold.contains_key(&row(i)))
@@ -604,14 +625,13 @@ fn retraining_keeps_the_scores_by_sample() {
     if !crate::methods::test_runtime::available() {
         return;
     }
-    let mut request = json!({"dataset": scanned(3), "repetition": "leaf",
+    let mut given = json!({"dataset": scanned(3), "repetition": "leaf",
         "aggregate": {"column":"leaf", "method":"median"},
         "pipeline":{"schema":"dag-ml.pipeline-dsl.v1", "dsl":[ridge()]}});
-    let run = crate::test_results::run(&request, "", &library(), "by-leaf").unwrap();
-    request.as_object_mut().unwrap().remove("pipeline");
-    request["model"] = (*run).clone();
-    let again = crate::pipeline_workflow::retrain(request, &library(), "by-leaf").unwrap();
-    let again = Run(again);
+    let run = crate::test_results::run(&given, "", &library(), "by-leaf").unwrap();
+    given.as_object_mut().unwrap().remove("pipeline");
+    let again = crate::pipeline_workflow::retrain(&run, request(given), &library(), "by-leaf");
+    let again = Run(again.unwrap());
     check_scores_by_leaf(&again, &[]);
     assert_eq!(again.lines(json!({})), run.lines(json!({})));
 }
@@ -623,10 +643,9 @@ fn audit_selects_measured_rows_by_metadata_and_name() {
     }
     let data = scanned(3);
     let ids = &data["dataset"]["sample_ids"];
-    let request =
+    let asked =
         json!({"datasets":[data], "selectors":[{"leaf":row(0), "sample":[ids[0],ids[1],ids[12]]}]});
-    let answer =
-        crate::pipeline_robustness::change_spectra(&request.to_string(), &library()).unwrap();
+    let answer = crate::pipeline_robustness::change_spectra(&request(asked), &library()).unwrap();
     assert_eq!(
         answer["datasets"][0]["sample_ids"],
         json!([ids[0], ids[12]])

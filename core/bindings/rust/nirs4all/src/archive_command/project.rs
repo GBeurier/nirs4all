@@ -12,8 +12,6 @@ use dag_ml_core::lower_nirs4all_compat_pipeline_dsl;
 use nirs4all_io_crate as io;
 use std::collections::BTreeSet;
 
-type Values = BTreeMap<String, OsString>;
-
 /// The number of variants that `recipe-check` reads at most.
 const CHECKED_VARIANTS: usize = 1000;
 
@@ -53,7 +51,7 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
     (
         "open_workspace",
         &["workspace", "output"],
-        "Open and verify a workspace",
+        "Read the catalog of a workspace",
     ),
     (
         "import_workspace",
@@ -150,8 +148,8 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
     ),
     (
         "workspace-import",
-        &["workspace", "input", "output"],
-        "Add the runs of a folder of results",
+        &["workspace", "input", "project", "output"],
+        "Add the runs of a folder of results, in a project when one is named",
     ),
     (
         "workspace-remove-run",
@@ -202,7 +200,8 @@ const NEURAL_COMMANDS: &[(&str, &[&str], &str)] = &[
 const OTHERS: &[(&str, &str)] = &[
     (
         "dataset",
-        "Read files, a folder, a configuration or arrays as the dataset of a run",
+        "Read files, a folder, a configuration or arrays as the dataset of a run, in the file \
+         --output-data. --output-view writes only the rows, without the spectra",
     ),
     (
         "add_metadata",
@@ -248,14 +247,26 @@ const OTHERS: &[(&str, &str)] = &[
     ("x", "Read spectra in sample order."),
     ("x_rows", "Read spectra in the requested sample order."),
     ("y", "Read measured values in sample order."),
-    ("run", "Run a recipe on a dataset"),
+    (
+        "run",
+        "Run a recipe on a dataset. A metric of yours needs its direction beside it, as \
+         {\"selection\": {\"metric\": ..., \"direction\": \"minimize\"}}",
+    ),
     ("generate", "Combine lists of parameter values"),
     ("generate_variants", "Expand the generators of a value"),
     (
         "expand_recipe",
         "List a page of variants with their choices",
     ),
-    ("export", "Write a trained model"),
+    (
+        "export",
+        "Write a trained model to a new .n4a file. --input can choose its parts, as \
+         {\"contents\": \"results\"}; without it, the file has the model and no data",
+    ),
+    (
+        "export_model",
+        "Write the fitted model alone, as the package of its operator stored it",
+    ),
     ("load_model", "Read a trained model"),
     ("trained_on", "Compare training rows"),
     ("training_columns", "Locate the columns used for training"),
@@ -263,9 +274,14 @@ const OTHERS: &[(&str, &str)] = &[
     ("change_spectra", "Apply a scenario to spectra"),
     (
         "ask",
-        "Ask a question on results: of folders, of .n4a files or of a workspace",
+        "Ask a question on results: of folders, of .n4a files or of a workspace. A ranking by a \
+         metric of yours needs \"descending\", true when the largest value is the best",
     ),
-    ("save", "Copy a folder of results"),
+    (
+        "save",
+        "Copy folders of results, or the runs of a workspace, to a folder, to one file with the \
+         suffix .zip, or to a page to read with the suffix .html",
+    ),
     (
         "pipeline_columns",
         "Give the number of columns after each step of a recipe, before a run",
@@ -297,6 +313,10 @@ const OTHERS: &[(&str, &str)] = &[
         "Calibrate intervals from predictions",
     ),
     ("apply_calibration", "Apply intervals to predictions"),
+    (
+        "conformal_metrics",
+        "Score the intervals of a calibration on measured predictions",
+    ),
     ("robustness", "Score a recipe model on perturbed data"),
     ("robustness_report", "Compare predictions on perturbed data"),
     (
@@ -682,9 +702,9 @@ pub fn create_workspace(path: &Path, project_id: &str) -> Result<Value> {
     )
 }
 
-/// Verify the files and read the catalog of a workspace.
+/// Read the catalog of a workspace. The operation `verify_objects` checks its files.
 pub fn open_workspace(path: &Path) -> Result<Value> {
-    call(path, None, json!({"name":"list","verify_objects":true}))
+    call(path, None, json!({"name":"list"}))
 }
 
 /// Unpack a project into a new workspace.

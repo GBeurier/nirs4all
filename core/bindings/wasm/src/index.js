@@ -8,20 +8,23 @@ export {
 } from './dataset.js';
 export { generate, operator, expand_recipe, generate_variants, get_keyword_registry, pipeline_columns } from './recipe.js';
 export {
-  session, diagnostics, run, predict, transform, retrain, results, model, explain, export_model as export, load_model, load_session,
-  inspect_n4a, trained_on, training_columns, scoring_targets, native_json, get_active_workspace, set_active_workspace,
+  Session, session, run, predict, transform, retrain, explain, export_archive as export, load_model, load_session,
+  inspect_n4a, trained_on, training_columns, native_json, get_active_workspace, set_active_workspace,
 } from './model.js';
+export { Results, Models, Model, open_results } from './results.js';
+export { Predictions, predictions } from './predictions.js';
+export { Table } from './frame.js';
 export {
   calibrate, calibrate_predictions, apply_calibration, predict_calibrated, conformal_metrics, robustness, robustness_report, robustness_rows, change_spectra,
   save_workspace_calibrated_result, load_workspace_calibrated_result, save_workspace_robustness_report, load_workspace_robustness_report,
 } from './audit.js';
-export { workspace, create_workspace, open_workspace, import_workspace, save_experiment, open_experiment } from './workspace.js';
+export { Workspace, workspace, create_workspace, open_workspace, import_workspace } from './workspace.js';
 export { command, chart, compare_preprocessings } from './commands.js';
 export { controller } from './host.js';
 
 // The parts that the products read, until each one asks Core by the functions above.
 export { upstreams, load_methods_wasm, methods_wasm, load_dag_ml_wasm, load_dag_ml_data_wasm, load_datasets_wasm, load_data_io_wasm } from './upstreams.js';
-export { load_pipeline_definition, portable_class_names } from './definitions.js';
+export { load_pipeline_definition } from './definitions.js';
 export { create_dag_ml_model_manifest, create_dag_ml_node_result, create_js_estimator_controller, create_async_js_estimator_controller } from './js-estimator-controller.js';
 export { N4aContainer, open_n4a_container, write_n4a_container, write_n4a_stream } from './n4a.js';
 export { inspect_n4a_container, N4aInspectionSession } from './n4a-inspection.js';

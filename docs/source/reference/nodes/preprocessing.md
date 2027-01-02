@@ -177,7 +177,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 result = nirs4all.run([*pipeline, KFold(n_splits=3), {"model": PLSRegression(n_components=2)}], "dataset.json", random_state=17)
-print(result.cv_best_score)
+print(result.best.score("cv.rmse"))
 ```
 
 **Expected result:** the RMSE of the cross-validation.

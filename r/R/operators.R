@@ -392,6 +392,18 @@ nirs4all_torch <- function(hidden = 32, epochs = 100, learning_rate = 0.001, mod
   list(class = paste0("r:nirs4all::saved_", kind), params = list(object = gsub("\n", "", jsonlite::base64_enc(memCompress(serialize(value, NULL), "xz")), fixed = TRUE)))
 }
 
+.nirs4all_saved_metric <- "nirs4all::saved_metric"
+
+# A metric in a recipe or in a question: the name of one of Core or of an R function, `package::name`, or a function of the user, alone
+# or in the field `score` of an object.
+.nirs4all_metric <- function(value) {
+  if (is.character(value)) return(if (grepl("^[A-Za-z][A-Za-z0-9.]*::", value)) paste0("r:", value) else value)
+  object <- !is.function(value) && (is.list(value) || is.environment(value)) && is.function(value[["score"]])
+  if (!object && !is.function(value)) return(.nirs4all_write(value))
+  saved <- .nirs4all_save_object(if (object) value[["score"]] else value, "metric")
+  c(saved, name = if (object && !is.null(value[["name"]])) value[["name"]] else "metric")
+}
+
 .nirs4all_open_object <- function(text, renderer = FALSE) {
   value <- unserialize(memDecompress(jsonlite::base64_dec(text), "xz"))
   if (renderer || inherits(value, "nirs4all_controller")) return(value)

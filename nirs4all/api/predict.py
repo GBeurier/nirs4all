@@ -6,21 +6,22 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from nirs4all_core._run_result import RunResult
+from nirs4all_core._models import Model
+from nirs4all_core._predictions import Predictions, predictions
+from nirs4all_core._results import Results
 from nirs4all_io import MultimodalDataset, TensorSource, metadata_columns
 
-from ._trained import predict_trained, trained_operator
-from .core_model import core_model, refuse
-from .core_model import predict as predict_on_core
-from .results import PredictResult
+from ._sdk import PythonSdk
+from ._trained import TrainedModel, trained_operator
+from .core_model import fitted_model, refuse
 
 
-def predict(model: RunResult | Mapping[str, Any] | str | Path | Any, data: Any, *, sample_ids: Any = None, **options: Any) -> PredictResult:
+def predict(model: Results | Model | str | Path | Any, data: Any, *, sample_ids: Any = None, predictor: str | None = None, **options: Any) -> Predictions:
     """Predict new rows with a trained model.
 
     Args:
-        model: The result of :func:`nirs4all.run`, one of its rows such as ``result.best``, what :func:`nirs4all.retrain` returned,
-            or a ``.n4a`` file. Also a model that another program trained: a fitted estimator, a network of PyTorch or Keras, or
+        model: The result of :func:`nirs4all.run`, one of its models such as ``result.best``, what :func:`nirs4all.retrain` returned,
+            or a ``.n4a`` or ``.onnx`` file. Also a model that another program trained: a fitted estimator, a network of PyTorch or Keras, or
             its file (``.joblib``, ``.pkl``, ``.h5``, ``.hdf5``, ``.keras``, ``.pt``, ``.pth``, ``.ckpt``, or the folder of AutoGluon or of a
             TensorFlow SavedModel). Such files and the Python operators of a ``.n4a`` can run code: open only a file that you trust.
         data: The rows: an array, ``{"X": X, "sample_ids": names, "metadata": columns}``, or a dataset as for :func:`nirs4all.run`.
@@ -31,18 +32,19 @@ def predict(model: RunResult | Mapping[str, Any] | str | Path | Any, data: Any, 
             For a portable neural archive give a mapping with profile="onnx-neural-regression@1",
             X, sample_ids, feature_names in physical order and input_representation.
         sample_ids: The names of the rows, which the result keeps.
+        predictor: ``refit``, or ``average``, ``weighted_average`` or the name of a fold for a run with ``keep_models="all"``.
         **options: Core has no other option, and refuses the one that you give.
 
     Returns:
-        The predictions, with the probabilities of a classifier.
+        The predictions, with the probabilities of a classifier, and the scores when `data` has measured values.
 
     Raises:
         FileNotFoundError: The file does not exist.
         ValueError: The model or the rows cannot be used. The text says what to change.
 
     Example:
-        >>> nirs4all.predict("model.n4a", X_new).to_dataframe()
-        >>> nirs4all.predict("ridge.joblib", X_new).y_pred
+        >>> nirs4all.predict("model.n4a", X_new).table()
+        >>> nirs4all.predict("ridge.joblib", X_new).predicted
     """
     refuse(options)
     if isinstance(data, Mapping) and isinstance(data.get("profile"), str) and data["profile"].startswith("onnx-neural-regression@"):
@@ -64,17 +66,12 @@ def predict(model: RunResult | Mapping[str, Any] | str | Path | Any, data: Any, 
             sample_ids=data.get("sample_ids", sample_ids), feature_names=data["feature_names"],
             input_representation=data["input_representation"],
         )
-        values = result.pop("values")
-        predicted = values[:, 0] if values.shape[1] == 1 else values
-        return PredictResult(predicted, metadata=result, model_name=result["profile"], raw_values=predicted)
+        return predictions(result["values"], result["sample_ids"], targets=result["target_names"], name=result["profile"], sdk=PythonSdk())
     if isinstance(data, Mapping) and "sample_ids" in data and isinstance(data.get("sources"), Mapping):
         data = _joined_by_name(**data)
     if (trained := trained_operator(model)) is not None:
-        return predict_trained(trained, data, sample_ids)
-    fitted = core_model(model)
-    if fitted is None:
-        raise ValueError("`predict` reads the result of `nirs4all.run`, one of its rows, a `.n4a` file, or a trained model and its file.")
-    return predict_on_core(fitted, data, sample_ids)
+        return TrainedModel(trained).predict(data, sample_ids, predictor)
+    return fitted_model(model, "predict").predict(data, sample_ids, predictor)
 
 
 def _joined_by_name(sample_ids: Any, sources: Mapping[str, Mapping[str, Any]], groups: Any = None, metadata: Any = None) -> MultimodalDataset:

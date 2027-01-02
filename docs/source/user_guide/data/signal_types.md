@@ -277,8 +277,8 @@ result_a = nirs4all.run(pipeline=[
 ], dataset=(R, y), name="Absorbance", verbose=0)
 
 print(f"\nResults:")
-print(f"Reflectance:  RMSE = {result_r.best_rmse:.4f}")
-print(f"Absorbance:   RMSE = {result_a.best_rmse:.4f}")
+print(f"Reflectance:  RMSECV = {result_r.best.score('cv.rmse'):.4f}")
+print(f"Absorbance:   RMSECV = {result_a.best.score('cv.rmse'):.4f}")
 ```
 
 ## API Reference

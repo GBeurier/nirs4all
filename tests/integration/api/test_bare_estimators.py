@@ -8,8 +8,6 @@ from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.preprocessing import StandardScaler
 
-from tests._core_reads import score_set
-
 
 @pytest.mark.parametrize("classification", [False, True])
 def test_normalized_shorthand_executes_real_dag_without_legacy(classification, monkeypatch, tmp_path):
@@ -23,6 +21,5 @@ def test_normalized_shorthand_executes_real_dag_without_legacy(classification, m
     if classification:
         y = (y > np.median(y)).astype(int)
     result = nirs4all.run([StandardScaler(), splitter, model], (X, y), verbose=0, random_state=42, workspace_path=tmp_path)
-    assert result.num_predictions > 0
-    assert score_set(result) is not None
-    assert np.isfinite(result.cv_best_score)
+    assert len(result.models) > 0
+    assert np.isfinite(result.best.score())

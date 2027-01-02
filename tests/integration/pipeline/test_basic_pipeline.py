@@ -35,12 +35,12 @@ def _assert_pls_refit(result, dataset_config, n_components, *, scale_x=False, sc
     expected = PLSRegression(n_components=n_components).fit(train_x, fit_y).predict(test_x).reshape(-1, 1)
     if target is not None:
         expected = target.inverse_transform(expected)
-    final = result.final
-    assert (final["partition"], final["fold_id"]) == ("test", "final")
-    np.testing.assert_array_equal(final["sample_indices"], data.index_column("sample", {"partition": "test"}))
-    assert len(set(final["sample_ids"])) == len(test_y)
-    np.testing.assert_array_equal(np.asarray(final["y_true"]).ravel(), test_y)
-    np.testing.assert_allclose(np.asarray(final["y_pred"]).ravel(), expected.ravel(), rtol=0, atol=1e-8)
+    final = result.best
+    assert final.refitted
+    np.testing.assert_array_equal(final.predictions("test").positions, data.index_column("sample", {"partition": "test"}))
+    assert len(set(final.predictions("test").sample_ids)) == len(test_y)
+    np.testing.assert_array_equal(np.asarray(final.predictions("test").measured).ravel(), test_y)
+    np.testing.assert_allclose(np.asarray(final.predictions("test").predicted).ravel(), expected.ravel(), rtol=0, atol=1e-8)
 
 
 class TestBasicPipelineIntegration:
@@ -69,20 +69,14 @@ class TestBasicPipelineIntegration:
 
         with nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
             _assert_pls_refit(result, dataset_config, 5, scale_x=True)
-            predictions, predictions_per_datasets = result.predictions, result.per_dataset
 
         # Verify we got predictions
-        assert predictions.num_predictions > 0
-        assert len(predictions_per_datasets) > 0
+        assert len(result.models) > 0
+        assert list(result.datasets["dataset"]) == ["regression"]
 
         # Verify metrics exist
-        best_pred = predictions.top(1)[0]  # Lower RMSE is better
-        assert 'val_score' in best_pred
-        assert 'test_score' in best_pred
-
-        # Verify predictions are reasonable (not NaN/Inf)
-        assert np.isfinite(best_pred['val_score'])
-        assert np.isfinite(best_pred['test_score'])
+        assert np.isfinite(result.best.score())
+        assert np.isfinite(result.best.score(partition="test"))
 
     def test_multiple_models_pipeline(self, test_data_manager):
         """Test pipeline with multiple models (Q2 style)."""
@@ -103,18 +97,17 @@ class TestBasicPipelineIntegration:
         dataset_config = DatasetConfigs(dataset_folder)
 
         result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
-        predictions = result.predictions
 
         # Should have predictions from multiple models
-        assert predictions.num_predictions >= 4
+        assert len(result.models) >= 4
 
         # Test top functionality
-        top_3 = predictions.top(n=3, rank_metric='rmse', score_scope='cv')
+        top_3 = result.models.top(3, by="cv.rmse")
         assert len(top_3) == 3
 
         # Verify each model has different performance
-        rmse_values = [pred['rank_score'] for pred in top_3]
-        assert all(value is not None and np.isfinite(value) for value in rmse_values)
+        rmse_values = [model.score("cv.rmse") for model in top_3]
+        assert np.isfinite(rmse_values).all()
         assert len(set(rmse_values)) > 1  # Should have different RMSE values
 
     def test_preprocessing_pipeline(self, test_data_manager):
@@ -134,12 +127,11 @@ class TestBasicPipelineIntegration:
         dataset_config = DatasetConfigs(dataset_folder)
 
         result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
-        predictions = result.predictions
 
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0
 
         # Verify preprocessing information is stored
-        assert [step["name"] for step in result.report()[0]["steps"]] == ["StandardScaler", "detrend", "gaussian"]
+        assert [step["name"] for step in result.best.steps] == ["StandardScaler", "detrend", "gaussian"]
 
     def test_feature_augmentation_basic(self, test_data_manager):
         """Test basic feature augmentation functionality."""
@@ -164,15 +156,12 @@ class TestBasicPipelineIntegration:
         dataset_config = DatasetConfigs(dataset_folder)
 
         result = nirs4all.run(pipeline_config, dataset_config, random_state=42, save_artifacts=False, save_charts=False, verbose=0)
-        predictions = result.predictions
 
         # Should have multiple predictions from different augmentations
-        assert predictions.num_predictions >= 3
+        assert len(result.models) >= 3
 
         # Each prediction should have different preprocessing
-        pd_predictions = predictions.to_dataframe()
-        n_unique_preprocessings = pd_predictions['preprocessings'].nunique()
-        assert n_unique_preprocessings == 3
+        assert len({model.preprocessings for model in result.models}) == 3
 
     def test_y_processing(self, test_data_manager):
         """Test y-axis preprocessing functionality."""
@@ -190,15 +179,11 @@ class TestBasicPipelineIntegration:
 
         with nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
             _assert_pls_refit(result, dataset_config, 5, scale_x=True, scale_y=True)
-            predictions = result.predictions
 
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0
 
-        # Y-processing should be documented
-        best_pred = predictions.top(1)[0]
-        # Check if y_processing information is available
-        assert 'y_pred' in best_pred
-        assert np.isfinite(best_pred['y_pred']).all()
+        # The predictions are on the scale of the measured values.
+        assert np.isfinite(result.best.predictions("test").predicted).all()
 
     @pytest.mark.sklearn
     def test_various_sklearn_models(self, test_data_manager):
@@ -226,13 +211,11 @@ class TestBasicPipelineIntegration:
             dataset_config = DatasetConfigs(dataset_folder)
 
             result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
-            predictions = result.predictions
 
-            assert predictions.num_predictions > 0, f"No predictions for {model.__class__.__name__}"
+            assert len(result.models) > 0, f"No predictions for {model.__class__.__name__}"
 
             # Check that prediction is reasonable
-            best_pred = predictions.top(1)[0]
-            assert np.isfinite(best_pred['val_score']), f"Invalid RMSE for {model.__class__.__name__}"
+            assert np.isfinite(result.best.score()), f"Invalid RMSE for {model.__class__.__name__}"
 
 
     def test_error_handling_invalid_model(self, test_data_manager):
@@ -266,9 +249,8 @@ class TestBasicPipelineIntegration:
 
         with nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
             _assert_pls_refit(result, dataset_config, 3)
-            predictions = result.predictions
 
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0
 
     def test_chart_operations_do_not_save_outputs_when_disabled(self, test_data_manager, tmp_path):
         """Chart outputs should not be persisted when save_charts is False."""
@@ -287,9 +269,8 @@ class TestBasicPipelineIntegration:
             pipeline_config, dataset_config, workspace_path=tmp_path,
             save_artifacts=False, save_charts=False, verbose=0,
         )
-        predictions = result.predictions
 
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0
         outputs_dir = tmp_path / "outputs"
         png_files = list(outputs_dir.glob("*.png")) if outputs_dir.exists() else []
         assert png_files == []
@@ -323,7 +304,7 @@ class TestBasicPipelineIntegration:
                 pipeline_config, dataset_config, workspace_path=tmp_path,
                 save_artifacts=False, save_charts=False, verbose=0, plots_visible=True,
             ) as result:
-                assert result.predictions.num_predictions > 0
+                assert len(result.models) > 0
             assert shows == [False]
             assert not list(tmp_path.rglob("*.png"))
         finally:

@@ -1,5 +1,13 @@
 # nirs4all (development version)
 
+- The results are objects, the same in every language. `result$best` and `result$models` give models, which filter, sort and compare. A model has `$score("cv.rmse")`, `$scores()`, `$folds()`, `$predictions("test")`, `$chart()`, `$predict()` and `$export()`. Predictions have `$predicted`, `$measured`, `$residuals`, `$intervals`, `$filter()` and `$score()`. See `?nirs4all_results`, `?nirs4all_models` and `?nirs4all_predictions`.
+- They replace `nirs4all_results(result, what)`, `nirs4all_model()`, `nirs4all_diagnostics()`, `nirs4all_scoring_targets()` and the fields `y_pred`, `outcome` and `run` of a result. Measured values that the recipe cuts into classes are cut by `predictions$with_measured()`.
+- `nirs4all_predictions()` takes the predictions of another program, and `result$add()` puts them beside the models of a run.
+- A metric can be an R function of the measured and the predicted values, in `selection`, `refit`, `tuning` and `$score()`.
+- `result$save()` writes a folder, a `.zip` or an `.html` page, and `nirs4all_open_results()` opens the first two. They replace `nirs4all_save_experiment()` and `nirs4all_open_experiment()`.
+- `result$export(contents = )` chooses what the `.n4a` holds. By default it has the model and its scores, without the samples of the laboratory.
+- `keep_models = "all"` keeps the models of the folds, `predictor` chooses the one that predicts, and `$export_model()` writes the fitted R model alone.
+- `nirs4all_open_workspace()` gives an object with `$results()`, `$add()`, `$save_recipe()`, `$projects()`, `$export()` and the others. `nirs4all_create_workspace()` and `nirs4all_import_workspace()` make one.
 - A recipe uses a trained model or transformation without training it: `list(model = "forest.rds")`, `list(preprocessing = "network.onnx")`, or `nirs4all_trained(object)` for an R object. The exported `.n4a` holds it.
 - `nirs4all_predict()` accepts an `.onnx` file, an `.rds` file and `nirs4all_trained()`.
 - A recipe without a model runs on spectra alone. Each step learns from the training rows and the answer has the rows after each step. Only a model, or a method that reads the targets, needs them.
@@ -9,6 +17,11 @@
 - `auto_transfer_preproc` takes `preset` and `side_by_side`.
 - A model can follow the mean of the branches: `list(merge = list(predictions = "all", aggregate = "mean"))`, then the model.
 - `nirs4all_remove_tag()` removes a tag of a dataset. The numeric column names of a data frame have no unit, as those of a file: give `unit`.
+- Core reads and writes the matrices, the targets, the metadata and the row names of a dataset in a binary file, which it makes once and each call reuses. `data$record` still gives the written form.
+- `nirs4all_change_spectra()` gives datasets, as `nirs4all_dataset()` does: `nirs4all_x()` reads their spectra.
+- `nirs4all_retrain(mode = "model")` trains one model again, with its steps and its parameters, on the folds of the new data.
+- `model$report()` gives two tables, `scores` and `partitions`. `model$metric` is the metric of the selection.
+- `nirs4all_chart("exclusion_chart", dataset = data, results = result)` shows the rows that the run left out.
 - `nirs4all_robustness()` takes `prediction_noise` and `prediction_bias`, which change the predictions alone.
 - The package reads the files and workspaces of its own version only. Train the models again, and keep the earlier installation for the earlier files.
 - `nirs4all_run_multimodal()` is removed. `nirs4all_run()` accepts several sources.

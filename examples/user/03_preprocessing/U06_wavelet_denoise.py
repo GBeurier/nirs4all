@@ -83,8 +83,8 @@ def example_basic_denoising():
 
     result = nirs4all.run(pipeline=pipeline, dataset=(X, y, {"train": 75}), verbose=1)
 
-    print(f"\nBest RMSE: {result.best_rmse:.4f}")
-    print(f"Best R²: {result.best_r2:.4f}")
+    print(f"\nTest RMSE: {result.best.score('test.rmse'):.4f}")
+    print(f"Test R²: {result.best.score('test.r2'):.4f}")
     print("\n")
 
 def example_compare_methods():
@@ -117,7 +117,7 @@ def example_compare_methods():
         ]
 
         result = nirs4all.run(pipeline=pipeline, dataset=(X, y, {"train": 75}), verbose=0)
-        results[f"{wavelet}_{threshold_mode}"] = result.cv_best_score
+        results[f"{wavelet}_{threshold_mode}"] = result.best.score('cv.rmse')
 
     # Display comparison
     print("\nComparison of wavelet denoising configurations:")
@@ -153,8 +153,8 @@ def example_with_cartesian():
 
     result = nirs4all.run(pipeline=pipeline, dataset=(X, y, {"train": 75}), verbose=1)
 
-    print(f"\nBest RMSE: {result.best_rmse:.4f}")
-    print(f"Best R²: {result.best_r2:.4f}")
+    print(f"\nTest RMSE: {result.best.score('test.rmse'):.4f}")
+    print(f"Test R²: {result.best.score('test.r2'):.4f}")
     print("\nThe pipeline automatically selected the best preprocessing combination.")
     print("\n")
 

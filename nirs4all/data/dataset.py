@@ -1,8 +1,8 @@
 """The rows of a dataset in NumPy: spectra by source, targets, metadata, partitions and folds.
 
-A `SpectroDataset` holds what a dataset record of `nirs4all_io` holds, and nothing that a run computes. A run gives it
-to Core as that record (see `SpectroDataset.declared`). The rules that every language needs, as the numbers of
-the classes or the unit of the bands, are those of `nirs4all_io`.
+A `SpectroDataset` holds what a dataset of `nirs4all_io` holds, and nothing that a run computes. A run reads it as that
+dataset (see `SpectroDataset.declared`). The rules that every language needs, as the numbers of the classes or the unit
+of the bands, are those of `nirs4all_io`.
 """
 
 from __future__ import annotations
@@ -16,6 +16,9 @@ from typing import Any, Literal
 import nirs4all_io as nio
 import numpy as np
 import pandas as pd
+from nirs4all_io._adapter import target_names
+from nirs4all_io._adapter import target_table as given_targets
+from nirs4all_io.frame import Answer, read_frame, write_message
 
 from nirs4all.core.logging import get_logger
 from nirs4all.core.task_type import IO_TASKS, TaskType
@@ -24,8 +27,8 @@ from nirs4all.data.signal_type import SignalType, SignalTypeInput, _signal, norm
 logger = get_logger(__name__)
 
 Selector = Mapping[str, Any]
-#: What a user declared about the rows of a dataset, as `nirs4all_io.dataset_item` reads it, and the matrix of each source.
-Rows = tuple[dict[str, Any], list[np.ndarray]]
+#: What a user declared about the rows of a dataset, and the matrix of each source.
+Rows = tuple[nio.DatasetView, list[np.ndarray]]
 
 
 def real_array(values: Any) -> np.ndarray:
@@ -85,13 +88,19 @@ class SpectroDataset:
 
     def __init__(self, name: str = "Unknown_dataset"):
         self._view = nio.DatasetView()
-        self.name = name
         self.source_ids: list[str] = []
         self._x: list[np.ndarray] = []
         self._raw: np.ndarray | None = None
         self._y: np.ndarray | None = None
         self._metadata = pd.DataFrame()
+        #: The warnings of the changes.
+        self._told = ""
         self.operands: Mapping[str, Any] | None = None
+        self.name = name
+
+    def __getstate__(self) -> dict[str, Any]:
+        """The dataset without what it can make again."""
+        return {name: value for name, value in vars(self).items() if name not in ("_summary", "_declared")}
 
     @property
     def name(self) -> str:
@@ -113,28 +122,35 @@ class SpectroDataset:
 
     @cached_property
     def _summary(self) -> dict[str, Any]:
-        return self._view.ask("summary", {})
+        answer = self._ask("summary")
+        folds = [[answer.cells(f"fold.{number}.{part}") for part in ("train", "validation")] for number in range(len(answer.record["folds"]))]
+        return {**answer.record, "folds": folds}
 
-    def _change(self, operation: str, **options: Any) -> Any:
-        result = self._view.change(operation, options)
-        self.__dict__.pop("_summary", None)
-        if isinstance(result, dict):
-            for key in ("warning", "earlier"):
-                if result.get(key):
-                    if operation == "declare" and "repetition" in options:
-                        logger.warning(result[key])
-                    else:
-                        warnings.warn(result[key], UserWarning, stacklevel=3)
-            if result.get("values") is not None:
-                self._y = np.asarray(result["values"], dtype=float).T
-        return result
+    def _ask(self, question: str, columns: Mapping[str, Any] | None = None, **options: Any) -> Answer:
+        """The answer of IO to a question about the rows. The lists of the options are `columns`."""
+        return read_frame(self._view.ask(question, write_message(options, columns)))
+
+    def _change(self, operation: str, columns: Mapping[str, Any] | None = None, **options: Any) -> Answer:
+        answer = read_frame(self._view.change(operation, write_message(options, columns)))
+        for made in ("_summary", "_declared"):
+            self.__dict__.pop(made, None)
+        for key in ("warning", "earlier"):
+            if text := answer.record.get(key):
+                self._told += text
+                if operation == "declare" and "repetition" in options:
+                    logger.warning(text)
+                else:
+                    warnings.warn(text, UserWarning, stacklevel=3)
+        if targets := [answer.columns[name] for name in target_names(answer)]:
+            self._y = np.array(targets, dtype=float).T
+        return answer
 
     def _selector(self, selector: Selector | None) -> dict[str, Any]:
         given = dict(selector or {})
         for key, value in given.items():
             if callable(value):
-                column = self._view.ask("selector_cells", {"name": key})
-                cells = self._metadata[key].iloc[column["positions"]] if "positions" in column else column["values"]
+                column = self._ask("selector_cells", name=key)
+                cells = self._metadata[key].iloc[column.columns["position"]] if "position" in column.columns else column.cells("values")
                 given[key] = nio.metadata_cells([cell for cell in cells if value(cell)])
             elif isinstance(value, (list, tuple, set, np.ndarray, range)):
                 given[key] = nio.metadata_cells(list(value))
@@ -142,13 +158,21 @@ class SpectroDataset:
                 given[key] = nio.metadata_cells([value])[0]
         return given
 
+    def _chosen(self, selector: Selector | None) -> tuple[dict[str, Any], dict[str, Any]]:
+        """A selector for IO: the fields with one value, and the lists as columns."""
+        given = self._selector(selector)
+        lists = {f"selector.{key}": value for key, value in given.items() if isinstance(value, list)}
+        return {key: value for key, value in given.items() if not isinstance(value, list)}, lists
+
     def _indices(self, kind: str, selector: Selector | None, include_augmented: bool) -> np.ndarray:
-        options = {"selector": self._selector(selector), "include_augmented": include_augmented}
-        return np.frombuffer(self._view.indices(kind, options), dtype=np.intp)
+        fields, lists = self._chosen(selector)
+        return np.frombuffer(self._view.indices(kind, write_message({"selector": fields, "include_augmented": include_augmented}, lists)), dtype=np.intp)
 
     def rows(self, selector: Selector | None = None, include_augmented: bool = True) -> pd.DataFrame:
         """Positions, sample ids, partitions, origins and augmentations, in the order of x."""
-        return pd.DataFrame(self._view.ask("rows", {"selector": self._selector(selector), "include_augmented": include_augmented}))
+        fields, lists = self._chosen(selector)
+        answer = self._ask("rows", lists, selector=fields, include_augmented=include_augmented)
+        return pd.DataFrame({name: answer.cells(name) for name in ("position", "sample", "partition", "origin", "augmentation")})
 
     # Samples
 
@@ -168,13 +192,14 @@ class SpectroDataset:
             feature_names: The names of the columns in place of wavelengths, or a list with those of each source.
         """
         given = dict(indexes or {})
+        columns = {}
         if "sample" in given:
-            given["sample"] = nio.metadata_cells(list(given["sample"]))
+            columns["sample"] = nio.metadata_cells(list(given.pop("sample")))
         if "partition" in given and not isinstance(given["partition"], str):
-            given["partition"] = list(map(str, given["partition"]))
-        self._append("add_samples", X, feature_names=_bands(feature_names), wavelengths=_bands(wavelengths), unit=unit, **given)
+            columns["partition"] = list(map(str, given.pop("partition")))
+        self._append("add_samples", X, columns, feature_names=_bands(feature_names), wavelengths=_bands(wavelengths), unit=unit, **given)
 
-    def _append(self, operation: str, data: Any, **options: Any) -> list[Any]:
+    def _append(self, operation: str, data: Any, columns: dict[str, Any], **options: Any) -> list[Any]:
         """Apply the source and column order of IO to the new matrices."""
         named = list(data) if isinstance(data, Mapping) else []
         data = list(data.values()) if named else nio.as_matrix(data)
@@ -187,18 +212,18 @@ class SpectroDataset:
         sources = sources_of(tables, named)
         if named and self._x:
             options["current_names"] = [self.source_name(i) for i in range(len(self._x))]
-        answer = self._change(operation, shapes=[block.shape for block in blocks], sources=sources, **options)
+        answer = self._change(operation, columns, shapes=[block.shape for block in blocks], sources=sources, **options)
         if not self._x:
             self._x = [block.copy() for block in blocks]
             if named:
                 self.source_ids = list(map(str, named))
         else:
-            for i, place in enumerate(answer["order"]):
+            for i, place in enumerate(answer.record["order"]):
                 block = blocks[place["source"]]
                 if place["columns"] is not None:
                     block = block[:, place["columns"]]
                 self._x[i] = np.concatenate((self._x[i], block))
-        return answer["sample"]
+        return answer.cells("sample")
 
     def augment_samples(self, X: Any, augmentation: str, selector: Selector | None = None, count: int | Sequence[int] = 1, *, processings: str | Sequence[str] = "raw") -> list[Any]:
         """Add rows that are copies of other rows. A copy has the target and the metadata of its row, and only trains.
@@ -215,16 +240,23 @@ class SpectroDataset:
         """
         if not isinstance(processings, str) and len(processings) > 1:
             raise ValueError(f"`augment_samples` takes the spectra of one processing, and not {list(processings)}")
-        return self._append("augment_samples", X, selector=self._selector(selector), augmentation=augmentation, count=np.asarray(count).tolist())
+        fields, columns = self._chosen(selector)
+        options: dict[str, Any] = {"selector": fields, "augmentation": augmentation}
+        if np.ndim(count):
+            columns["count"] = np.asarray(count)
+        else:
+            options["count"] = count
+        return self._append("augment_samples", X, columns, **options)
 
     @property
     def copied_rows(self) -> np.ndarray:
         """The place of the row that each copy copies. The copies are the last rows."""
-        return np.asarray(self._view.ask("copies", {}), dtype=int)
+        return self._ask("copies").columns["copies"].astype(int)
 
     def index_column(self, col: str, filter: Selector | None = None) -> list[Any]:
         """The `sample` id, `partition`, `origin` or `augmentation` of the rows. The origin of a copy is the id of the row that it copies."""
-        return self._view.ask("index_column", {"name": col, "selector": self._selector(filter)})
+        fields, lists = self._chosen(filter)
+        return self._ask("index_column", lists, name=col, selector=fields).cells("values")
 
     # Spectra
 
@@ -244,7 +276,7 @@ class SpectroDataset:
     def x_rows(self, sample_ids: Sequence[Any], layout: Literal["2d"] = "2d", concat_source: bool = True) -> np.ndarray | list[np.ndarray]:
         """The spectra of the rows with these sample ids, in this order. A copy is a row as the others."""
         ids = [sample_ids] if isinstance(sample_ids, (str, int, np.integer)) else list(sample_ids)
-        rows = np.frombuffer(self._view.indices("places", {"sample": nio.metadata_cells(ids)}), dtype=np.intp)
+        rows = np.frombuffer(self._view.indices("places", write_message({}, {"sample": nio.metadata_cells(ids)})), dtype=np.intp)
         return self._spectra(rows, layout, concat_source)
 
     def _spectra(self, rows: np.ndarray, layout: str, joined: bool) -> np.ndarray | list[np.ndarray]:
@@ -281,16 +313,16 @@ class SpectroDataset:
 
     def headers(self, src: int) -> list[str] | None:
         """The names of the columns of a source, or None when nobody gave them."""
-        return self._view.ask("source", {"src": self._source(src)})["headers"]
+        return self._ask("source", src=self._source(src)).record["headers"]
 
     def header_unit(self, src: int = 0) -> str | None:
         """The declared unit of the headers, "nm" or "cm-1", or None when nobody declared one."""
-        return self._view.ask("source", {"src": self._source(src)})["unit"]
+        return self._ask("source", src=self._source(src)).record["unit"]
 
     def bands(self, unit: str | None = None, src: int = 0) -> np.ndarray:
         """The band positions in nm, cm-1 or the declared unit."""
         try:
-            return np.array(self._view.ask("bands", {"src": self._source(src), "unit": unit}))
+            return self._ask("bands", src=self._source(src), unit=unit).columns["bands"].copy()
         except ValueError as error:
             raise ValueError(f"Dataset {self.name!r}: {error}") from None
 
@@ -298,12 +330,13 @@ class SpectroDataset:
         """The signal of a source: the one that the user gave, or the one that its values look like."""
         if redetect:
             return self.detect_signal_type(src, force_redetect=True)[0]
-        info = self._view.ask("signal", {"src": self._source(src)})
-        if info["detect"]:
-            signal, _, _ = _signal(self._x[src][info["position"]], info)
+        frame = self._view.ask("signal", write_message({"src": self._source(src)}))
+        info = read_frame(frame)
+        if info.record["detect"]:
+            signal, _, _ = _signal(self._x[src][info.columns["position"]], frame)
             self._change("declare", src=src, signal_type=str(signal), forced=False)
             return signal
-        return normalize_signal_type(info["signal"])
+        return normalize_signal_type(info.record["signal"])
 
     @property
     def signal_types(self) -> list[SignalType]:
@@ -316,10 +349,11 @@ class SpectroDataset:
 
     def detect_signal_type(self, src: int = 0, force_redetect: bool = False) -> tuple[SignalType, float, str]:
         """The signal, a confidence from 0 to 1 and the reason. A declared signal is kept, unless `force_redetect`."""
-        info = self._view.ask("signal", {"src": self._source(src), "detect": True, "redetect": force_redetect})
-        if not info["detect"]:
-            return normalize_signal_type(info["signal"]), info["confidence"], info["reason"]
-        return _signal(self._x[src][info["position"]], info)
+        frame = self._view.ask("signal", write_message({"src": self._source(src), "detect": True, "redetect": force_redetect}))
+        info = read_frame(frame)
+        if not info.record["detect"]:
+            return normalize_signal_type(info.record["signal"]), info.record["confidence"], info.record["reason"]
+        return _signal(self._x[src][info.columns["position"]], frame)
 
     # Targets
 
@@ -331,9 +365,9 @@ class SpectroDataset:
         table = target_table(values)
         if not table.size:
             return
-        answer = self._change("add_targets", columns=nio.target_columns(table), target_names=nio.column_names(values), counted_targets=nio.counted_columns(values))
-        if answer["order"] is not None:
-            table = table[:, answer["order"]]
+        answer = self._change("add_targets", _target_lists(table), target_names=nio.column_names(values), counted_targets=nio.counted_columns(values))
+        if (order := answer.record["order"]) is not None:
+            table = table[:, order]
         known = self._raw
         if known is not None:
             table = np.concatenate([known.astype(object), table.astype(object)] if object in (known.dtype, table.dtype) else [known, table])
@@ -403,24 +437,25 @@ class SpectroDataset:
         if table.columns.has_duplicates:
             raise ValueError(f"The metadata has two columns {table.columns[table.columns.duplicated()][0]!r}")
         if len(table):
-            answer = self._change("add_metadata", columns=nio.metadata_columns(table))
+            answer = self._change("add_metadata", {f"metadata.{name}": cells for name, cells in nio.typed_metadata(table).items()})
             if len(self._metadata):
                 table = pd.concat([self._metadata.astype(object), table.astype(object)], ignore_index=True)
-            self._metadata = table.apply(lambda col: _column(col, answer["columns"][col.name])) if len(table.columns) else table
+            self._metadata = table.apply(lambda col: _column(col, answer.cells(f"metadata.{col.name}"))) if len(table.columns) else table
 
     def add_metadata_column(self, column: str, values: Any) -> None:
         """Add a metadata column with one value for each row that has metadata."""
         cells = pd.Series(list(values))
-        read = self._change("add_metadata_column", column=column, values=nio.metadata_cells(cells.tolist()))
-        self._metadata[column] = _column(cells, read["column"])
+        read = self._change("add_metadata_column", {"values": nio.metadata_cells(cells.tolist())}, column=column)
+        self._metadata[column] = _column(cells, read.cells(f"metadata.{column}"))
 
     def update_metadata(self, column: str, values: Any, selector: Selector | None = None, include_augmented: bool = True) -> None:
         """Change a metadata column on the selected rows. A copy has the metadata of the row that it copies."""
         values = list(values)
-        read = self._change("update_metadata", column=column, values=nio.metadata_cells(values), selector=self._selector(selector), include_augmented=include_augmented)
+        fields, lists = self._chosen(selector)
+        read = self._change("update_metadata", {"values": nio.metadata_cells(values), **lists}, column=column, selector=fields, include_augmented=include_augmented)
         cells = self._metadata[column].astype(object)
-        cells.iloc[read["position"]] = values
-        self._metadata[column] = _column(cells, read["column"])
+        cells.iloc[read.columns["position"]] = values
+        self._metadata[column] = _column(cells, read.cells(f"metadata.{column}"))
 
     def metadata(self, selector: Selector | None = None, include_augmented: bool = True, *, columns: Sequence[str] | None = None) -> pd.DataFrame:
         """The metadata of the selected rows, then those of their copies, as a pandas DataFrame."""
@@ -450,12 +485,16 @@ class SpectroDataset:
         "label" gives the values of a column of numbers, or the place of each value in the sorted ones. "onehot" gives
         one column for each value. The values are those of the whole column, whatever the selected rows.
         """
-        result = self._view.ask("metadata_numeric", {"column": column, "selector": self._selector(selector), "method": method, "include_augmented": include_augmented})
-        how = result["how"]
+        fields, lists = self._chosen(selector)
+        answer = self._ask("metadata_numeric", lists, column=column, selector=fields, method=method, include_augmented=include_augmented)
+        how = answer.record["how"]
         if how["method"] == "numeric":
             how["dtype"] = str(self.metadata_column(column, include_augmented=False).dtype)
-        values = np.asarray(result["values"], dtype=float)
-        return (values.reshape(-1, len(how["classes"])) if method == "onehot" else values), how
+        else:
+            how["classes"] = answer.cells("classes")
+        if method == "label":
+            return answer.columns["values"].astype(float), how
+        return np.column_stack([answer.columns[f"values.{number}"] for number in range(len(how["classes"]))]).astype(float), how
 
     def _metadata_cells(self, column: str) -> pd.Series:
         if self._metadata.empty:
@@ -478,8 +517,11 @@ class SpectroDataset:
 
     def set_tag(self, name: str, sample_ids: Sequence[Any], values: Any) -> None:
         """Mark the rows with these sample ids, with one value or one for each row. The other rows of a new tag have None."""
-        given = nio.metadata_cells(list(values)) if np.ndim(values) else nio.metadata_cells([values])[0]
-        self._change("set_tag", name=name, sample=nio.metadata_cells(list(sample_ids)), values=given)
+        names = {"sample": nio.metadata_cells(list(sample_ids))}
+        if np.ndim(values):
+            self._change("set_tag", {**names, "values": nio.metadata_cells(list(values))}, name=name)
+        else:
+            self._change("set_tag", names, name=name, values=nio.metadata_cells([values])[0])
 
     def remove_tag(self, name: str) -> None:
         """Remove a tag from every row."""
@@ -487,13 +529,19 @@ class SpectroDataset:
 
     def get_tag(self, name: str, selector: Selector | None = None) -> np.ndarray:
         """The values of a tag on the selected rows."""
-        return np.array(self._view.ask("get_tag", {"name": name, "selector": self._selector(selector)}))
+        fields, lists = self._chosen(selector)
+        return np.array(self._ask("get_tag", lists, name=name, selector=fields).cells("values"))
 
     # What the rows share
 
-    def set_folds(self, folds: Iterable[tuple[Any, Any]]) -> None:
-        """Give the folds of the cross-validation, as pairs of sample ids: those of the training, then those of the validation."""
-        self._change("set_folds", folds=[[nio.metadata_cells(list(part)) for part in fold] for fold in folds])
+    def set_folds(self, folds: Iterable[tuple[Any, Any] | Mapping[str, Any]]) -> None:
+        """Give the folds of the cross-validation, as pairs of sample ids: those of the training, then those of the validation.
+
+        A fold can also have a name and the number of its cross-validation, from 0, when a row is held out in several ones:
+        `{"fold_id": "b1", "train_sample_ids": [...], "validation_sample_ids": [...], "metadata": {"repetition": 1}}`.
+        """
+        names, lists = _folds(folds)
+        self._change("set_folds", lists, **names)
 
     @property
     def identity_columns(self) -> dict[str, str]:
@@ -526,12 +574,16 @@ class SpectroDataset:
     @property
     def repetition_groups(self) -> dict[Any, list[int]]:
         """The row numbers of each sample of the repetition column."""
-        return dict(self._view.ask("repetitions", {})["groups"])
+        answer = self._ask("repetitions")
+        rows: list[list[int]] = [[] for _ in answer.cells("key")]
+        for row, group in enumerate(answer.cells("group")):
+            rows[group].append(row)
+        return dict(zip(answer.cells("key"), rows, strict=True))
 
     @property
     def repetition_stats(self) -> dict[str, Any]:
         """The number of samples of the repetition column, and how many scans they have."""
-        return self._view.ask("repetitions", {})["stats"]
+        return self._ask("repetitions").record["stats"]
 
     def set_aggregate(self, value: str | Literal[False] | None) -> None:
         """Join the predictions of the rows with the same value in a metadata column. False refuses the column that the repetition gives."""
@@ -583,29 +635,33 @@ class SpectroDataset:
 
     def source_name(self, index: int) -> str | None:
         """The name of a source, from `source_ids`. New rows find their source by it. A subclass can give the names itself."""
-        return self._view.ask("source_name", {"src": index, "current_names": self.source_ids}) if self.source_ids else None
+        return self._ask("source_name", src=index, current_names=self.source_ids).record["name"] if self.source_ids else None
 
     @property
     def settings(self) -> dict[str, Any]:
         """The declared `task_type`, `repetition` and `aggregate`. IO completes the last two by each other."""
         return self._summary["settings"]
 
-    def declared(self) -> Rows:
-        """What the user declared about the rows, as `nirs4all_io.dataset_item` reads it, and the matrix of each source. The targets are those of `y`, which a subclass can redefine."""
+    def declared(self) -> nio.Dataset:
+        """The dataset that a run reads, with the matrices of this one, until the next change. The targets are those of `y`, which a subclass can redefine."""
+        names = [self.source_name(index) for index in range(len(self._x))]
+        known: tuple[list[str | None], nio.Dataset] | None = self.__dict__.get("_declared")
+        if known is not None and known[0] == names:
+            return known[1]
         self.check_row_counts()
-        rows = self._view.declared()
-        for index, source in enumerate(rows["sources"]):
-            source["name"] = self.source_name(index)
-        if self._raw is not None:
-            rows["targets"] = nio.target_columns(self.y({"y": "raw"}, include_augmented=False))
-            rows["target_dtype"] = self._raw.dtype.name
-        return rows, self._x
+        own = None
+        if self._raw is not None and type(self).y is not SpectroDataset.y:
+            own = write_message({}, _target_lists(self.y({"y": "raw"}, include_augmented=False)))
+        made = nio.Dataset.of_rows(self._view, self._x, names, own, self._told)
+        if own is None:
+            self.__dict__["_declared"] = names, made
+        return made
 
     # Rows that go together
 
     def check_row_counts(self) -> None:
         """Refuse targets or metadata that cannot be paired with the samples. A partition can have none at all."""
-        self._view.ask("check_row_counts", {})
+        self._ask("check_row_counts")
 
     def __str__(self) -> str:
         info = self._summary
@@ -628,7 +684,11 @@ class SpectroDataset:
 
     def declare(self, settings: Mapping[str, Any]) -> None:
         """Set the declarations that the sources and rows share."""
-        self._change("declare", **settings)
+        given = dict(settings)
+        names, lists = _folds(given.pop("folds", None) or []) if "folds" in given else ({}, {})
+        if isinstance(given.get("groups"), (list, tuple)):
+            lists["groups"] = given.pop("groups")
+        self._change("declare", lists, **given, **names)
 
     def print_summary(self) -> None:
         """Write what the dataset holds."""
@@ -650,12 +710,36 @@ def _classes(cells: np.ndarray) -> str:
     return f"{len(np.unique(cells[~missing]))} classes, missing cells: {missing.sum()}"
 
 
-def view(rows: dict[str, Any], matrices: list[np.ndarray]) -> SpectroDataset:
-    """These rows of IO as a `SpectroDataset`, partition by partition."""
-    rows, order = nio.place_rows(rows)
-    dataset: SpectroDataset = nio.fill(SpectroDataset(rows["name"]), rows, matrices if order is None else [matrix[order] for matrix in matrices])
-    if rows["groups"] is not None:
-        dataset.set_groups(rows["groups"])
+def _target_lists(values: Any) -> dict[str, np.ndarray]:
+    """The columns of some targets, as IO reads them."""
+    return {f"target.{number}": cells for number, cells in enumerate(nio.target_columns(values))}
+
+
+def _folds(folds: Iterable[Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Folds for IO: their names with the number of their cross-validation, and the lists of their rows."""
+    parts = ("train_sample_ids", "validation_sample_ids")
+    listed = [fold if isinstance(fold, Mapping) else dict(zip(parts, fold, strict=True)) for fold in folds]
+    rows = {f"fold.{number}.{part.split('_')[0]}": nio.metadata_cells(list(fold[part])) for number, fold in enumerate(listed) for part in parts}
+    names: dict[str, Any] = {"folds": [fold.get("fold_id") for fold in listed]}
+    repetitions = [(fold.get("metadata") or {}).get("repetition", 0) for fold in listed]
+    return (names | {"fold_repetitions": repetitions} if any(repetitions) else names), rows
+
+
+def view(rows: nio.DatasetView, matrices: Sequence[np.ndarray]) -> SpectroDataset:
+    """These rows of IO as a `SpectroDataset`. A matrix that its owner can still change is copied."""
+    written = read_frame(rows.write())
+    about = written.record
+    dataset = SpectroDataset()
+    dataset._view = deepcopy(rows)
+    dataset.source_ids = [source["name"] for source in about["sources"] if source["name"] is not None]
+    dataset._x = [matrix.copy() if matrix.flags.writeable else matrix for matrix in matrices]
+    if about["targets"]:
+        table = given_targets(written)
+        dataset._raw = table.astype(np.float32) if about["target_dtype"] == "float32" else table
+    if about["metadata"]:
+        cells = {name: written.cells(f"metadata.{name}") for name in about["metadata"]}
+        dataset._metadata = pd.DataFrame({name: _column(pd.Series(column, dtype=float if name == "__sample_weight__" else object), column) for name, column in cells.items()})
+    dataset._change("declare", refuse_missing=about["refuse_missing"])  # Its answer has the targets as numbers, and their warnings.
     return dataset
 
 

@@ -39,7 +39,7 @@ data = json.loads(Path("dataset.json").read_text())
 together = nirs4all.run("ridge.recipe.json", data, random_state=17)
 del data["repetition"]
 apart = nirs4all.run("ridge.recipe.json", data, random_state=17)
-print(together.cv_best_score, apart.cv_best_score)
+print(together.best.score("cv.rmse"), apart.best.score("cv.rmse"))
 ```
 
 :::
@@ -54,8 +54,7 @@ data <- jsonlite::fromJSON("dataset.json", simplifyVector = FALSE)
 together <- nirs4all_run("ridge.recipe.json", data, random_state = 17)
 data$repetition <- NULL
 apart <- nirs4all_run("ridge.recipe.json", data, random_state = 17)
-error <- function(result) nirs4all_results(result, "best")$cv$val_score
-print(c(error(together), error(apart)))
+print(c(together$best$score("cv.rmse"), apart$best$score("cv.rmse")))
 ```
 
 :::
@@ -68,8 +67,7 @@ text = fileread('dataset.json');
 together = nirs4all.run('ridge.recipe.json', 'dataset.json', 'random_state', 17);
 file = fopen('apart.json', 'w'); fwrite(file, strrep(text, '"repetition": "specimen"', '"name": "apart"')); fclose(file);
 apart = nirs4all.run('ridge.recipe.json', 'apart.json', 'random_state', 17);
-best = nirs4all.results(together, 'best'); disp(best.cv.val_score)
-best = nirs4all.results(apart, 'best'); disp(best.cv.val_score)
+disp([together.best.score('cv.rmse'), apart.best.score('cv.rmse')])
 ```
 
 :::
@@ -79,10 +77,10 @@ best = nirs4all.results(apart, 'best'); disp(best.cv.val_score)
 
 ```javascript
 import { readFile } from 'node:fs/promises';
-import { run, results } from 'nirs4all';
+import { run } from 'nirs4all';
 
 const { repetition, ...data } = JSON.parse(await readFile('dataset.json', 'utf8'));
-const error = async (dataset) => (await results(await run('ridge.recipe.json', dataset, { random_state: 17 }), 'best')).cv.val_score;
+const error = async (dataset) => (await run('ridge.recipe.json', dataset, { random_state: 17 })).best.score('cv.rmse');
 console.log(await error({ ...data, repetition }), await error(data));
 ```
 

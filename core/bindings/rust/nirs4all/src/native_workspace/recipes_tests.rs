@@ -17,7 +17,7 @@ fn create(root: &Path) -> Value {
 }
 
 fn save(name: &str, step: &str, category: &str, tags: &[&str]) -> Value {
-    json!({"name": "save_recipe", "recipe_id": name, "pipeline": [{"class": step}],
+    json!({"name": "save_recipe", "recipe_id": name, "recipe": [{"class": step}],
         "category": category, "tags": tags, "description": format!("The step {step}")})
 }
 
@@ -54,7 +54,7 @@ fn a_recipe_is_found_by_its_category_its_tags_and_its_text() -> Result<()> {
 
     let read = call(&root, json!({"name": "read_recipe", "recipe_id": "snv"}))?;
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"class": "n4m:snv"}]});
-    assert_eq!(read["result"]["pipeline"], recipe);
+    assert_eq!(read["result"]["recipe"], recipe);
     // What a workspace gives, another one takes.
     let other = temp.path().join("other");
     create(&other);
@@ -79,10 +79,7 @@ fn a_recipe_is_replaced_and_removed_and_its_name_is_free_again() -> Result<()> {
     assert_eq!(call(&root, msc)?["revision"], 2);
     let listed = call(&root, json!({"name": "list"}))?["result"].take();
     assert_eq!(listed["recipes"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        listed["recipes"][0]["pipeline"]["dsl"][0]["class"],
-        "n4m:msc"
-    );
+    assert_eq!(listed["recipes"][0]["recipe"]["dsl"][0]["class"], "n4m:msc");
 
     let remove = json!({"name": "remove_recipe", "recipe_id": "mine"});
     assert_eq!(call(&root, remove.clone())?["revision"], 3);
@@ -99,7 +96,7 @@ fn a_recipe_is_replaced_and_removed_and_its_name_is_free_again() -> Result<()> {
     assert_eq!(error.to_string(), "revision_conflict");
     assert_eq!(call(&root, snv)?["revision"], 4);
 
-    call(&root, json!({"name": "pack", "destination": archive}))?;
+    call(&root, json!({"name": "pack", "path": archive}))?;
     let restored = temp.path().join("restored");
     call(&restored, json!({"name": "unpack", "archive": archive}))?;
     assert_eq!(names(&restored, json!({})), ["mine"]);
@@ -112,7 +109,7 @@ fn a_text_that_is_no_recipe_is_refused() {
     let root = temp.path().join("project");
     create(&root);
     let given =
-        |pipeline: Value| json!({"name": "save_recipe", "recipe_id": "one", "pipeline": pipeline});
+        |recipe: Value| json!({"name": "save_recipe", "recipe_id": "one", "recipe": recipe});
     refused(&root, given(json!("snv")), "list of steps");
     refused(
         &root,
@@ -130,7 +127,7 @@ fn a_text_that_is_no_recipe_is_refused() {
     refused(&root, absent, "no run `run:1`");
     let written = json!({"id": "named", "pipeline": [{"class": "n4m:snv"}]});
     let saved = call(&root, given(written.clone())).unwrap()["result"].take();
-    assert_eq!(saved["pipeline"]["dsl"], written);
+    assert_eq!(saved["recipe"]["dsl"], written);
 }
 
 #[test]

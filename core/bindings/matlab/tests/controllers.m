@@ -13,7 +13,7 @@ slope = ((scaled - center).' * (w .* (scaled - center)) + eye(4)) \ ((scaled - c
 expected = (scaled - center) * slope + w.' * two;
 file = nirs4all.export(result, [tempname() '.n4a']); cleanup = onCleanup(@() delete(file));
 for model = {result, file}, close(predicted(model{1}, X), expected); end
-steps = struct2cell(result.run.operators); assert(strncmp(steps{1}.version, 'Octave ', 7));
+steps = struct2cell(told(result).extra.operators); assert(strncmp(steps{1}.version, 'Octave ', 7));
 
 % Weights go to the fit.
 heavy = struct(); for i = 1:20, heavy.(sprintf('s%d', i - 1)) = 1 + 9 * (i > 10); end
@@ -26,11 +26,11 @@ close(predicted(weighted, X), line.predict(state, X));
 data = struct('X', X, 'y', {classes}); recipe = {folds, struct('model', nirs4all.operator('near_mean', 'noise', 0.01))};
 one = nirs4all.run(recipe, data, quiet{:}, 'random_state', 7); two = nirs4all.run(recipe, data, quiet{:}, 'random_state', 7);
 found = nirs4all.predict(one, X);
-assert(isequal(found.class_names, {'high', 'low'}) && iscellstr(found.y_pred) && mean(strcmp(found.y_pred, classes)) > 0.8);
-close(sum(found.y_proba, 2), ones(20, 1)); [~, best] = max(found.y_proba, [], 2);
-assert(isequal(found.class_names(best)(:), found.y_pred(:)));
-again = nirs4all.predict(two, X); assert(isequal(found.y_proba, again.y_proba));
-fits = one.run.random_state.fits; assert(numel(fits) == 4 && numel(unique([fits.seed])) == 4);
+assert(isequal(found.classes(:).', {'high', 'low'}) && iscellstr(found.predicted) && mean(strcmp(found.predicted, classes)) > 0.8);
+close(sum(found.probabilities, 2), ones(20, 1)); [~, best] = max(found.probabilities, [], 2);
+assert(isequal(found.classes(best)(:), found.predicted(:)));
+again = nirs4all.predict(two, X); assert(isequal(found.probabilities, again.probabilities));
+fits = told(one).random_state.fits; assert(numel(fits) == 4 && numel(unique([fits.seed])) == 4);
 
 % A fit reads the axis and its rows, and predictions read their own metadata.
 offset = (0:19).'; waves = 501:504; metadata = struct('offset', offset, 'dry', offset < 16);
@@ -43,8 +43,8 @@ close(predicted(run, fresh), mean(y - offset) + 501 + y);
 % Metadata removes two groups before the split. The fitted filter uses the target of its training rows.
 dry = struct('exclude', nirs4all.operator('dry_rows')); halves = struct('split', nirs4all.operator('grouped_halves'));
 run = nirs4all.run({dry, halves, ridge()}, grouped, quiet{:});
-held = run.outcome.effective_plan.fold_set.folds;
-assert(isequal(held(1).validation_sample_ids(:), arrayfun(@(i) sprintf('s%d', i), [0; 1; 4; 5; 8; 9; 12; 13], 'UniformOutput', false)));
+rows = run.fold_samples; held = rows.sample_ids(strcmp(rows.fold, rows.fold{1}) & strcmp(rows.role, 'predicted'));
+assert(isequal(held(:), arrayfun(@(i) sprintf('s%d', i), [0; 1; 4; 5; 8; 9; 12; 13], 'UniformOutput', false)));
 close(predicted(run, fresh), direct(X(1:16, :), y(1:16), X, 1));
 data = struct('X', X, 'y', y); keep = y > mean(y);
 run = nirs4all.run({folds, struct('exclude', nirs4all.operator('above_mean')), ridge()}, data, quiet{:});
@@ -60,8 +60,7 @@ close(predicted(run, X), direct([X; X / 2], [y; y], X, 1));
 % Two workers search a grid. The final parameter also goes to retraining.
 step = ridge(); step.('_grid_') = struct('alpha', [1, 2]); step.refit_params = struct('alpha', 0.1);
 run = nirs4all.run({folds, step}, data, quiet{:}, 'n_jobs', 2, 'random_state', 7);
-grid = nirs4all.results(run, 'query', 'filters', struct('partition', 'val', 'fold_id', 'avg'));
-assert(isequal(sort(cellfun(@(row) row.params.alpha, grid(:))), [1; 2]));
+grid = run.models; assert(isequal(sort(arrayfun(@(k) grid(k).params.alpha, 1:numel(grid))), [1 2]));
 expected = direct(X, y, X, 0.1); close(predicted(run, X), expected);
 why = nirs4all.explain(run, X, 'sample_indices', [0, 1], 'n_permutations', 3);
 close(sum(squeeze(why.attributions), 2) + why.expected_value(:), expected(1:2));
@@ -95,7 +94,7 @@ end
 % A search changes a declared parameter, and another name is refused.
 search = ridge(); search.finetune_params = struct('n_trials', 3, 'model_params', struct('alpha', {{'log_float', 1e-3, 10}}));
 tuned = nirs4all.run({folds, search}, struct('X', X, 'y', y), quiet{:}, 'random_state', 1);
-best = nirs4all.results(tuned, 'best'); close(predicted(tuned, X), direct(X, y, X, best.final.best_params.alpha));
+close(predicted(tuned, X), direct(X, y, X, tuned.best.params.alpha));
 refused(@() nirs4all.run({folds, ridge('beta', 1)}, struct('X', X, 'y', y), quiet{:}), 'beta');
 refused(@() nirs4all.run({folds, struct('model', nirs4all.operator('no_such_model'))}, struct('X', X, 'y', y), quiet{:}), 'does not have it');
 
@@ -104,7 +103,7 @@ steps = {nirs4all.operator('first_columns', 'count', 3), range, ridge()};
 said = nirs4all.pipeline_columns(steps, struct('X', X, 'y', y)); gives = cellfun(@(step) step.gives, said.steps(1:2), 'UniformOutput', false);
 assert(isequal(gives{1}, struct('form', 'exact', 'columns', 3)) && isequal(gives{2}, struct('form', 'unknown')));
 made = nirs4all.run([{folds} steps], struct('X', X, 'y', y), quiet{:}, 'random_state', 1);
-assert(isequal(struct2cell(made.run.shapes), {[20; 3]; [20; 3]}));
+shapes = struct2cell(told(made).extra.shapes); assert(numel(shapes) == 2 && all(cellfun(@(shape) isequal(shape(:), [20; 3]), shapes)) && made.best.n_features == 3);
 refused(@() nirs4all.controller('predict', @(s, x) x), 'needs fit');
 fprintf('controllers: rows, models, searches and files of Octave.\n');
 end
@@ -117,7 +116,12 @@ X = X + (y > median(y));
 end
 
 function y = predicted(model, X)
-found = nirs4all.predict(model, X); y = found.y_pred;
+found = nirs4all.predict(model, X); y = found.predicted;
+end
+
+% What the run says of itself.
+function found = told(run)
+answer = run.recall({}, 'facts'); runs = nirs4all.internal.cells(nirs4all.internal.fromJSON(nirs4all.internal.member(answer.record, 'runs'))); found = runs{1};
 end
 
 function close(found, expected)

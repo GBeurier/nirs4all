@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import json
 import pickle
 import sys
 from pathlib import Path
 from types import ModuleType
+from zipfile import ZipFile
 
 import numpy as np
 import pytest
-from nirs4all_core._native_pipeline import NativePipeline, run_pipeline
+from nirs4all_core._models import load_model
+from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._sdk import Sdk
 
 from nirs4all.hosts import PythonHost
+from tests._core_reads import numbers
 
 from .test_networks import CLASSES, FOLDS, ROWS, X, Y, data, held_out, predicted
 
@@ -59,10 +64,12 @@ def double(monkeypatch):
     TabularPredictor.fits.clear()
 
 
-def test_a_run_names_the_library_without_its_version():
+def test_a_run_names_the_library_without_its_version(tmp_path):
     """The double has no version, as AutoGluon from its source code."""
     result = run_pipeline(data(), [{"framework": "autogluon"}], host=PythonHost())
-    libraries = [step["library"] for step in _steps(result.to_dict()) if "library" in step]
+    with ZipFile(result.export(tmp_path / "model.n4a")) as archive:
+        record = json.loads(archive.read("dagml/model.json"))
+    libraries = [step["library"] for step in _steps(record) if "library" in step]
     assert "autogluon.tabular" in libraries
 
 
@@ -89,12 +96,11 @@ def test_each_fit_makes_one_predictor(step, tmp_path):
         expected[held] = np.column_stack([X[held], np.ones(len(held))]) @ weights
     np.testing.assert_allclose(held_out(result), expected, atol=1e-9)
     result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(predicted(NativePipeline.load(tmp_path / "model.n4a", host=PythonHost())), predicted(result), rtol=0, atol=1e-12)
+    np.testing.assert_allclose(predicted(load_model(tmp_path / "model.n4a", Sdk(PythonHost()))), predicted(result), rtol=0, atol=1e-12)
 
 
 def test_the_probabilities_follow_the_classes():
     answer = run_pipeline(data(CLASSES), [{"framework": "autogluon"}], host=PythonHost()).predict(X)
     assert TabularPredictor.fits[0][1] == "binary"
-    found = np.array(answer["outputs"][0]["predictions"][0]["values"])[:, 0]
-    shares = np.array(answer["classification_probabilities"][0]["values"])
+    found, shares = numbers(answer.predicted), answer.probabilities
     np.testing.assert_array_equal(np.array([3, 7])[shares.argmax(axis=1)], found)

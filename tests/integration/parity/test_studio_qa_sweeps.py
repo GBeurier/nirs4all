@@ -24,10 +24,9 @@ def test_string_pls_sweep_and_preprocessing_cartesian_persists_every_variant(tmp
     ]
     result = nirs4all.run(pipeline, (x, y), verbose=0, save_charts=False, workspace_path=tmp_path)
     try:
-        assert np.isfinite(result.cv_best_score)
-        # Each preprocessing/model combination keeps its own native score label.
-        config_names = {row["config_name"].removesuffix("_refit") for row in result.predictions.to_dicts()}
-        assert len(config_names) == 6
+        assert np.isfinite(result.best.score())
+        # Each combination of a preprocessing and a model is a model of its own.
+        assert len({model.id for model in result.models}) == 6
     finally:
         result.close()
 
@@ -46,9 +45,9 @@ def test_studio_file_config_dictionary_list_runs_both_datasets(tmp_path):
     result = nirs4all.run([KFold(3), {"model": PLSRegression(2)}], configs, verbose=0,
                          save_charts=False, workspace_path=tmp_path / "workspace")
     try:
-        assert set(result.get_datasets()) == {"campaign0", "campaign1"}
+        assert set(result.datasets["dataset"]) == {"campaign0", "campaign1"}
         assert len(result.runs) == 2
-        assert all(np.isfinite(child.cv_best_score) and child.run_id for child in result.runs)
+        assert all(np.isfinite(child.best.score()) and child.best.run for child in result.runs)
     finally:
         result.close()
 
@@ -67,7 +66,7 @@ def test_lightgbm_template_model_is_an_estimator_with_and_without_tuning(tmp_pat
     result = nirs4all.run([StandardScaler(), StratifiedKFold(3), step], (x, y),
                          verbose=0, save_charts=False, workspace_path=tmp_path)
     try:
-        assert np.isfinite(result.cv_best_score)
-        assert result.best["run_id"]
+        assert np.isfinite(result.best.score())
+        assert result.best.run
     finally:
         result.close()

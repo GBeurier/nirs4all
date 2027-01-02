@@ -55,6 +55,27 @@ def model(x, y):
     return make_pipeline(StandardScaler(), Ridge(1.0)).fit(x, y)
 
 
+def unlabelled(data: Path, anchors: Path) -> None:
+    """A training row without a target: no model learns from it, and it has no score."""
+    given = json.loads((data / "native_dense_14x3.null_label.json").read_text())
+    rows, own = given["dataset"], given["dataset"]["sources"][0]["array"]["values"]
+    x, y = np.array(own, dtype=float), np.array(rows["y"]["values"], dtype=float)
+    train = np.array(rows["partitions"]["values"]) == "train"
+    lost, known = (np.flatnonzero(train & (np.isnan(y) == empty)) for empty in (True, False))
+    folds = np.array(given["fold_ids"], dtype=object)
+    query = json.loads((data / "native_dense_14x3.query.json").read_text())
+
+    def filled(value):
+        def fit(rows):
+            rows = np.concatenate([rows, lost[np.isin(folds[lost], folds[rows])]])
+            return model(x[rows], np.where(np.isnan(y), value, y)[rows])
+        return fit
+
+    anchor(anchors / "native.rows.null_label.json", rows["sample_ids"], y, folds, known, lambda fit: model(x[fit], y[fit]), x, {
+        "zero": filled(0.0), "mean": filled(float(y[known].mean())),
+    }, {**query, "filled": query["x"]})
+
+
 def main() -> None:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else PACK / "scenarios"
     data, anchors = out / "data", out / "anchors"
@@ -107,6 +128,7 @@ def main() -> None:
     wrong["fold_ids"][at] = None
     wrong["dataset"]["y"]["values"][at] = float(y[ids.index(test)])
     write(data / "native_spectra_48x28.copy_of_test.json", wrong)
+    unlabelled(data, anchors)
     print(int(holes.sum()), "cells in", int(holes.any(axis=1)[train].sum()), "training rows;", test)
 
 

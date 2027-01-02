@@ -12,8 +12,9 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all import RunResult
+from nirs4all import Results
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines
 
 
 def _repetitions(X: np.ndarray, y: np.ndarray) -> SpectroDataset:
@@ -80,24 +81,24 @@ def test_sweep_fit_scopes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profi
     for cls in original:
         monkeypatch.setattr(cls, "fit", count_fit)
     result = nirs4all.run(pipeline, data, refit=refit, workspace_path=tmp_path, save_charts=False, verbose=0)
-    assert isinstance(result, RunResult)
+    assert isinstance(result, Results)
     with result:
         assert observed == expected
-        assert result.cv_best_score == pytest.approx(rmse[winner], abs=1e-5)
-        rows = result.predictions.to_dicts()
-        scores = [row for row in rows if row["partition"] == "val" and row["fold_id"] == "avg"]
+        assert result.best.score() == pytest.approx(rmse[winner], abs=1e-5)
+        rows = lines(result)
+        scores = [row for row in rows if row["partition"] == "cv" and row["fold"] == "folds"]
         assert len(scores) == len(candidates)
-        for row, i in zip(sorted(scores, key=lambda row: row["val_score"]), np.argsort(rmse), strict=True):
-            ids = row["sample_indices"]
+        for row, i in zip(sorted(scores, key=lambda row: row["score"]), np.argsort(rmse), strict=True):
+            ids = row["positions"]
             assert sorted(ids) == list(train)
-            assert row["val_score"] == pytest.approx(rmse[i], abs=1e-5)
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), oof[i, ids], rtol=0, atol=1e-5)
-        assert sum(row["partition"] == "train" and row["fold_id"] == "final" for row in rows) == int(refit)
+            assert row["score"] == pytest.approx(rmse[i], abs=1e-5)
+            np.testing.assert_allclose(np.ravel(row["predicted"]), oof[i, ids], rtol=0, atol=1e-5)
+        assert sum(row["partition"] == "train" and row["fold"] == "refit" for row in rows) == int(refit)
         if refit:
             archive = result.export(tmp_path / "winner.n4a")
             fresh = X[30:][::-1].copy()
             replay = nirs4all.predict(archive, _repetitions(fresh, np.zeros(len(fresh))) if profile.startswith("rep_to_") else fresh)
-            np.testing.assert_allclose(np.ravel(replay.y_pred), fitted.predict(fresh), rtol=0, atol=1e-5)
+            np.testing.assert_allclose(np.ravel(replay.predicted), fitted.predict(fresh), rtol=0, atol=1e-5)
             assert observed == expected
 
 
@@ -120,9 +121,9 @@ def test_selected_refit_respects_partial_split_universe(tmp_path: Path, monkeypa
 
     monkeypatch.setattr(Ridge, "fit", track)
     result = nirs4all.run(pipeline, (X, y), workspace_path=tmp_path, save_charts=False, verbose=0)
-    assert isinstance(result, RunResult)
+    assert isinstance(result, Results)
     with result:
         assert len(fits) == 3
         np.testing.assert_array_equal(fits[-1], universe)
-        final, = [r for r in result.predictions.to_dicts() if r["partition"] == "train" and r["fold_id"] == "final"]
-        assert sorted(final["sample_indices"]) == list(universe)
+        final, = [r for r in lines(result) if r["partition"] == "train" and r["fold"] == "refit"]
+        assert sorted(final["positions"]) == list(universe)

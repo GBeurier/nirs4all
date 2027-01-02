@@ -1,18 +1,20 @@
 """The view of a dataset: rows, selectors, targets, metadata, copies, and what the rows share."""
 
 import datetime
+import json
 
 import numpy as np
 import pandas as pd
 import pytest
+from nirs4all_io.frame import read_frame
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.api.core_run import record_of
 from nirs4all.data import SignalType, SpectroDataset, detect_signal_type, normalize_signal_type
 from nirs4all.data.dataset import view
 from nirs4all.data.inputs import array_rows
+from tests._core_reads import lines, record_of
 
 
 @pytest.fixture
@@ -314,11 +316,11 @@ def test_a_subclass_gives_its_own_targets_to_a_run():
     data.add_samples(x, {"partition": "train"})
     data.add_targets(y)
     result = nirs4all.run([KFold(2), Ridge()], data, save_artifacts=False)
-    row, = result.filter(partition="val", fold_id="avg")
-    np.testing.assert_allclose(np.ravel(row["y_true"]), 100 * y[row["sample_indices"]])
+    row, = lines(result, partition="cv", fold="folds")
+    np.testing.assert_allclose(np.ravel(row["measured"]), 100 * y[row["positions"]])
     train, held = next(KFold(2).split(x))
-    first, = result.filter(partition="val", fold_id="fold0")
-    np.testing.assert_allclose(np.ravel(first["y_pred"]), Ridge().fit(x[train], 100 * y[train]).predict(x[held])[np.argsort(np.argsort(first["sample_indices"]))])
+    first, = lines(result, partition="cv", fold="fold0")
+    np.testing.assert_allclose(np.ravel(first["predicted"]), Ridge().fit(x[train], 100 * y[train]).predict(x[held])[np.argsort(np.argsort(first["positions"]))])
 
 
 def test_the_summary_names_the_parts(dataset):
@@ -365,6 +367,38 @@ def test_rows_index_a_numpy_matrix(dataset):
     assert encoded.shape == (6, 3) and encoded.dtype == np.float64
 
 
+def test_a_run_reads_the_matrix_of_the_dataset_and_makes_it_once(dataset):
+    made = dataset.declared()
+    (numbers,) = made.lent.arrays
+    np.testing.assert_array_equal(numbers.reshape(6, 3), dataset.x())
+    assert np.shares_memory(numbers, dataset._x[0])
+    nirs4all.run([KFold(2), Ridge()], dataset, verbose=0, save_artifacts=False, save_charts=False)
+    assert dataset.declared() is made and dataset.declared().lent is made.lent
+    dataset.update_metadata("site", ["Z"], {"sample": [0]})
+    assert dataset.declared() is not made
+    assert record_of(dataset)["dataset"]["metadata"]["site"][0] == "Z"
+
+
+def test_the_written_form_of_a_dataset_trains_the_same_models(dataset):
+    options = {"verbose": 0, "save_artifacts": False, "save_charts": False}
+    written = json.loads(json.dumps(record_of(dataset)))
+    assert written["schema"] == "nirs4all.dataset.v4"
+    one, two = (nirs4all.run([KFold(2), Ridge()], data, **options).best for data in (dataset, written))
+    assert one.score("cv.rmse") == two.score("cv.rmse") and one.score("test.rmse") == two.score("test.rmse")
+
+
+def test_folds_of_several_cross_validations_keep_their_number(dataset):
+    """A row is held out once in each of them."""
+    pairs = [([2, 3], [0, 1]), ([0, 1], [2, 3]), ([1, 3], [0, 2]), ([0, 2], [1, 3])]
+    dataset.set_folds({"fold_id": f"f{at}", "train_sample_ids": train, "validation_sample_ids": held, "metadata": {"repetition": at // 2}} for at, (train, held) in enumerate(pairs))
+    assert dataset.folds == pairs
+    assert dataset.dataset_summary()["fold_repetitions"] == [0, 0, 1, 1]
+    lent = dataset.declared().lent
+    folds = read_frame(lent.header, lent.arrays).record["folds"]
+    assert [fold["fold_id"] for fold in folds] == ["f0", "f1", "f2", "f3"]
+    assert [fold.get("metadata") for fold in folds] == [None, None, {"repetition": 1}, {"repetition": 1}]
+
+
 def test_extra_target_is_refused_before_raw_selection():
     data = SpectroDataset()
     data.add_samples(np.ones((12, 1)))
@@ -379,7 +413,7 @@ def test_explicit_names_survive_loading_and_editing_metadata():
     rows = array_rows(np.ones((2, 1)), [1, 2], sample_ids=["one", "two"], metadata={"sample_id": ["a", "b"]})
     data = view(*rows)
     data.update_metadata("sample_id", ["leaf", "leaf"])
-    assert data.declared()[0]["sample_ids"] == ["one", "two"]
+    assert data.declared().sample_ids == ("one", "two")
 
 
 def test_added_rows_and_copies_follow_the_first_bands():

@@ -18,10 +18,9 @@ Run this after step 3 of {doc}`start`, in the same program:
 import nirs4all
 
 result = nirs4all.run("ridge.recipe.json", "dataset.json", random_state=17)
-for row in result.top(2):
-    print(row["model_name"], row["params"]["alpha"], row["val_score"])
-best = result.cv_best
-print(best["sample_ids"][:3], best["y_true"][:3], best["y_pred"][:3])
+print(result.models.sort().table(columns=["name", "params.alpha", "cv.rmse"]))
+rows = result.best.predictions("cv")
+print(rows.table().head(3))
 ```
 
 :::
@@ -33,10 +32,9 @@ print(best["sample_ids"][:3], best["y_true"][:3], best["y_pred"][:3])
 library(nirs4all)
 
 result <- nirs4all_run("ridge.recipe.json", "dataset.json", random_state = 17)
-for (row in nirs4all_results(result, "top", n = 2))
-  cat(row$model_name, row$params$alpha, row$rank_score, "\n")
-best <- nirs4all_results(result, "top", n = 1)[[1]]
-head(data.frame(sample = unlist(best$sample_ids), measured = unlist(best$y_true), predicted = unlist(best$y_pred)), 3)
+result$models$sort()$table(columns = c("name", "params.alpha", "cv.rmse"))
+rows <- result$best$predictions("cv")
+head(as.data.frame(rows), 3)
 ```
 
 :::
@@ -46,9 +44,9 @@ head(data.frame(sample = unlist(best$sample_ids), measured = unlist(best$y_true)
 
 ```matlab
 result = nirs4all.run('ridge.recipe.json', 'dataset.json', 'random_state', 17);
-rows = nirs4all.results(result, 'top', 'n', 2);
-for k = 1:2, fprintf('%s %g %g\n', rows{k}.model_name, rows{k}.params.alpha, rows{k}.rank_score); end
-best = rows{1}; disp(best.sample_ids(1:3)); disp([best.y_true(1:3), best.y_pred(1:3)])
+result.models.sort().table('columns', {'name', 'params.alpha', 'cv.rmse'})
+rows = result.best.predictions('cv');
+disp(rows.sample_ids(1:3)); disp([rows.measured(1:3), rows.predicted(1:3)])
 ```
 
 :::
@@ -57,28 +55,29 @@ best = rows{1}; disp(best.sample_ids(1:3)); disp([best.y_true(1:3), best.y_pred(
 :sync: javascript
 
 ```javascript
-import { run, results } from 'nirs4all';
+import { run } from 'nirs4all';
 
 const result = await run('ridge.recipe.json', 'dataset.json', { random_state: 17 });
-const rows = await results(result, 'top', { n: 2 });
-for (const row of rows) console.log(row.model_name, row.params.alpha, row.rank_score);
-console.log(rows[0].sample_ids.slice(0, 3), rows[0].y_true.slice(0, 3), rows[0].y_pred.slice(0, 3));
+for (const line of await result.models.sort().table(['name', 'params.alpha', 'cv.rmse'])) console.log(line);
+const rows = result.best.predictions('cv');
+console.log((await rows.sample_ids).slice(0, 3), (await rows.measured).slice(0, 3), (await rows.predicted).slice(0, 3));
 ```
 
 :::
 
 ::::
 
-**Expected result:** two rows, one for each `alpha`. The predictions of the best row are those of the cross-validation: each scan was predicted by a model that did not see its seed.
+**Expected result:** two models, one for each `alpha`. The predictions of the best one are those of the cross-validation: each scan was predicted by a model that did not see its seed.
 
-In Python, `result` has these members, and {doc}`/reference/predictions_api` lists the others:
+A result has the same members in each language, and {doc}`/reference/predictions_api` lists the others:
 
 | Member | What it says | Check |
 |---|---|---|
-| `cv_best`, `cv_best_score` | The candidate that won the cross-validation, and its score | This score chose the recipe, so it is a little optimistic |
-| `final`, `final_score` | The model that learned on all the training rows, and its score on the test rows | It is `nan` without test rows |
-| `top(n)` | The best rows, by the validation score | The metric, and what one row is |
-| `warnings`, `notices` | What Core says about the run, and what it set for you | Read them before the scores |
+| `best` | The model that won the cross-validation | How many models were compared |
+| `best.score("cv.rmse")` | The error of the folds | This score chose the recipe, so it is a little optimistic |
+| `best.score("test.rmse")` | The error, on the test rows, of the model that learned on all the training rows | It is missing without test rows |
+| `models` | All the models: sort, filter, compare, or ask for a table | Choose with a `cv` score, never with a `test` score |
+| `warnings`, `notices` | What nirs4all says about the run, and what it set for you | Read them before the scores |
 
 A missing test score is no failure: the data had no test rows.
 
@@ -98,7 +97,7 @@ A missing test score is no failure: the data had no test rows.
 | Scores of the folds | How much they vary | The size of the folds |
 | Confusion matrix, for classes | Which classes are mixed up | The number of rows of each class |
 
-{doc}`/user_guide/visualization/prediction_charts` draws them in Python. In the other languages, use `chart`: {doc}`languages`.
+`result.best.chart("measured_predicted", file="chart.svg")` draws the first one. {doc}`/user_guide/visualization/prediction_charts` lists the charts, which have the same names in each language.
 
 ## Keep the runs
 
@@ -107,6 +106,7 @@ Python, Octave and Node.js keep each run in a workspace: the folder `workspace` 
 | You want to… | Keep… |
 |---|---|
 | Predict new samples | The model, `model.n4a` |
+| Read one run again | The result, with `result.save("wheat.zip")` |
 | Explain or compare the runs | The workspace |
 | Run the work again | The data, the recipe, the seed and the versions |
 

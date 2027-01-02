@@ -22,6 +22,7 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.models.meta import BranchScope, MetaModel, StackingConfig
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.parity
 
@@ -78,13 +79,13 @@ def cohort() -> tuple[SpectroDataset, np.ndarray, np.ndarray]:
 
 
 def _assert_fold_rows(rows: list[dict[str, Any]], expected: dict[str, tuple[np.ndarray, np.ndarray]]) -> None:
-    folds = {str(row["fold_id"]): row for row in rows if row["partition"] == "val" and str(row["fold_id"]).removeprefix("fold").isdigit()}
+    folds = {str(row["fold"]): row for row in rows if row["partition"] == "cv" and str(row["fold"]).removeprefix("fold").isdigit()}
     assert folds.keys() == expected.keys()
     for fold, (validation, points) in expected.items():
         by_sample = dict(zip(validation.tolist(), np.ravel(points), strict=True))
-        assert sorted(folds[fold]["sample_indices"]) == sorted(by_sample)
+        assert sorted(folds[fold]["positions"]) == sorted(by_sample)
         np.testing.assert_allclose(
-            np.ravel(folds[fold]["y_pred"]), [by_sample[sample] for sample in folds[fold]["sample_indices"]], rtol=1e-9,
+            np.ravel(folds[fold]["predicted"]), [by_sample[sample] for sample in folds[fold]["positions"]], rtol=1e-9,
         )
 
 
@@ -105,21 +106,21 @@ def test_every_meta_level_scores_nested_oof_and_the_refit_replays(tmp_path, coho
     stack = _NestedStack(x_train, y_train, [lambda: Ridge(alpha=5.0)], _LEVEL_ALPHAS)
     with nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
         for level, name in enumerate(["Ridge", *(f"meta{level}" for level in range(1, levels + 1))]):
-            (average,), (test,) = (result.filter(model_name=name, partition=part, fold_id=fold) for part, fold in (("val", "avg"), ("test", "final")))
-            assert average["val_score"] == pytest.approx(_rmse(stack.cross_validate(level, folds), y_train), rel=1e-9)
-            assert test["test_score"] == pytest.approx(_rmse(stack.refit(level, folds, x_test), y_test), rel=1e-9)
-        rows = result.filter(model_name=source)
+            (average,), (test,) = (lines(result, name=name, partition=part, fold=fold) for part, fold in (("cv", "folds"), ("test", "refit")))
+            assert average["score"] == pytest.approx(_rmse(stack.cross_validate(level, folds), y_train), rel=1e-9)
+            assert test["score"] == pytest.approx(_rmse(stack.refit(level, folds, x_test), y_test), rel=1e-9)
+        rows = lines(result, name=source)
         _assert_fold_rows(rows, {
             f"fold{fold}": (validation, stack.predict(levels, train, x_train[validation]))
             for fold, (train, validation) in enumerate(folds)
         })
-        assert result.cv_best_score == pytest.approx(_rmse(stack.cross_validate(levels, folds), y_train), rel=1e-9)
+        assert result.best.score() == pytest.approx(_rmse(stack.cross_validate(levels, folds), y_train), rel=1e-9)
         expected = stack.refit(levels, folds, x_test).ravel()
-        (final,) = [row for row in rows if row["partition"] == "test" and row["fold_id"] == "final"]
-        assert list(final["sample_indices"]) == list(range(_N_TRAIN, len(y)))
-        np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=1e-9)
+        (final,) = [row for row in rows if row["partition"] == "test" and row["fold"] == "refit"]
+        assert list(final["positions"]) == list(range(_N_TRAIN, len(y)))
+        np.testing.assert_allclose(np.ravel(final["predicted"]), expected, rtol=1e-9)
         archive = result.export(tmp_path / "stack.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x_test).y_pred), expected, rtol=1e-6)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x_test).predicted), expected, rtol=1e-6)
 
 
 def test_the_scope_of_all_branches_gives_every_base_prediction_to_the_meta_learner(tmp_path, cohort) -> None:
@@ -134,12 +135,12 @@ def test_the_scope_of_all_branches_gives_every_base_prediction_to_the_meta_learn
     stack = _NestedStack(x_train, y_train, factories, (0.1,))
     other = _NestedStack(x_train, y_train, factories[:1], (0.1,))
     with nirs4all.run([splitter, *steps, {"model": meta}], dataset, workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-        rows = [row for row in result.predictions.filter_predictions() if row["model_name"] == "MetaModel_Ridge"]
+        rows = [row for row in lines(result) if row["name"] == "MetaModel_Ridge"]
         _assert_fold_rows(rows, {
             f"fold{fold}": (validation, stack.predict(1, train, x_train[validation]))
             for fold, (train, validation) in enumerate(folds)
         })
         expected = stack.refit(1, folds, x_test).ravel()
         assert np.max(np.abs(expected - other.refit(1, folds, x_test).ravel())) > 1
-        (final,) = [row for row in rows if row["partition"] == "test" and row["fold_id"] == "final"]
-        np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=1e-9)
+        (final,) = [row for row in rows if row["partition"] == "test" and row["fold"] == "refit"]
+        np.testing.assert_allclose(np.ravel(final["predicted"]), expected, rtol=1e-9)

@@ -14,6 +14,7 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.operators.models.multimodal import MultimodalRegressor
 from nirs4all.operators.transforms import RaggedSeriesEncoder
+from tests._core_reads import searches
 
 IDS = [f"s{row}" for row in range(16)]
 SPACE = {"engine": "n4m", "sampler": "grid", "n_trials": 3, "metric": "rmse"}
@@ -66,9 +67,9 @@ def test_other_training_rows_do_not_continue_a_search(tmp_path, second, change, 
     before = (folder / "s.json").read_bytes()
     FITS.clear()
     if goes_on:
-        searched = _search(second, _cohort(second, change), folder, resume=True).searches[0]["trials"]
+        searched = searches(_search(second, _cohort(second, change), folder, resume=True))[0]["trials"]
         assert len(FITS) == 2 * 3 + 3 + 1  # Two trials, then the folds and the final fit of the winner.
-        whole = _search(second, _cohort(second), tmp_path / "whole").searches[0]["trials"]
+        whole = searches(_search(second, _cohort(second), tmp_path / "whole"))[0]["trials"]
         assert [(trial["params"], trial["score"]) for trial in searched] == [(trial["params"], trial["score"]) for trial in whole]
     else:
         with pytest.raises(ValueError, match="belong to another search: .*(other data|the data that these name)"):
@@ -101,7 +102,7 @@ def test_a_search_goes_on_with_its_own_recipe_and_options(tmp_path, key, change,
             step, given = {**step, key: {**options, **train, "model_params": {"alpha": list(values)}}}, {}
         FITS.clear()
         result = nirs4all.run([KFold(3), step], (x, y), workspace_path=tmp_path / "ws", verbose=0, save_charts=False, random_state=2, **given)
-        return [[(trial["params"], trial["score"]) for trial in one["trials"]] for one in result.searches]
+        return [[(trial["params"], trial["score"]) for trial in one["trials"]] for one in searches(result)]
 
     search("one", False)
     if says is None:
@@ -126,7 +127,7 @@ def test_each_trial_starts_from_nothing_and_the_winner_from_its_fold(tmp_path):
         warnings.simplefilter("ignore")
         result = nirs4all.run([split, {"model": model(1.0), "refit_params": {"warm_start": True, "warm_start_fold": "fold1", "max_iter": 3}}], (x, y),
                               workspace_path=tmp_path, verbose=0, save_charts=False, random_state=19, tuning={**SPACE, "space": {"model__alpha": alphas}})
-    scores = {next(iter(trial["params"].values())): trial["score"] for trial in result.searches[0]["trials"]}
+    scores = {next(iter(trial["params"].values())): trial["score"] for trial in searches(result)[0]["trials"]}
 
     def score(alpha):
         errors = [np.sqrt(np.mean((model(alpha).fit(x[train], y[train]).predict(x[held]) - y[held]) ** 2)) for train, held in split.split(x)]
@@ -137,4 +138,4 @@ def test_each_trial_starts_from_nothing_and_the_winner_from_its_fold(tmp_path):
     best = min(alphas, key=score)
     source = model(best).fit(x[train], y[train])
     expected = model(best, max_iter=3).fit(x, y, coef_init=source.coef_, intercept_init=source.intercept_).predict(new)
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(result, new).y_pred), expected, rtol=1e-9)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(result, new).predicted), expected, rtol=1e-9)

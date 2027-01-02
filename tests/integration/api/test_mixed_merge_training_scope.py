@@ -8,6 +8,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
+from tests._core_reads import lines
 
 
 def test_mixed_merge_predictions_do_not_depend_on_outer_validation_targets(tmp_path: Path) -> None:
@@ -32,13 +33,13 @@ def test_mixed_merge_predictions_do_not_depend_on_outer_validation_targets(tmp_p
             workspace_path=workspace, verbose=0,
         )
         try:
-            last = result.cv_best["model_id"]
-            row, = [row for row in result.predictions.filter_predictions(partition="val", fold_id="fold2") if row["model_id"] == last]
+            last = result.best.id
+            row, = [row for row in lines(result, partition="cv", fold="fold2") if row["id"] == last]
             assert row["n_features"] == 3  # One selected prediction and two fitted PCA features.
-            np.testing.assert_array_equal(row["sample_indices"], validation)
-            np.testing.assert_array_equal(row["y_true"], targets[validation])
-            assert np.all(np.isfinite(row["y_pred"]))
-            return np.asarray(row["y_pred"])
+            np.testing.assert_array_equal(row["positions"], validation)
+            np.testing.assert_array_equal(row["measured"], targets[validation])
+            assert np.all(np.isfinite(row["predicted"]))
+            return np.asarray(row["predicted"])
         finally:
             result.close()
 

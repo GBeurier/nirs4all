@@ -55,7 +55,8 @@ nirs4all_apply_calibration(
 
 \item{training_ids, training_unit_ids}{The samples and the units of the training, to check the guarantee.}
 
-\item{row_identity}{The \code{row_identity} of the result of \code{\link[=nirs4all_predict]{nirs4all_predict()}}. It tells rows without names from the calibration rows.}
+\item{row_identity}{The \code{row_identity} of the answer of \code{nirs4all_apply_calibration()}. It tells rows without names from the
+calibration rows.}
 
 \item{model, archive}{The \code{.n4a} file of the model, and a new one that also holds the calibration.}
 

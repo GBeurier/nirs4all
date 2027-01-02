@@ -77,6 +77,7 @@ methods-dynamic = ["n4m/dynamic", "dep:libloading"]
 methods-linked = ["n4m/linked"]
 
 [dependencies]
+indexmap = "2"
 base64 = "0.23"
 crc32fast = "1.5"
 dag_ml_crate = { package = "dag-ml", version = "0.13" }

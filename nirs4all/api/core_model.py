@@ -1,7 +1,4 @@
-"""Predict with the models that Core fitted and explain them.
-
-A model of Core is the result of `nirs4all.run`, a row of this result, or its `.n4a` file.
-"""
+"""The models that Core fitted: their files, and the one that a function of nirs4all receives."""
 
 from __future__ import annotations
 
@@ -10,101 +7,68 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-import numpy as np
-import pandas as pd
-from nirs4all_core._fitted_model import FittedModel, load_model
-from nirs4all_core._native_pipeline import NativePipeline
-from nirs4all_core._results import Experiment
-from nirs4all_core._run_result import RunResult
-from nirs4all_core._step_rows import StepRows
-from nirs4all_core._workspace import Workspace
+from nirs4all_core import _models
+from nirs4all_core._models import Model
+from nirs4all_core._results import Results
 
-from nirs4all.data.dataset import real_array
-from nirs4all.hosts import PythonHost
-
-from .core_run import methods_library, record_of
-from .results import PredictResult
+from ._sdk import PythonSdk
+from ._trained import TrainedModel, trained_operator
 
 
-def core_model(source: Any, row: Any = None) -> NativePipeline | FittedModel | None:
-    """The model of Core that `source` names, or None when Core did not make it."""
+def core_model(source: Any) -> Model | None:
+    """The model that `source` is, holds or names, or None for an object of another program."""
     from .session import Session
 
     if isinstance(source, Session):
         source = source._trained()
-    if isinstance(source, Mapping) and {"run_id", "variant_id", "refit_context"} <= source.keys():
-        row, source = source, getattr(source, "run", None)
-        if source is None:
-            raise ValueError("This row does not hold its run. Pass the row as the result gives it, the result, or the `.n4a` file that `result.export` writes.")
-    if isinstance(source, Workspace):
-        if not row:
-            raise ValueError("Name the run of the workspace")
-        with TemporaryDirectory() as folder:
-            return core_model(source.export_model(row, Path(folder) / "model.n4a"))
-    if isinstance(source, Experiment):
-        source = source.path
+    if isinstance(source, Results):
+        return source._shortcut
     if isinstance(source, bytes):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "model.n4a"
             path.write_bytes(source)
-            return core_model(path, row)
+            return core_model(path)
     if isinstance(source, (str, Path)):
         if not Path(source).exists():
             raise FileNotFoundError(f"There is no model file `{source}`.")
-        source = load_model(source, methods_library_path=methods_library(), host=PythonHost())
-    if row is not None:
-        if isinstance(row, str):
-            row = {"run_id": row}
-        if isinstance(source, (NativePipeline, RunResult)):
-            return source.model_of(row)
-        raise ValueError("Give a run, its .n4a file, an experiment or a workspace with the row")
-    if isinstance(source, RunResult):
-        return source.pipeline
-    if isinstance(source, (NativePipeline, FittedModel)):
-        return source
-    return None
+        operator = trained_operator(source)
+        return _models.load_model(source, PythonSdk()) if operator is None else TrainedModel(operator)
+    return source if isinstance(source, Model) else None
 
 
-def predict(model: NativePipeline | FittedModel, data: Any, sample_ids: Any) -> PredictResult:
-    """Predict new rows and return the arrays of Core."""
-    answer = model.predict(**_given(data, sample_ids))
-    return PredictResult(
-        y_pred=np.asarray(answer["y_pred"]),
-        metadata={key: answer[key] for key in ("target_names", "unnamed_targets", "row_identity", "cut_points") if key in answer},
-        model_name=answer.get("model_name", ""),
-        sample_ids=None if answer["unnamed_matrix"] else answer["sample_ids"],
-        y_proba=np.asarray(answer["y_proba"]) if "y_proba" in answer else None,
-        class_names=answer.get("class_names"),
-        raw_values=np.asarray(answer["raw_values"]),
-    )
+def load_model(path: str | Path) -> Model:
+    """Read a fitted model from its file.
+
+    Args:
+        path: A ``.n4a`` file, an ``.onnx``, or the file or the folder that a library of Python wrote: ``.joblib``, ``.pkl``, ``.h5``,
+            ``.hdf5``, ``.keras``, ``.pt``, ``.pth`` or ``.ckpt``, or the folder of AutoGluon or of a TensorFlow SavedModel. Python runs the
+            code that such a file and the Python operators of a ``.n4a`` hold: open only a file that you trust.
+
+    Returns:
+        The model. A `.n4a` that holds results also gives its scores and predictions.
+
+    Example:
+        >>> model = nirs4all.load_model("model.n4a")
+        >>> model.predict(X_new).predicted
+    """
+    return fitted_model(Path(path), "load_model")
 
 
-def transform(model: NativePipeline | FittedModel, data: Any, step: str | None, sample_ids: Any) -> list[StepRows]:
-    """New rows after the fitted steps, for `nirs4all.transform`."""
-    return model.transform(step=step, **_given(data, sample_ids))
+def fitted_model(model: Any, function: str) -> Model:
+    """The model of Core for a function that needs one. Another object is refused."""
+    found = core_model(model)
+    if found is None:
+        raise ValueError(f"`{function}` reads the result of `nirs4all.run`, one of its models, or a `.n4a` file of `export` of nirs4all 1.11 or later.")
+    return found
 
 
-def _given(data: Any, sample_ids: Any = None) -> dict[str, Any]:
-    """New rows as a model of Core takes them."""
-    if sample_ids is not None:
-        if isinstance(data, tuple) and len(data) == 2:
-            data = {"X": data[0], "y": data[1]}
-        elif isinstance(data, (np.ndarray, pd.DataFrame, list, tuple)):
-            data = {"X": data}
-        if isinstance(data, Mapping) and "X" in data and data.get("sample_ids") is None:
-            data, sample_ids = {**data, "sample_ids": sample_ids}, None
-    if isinstance(data, np.ndarray):
-        return {"x": np.atleast_2d(real_array(data))}
-    record = dict(data) if isinstance(data, Mapping) and "schema" in data else record_of(data)
-    return {"dataset": record, "sample_ids": sample_ids}
+def export(model: Any, path: str | Path, contents: Any = "model") -> Path:
+    """Write the ``.n4a`` file of a model with its recipe. See `Model.export`.
 
-
-def name_of(model: NativePipeline) -> str:
-    """The name of the model that answers: the one that the recipe gives, or the one of its operator."""
-    from nirs4all_core._native_pipeline import _invoke
-
-    request = {"model": model._record, "request": {"name": "model_name"}}
-    return str(_invoke(model._cli, "results", request)["rows"][0]["model_name"])
+    Example:
+        >>> nirs4all.export(result, "model.n4a", contents="results")
+    """
+    return fitted_model(model, "export").export(path, contents)
 
 
 def refuse(options: Mapping[str, Any]) -> None:

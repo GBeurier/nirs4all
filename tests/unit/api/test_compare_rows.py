@@ -8,10 +8,11 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from tests._core_reads import lines
 
 
 def _rmse(row):
-    return np.sqrt(np.mean((np.ravel(row["y_true"]) - np.ravel(row["y_pred"])) ** 2))
+    return np.sqrt(np.mean((np.ravel(row["measured"]) - np.ravel(row["predicted"])) ** 2))
 
 
 @pytest.fixture(scope="module")
@@ -24,15 +25,16 @@ def result():
 
 
 def test_two_branches_compare_on_the_same_samples(result):
-    [answer] = result.compare({"branch_name": "raw"}, {"branch_name": "flat"})
-    raw, flat = (_rmse(result.filter(branch_name=name, partition="val", fold_id="avg")[0]) for name in ("raw", "flat"))
-    assert answer["difference"] == pytest.approx(raw - flat)
-    assert answer["n_rows"] == answer["n_units"] == 30
+    raw, flat = (_rmse(lines(result, branch=name, partition="cv", fold="folds")[0]) for name in ("raw", "flat"))
+    (reference,) = result.models.filter(branch="flat")
+    answer = result.models.compare(reference.id, "cv.rmse", random_state=0)
+    assert answer["difference"].tolist() == pytest.approx([raw - flat])
+    assert answer["n"].tolist() == [30]
 
 
 def test_the_scores_of_the_folds_have_a_mean_for_each_branch(result):
-    summary = {row["branch_name"]: row["scores"]["rmse"] for row in result.score_summary(metrics="rmse")}
+    table = result.models.summary("branch", "cv.rmse", folds=True)
+    summary = {branch: (count, mean, sd) for branch, count, mean, sd in zip(table["branch"], table["count"], table["mean"], table["sd"], strict=True)}
     for name in ("raw", "flat"):
-        folds = [_rmse(row) for row in result.filter(branch_name=name, partition="val") if row["fold_id"].startswith("fold")]
-        assert summary[name]["count"] == 3
-        assert (summary[name]["mean"], summary[name]["sd"]) == pytest.approx((np.mean(folds), np.std(folds)))
+        folds = [_rmse(row) for row in lines(result, branch=name, partition="cv") if row["fold"].startswith("fold")]
+        assert summary[name] == pytest.approx((3, np.mean(folds), np.std(folds)))

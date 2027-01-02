@@ -80,7 +80,7 @@ model = MultimodalRegressor(
     Ridge(),
 )
 result = nirs4all.run([KFold(3), {"model": model}], data)
-print(result.cv_best_score)
+print(result.best.score("cv.rmse"))
 ```
 
 `MultimodalRegressor` gives one transform for each source, then one model on their
@@ -211,8 +211,8 @@ result = nirs4all.run(
     [pipeline(PLSRegression(n_components=5)), pipeline(RandomForestRegressor(n_estimators=100, random_state=0))],
     {"X": [spectra, markers], "y": y},
 )
-for row in result.top(2, fold_id="avg"):
-    print(row["model_name"], round(row["val_score"], 3))
+for model in result.models.top(2):
+    print(model.name, round(model.score("cv.rmse"), 3))
 ```
 
 ## Sources and Branches

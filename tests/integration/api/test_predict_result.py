@@ -14,7 +14,7 @@ from sklearn.svm import SVR
 
 import nirs4all
 from nirs4all.operators.models.meta import MetaModel
-from tests._core_reads import predict_stored
+from tests._core_reads import lines, numbers, predict_stored
 
 roles = pytest.importorskip("n4m.roles")
 
@@ -74,12 +74,12 @@ def test_a_stack_predicts_from_every_place(tmp_path, name) -> None:
     data, new = ([X, OTHER], {"X": [X[NEW], OTHER[NEW]]}) if "sources" in options else (X, X[NEW])
     result = nirs4all.run([KFold(3), *steps], (data, target, {"train": 48}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0)
 
-    predicted = np.ravel(nirs4all.predict(result, new).y_pred)
+    predicted = numbers(nirs4all.predict(result, new).predicted)
     np.testing.assert_allclose(predicted, _by_hand(bases, meta, target, **options), atol=1e-6)
-    row = result.predictions.filter_predictions(partition="test", fold_id="final", model_name=result.best["model_name"])[-1]
-    np.testing.assert_allclose(predicted, np.ravel(row["y_pred"]), atol=1e-12)
-    np.testing.assert_array_equal(np.ravel(nirs4all.predict(result.export(tmp_path / "stack.n4a"), new).y_pred), predicted)
-    np.testing.assert_array_equal(np.ravel(predict_stored(tmp_path / "workspace", result.best["run_id"], new).y_pred), predicted)
+    row = lines(result, partition="test", fold="refit", name=result.best.name)[-1]
+    np.testing.assert_allclose(predicted, np.ravel(row["predicted"]), atol=1e-12)
+    np.testing.assert_array_equal(numbers(nirs4all.predict(result.export(tmp_path / "stack.n4a"), new).predicted), predicted)
+    np.testing.assert_array_equal(numbers(predict_stored(tmp_path / "workspace", result.best.run, new).predicted), predicted)
 
 
 def test_another_process_predicts_a_stored_stack(tmp_path) -> None:
@@ -87,17 +87,17 @@ def test_another_process_predicts_a_stored_stack(tmp_path) -> None:
     np.save(tmp_path / "new.npy", X[NEW])
     script = "import sys, numpy as np, nirs4all; folder, file = sys.argv[1:]\n" \
              "found = nirs4all.predict(file, np.load(folder + '/new.npy'))\n" \
-             "np.save(folder + '/found.npy', found.y_pred)"
+             "np.save(folder + '/found.npy', found.predicted)"
     subprocess.run([sys.executable, "-c", script, str(tmp_path), str(result.export(tmp_path / "stack.n4a"))], check=True, timeout=120)
-    np.testing.assert_array_equal(np.load(tmp_path / "found.npy"), nirs4all.predict(result, X[NEW]).y_pred)
+    np.testing.assert_array_equal(np.load(tmp_path / "found.npy"), nirs4all.predict(result, X[NEW]).predicted)
 
 
 def test_a_result_is_its_best_model(tmp_path) -> None:
     result = nirs4all.run([[KFold(3), {"model": PLS}], [KFold(3), {"model": Ridge()}]], (X, Y, {"train": 48}), workspace_path=tmp_path, save_charts=False, verbose=0)
     predicted = nirs4all.predict(result, X[NEW])
     expected = nirs4all.predict(result.best, X[NEW])
-    assert predicted.model_name == expected.model_name
-    np.testing.assert_array_equal(predicted.y_pred, expected.y_pred)
+    assert predicted.model == expected.model == result.best.id
+    np.testing.assert_array_equal(predicted.predicted, expected.predicted)
 
 
 @pytest.mark.methods
@@ -109,7 +109,7 @@ def test_an_exported_native_stack_predicts(tmp_path) -> None:
     archive = result.export(tmp_path / "stack.n4a")
 
     predicted = nirs4all.predict(archive, new)
-    np.testing.assert_allclose(np.ravel(predicted.y_pred), _by_hand(bases, Ridge(), Y), atol=1e-10)
-    np.testing.assert_array_equal(predicted.y_pred, nirs4all.predict(result, new).y_pred)
-    assert predicted.sample_ids == new["sample_ids"]
-    np.testing.assert_array_equal(nirs4all.load_session(archive).predict(new).y_pred, predicted.y_pred)
+    np.testing.assert_allclose(numbers(predicted.predicted), _by_hand(bases, Ridge(), Y), atol=1e-10)
+    np.testing.assert_array_equal(numbers(predicted.predicted), nirs4all.predict(result, new).predicted)
+    assert list(predicted.sample_ids) == list(new["sample_ids"])
+    np.testing.assert_array_equal(numbers(nirs4all.load_session(archive).predict(new).predicted), predicted.predicted)

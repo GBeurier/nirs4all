@@ -2,15 +2,14 @@
 R04 - Prediction Analysis & Visualization Reference
 ===================================================
 
-Reference for inspecting predictions and producing result charts with the
-public ``Predictions`` object and the ``chart`` function.
+Reference for reading predictions and drawing results with the models of a result.
 
 This reference covers:
 
-* Accessing predictions from a ``RunResult`` (``result.predictions``)
-* The charts of Core: ``top_models``, ``observed_predicted``, ``residuals``,
+* The predictions of a model (``model.predictions``)
+* The charts of Core: ``top_models``, ``measured_predicted``, ``residuals``,
   ``score_heatmap`` and ``score_distribution``
-* Their options (``metric``, ``rank_partition``, ``scope``) and their two renderers
+* Their options (``n``, ``score``, ``partition``) and their two renderers
 
 This example uses the sample files of ``sample_data/regression.yaml`` and runs
 without files by default (pass ``--plots`` to save the charts).
@@ -26,7 +25,6 @@ Difficulty: **
 import argparse
 
 import nirs4all
-from nirs4all import chart
 
 parser = argparse.ArgumentParser(description="R04 Prediction Analysis & Visualization Reference")
 parser.add_argument("--plots", action="store_true", help="Save the charts")
@@ -64,24 +62,28 @@ result = nirs4all.run(
 )
 
 # -----------------------------------------------------------------------------
-# 2. The Predictions object lives on the result
+# 2. The predictions of the best model
 # -----------------------------------------------------------------------------
-predictions = result.predictions
-print(f"\nresult.num_predictions = {result.num_predictions}")
-print(f"best model = {result.best['model_name']}  (RMSE={result.best_rmse:.4f})")
+best = result.best
+rows = best.predictions("test")
+print(f"\n{len(result.models)} models, the best one: {best.name}  (cross-validation RMSE={best.score('cv.rmse'):.4f})")
+print(f"{len(rows)} test rows, RMSE={rows.score('rmse'):.4f}")
+print(rows.table().head())
 
 # -----------------------------------------------------------------------------
 # 3. Charts of the run. Core computes the numbers of each one
 # -----------------------------------------------------------------------------
 charts = {
-    # Predicted against observed values, and residuals, of the best models on validation
-    "top_models": chart("top_models", result, k=3),
+    # Predicted against measured values, and residuals, of the best models
+    "top_models": result.models.chart("top_models", n=3),
     # The same, ranked by R2 and with the test rows only
-    "top_models_r2_test": chart("top_models", result, k=3, metric="r2", partition="test"),
+    "top_models_r2_test": result.models.sort("cv.r2").chart("top_models", n=3, partition="test"),
     # One cell for each model and preprocessing
-    "score_heatmap": chart("score_heatmap", result, x="model", y="steps"),
+    "score_heatmap": result.models.chart("score_heatmap", x="name", y="preprocessings"),
     # The scores of all folds
-    "score_distribution": chart("score_distribution", result, scope="cv"),
+    "score_distribution": result.models.chart("score_distribution", folds=True),
+    # The test rows of the best model
+    "residuals": rows.chart("residuals"),
 }
 for name, drawn in charts.items():
     print(f"{name:20} {drawn.description['title']}")

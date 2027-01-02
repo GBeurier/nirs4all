@@ -1,109 +1,70 @@
-"""Native result persistence and cold query across the Core facade."""
+"""Results kept in a folder or in one file, and opened again."""
 
 from __future__ import annotations
 
-import hashlib
-import importlib.util
-import json
+import csv
 import os
-import sys
-import tempfile
-import unittest
-from pathlib import Path
-from unittest.mock import patch
 
-from nirs4all_core._results import open_experiment, save_experiment
-from test_native_pipeline import saved_run
+import numpy as np
+import pytest
+from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._predictions import predictions
+from nirs4all_core._results import open_results
+from reads import everything
+from test_run_result import RIDGE, data
+
+pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
+
+TEST = ["s5", "s11", "s17", "s23"]
 
 
-@unittest.skipUnless(importlib.util.find_spec("dag_ml") and importlib.util.find_spec("nirs4all_core._native"),
-                     "optional DAG-ML binding and installed Core native extension required")
-class ExperimentTest(unittest.TestCase):
-    def setUp(self) -> None:
-        import dag_ml
+@pytest.fixture(scope="module")
+def results():
+    """A run beside two models of another program, which are wrong by 0.4 and by 0.2 on each test row."""
+    run = run_pipeline(data(), [{"model": {"class": RIDGE}}], run_id="run:saved")
+    values = np.array(data()["dataset"]["y"]["values"])[[5, 11, 17, 23]]
+    for name, error in (("one", [0.4, -0.4, 0.4, 0.4]), ("two", [0.2, 0.2, -0.2, 0.2])):
+        run = run.add(predictions(values + error, TEST), name=name)
+    return run
 
-        self._temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self._temporary.cleanup)
-        self.root = Path(self._temporary.name)
-        self.native = self.root / "native"
-        self.native.mkdir()
-        scores = {
-            "schema_version": 2,
-            "plan_id": "plan:experiment",
-            "selection_metric": "rmse",
-            "reports": [
-                {"variant_id": "variant:one", "partition": "validation", "fold_id": "fold:1", "level": "sample", "metrics": {"rmse": 0.4, "mae": 1.0, "bias": -0.0}, "row_count": 2},
-                {"variant_id": "variant:two", "partition": "validation", "fold_id": "fold:1", "level": "sample", "metrics": {"rmse": 0.2}, "row_count": 2},
-            ],
-        }
-        canonical = json.dumps(scores, sort_keys=True, separators=(",", ":"))
-        manifest = {
-            "schema_version": 2,
-            "engine": "dag-ml",
-            "run_id": "run:experiment",
-            "selected_variant_id": "variant:two",
-            "score_set_hash": hashlib.sha256(canonical.encode()).hexdigest(),
-            "files": {"score_set": "score_set.json", "predictions": "predictions.parquet"},
-        }
-        rows = [self._row("variant:one", [1.4, 2.4]), self._row("variant:two", [1.2, 2.2])]
-        dag_ml.write_native_results_v2(self.native, manifest, scores, rows)
 
-    @staticmethod
-    def _row(variant: str, predictions: list[float]) -> dict:
-        return {
-            "dataset": "fixture", "config_name": variant, "variant_id": variant,
-            "model_name": "MethodsN4MM", "partition": "validation", "fold_id": "fold:1",
-            "refit_context": "", "sample_indices": [3, 8], "sample_ids": ["s:3", "s:8"],
-            "y_true": [1.0, 2.0], "y_pred": predictions, "y_proba": [],
-            "y_true_shape": [2], "y_pred_shape": [2], "y_proba_shape": [],
-            "weights": [], "arrays_present": True, "val_score": None,
-            "test_score": None, "train_score": None, "scores": {}, "metric": "rmse",
-            "task_type": "regression", "target_width": 1, "target_names": ["y"],
-        }
+@pytest.mark.parametrize("name", ["folder", "file.zip"])
+def test_opened_results_keep_the_scores_and_the_names_of_the_samples(results, tmp_path, name):
+    opened = open_results(results.save(tmp_path / name))
+    given = opened.models.filter(name=["one", "two"]).sort("test.rmse")
+    assert [model.name for model in given] == ["two", "one"]
+    assert [model.score("test.rmse") for model in given] == pytest.approx([0.2, 0.4])
+    for model in given:
+        assert sorted(model.predictions("test").sample_ids.tolist()) == sorted(TEST)
+    with pytest.warns(UserWarning, match="There is no score `cv.rmse`"):
+        assert np.isnan(given[0].score("cv.rmse"))
+    np.testing.assert_equal(everything(opened), everything(results))
+    x = np.eye(5)
+    np.testing.assert_array_equal(opened.models.filter(name="ridge")[0].predict(x).predicted, results.models.filter(name="ridge")[0].predict(x).predicted)
+    with pytest.raises(ValueError, match="these results have no fitted model for it"):
+        given[0].predict(x)
 
-    def _trained(self) -> tuple[Path, Path]:
-        """The result files and the model of one run."""
-        return saved_run(self.root / "trained", "run:trained")
 
-    def test_reopen_preserves_native_scores_and_sample_identities(self) -> None:
-        with patch.dict(sys.modules, {"dag_ml": None}):
-            experiment = save_experiment(
-                self.native, self.root / "saved", run_id="run:experiment", winner_variant_id="variant:two",
-            )
-            reopened = open_experiment(experiment.path)
-        self.assertEqual(reopened.summary()["variant_ids"], ["variant:one", "variant:two"])
-        self.assertEqual(reopened.winner_variant_id, "variant:two")
-        self.assertEqual([report["metrics"]["rmse"] for report in reopened.compare()], [0.4, 0.2])
-        self.assertEqual(reopened.predictions(variant_id="variant:two")[0]["sample_ids"], ["s:3", "s:8"])
-        self.assertEqual(reopened.predictions(variant_id="variant:two")[0]["y_pred"], [1.2, 2.2])
-        self.assertEqual(reopened.compare(partition="test"), [])
+def test_a_page_has_the_report(results, tmp_path):
+    page = results.save(tmp_path / "results.html").read_text(encoding="utf-8")
+    assert all(name in page for name in ("ridge", "one", "two", "<svg"))
 
-    def test_queries_are_independent_and_export_keeps_native_scopes(self) -> None:
-        saved = save_experiment(self.native, self.root / "saved", run_id="run:experiment", winner_variant_id="variant:two")
-        scores = saved.compare()
-        scores[0]["metrics"]["rmse"] = 999.0
-        rows = saved.predictions()
-        rows[0]["sample_ids"][0] = "changed"
-        rows[0]["y_pred"][0] = 999.0
-        self.assertEqual(saved.compare()[0]["metrics"]["rmse"], 0.4)
-        self.assertEqual(saved.predictions()[0]["sample_ids"], ["s:3", "s:8"])
-        target = saved.export(self.root / "scores.json", kind="scores", variant_id="variant:two")
-        exported = json.loads(target.read_text())
-        self.assertEqual(exported[0]["fold_id"], "fold:1")
-        self.assertEqual(exported[0]["metrics"], {"rmse": 0.2})
-        with self.assertRaisesRegex(ValueError, "score export filters"):
-            saved.export(target, kind="scores", fold_id="fold:1")
-        with self.assertRaisesRegex(ValueError, "kind"):
-            saved.export(target, kind="folds")
-        with self.assertRaises(FileExistsError):
-            saved.export(target, kind="scores")
-        with self.assertRaises(KeyError):
-            saved.predictions(variant_id="variant:missing")
 
-    @unittest.skipUnless(os.environ.get("N4M_LIBRARY_PATH"), "requires the Methods runtime")
-    def test_model_archive_path(self) -> None:
-        native, archive = self._trained()
-        manifest = json.loads((native / "manifest.json").read_text())
-        saved = save_experiment(native, self.root / "model", run_id=manifest["run_id"],
-                                winner_variant_id=manifest["selected_variant_id"], model_archive=archive)
-        self.assertEqual(open_experiment(saved.path).model_archive, saved.path / "model.n4a")
+def test_a_changed_table_changes_no_result_and_a_written_one_has_the_same_numbers(results, tmp_path):
+    table = results.models.table(columns=["name", "test.rmse"])
+    table.loc[:, "test.rmse"] = 999.0
+    (one,) = results.models.filter(name="one")
+    assert one.score("test.rmse") == pytest.approx(0.4)
+    path = results.models.filter(name="two").save(tmp_path / "scores.csv", "table", columns=["name", "test.rmse"])
+    with path.open(encoding="utf-8", newline="") as file:
+        (line,) = csv.DictReader(file)
+    assert line["name"] == "two" and float(line["test.rmse"]) == pytest.approx(0.2)
+    with pytest.raises(ValueError, match="no model has the id `missing`"):
+        results.models.get("missing").score()
+
+
+def test_a_folder_of_something_else_stays(results, tmp_path):
+    (tmp_path / "notes.txt").write_text("mine")
+    with pytest.raises(ValueError, match="exists and holds no results"):
+        results.save(tmp_path)
+    assert [path.name for path in tmp_path.iterdir()] == ["notes.txt"]

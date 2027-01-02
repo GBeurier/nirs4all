@@ -19,11 +19,11 @@ expect:
   outcome: run
   anchor: anchors/native.validation_rows.holdout.json
   warnings: ["The 2 folds of the dataset are not used: the partition `val` of the dataset decides."]
-  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-12}
+  selection: {score: validation.rmse, atol: 1.0e-12}
   oof: {atol: 1.0e-12}
   scores: {kind: regression, atol: 1.0e-12}
   fit_scope: {folds: validation, refit: fold_train}
   replay: {atol: 1.0e-12}
   cross_host:
-    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    fields: [recipe_id, dataset_id, folds_id]
     numeric_atol: 0.0

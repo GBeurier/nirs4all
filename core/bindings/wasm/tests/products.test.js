@@ -7,7 +7,7 @@ import * as ort from 'onnxruntime-web';
 import * as nirs4all from '../src/index.js';
 import {
   load_dag_ml_data_wasm, load_dag_ml_wasm, load_data_io_wasm, load_datasets_wasm, load_methods_wasm, load_pipeline_definition, methods_wasm,
-  portable_class_names, upstreams,
+  upstreams,
 } from '../src/index.js';
 
 const { inspect_onnx_linear, predict_onnx_linear, write_onnx_linear } = nirs4all;
@@ -55,9 +55,7 @@ pipeline:
       n_components: 2
 `, { methods: roleMethods });
   assert.deepEqual(jsonPipeline, yamlPipeline);
-  assert.deepEqual(await portable_class_names(jsonPipeline), [
-    'n4m:preprocessing.scatter.snv', 'n4m:models.pls.cppls',
-  ]);
+  assert.deepEqual([jsonPipeline.pipeline[0], jsonPipeline.pipeline[1].class], ['n4m:preprocessing.scatter.snv', 'n4m:models.pls.cppls']);
   assert.equal(jsonPipeline.pipeline[1].params.n_components, 2);
 });
 
@@ -65,7 +63,6 @@ test('class names pass through the Methods module supplied by the page', async (
   const definition = await load_pipeline_definition({ dsl: { steps: roleRecipe.pipeline } }, { methods: roleMethods });
   assert.deepEqual(definition.pipeline, roleRecipe.pipeline);
   await assert.rejects(load_pipeline_definition({ pipeline: ['n4m:not.a.method'] }, { methods: roleMethods }), /not.a.method/);
-  assert.deepEqual(await portable_class_names([{ class: 'sklearn.linear_model.Ridge' }]), ['sklearn.linear_model.Ridge']);
 });
 
 test('ONNX linear prediction requires a caller runtime and rejects unsupported byte buffers', async () => {
@@ -138,12 +135,9 @@ test('neural WASM prediction preserves row and target order', async () => {
     sample_ids: input.sample_ids, feature_names: input.feature_names, input_representation: input.input_representation,
   };
   const rows = await nirs4all.predict(archive, request, { ort });
-  assert.equal(rows.profile, request.profile);
-  assert.deepEqual(rows.sample_ids, request.sample_ids);
-  assert.deepEqual(rows.target_names, info.target_names);
-  assert.equal(rows.container_sha256, info.container_sha256);
-  assert.deepEqual(rows.y_pred, rows.raw_values);
-  assert.deepEqual(rows.y_pred.map(row => row.length), [2, 2]);
+  assert.deepEqual(await rows.sample_ids, request.sample_ids);
+  const { y1, y2 } = await rows.predicted;
+  assert.deepEqual((await rows.targets).map(({ name }) => name), info.target_names);
   await assert.rejects(nirs4all.predict(archive, request), /explicit onnxruntime-web/);
   const fromRows = changes => nirs4all.predict(archive, { ...request, ...changes }, { ort });
   await assert.rejects(fromRows({ X: [[1, 2], [3]] }), /same length/);
@@ -159,7 +153,7 @@ test('neural WASM prediction preserves row and target order', async () => {
   for (const key of ['target_names', 'output_representation', 'model_fingerprint', 'container_sha256', 'graph_sha256']) {
     assert.deepEqual(result[key], info[key]);
   }
-  assert.deepEqual(rows.y_pred.flat(), [...result.values]);
+  assert.deepEqual([y1[0], y2[0], y1[1], y2[1]], [...result.values]);
   assert.ok(result.values instanceof Float32Array);
   expected.forEach((value, i) => assert.ok(Math.abs(value - result.values[i]) <= 2e-6));
   await assert.rejects(predict_onnx_neural(archive, input, { ort }), /finite float32/);
@@ -190,8 +184,10 @@ test('fitted centering preserves differences below float32 resolution', async ()
   const typed = await predict_onnx_neural(archive, {
     ...request, values: Float64Array.from(X.flat()), shape: [2, 5],
   }, { ort });
-  assert.deepEqual(rows.y_pred.flat(), [...typed.values]);
-  assert.notDeepEqual(rows.y_pred[0], rows.y_pred[1]);
+  // One column for each target, and the typed values go row after row.
+  const columns = Object.values(await rows.predicted), width = columns.length;
+  columns.forEach((cells, at) => assert.deepEqual([...cells], [...typed.values].filter((_, i) => i % width === at)));
+  assert.ok(columns.some((cells) => cells[0] !== cells[1]));
   expected.flat().forEach((value, i) => assert.ok(Math.abs(value - typed.values[i]) <= 2e-6));
 });
 

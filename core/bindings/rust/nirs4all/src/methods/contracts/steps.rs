@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
-use dag_ml_core::{ExternalDataPlanEnvelope, FoldId, SampleRelationSet, Shared};
+use dag_ml_core::{ExternalDataPlanEnvelope, FoldId, SampleRelationSet, Shared, SplitFoldIndices};
 
 /// One operator of a recipe, with the inputs of its fit beside its parameters.
 #[derive(Clone, Debug, Default)]
@@ -14,6 +14,11 @@ pub struct MethodStep {
     pub fit_inputs: BTreeMap<String, Value>,
     pub allow_training_rows_in_artifact: bool,
     pub augmentation_policy: Option<dag_ml_core::policy::AugmentationPolicy>,
+}
+
+/// The refusal of a fitted state with training rows that the user did not accept.
+pub(crate) fn keeps_training_rows(method_id: &str) -> String {
+    format!("{method_id} retains training rows; write `allow_training_rows_in_artifact: true` in its parameters to accept them in the model file")
 }
 
 impl MethodStep {
@@ -88,10 +93,7 @@ impl MethodStep {
         if method.capabilities.contains("retains_training_rows")
             && !self.allow_training_rows_in_artifact
         {
-            return Err(format!(
-                "{} retains training rows; write `allow_training_rows_in_artifact: true` in its parameters to accept them in the model file",
-                self.method_id
-            ));
+            return Err(keeps_training_rows(&self.method_id));
         }
         let mut params = self.bound_params(targets)?;
         let declared = super::FitDeclarations::parse(method, &params).map_err(|e| e.to_string())?;
@@ -244,8 +246,8 @@ pub struct TrainingFacts {
     /// `input_sample_ids` audit; `None` uses relation order. Declared fold
     /// indices and result rows are numbered by it.
     pub input_sample_ids: Option<Vec<String>>,
-    /// IO-declared (train, validation) indices; retain their exact order.
-    pub declared_folds: Vec<(Vec<i64>, Vec<i64>)>,
+    /// The places of the rows of each declared fold, in the order of IO.
+    pub declared_folds: Vec<SplitFoldIndices>,
     /// One name per declared fold when the caller lists the folds. These folds
     /// may validate a row several times or never. Empty for IO-declared folds.
     pub declared_fold_ids: Vec<FoldId>,

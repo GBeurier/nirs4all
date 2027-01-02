@@ -36,4 +36,4 @@ def test_a_dictionary_of_settings_is_refused(steps: Any, tmp_path: Path) -> None
 def test_the_regressor_keeps_its_settings(tmp_path: Path) -> None:
     expected = catboost.CatBoostRegressor(**SETTINGS).fit(X[:45], Y[:45]).predict(X[45:])
     with nirs4all.run([KFold(3), catboost.CatBoostRegressor(**SETTINGS)], (X, Y, {"train": 45}), workspace_path=tmp_path / "ws", verbose=0) as result:
-        assert result.best["test_score"] == pytest.approx(root_mean_squared_error(Y[45:], expected), abs=1e-6)
+        assert result.best.score(partition="test") == pytest.approx(root_mean_squared_error(Y[45:], expected), abs=1e-6)

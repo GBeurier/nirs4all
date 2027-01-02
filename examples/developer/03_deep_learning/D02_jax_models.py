@@ -136,8 +136,8 @@ result = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nJaxMLPRegressor predictions: {result.num_predictions}")
-print(f"Best score: {result.best_score:.4f}")
+print(f"\nJaxMLPRegressor models: {len(result.models)}")
+print(f"Best RMSE in cross-validation: {result.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 2: JIT Compilation Benefits
@@ -240,8 +240,8 @@ result = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nnicon_jax predictions: {result.num_predictions}")
-print(f"Best score: {result.best_score:.4f}")
+print(f"\nnicon_jax models: {len(result.models)}")
+print(f"Best RMSE in cross-validation: {result.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 4: Model Comparison via Branching
@@ -279,8 +279,8 @@ result = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nModel comparison predictions: {result.num_predictions}")
-branches = result.predictions.get_unique_values('branch_name')
+print(f"\nCompared models: {len(result.models)}")
+branches = [model.branch for model in result.models]
 print(f"Branches: {branches}")
 
 # =============================================================================

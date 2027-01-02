@@ -40,8 +40,7 @@ fn each_recipe_runs_on_each_dataset_which_has_its_own_ranking() {
     let ridge = recipe("ridge", "n4m:models.regularized.ridge");
     let pls = recipe("pls", "n4m:models.pls.pls_regression");
     let record = run(json!({"datasets": datasets, "pipelines": [ridge, pls]})).unwrap();
-    assert_eq!(record["schema"], RUNS_SCHEMA);
-    assert_eq!(record["runs"].as_array().unwrap().len(), 4);
+    assert_eq!(record.0.runs.len(), 4);
     let stores = &record.0.stores;
     let named = stores.iter().map(|store| {
         let run = &store.run;
@@ -118,8 +117,17 @@ fn a_recipe_without_a_model_does_not_run_beside_one_that_has_a_model() {
         );
     }
     let runs = of(json!([scale, scale])).unwrap();
-    assert_eq!(runs["runs"].as_array().unwrap().len(), 2);
-    assert!(runs.0.stores.is_empty());
+    assert_eq!(runs.0.runs.len(), 2);
+    for (run, store) in runs.0.runs.iter().zip(&runs.0.stores) {
+        assert!(run.models.is_empty() && run.rows.is_some());
+        assert!(store.models.is_empty() && store.failures.is_empty());
+    }
+    // Each recipe has its line, with no model.
+    let lines = runs.ask(json!([]), json!({"what": "runs"})).unwrap();
+    assert_eq!(cells(&lines, "n_models"), [0, 0]);
+    let one = run(json!({"dataset": data(), "pipeline": scale})).unwrap();
+    let line = one.ask(json!([]), json!({"what": "runs"})).unwrap();
+    assert_eq!(cells(&line, "n_models"), [0]);
 }
 
 #[test]
@@ -327,10 +335,15 @@ fn a_recipe_that_fails_in_cross_validation_leaves_the_others() {
     let datasets = json!([{"dataset": data()}, {"dataset": data()}]);
     let record = json!({"datasets": datasets, "pipelines": [large, ridge]});
     let record = run(record).unwrap();
-    assert_eq!(record["runs"].as_array().unwrap().len(), 2);
-    let ids = record.0.stores.iter().map(|store| store.run.id.as_str());
-    assert_eq!(ids.collect::<Vec<_>>(), ["run:many.2", "run:many.4"]);
-    let failed = record["failed"].as_array().unwrap();
+    let worked = |works: bool| {
+        let runs = record.0.runs.iter().zip(&record.0.stores);
+        let runs = runs.filter(move |(run, _)| run.models.is_empty() != works);
+        runs.map(|(_, store)| store.run.id.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(worked(true), ["run:many.2", "run:many.4"]);
+    assert_eq!(worked(false), ["run:many.1", "run:many.3"]);
+    let failed = &record.0.failed;
     let places = failed
         .iter()
         .map(|pair| (&pair["dataset"], &pair["pipeline"]));
@@ -342,7 +355,31 @@ fn a_recipe_that_fails_in_cross_validation_leaves_the_others() {
         "{message}"
     );
     assert!(message.contains("pls_regression"), "{message}");
-    let warning = record["warnings"][0].as_str().unwrap();
+    // The results say so too, after they were saved and read again.
+    let results = crate::open_results::OpenResults::of_run(record.0.clone());
+    let place = tempfile::tempdir().unwrap();
+    let saved = place.path().join("results");
+    results.save(&saved).unwrap();
+    let read = crate::open_results::OpenResults::open(&saved).unwrap();
+    for results in [
+        &results,
+        &read,
+        &crate::open_results::OpenResults::join(&[&read]),
+    ] {
+        let ask = |what: &str| {
+            let question = json!({"ask": {"what": what}});
+            results
+                .ask(&serde_json::from_value(question).unwrap())
+                .unwrap()
+        };
+        let told = ask("facts").record["warnings"].clone();
+        assert!(told
+            .as_array()
+            .unwrap()
+            .contains(&json!(record.0.warnings[0])));
+        assert_eq!(ask("failures").tables[0].rows, 2);
+    }
+    let warning = &record.0.warnings[0];
     let start =
         "2 of 4 recipes failed and are not in the comparison: pipelines[0] on datasets[0] (";
     assert!(warning.starts_with(start), "{warning}");
@@ -351,9 +388,48 @@ fn a_recipe_that_fails_in_cross_validation_leaves_the_others() {
         "{warning}"
     );
 
+    // The results tell the failures, also after their folder is opened again.
+    let folder = tempfile::tempdir().unwrap();
+    let place = folder.path().join("results");
+    crate::run_folder::save(&record.0, &place).unwrap();
+    let asked = json!({"select": [], "ask": {"what": "failures"}});
+    for results in [record.0.results(), crate::run_folder::open(&place).unwrap()] {
+        let answer = crate::ask::ask_json(&results, &asked.to_string()).unwrap();
+        assert_eq!(cells(&answer, "run"), ["run:many.1", "run:many.3"]);
+        assert_eq!(cells(&answer, "stage"), ["recipe", "recipe"]);
+        assert_eq!(cells(&answer, "message")[0], message);
+        assert_eq!(results.stores[0].run.warnings, [message]);
+        assert_eq!(results.stores[0].run.name, "large");
+        assert!(results.stores[1].run.warnings.is_empty());
+    }
+
     // The first error is the one of the call when nothing worked.
     let record = json!({"datasets": [{"dataset": data()}], "pipelines": [large]});
     assert_eq!(run(record).unwrap_err().message, message);
+}
+
+/// What to keep of each run is beside `datasets`, as the options of a run are.
+#[test]
+fn a_call_says_once_what_each_run_keeps() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let ridge = recipe("ridge", "n4m:models.regularized.ridge");
+    let pls = recipe("pls", "n4m:models.pls.pls_regression");
+    let mut asked = json!({"datasets": [{"dataset": data()}], "pipelines": [ridge, pls],
+        "keep_predictions": "all", "keep_models": "all"});
+    let record = run(asked.clone()).unwrap();
+    for (one, store) in record.0.runs.iter().zip(&record.0.stores) {
+        let train = |line: &Value| line["partition"] == "train" && line["fold"] == "fold0";
+        assert!(crate::test_results::lines(store).iter().any(train));
+        let bundle = &one.models[0].package().unwrap().execution_bundle;
+        let mut artifacts = bundle.refit_artifacts.iter();
+        assert!(artifacts.any(|artifact| artifact.fold_id.is_some()));
+    }
+    asked["datasets"][0]["keep_models"] = json!("refit");
+    let error = run(asked).unwrap_err();
+    let expected = "datasets[0]: keep_models were given twice";
+    assert!(error.message.contains(expected), "{error}");
 }
 
 #[test]

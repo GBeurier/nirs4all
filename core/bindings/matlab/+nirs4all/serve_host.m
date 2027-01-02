@@ -12,9 +12,9 @@ while true
     call = nirs4all.internal.fromJSON(text, 'makeValidName', false);
     x = numbers(sizes(2), call.rows.x); y = numbers(sizes(3), call.rows.y);
     state = uint8([]); if sizes(4) >= 0, state = fread(stdin, sizes(4), 'uint8=>uint8'); end
-    fields = struct(); block = [];
+    fields = struct(); block = []; metric = isfield(call.task, 'role') && isequal(call.task.role, 'metric');
     try
-        if ~any(strcmp(call.action, {'release', 'render'})), made = controllerOf(call.operator); end
+        if ~metric && ~any(strcmp(call.action, {'release', 'render'})), made = controllerOf(call.operator); end
         if any(strcmp(call.action, {'predict', 'predict_proba', 'transform', 'mask', 'export'})), model = fitted{call.handle}; end
         switch call.action
             case 'render'
@@ -29,7 +29,10 @@ while true
                     block = bytesOf(picture, fields.result);
                 end
             case 'describe'
-                if ~isempty(made), fields.operator = described(made, call.operator, completed(made, call)); end
+                if metric
+                    if isMetric(call.operator), fields.operator = struct('roles', {{}}, 'library', libraryOf(call.operator)); end
+                elseif ~isempty(made), fields.operator = described(made, call.operator, completed(made, call)); end
+            case 'score', fields.result = nirs4all.internal.scored(call.operator, call.params, y, x, call.rows);
             case 'split'
                 [model, fields] = learned(made, call, x, y);
                 fields.folds = cellfun(@foldRows, model.state, 'UniformOutput', false);
@@ -56,6 +59,11 @@ while true
     end
     answer(fields, block);
 end
+end
+
+% A metric is an anonymous function, an object with a method score, or a function on the path.
+function found = isMetric(name)
+found = strcmp(name, 'anonymous') || any(name == '.') || any(exist(name) == [2 3 5 103]) || exist(name, 'class') == 8;
 end
 
 % The controller of a function, or [] when Octave has no such function.
@@ -96,12 +104,23 @@ else
         params{end+1} = struct('name', one{1}, 'type', 'any', 'default', made.params.(one{1})); %#ok<AGROW>
     end
 end
-operator = struct('roles', {roles}, 'capabilities', {capabilities}, 'params', {params}, 'library', NaN, ...
+operator = struct('roles', {roles}, 'capabilities', {capabilities}, 'params', {params}, 'library', libraryOf(name), ...
     'inputs', struct('y', y, 'groups', 'optional', 'sample_weight', learns{made.weights + 1}));
 if made.metadata_only, operator.inputs = struct('x', 'none', 'y', 'none', 'metadata', 'required'); end
 if isa(made.columns, 'function_handle'), made.columns = made.columns(given); end
 if ~isempty(made.columns), operator.columns = made.columns; end
 if exist(name) == 2, digest = hash('sha256', fileread(which(name))); operator.code = digest(1:12); end
+end
+
+% The package of a function with its version, or Octave for its own functions. NaN for a file of the user.
+function library = libraryOf(name)
+library = NaN; file = '';
+if any(exist(name) == [2 3]), file = which(name); end
+inside = @(folder) ~isempty(folder) && strncmp(file, [folder filesep], numel(folder) + 1);
+for one = pkg('list')
+    if inside(one{1}.dir) || inside(one{1}.archprefix), library = [one{1}.name ' ' one{1}.version]; return; end
+end
+if exist(name) == 5 || inside(matlabroot), library = ['Octave ' version()]; end
 end
 
 % The parameters of the recipe, with the defaults of the others.

@@ -1,12 +1,12 @@
 //! What a file holds, part by part, and that a default file says nothing of its samples.
-use dag_ml_core::StatesBeside;
-use dag_ml_results::store::{Column, Fold, Kept, Labels, ModelRole};
+use dag_ml_results::store::{Column, FitState, Fold, Kept, Labels, ModelRole};
 
 use super::*;
 use crate::native_workspace::runs::tests as runs;
 use crate::open_model::{OpenModel, Retrained};
 use crate::open_results::OpenResults;
 use crate::run_output::RunOutput;
+use crate::test_fixture::{dataset as typed, request};
 
 const SCALE: &str = "n4m:preprocessing.scaling.standard_scale";
 const SNV: &str = "n4m:preprocessing.scatter.snv";
@@ -88,6 +88,177 @@ fn results_without_their_samples_name_none_of_them() {
     assert_eq!(run.samples.names, results_of_leaves().samples.names);
     assert_eq!(run.folds[0].name, "leaf-3");
     assert_eq!(run.run.recipe, results_of_leaves().run.recipe);
+}
+
+/// The model of `results_of_leaves` with two folds. The first one predicted a row, and the other
+/// failed with a message that names a batch of the laboratory.
+fn results_with_a_failed_fold() -> RunStore {
+    let mut run = results_of_leaves();
+    let fold = |name: &str, learned: [u32; 2], predicted: [u32; 2]| Fold {
+        name: name.into(),
+        learned: learned.to_vec().into(),
+        predicted: predicted.to_vec().into(),
+        ..Fold::default()
+    };
+    run.folds = vec![
+        fold("LOT-42", [0, 1], [2, 3]),
+        fold("LOT-43", [2, 3], [0, 1]),
+    ];
+    let fit = run.fits[0].clone();
+    let of_fold = |fold, state| dag_ml_results::store::Fit {
+        fold: Some(fold),
+        state,
+        ..fit.clone()
+    };
+    run.fits.retain(|fit| fit.fold.is_none());
+    run.fits.extend([
+        of_fold(0, FitState::Completed),
+        of_fold(1, FitState::Failed("LOT-43/leaf-1 measures 12.875".into())),
+    ]);
+    run.evaluations.retain(|one| one.partition != Partition::Cv);
+    let one = dag_ml_results::store::Evaluation {
+        predictor: dag_ml_results::store::Predictor::Fold(0),
+        partition: Partition::Cv,
+        rows: vec![2, 3].into(),
+        predicted: Kept::Here(Arc::new(dag_ml_results::store::Predicted {
+            values: dag_ml_core::Matrix::new(vec![1.0, 2.0], 2).unwrap(),
+            ..Default::default()
+        })),
+        ..run.evaluations[0].clone()
+    };
+    run.evaluations.insert(0, one);
+    run.scores.clear();
+    run.seal();
+    run
+}
+
+#[test]
+fn the_reason_of_a_missing_score_names_no_fold_and_repeats_no_message() {
+    let run = results_with_a_failed_fold();
+    let reasons = |run: &RunStore| -> Vec<String> {
+        let scores = run.scores.iter();
+        let found = scores.filter_map(|score| score.value.as_ref().err());
+        found.map(|reason| reason.0.clone()).collect()
+    };
+    let told = reasons(&run);
+    assert!(
+        told.iter()
+            .any(|text| text == "the fold `LOT-43` failed: LOT-43/leaf-1 measures 12.875"),
+        "{told:?}"
+    );
+    let model = opened(runs::archive("a fitted model"));
+    let extras = Extras {
+        store: Some(&run),
+        ..Extras::default()
+    };
+    let file = archive(&model, "run-one-0", &chosen(json!("model")), &extras);
+    let file = Arc::new(file.unwrap());
+    let texts = ["LOT-", "leaf-", "12.875"].map(String::from);
+    assert_eq!(found(file.archive_bytes(), &texts, &[]), [""; 0]);
+    let told = reasons(&results(&file).unwrap().unwrap());
+    let hidden = "the fold `fold1` failed: this text was left out of the file";
+    assert!(told.iter().any(|text| text.starts_with(hidden)), "{told:?}");
+}
+
+/// Two samples of two scans. The first model is wrong by -1 and +1 on the scans of each sample,
+/// and the others by their error on every scan. `joined` says that the run scores the samples.
+fn results_of_scans(joined: bool, errors: &[f64]) -> RunStore {
+    let mut run = runs::store("run:one", "corn", 3, errors);
+    run.samples.sample = Some(Labels {
+        values: ["leaf-a", "leaf-b"].map(String::from).into(),
+        codes: vec![0, 0, 1, 1].into(),
+    });
+    run.run.joins_scans = joined.then(|| dag_ml_results::store::ScanRule {
+        by: "leaf".into(),
+        ..Default::default()
+    });
+    let measured = run.samples.measured.to_rows().concat();
+    let predicted = measured.iter().zip([-1.0, 1.0, -1.0, 1.0]);
+    let predicted = predicted.map(|(value, error)| value + error).collect();
+    run.evaluations[0].predicted = Kept::Here(Arc::new(dag_ml_results::store::Predicted {
+        values: dag_ml_core::Matrix::new(predicted, 4).unwrap(),
+        ..Default::default()
+    }));
+    if let Some(other) = run.evaluations.get_mut(1) {
+        // The second model predicts the scans of the first sample alone.
+        other.rows = vec![0, 1].into();
+        let values = measured[..2].iter().map(|value| value + errors[1]);
+        other.predicted = Kept::Here(Arc::new(dag_ml_results::store::Predicted {
+            values: dag_ml_core::Matrix::new(values.collect(), 2).unwrap(),
+            ..Default::default()
+        }));
+    }
+    run.seal();
+    run
+}
+
+#[test]
+fn a_file_without_its_samples_gives_its_stored_scores_and_refuses_the_others() {
+    let model = opened(runs::archive("a fitted model"));
+    let file = |joined, errors: &[f64], contents| {
+        let run = results_of_scans(joined, errors);
+        let extras = Extras {
+            store: Some(&run),
+            ..Extras::default()
+        };
+        let file = archive(&model, "run-one-0", &chosen(contents), &extras).unwrap();
+        let store = results(&Arc::new(file)).unwrap().unwrap();
+        crate::ask::Results {
+            stores: vec![Arc::new(store)],
+            ..Default::default()
+        }
+    };
+    let asked = |results: &crate::ask::Results, unit: Option<&str>, what: Value| {
+        let mut select = vec![];
+        if let Some(unit) = unit {
+            select.push(json!({"op": "score_on", "unit": unit}));
+        }
+        let question = json!({"select": select, "ask": what}).to_string();
+        let answer = crate::ask::ask_json(results, &question)?;
+        Ok::<_, String>(format!("{} {:?}", json!(answer.record), answer.tables))
+    };
+    let score = json!({"what": "score", "score": "test.rmse"});
+
+    // By sample the two errors of the first model cancel: 0. By scan its error is 1.
+    let whole = file(true, &[0.0], json!("results"));
+    let alone = file(true, &[0.0], json!("model"));
+    for results in [&whole, &alone] {
+        for (unit, expected) in [(None, 0.0), (Some("sample"), 0.0), (Some("scan"), 1.0)] {
+            let found = asked(results, unit, score.clone()).unwrap();
+            assert!(found.contains(&format!("{expected:?}")), "{found}");
+        }
+        let all = asked(results, None, json!({"what": "scores"})).unwrap();
+        assert!(
+            all.contains("\"rmse\"") && all.contains("\"sample\""),
+            "{all}"
+        );
+    }
+    // A run that scores the scans has no score by sample: the file cannot make it.
+    let scans = file(false, &[0.0], json!("model"));
+    let found = asked(&scans, None, score.clone()).unwrap();
+    assert!(found.contains("\"value\":1.0"), "{found}");
+    let refused = asked(&scans, Some("sample"), score).unwrap();
+    assert!(
+        refused.contains("\"value\":null") && refused.contains("with the part `samples`"),
+        "{refused}"
+    );
+
+    // On the 2 scans that both models predict their errors are 1 and 0.5. A file without the rows
+    // has the same two scores, and cannot say that they are on other rows than their number.
+    for (contents, told) in [
+        ("results", "come from the 2 scans that all of them predict"),
+        ("model", "the file does not say which ones"),
+    ] {
+        let results = file(true, &[0.0, 0.5], json!(contents));
+        let question = json!({
+            "select": [{"op": "top", "n": 2, "by": "test.rmse"}],
+            "ask": {"what": "table"},
+        });
+        let answer = crate::ask::ask_json(&results, &question.to_string()).unwrap();
+        let table = format!("{:?}", answer.tables);
+        assert!(table.contains("Number([0.5, 1.0])"), "{table}");
+        assert!(table.contains(told), "{table}");
+    }
 }
 
 #[test]
@@ -295,9 +466,9 @@ fn pls(components: Value) -> Value {
 fn predicted(model: &OpenModel) -> Value {
     let row = |row: usize| (0..7).map(move |band| ((row * 7 + band) as f64 * 0.37).cos());
     let x = (0..4).map(|at| row(at).collect::<Vec<_>>());
-    let request = json!({"x": x.collect::<Vec<_>>(), "sample_ids": ["new-0", "new-1", "new-2", "new-3"],
+    let rows = json!({"x": x.collect::<Vec<_>>(), "sample_ids": ["new-0", "new-1", "new-2", "new-3"],
         "metadata": {"site": ["site-0", "site-1", "site-0", "site-1"]}});
-    let answer = model.predict(request, None, &library(), "run:new");
+    let answer = model.predict(request(rows), &library(), "run:new");
     let values = answer.unwrap()["outputs"][0]["predictions"][0]["values"].take();
     assert_eq!(values.as_array().unwrap().len(), 4);
     values
@@ -328,7 +499,7 @@ fn a_default_file_predicts_as_the_run_and_says_nothing_of_its_samples() {
         let run = folder.path().join("run");
         let output = trained(steps.clone(), &data, json!(true));
         crate::run_folder::save(&output, &run).unwrap();
-        let in_memory = OpenResults::of_run(output, StatesBeside::new());
+        let in_memory = OpenResults::of_run(output);
         let in_memory = in_memory.model(None).unwrap();
         let expected = predicted(&in_memory);
 
@@ -336,7 +507,12 @@ fn a_default_file_predicts_as_the_run_and_says_nothing_of_its_samples() {
         for (number, source) in [in_memory, of_folder].iter().enumerate() {
             let path = folder.path().join(format!("{number}.n4a"));
             let receipt = source.export(&path, &Contents::default()).unwrap();
-            assert_eq!(receipt["warnings"], json!([]), "{steps}");
+            // The branches of a site need its name.
+            let told = receipt["warnings"].as_array().unwrap();
+            let sites = steps.to_string().contains("by_metadata");
+            let of_sites = |text: &Value| text.to_string().contains("the metadata `site`");
+            assert_eq!(told.len(), usize::from(sites), "{told:?}");
+            assert!(told.iter().all(of_sites), "{told:?}");
             let (texts, numbers) = secrets(&data, data["dataset"]["task_type"].is_string());
             let bytes = std::fs::read(&path).unwrap();
             assert_eq!(found(&bytes, &texts, &numbers), [""; 0], "{steps}");
@@ -371,14 +547,14 @@ fn a_calibrated_file_names_neither_its_samples_nor_those_of_the_calibration() {
     other["dataset"]["sample_ids"] = json!(names);
     other["dataset"]["sources"][0]["sample_ids"] = json!(names);
     let calibrated = |rows: &Value, source: &Path, target: &Path| {
-        let request = json!({"dataset": rows, "options": {"coverages": [0.5]}}).to_string();
+        let rows = request(json!({"dataset": rows, "options": {"coverages": [0.5]}}));
         let place = ModelPlace {
             path: source,
             id: None,
         };
         crate::pipeline_uncertainty::calibrate(
-            &request,
-            Some(place),
+            Some(place).into(),
+            &rows,
             Some(target),
             &library(),
             "run:bench",
@@ -419,16 +595,16 @@ fn a_default_file_trains_again_in_both_modes() {
     }
     let data = field();
     let output = trained(json!([SCALE, pls(json!(2))]), &data, json!(true));
-    let first = OpenResults::of_run(output, StatesBeside::new());
+    let first = OpenResults::of_run(output);
     let first = first.model(None).unwrap();
     let file = first.archive(&Contents::default(), Vec::new()).unwrap();
     let file = OpenModel::of_bytes(file.archive_bytes().to_vec(), None, "model.n4a").unwrap();
-    for mode in ["full", "transfer"] {
-        let request = json!({"dataset": data, "mode": mode});
-        let made = file.retrain(request, &library(), "run:again").unwrap();
+    for mode in ["full", "model", "transfer"] {
+        let rows = request(json!({"dataset": data, "mode": mode}));
+        let made = file.retrain(rows, &library(), "run:again").unwrap();
         let model = match made {
             Retrained::Run(results) => {
-                assert_eq!(mode, "full");
+                assert_ne!(mode, "transfer");
                 results.model(None).unwrap()
             }
             Retrained::Model(model, _) => {
@@ -458,7 +634,7 @@ fn a_file_holds_the_other_models_of_the_run_and_the_bases_of_its_stack() {
     }
     let folder = tempfile::tempdir().unwrap();
     let export = |steps: Value, refit: Value, contents: Value| {
-        let results = OpenResults::of_run(trained(steps, &field(), refit), StatesBeside::new());
+        let results = OpenResults::of_run(trained(steps, &field(), refit));
         let path = folder.path().join("model.n4a");
         let model = results.model(None).unwrap();
         model.export(&path, &chosen(contents)).unwrap();
@@ -497,7 +673,7 @@ fn an_export_warns_of_a_model_made_of_training_rows() {
     }
     let kernel = json!({"model": {"class": "n4m:models.pls.kernel"}, "allow_training_rows_in_artifact": true});
     let output = trained(json!([kernel]), &field(), json!(true));
-    let model = OpenResults::of_run(output, StatesBeside::new());
+    let model = OpenResults::of_run(output);
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("kernel.n4a");
     let receipt = model.model(None).unwrap();
@@ -507,4 +683,151 @@ fn an_export_warns_of_a_model_made_of_training_rows() {
         told.contains("models.pls.kernel") && told.contains("training rows"),
         "{told}"
     );
+
+    // The other models that the file holds say it too.
+    let either = json!([{"_or_": [pls(json!(2)), kernel]}]);
+    let results = OpenResults::of_run(trained(either, &field(), json!({"top_k": 2})));
+    let models = &results.results().stores[0].models;
+    let linear = models.iter().find(|model| {
+        model
+            .operator
+            .as_deref()
+            .is_some_and(|name| name.ends_with("pls_regression"))
+    });
+    let linear = results.model(Some(&linear.unwrap().id)).unwrap();
+    for (contents, count) in [(json!("model"), 0), (json!(["model", "refits"]), 1)] {
+        let receipt = linear.export(&path, &chosen(contents)).unwrap();
+        assert_eq!(
+            receipt["warnings"].as_array().unwrap().len(),
+            count,
+            "{receipt}"
+        );
+    }
+
+    // A filter of the training rows leaves nothing in the fitted model.
+    let lof = json!({"class": "n4m:filters.x_outlier", "params": {"method": "lof", "lof_n_neighbors": 3}});
+    let output = trained(
+        json!([{"exclude": lof}, pls(json!(2))]),
+        &field(),
+        json!(true),
+    );
+    let model = OpenResults::of_run(output);
+    let receipt = model
+        .model(None)
+        .unwrap()
+        .export(&path, &Contents::default());
+    assert_eq!(receipt.unwrap()["warnings"], json!([]));
+}
+
+/// Every digest of the JSON members of a file, with its place.
+fn digests(file: &OwnedN4a) -> BTreeMap<String, String> {
+    fn walk(path: String, value: &Value, seen: &mut BTreeMap<String, String>) {
+        match value {
+            Value::String(text) => {
+                let hex = text.rsplit([':', '.']).next().unwrap_or_default();
+                if hex.len() >= 16 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    seen.insert(path, text.clone());
+                }
+            }
+            Value::Array(items) => (0..)
+                .zip(items)
+                .for_each(|(at, item): (usize, _)| walk(format!("{path}[{at}]"), item, seen)),
+            Value::Object(fields) => fields
+                .iter()
+                .for_each(|(name, item)| walk(format!("{path}.{name}"), item, seen)),
+            _ => {}
+        }
+    }
+    let mut seen = BTreeMap::new();
+    for member in &file.manifest().members {
+        if let Ok(value) = serde_json::from_slice(file.member(&member.path).unwrap().bytes) {
+            walk(member.path.clone(), &value, &mut seen);
+        }
+    }
+    seen
+}
+
+/// Who has the dataset except one measured value must not find it by trying each value.
+#[test]
+fn no_digest_of_a_default_file_is_one_of_the_data() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = field();
+    let mut other = data.clone();
+    other["dataset"]["y"]["values"][0] = json!(0.25);
+    let [one, other] = [&data, &other].map(|data| {
+        let output = trained(json!([SCALE, pls(json!(2))]), data, json!(true));
+        let model = OpenResults::of_run(output);
+        let model = model.model(None).unwrap();
+        digests(&model.archive(&Contents::default(), Vec::new()).unwrap())
+    });
+    // The fitted numbers are others, and the two trainings are two runs.
+    let of_model = [
+        "artifact.content_fingerprint",
+        "artifact_sha256",
+        "descriptor_fingerprint",
+        "package_fingerprint",
+        "execution_bundle_fingerprint",
+        "outcome_fingerprint",
+        "training_request_fingerprint",
+    ];
+    let changed = one.iter().filter(|(path, text)| {
+        other.get(*path) != Some(*text) && !of_model.iter().any(|name| path.ends_with(name))
+    });
+    assert_eq!(changed.collect::<Vec<_>>(), []);
+    assert!(one.len() > 20, "{}", one.len());
+}
+
+#[test]
+fn the_digest_of_the_dataset_leaves_when_the_user_asks() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = field();
+    let mut other = data.clone();
+    other["dataset"]["y"]["values"][3] = json!(0.25);
+    let [same, other] = [&data, &other].map(typed);
+    let digest = same.identity();
+    let digest = [digest
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>()];
+    let output = trained(json!([SCALE, pls(json!(2))]), &data, json!(true));
+    let folder = tempfile::tempdir().unwrap();
+    let run = folder.path().join("run");
+    crate::run_folder::save(&output, &run).unwrap();
+    let in_memory = OpenResults::of_run(output);
+    let in_memory = in_memory.model(None).unwrap();
+    let of_folder = OpenModel::open(&run, None).unwrap();
+    for (source, name) in [(&in_memory, "memory"), (&of_folder, "folder")] {
+        assert_eq!(source.trained_on(&same), Ok(true), "{name}");
+        assert_eq!(source.trained_on(&other), Ok(false), "{name}");
+        for (contents, there) in [
+            (json!("model"), false),
+            (json!(["model", "scores", "samples"]), false),
+            (json!(["model", "identity"]), true),
+            (json!("results"), true),
+            (json!("all"), true),
+        ] {
+            let file = source
+                .archive(&chosen(contents.clone()), Vec::new())
+                .unwrap();
+            let held = found(file.archive_bytes(), &digest, &[]);
+            assert_eq!(!held.is_empty(), there, "{name} {contents}");
+            assert_eq!(parts(&file).unwrap().contains_key("identity"), there);
+            let model = OpenResults::of_file(file.archive_bytes().to_vec(), "m.n4a");
+            let model = model.unwrap().model(None).unwrap();
+            match there {
+                true => {
+                    assert_eq!(model.trained_on(&same), Ok(true));
+                    assert_eq!(model.trained_on(&other), Ok(false));
+                }
+                false => {
+                    let refused = model.trained_on(&same).unwrap_err();
+                    assert!(refused.contains("`identity` in `contents`"), "{refused}");
+                }
+            }
+        }
+    }
 }

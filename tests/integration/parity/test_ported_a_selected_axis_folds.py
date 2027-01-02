@@ -19,6 +19,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.parity
 
@@ -65,15 +66,15 @@ def test_each_fold_selects_and_resamples_on_its_own_training_rows(tmp_path, name
 
     pipeline = [_selector(name), roles.Resampler(target_wavelengths=_TARGETS), KFold(3), {"model": Ridge()}]
     with nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions()
+        rows = lines(result)
         for fold, (_, validation) in enumerate(folds):
-            (row,) = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == f"fold{fold}"]
-            assert sorted(row["sample_indices"]) == validation.tolist()
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), oof[row["sample_indices"]], rtol=1e-4, atol=1e-4)
+            (row,) = [row for row in rows if row["partition"] == "cv" and str(row["fold"]) == f"fold{fold}"]
+            assert sorted(row["positions"]) == validation.tolist()
+            np.testing.assert_allclose(np.ravel(row["predicted"]), oof[row["positions"]], rtol=1e-4, atol=1e-4)
         score, leaked_score = (float(np.sqrt(np.mean((points - y_train) ** 2))) for points in (oof, leaked))
-        assert result.cv_best_score == pytest.approx(score, abs=1e-4)
+        assert result.best.score() == pytest.approx(score, abs=1e-4)
         assert abs(score - leaked_score) > 1e-3
-        (final,) = [row for row in rows if row["partition"] == "test" and row["fold_id"] == "final"]
-        np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=1e-4, atol=1e-4)
+        (final,) = [row for row in rows if row["partition"] == "test" and row["fold"] == "refit"]
+        np.testing.assert_allclose(np.ravel(final["predicted"]), expected, rtol=1e-4, atol=1e-4)
         archive = result.export(tmp_path / "selected.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x_test).y_pred), expected, rtol=1e-4, atol=1e-4)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x_test).predicted), expected, rtol=1e-4, atol=1e-4)

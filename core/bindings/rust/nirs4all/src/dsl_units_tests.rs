@@ -1,7 +1,7 @@
 //! A weighted PLS with one variable and one component is the weighted straight line, so each
 //! expected value has a closed form here.
 use super::*;
-use crate::test_fixture::dense_training_record;
+use crate::test_fixture::{dataset, dense_training_record, request};
 use crate::test_results::{numbers, Run};
 use dag_ml_results::store::Unit;
 use std::collections::{BTreeMap, BTreeSet};
@@ -148,8 +148,8 @@ fn by_folds(run: &Run) -> Vec<f64> {
 
 /// Whether the run fits and chooses with each unit once.
 fn counts_units(run: &Run) -> bool {
-    let plan = &run["training_outcome"]["effective_plan"];
-    plan["campaign"]["aggregation_policy"]["selection_metric_level"] == "group"
+    let campaign = &run.outcome.as_ref().unwrap().effective_plan.campaign;
+    campaign.aggregation_policy.selection_metric_level == dag_ml_core::PredictionLevel::Group
 }
 
 #[test]
@@ -228,14 +228,11 @@ fn a_unit_with_several_rows_counts_once_in_the_fits_the_scores_and_the_choice() 
     let fields = alone["dataset"].as_object_mut().unwrap();
     fields.retain(|name, _| name != "independent_unit_ids" && name != "repetition_ids");
     for (rows, weight) in [(data(), &once as &dyn Fn(usize) -> f64), (alone, &|_| 1.0)] {
-        let again = retrain(
-            json!({"model": &run, "dataset": &rows}),
-            &library(),
-            "again",
-        )
-        .unwrap();
-        let ask = json!({"model": again.record, "sample_ids": ["q"], "x": [[X[14]]]});
-        let answer = crate::pipeline_workflow::predict(&ask, &library(), "predict").unwrap();
+        let rows = request(json!({ "dataset": rows }));
+        let again = Run(retrain(&run, rows, &library(), "again").unwrap());
+        let ask = request(json!({"sample_ids": ["q"], "x": [[X[14]]]}));
+        let answer = crate::pipeline_workflow::predict(&again, &ask, &library(), "predict");
+        let answer = answer.unwrap();
         let found = &answer["outputs"][0]["predictions"][0]["values"][0][0];
         close(
             found.as_f64().unwrap(),
@@ -352,7 +349,7 @@ fn a_cut_of_the_target_learns_its_points_from_the_units() {
     let cut = dsl_cut_target::Cut::of(&step, &bins, &manifest).unwrap();
     let mut data = data();
     for (once, expected) in [(true, [2.375, 4.0, 5.625]), (false, [2.0, 4.0, 6.25])] {
-        let (points, told) = cut.points(&data, &BTreeMap::new(), once).unwrap();
+        let (points, told) = cut.points(&dataset(&data), &BTreeMap::new(), once).unwrap();
         assert_eq!(points.len(), 1);
         assert_eq!(points[0].len(), 3);
         for (point, expected) in points[0].iter().zip(expected) {
@@ -366,6 +363,8 @@ fn a_cut_of_the_target_learns_its_points_from_the_units() {
         assert!(told.unwrap().contains(count));
     }
     data["dataset"]["y"]["values"][1] = json!(9.0);
-    let error = cut.points(&data, &BTreeMap::new(), true).unwrap_err();
+    let error = cut
+        .points(&dataset(&data), &BTreeMap::new(), true)
+        .unwrap_err();
     assert!(error.contains("`b` have two targets"), "{error}");
 }

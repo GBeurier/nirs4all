@@ -23,11 +23,15 @@ use crate::n4a_owner_native::{attachment, ModelFile};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::n4a_owner_native::{recipe_archive, recipe_record};
 use crate::n4a_owner_portable::{read_stored_training, RECIPE_MEMBER};
+use crate::pipeline_workflow::fold_answers::{folds_of, KEEP_ALL};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::pipeline_workflow::fold_answers::{keeps_folds, without_folds};
+use crate::pipeline_workflow::{GIVEN_NUMBERS, PARENT};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::run_folder::{ModelPlace, RUN};
 
 /// The parts that come from the results of the run.
-const OF_RESULTS: [&str; 9] = [
+const OF_RESULTS: [&str; 10] = [
     "environment",
     "description",
     "scores",
@@ -37,6 +41,7 @@ const OF_RESULTS: [&str; 9] = [
     "predictions",
     "folds",
     "searches",
+    "identity",
 ];
 /// The parts that are files of the user: no run keeps them.
 const OF_USER: [&str; 5] = ["data", "explanations", "robustness", "charts", "files"];
@@ -52,8 +57,9 @@ const MODEL: &[&str] = &[
     "selection",
     "calibration",
 ];
-/// What the preset `results` adds to those of `model`.
-const RESULTS: &[&str] = &["samples", "measured", "predictions"];
+/// What the preset `results` adds to those of `model`. `identity` is a digest of the whole dataset:
+/// of its names, its spectra and its measured values.
+const RESULTS: &[&str] = &["samples", "measured", "predictions", "identity"];
 const OTHERS: &[&str] = &[
     "folds",
     "refits",
@@ -240,6 +246,12 @@ impl Contents {
             && pieces.is_none_or(|pieces| pieces.iter().any(|piece| piece == "name"))
     }
 
+    /// Whether the fitted models of the folds go in the file, when the run kept them. A file
+    /// without a model does not ask for its refit.
+    pub(crate) fn has_fold_models(&self) -> bool {
+        self.has("folds") || !self.has("model")
+    }
+
     /// Whether the other refitted models of the run go in the file.
     pub(crate) fn has_refits(&self) -> bool {
         self.has("refits")
@@ -270,11 +282,12 @@ impl Contents {
         let asked = |name: &str| words.is_some_and(|words| words.iter().any(|word| word == name));
         let every = !PARTITIONS.iter().any(|(name, _)| asked(name));
         let partitions = PARTITIONS.iter().filter(|(name, _)| every || asked(name));
+        let samples = match (self.has("samples"), self.pieces("samples")) {
+            (true, None) => SampleColumns::All,
+            (_, pieces) => SampleColumns::Only(pieces.unwrap_or_default().to_vec()),
+        };
         Parts {
-            samples: match (self.has("samples"), self.pieces("samples")) {
-                (true, None) => SampleColumns::All,
-                (_, pieces) => SampleColumns::Only(pieces.unwrap_or_default().to_vec()),
-            },
+            samples,
             measured: self.has("measured"),
             predictions: match self.has("predictions") {
                 true => partitions.map(|(_, partition)| *partition).collect(),
@@ -287,6 +300,7 @@ impl Contents {
             },
             folds: self.has("folds"),
             searches: self.has("searches"),
+            identity: self.has("identity"),
         }
     }
 }
@@ -358,12 +372,32 @@ fn is_generated(fold: &str) -> bool {
     })
 }
 
+/// The reason of a missing score, with the number of each fold in place of its name.
+fn with_number_of_fold(reason: &str, folds: &[String]) -> String {
+    const BEFORE: &str = "the fold `";
+    let mut pieces = reason.split(BEFORE);
+    let mut text = pieces.next().unwrap_or_default().to_owned();
+    for piece in pieces {
+        text.push_str(BEFORE);
+        let after = |name: &String| piece.strip_prefix(name.as_str())?.strip_prefix('`');
+        let named = (0..)
+            .zip(folds)
+            .find_map(|(at, name)| Some((at, after(name)?)));
+        match named {
+            Some((at, rest)) => text.push_str(&format!("fold{at}`{rest}")),
+            None => text.push_str(piece),
+        }
+    }
+    text
+}
+
 /// The results without the names of the samples in the texts of the recipe: DAG-ML leaves out the
 /// samples themselves and the messages. `recipe` names none of them.
 fn without_names(mut run: RunStore, recipe: Value) -> RunStore {
     let samples = run.samples.clone();
     let names = names_of(&samples);
     run.run.recipe = recipe;
+    run.run.extra.remove(GIVEN_NUMBERS);
     // A fold of the user can have the name of a site or of a sample.
     if !run.folds.iter().all(|fold| is_generated(&fold.name)) {
         let known: Vec<_> = run.folds.iter().map(|fold| fold.name.clone()).collect();
@@ -375,6 +409,11 @@ fn without_names(mut run: RunStore, recipe: Value) -> RunStore {
                 .iter()
                 .position(|name| Some(name) == failure.fold.as_ref());
             failure.fold = place.map(|place| run.folds[place].name.clone());
+        }
+        for score in &mut run.scores {
+            if let Err(reason) = &mut score.value {
+                reason.0 = with_number_of_fold(&reason.0, &known);
+            }
         }
     }
     for model in &mut run.models {
@@ -405,6 +444,7 @@ fn lacks(run: &RunStore, part: &str) -> bool {
         "predictions" => run.left_out(Part::Predictions),
         "folds" => run.folds.is_empty() || run.left_out(Part::Folds),
         "searches" => run.searches.is_empty() || run.left_out(Part::Searches),
+        "identity" => run.run.dataset_id.is_empty(),
         _ => false,
     }
 }
@@ -426,6 +466,9 @@ fn results_files(
     }
     if !contents.has("selection") {
         run.selection = None;
+    }
+    if !contents.has("identity") {
+        run.run.extra.remove(PARENT);
     }
     if !contents.names_samples() {
         run = without_names(run, recipe);
@@ -653,15 +696,24 @@ pub(crate) fn refit<'a>(file: &'a OwnedN4a, id: &str) -> Option<&'a [u8]> {
     Some(file.member(&format!("refits/{id}.n4a"))?.bytes)
 }
 
-/// What the user has to know before the file leaves: the steps whose fitted state is made of
-/// training rows. Without these rows they do not predict, so they stay.
-pub(crate) fn warnings(model: &OwnedN4a) -> Result<Vec<String>, String> {
+/// Whether the file has the fitted model of each fold.
+fn has_fold_models(file: &OwnedN4a) -> Result<bool, String> {
+    if ModelFile::of(file.manifest()) != Some(ModelFile::Run) {
+        return Ok(false);
+    }
+    let stored = read_stored_training(file, file.memory_budget()).map_err(text)?;
+    let package = stored.fit.scored().map_err(text)?;
+    Ok(!folds_of(package)?.is_empty())
+}
+
+/// The steps whose fitted state is made of training rows, and the models of another library.
+fn made_of_rows(model: &OwnedN4a) -> Result<[BTreeSet<String>; 2], String> {
+    let (mut rows, mut hosted) = (BTreeSet::new(), BTreeSet::new());
     if ModelFile::of(model.manifest()).is_none() {
-        return Ok(Vec::new());
+        return Ok([rows, hosted]);
     }
     let stored = read_stored_training(model, model.memory_budget()).map_err(text)?;
-    let (mut rows, mut hosted) = (BTreeSet::new(), BTreeSet::new());
-    for (record, _) in stored.fit.states() {
+    for (record, state) in stored.fit.states() {
         let mut nodes = stored.fit.plan().graph_plan.graph.nodes.iter();
         let Some(node) = nodes.find(|node| node.id == record.node_id) else {
             continue;
@@ -670,12 +722,48 @@ pub(crate) fn warnings(model: &OwnedN4a) -> Result<Vec<String>, String> {
         let name = operator.unwrap_or(node.id.as_str()).to_owned();
         let flags = node.params.get("unsafe_flags").and_then(Value::as_array);
         let mut flags = flags.into_iter().flatten();
-        if flags.any(|flag| flag == METHODS_ESTIMATOR_ALLOW_TRAINING_ROWS) {
+        let consent = flags.any(|flag| flag == METHODS_ESTIMATOR_ALLOW_TRAINING_ROWS);
+        if consent && crate::methods::contains_training_rows(state) {
             rows.insert(name);
         } else if record.artifact.kind == HOST_ESTIMATOR_ARTIFACT_KIND
             && node.kind == NodeKind::Model
         {
             hosted.insert(name);
+        }
+    }
+    Ok([rows, hosted])
+}
+
+/// The metadata columns whose values name the branches of a recipe.
+fn columns_of_branches(recipe: &Value, found: &mut BTreeSet<String>) {
+    match recipe {
+        Value::Array(steps) => steps
+            .iter()
+            .for_each(|step| columns_of_branches(step, found)),
+        Value::Object(fields) => {
+            let column = fields.get("by_metadata").and_then(Value::as_str);
+            found.extend(column.map(String::from));
+            fields
+                .values()
+                .for_each(|value| columns_of_branches(value, found));
+        }
+        _ => {}
+    }
+}
+
+/// What the user has to know before the file leaves: the steps whose fitted state is made of
+/// training rows, and the values of the metadata that name a branch. The model does not predict
+/// without them, so they stay.
+pub(crate) fn warnings(model: &OwnedN4a) -> Result<Vec<String>, String> {
+    let [mut rows, mut hosted] = made_of_rows(model)?;
+    for member in &model.manifest().members {
+        let refit = member.path.starts_with("refits/");
+        if let Some(refit) = model.member(&member.path).filter(|_| refit) {
+            let bytes = refit.bytes.to_vec().into();
+            let refit = open_owned_n4a_bytes(bytes, model.memory_budget()).map_err(text)?;
+            let [own_rows, own_hosted] = made_of_rows(&refit)?;
+            rows.extend(own_rows);
+            hosted.extend(own_hosted);
         }
     }
     let list = |names: BTreeSet<String>| names.into_iter().collect::<Vec<_>>().join("`, `");
@@ -686,20 +774,50 @@ pub(crate) fn warnings(model: &OwnedN4a) -> Result<Vec<String>, String> {
     if !hosted.is_empty() {
         warnings.push(format!("`{}` comes from a library outside nirs4all, which writes its fitted object as it wants: a nearest neighbour, a kernel machine or a Gaussian process holds training rows", list(hosted)));
     }
+    let recipe = model.member(RECIPE_MEMBER);
+    let recipe = recipe.map(|recipe| serde_json::from_slice::<Value>(recipe.bytes));
+    let mut columns = BTreeSet::new();
+    if let Some(recipe) = recipe.transpose().map_err(text)? {
+        columns_of_branches(&recipe, &mut columns);
+    }
+    if !columns.is_empty() {
+        warnings.push(format!("the model has a branch for each value of the metadata `{}`, and each new row finds its branch by this value: this file holds these values", list(columns)));
+    }
     Ok(warnings)
+}
+
+/// `files` with those of the user that `origin` holds, except for the parts that `files` has.
+pub(crate) fn with_given(origin: &OwnedN4a, mut files: Vec<Given>) -> Vec<Given> {
+    let new = OF_USER.into_iter();
+    let new = new.filter(|part| files.iter().all(|file| file.part != *part));
+    for part in new.collect::<Vec<_>>() {
+        for member in &origin.manifest().members {
+            let name = member.path.strip_prefix(part);
+            let name = name.and_then(|name| name.strip_prefix('/'));
+            if let Some((name, member)) = name.zip(origin.member(&member.path)) {
+                files.push(Given {
+                    part: part.into(),
+                    name: name.into(),
+                    bytes: member.bytes.to_vec(),
+                });
+            }
+        }
+    }
+    files
 }
 
 /// What a caller of an export is told.
 pub(crate) fn receipt(file: &OwnedN4a) -> Result<Value, String> {
     let parts = parts(file)?;
     let mut warnings = warnings(file)?;
-    if parts.contains_key("folds") {
-        warnings.push("the part `folds` says which samples each fold learns and predicts. A run does not keep the fitted models of its folds".into());
+    if parts.contains_key("folds") && !has_fold_models(file)? {
+        warnings.push(format!("the part `folds` says which samples each fold learns and predicts. This run did not keep the fitted models of its folds: write {KEEP_ALL}"));
     }
     Ok(json!({"model": model_id(file)?, "parts": parts, "warnings": warnings}))
 }
 
-/// A model in a file, where `node` is a base of its stack: the file of this base alone.
+/// A model in a file, without the models of its folds. `node` is a base of its stack: the file of
+/// this base alone.
 #[cfg(not(target_arch = "wasm32"))]
 fn open_source(
     path: &Path,
@@ -709,12 +827,17 @@ fn open_source(
     let file = crate::n4a_file::open_n4a_file(path, budget);
     let file = file.and_then(|file| file.into_owned(budget));
     let file = file.map_err(|error| error.for_file(path.display()).to_string())?;
-    let Some(node) = node else {
+    if node.is_none() && !has_fold_models(&file)? {
         return Ok(Arc::new(file));
-    };
-    let record = recipe_record(&file).map_err(text)?;
-    let record = crate::run_output::with_output(&record, node)?;
-    Ok(Arc::new(recipe_archive(&record, budget).map_err(text)?))
+    }
+    let mut model = recipe_record(&file).map_err(text)?;
+    if let Some(node) = node {
+        model = model.with_output(&dag_ml_core::NodeId::new(node).map_err(text)?)?;
+    }
+    if keeps_folds(&model) {
+        model = without_folds(&model)?;
+    }
+    Ok(Arc::new(recipe_archive(&model, budget).map_err(text)?))
 }
 
 /// The folder of the run of a file in `<run>/models`, with the id of its model.
@@ -726,6 +849,7 @@ pub(crate) fn run_above(path: &Path) -> Option<(&Path, String)> {
 }
 
 /// The file of a model and the results of its run, when the file holds them or stands beside them.
+/// The place is a file or a folder of results.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn open_place(
     place: ModelPlace,

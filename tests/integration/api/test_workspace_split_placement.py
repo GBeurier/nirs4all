@@ -11,6 +11,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from tests._core_reads import lines
 
 
 def _spxy_reference(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -78,18 +79,18 @@ def test_spxy_chooses_at_its_place(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         [*steps, PLSRegression(2)], dataset,
         workspace_path=tmp_path / "project", save_charts=False, verbose=0,
     )
-    assert isinstance(result, nirs4all.RunResult)
+    assert isinstance(result, nirs4all.Results)
     with result:
         (cv_x, cv_y), (refit_x, refit_y) = fitted_cohorts
         np.testing.assert_array_equal(cv_y, y[train])
         np.testing.assert_allclose(cv_x, fold_x, atol=1e-6)
         np.testing.assert_array_equal(refit_y, y[calibration])
         np.testing.assert_allclose(refit_x, calibration_scaled, atol=1e-6)
-        (row,) = result.predictions.filter_predictions(partition="val", fold_id="fold0")
-        np.testing.assert_array_equal(np.sort(row["sample_indices"]), valid)
-        order = np.argsort(row["sample_indices"])
-        np.testing.assert_allclose(np.ravel(row["y_pred"])[order], np.ravel(expected_validation), atol=1e-6)
+        (row,) = lines(result, partition="cv", fold="fold0")
+        np.testing.assert_array_equal(np.sort(row["positions"]), valid)
+        order = np.argsort(row["positions"])
+        np.testing.assert_allclose(np.ravel(row["predicted"])[order], np.ravel(expected_validation), atol=1e-6)
         archive = result.export(tmp_path / "model.n4a")
 
     order = np.array([3, 0, 4, 1, 2])
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[test[order]]).y_pred), np.ravel(expected_test)[order], atol=1e-6)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[test[order]]).predicted), np.ravel(expected_test)[order], atol=1e-6)

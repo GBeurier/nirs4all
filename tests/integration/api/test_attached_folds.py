@@ -11,6 +11,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.filterwarnings("ignore:No splitter")
 RNG = np.random.default_rng(0)
@@ -50,35 +51,36 @@ def test_recipe_file_uses_the_folds_of_the_io_dataset(tmp_path):
     data = nirs4all_io.dataset({"spectra": X[:12]}, sample_ids=ids, y=Y[:12], fold_ids=folds * 2)
     recipe = tmp_path / "recipe.yaml"
     recipe.write_text("steps:\n  - model: {class: 'n4m:models.regularized.ridge'}\n")
-    outcome = nirs4all.run(recipe, data, **QUIET).pipeline.outcome
-    rows = outcome["oof_averages"][0]["predictions"]["unit_ids"]
-    assert [row["id"] for row in rows] == ids[3:6] + ids[9:] + ids[:3] + ids[6:9]
+    result = nirs4all.run(recipe, data, **QUIET)
+    folds = result.best.predictions("cv")
+    held = [set(folds.sample_ids[folds.fold == name]) for name in dict.fromkeys(folds.fold)]
+    assert sorted(map(sorted, held)) == [sorted(ids[:3] + ids[6:9]), sorted(ids[3:6] + ids[9:])]
 
 
 def test_attached_folds_give_the_error_of_a_direct_fit():
     result = nirs4all.run([StandardScaler(), {"model": PLSRegression(3)}], dataset(FOLDS), **QUIET)
     model = make_pipeline(StandardScaler(), PLSRegression(3))
-    assert result.cv_best_score == pytest.approx(rmsecv(model, FOLDS), rel=1e-6)
-    assert result.best_score == pytest.approx(rmsep(model, range(40), range(40, 48)), rel=1e-6)
+    assert result.best.score() == pytest.approx(rmsecv(model, FOLDS), rel=1e-6)
+    assert result.best.score(partition="test") == pytest.approx(rmsep(model, range(40), range(40, 48)), rel=1e-6)
     for fold, (_, validation) in enumerate(FOLDS):
-        row, = result.predictions.filter_predictions(fold_id=f"fold{fold}", partition="val")
-        assert list(row["sample_indices"]) == validation
+        row, = lines(result, fold=f"fold{fold}", partition="cv")
+        assert list(row["positions"]) == validation
 
 
 def test_attached_folds_select_the_components():
     result = nirs4all.run([{"model": PLSRegression(), "n_components": {"_range_": [1, 4]}}], dataset(FOLDS), **QUIET)
-    assert result.cv_best_score == pytest.approx(min(rmsecv(PLSRegression(count), FOLDS) for count in range(1, 5)), rel=1e-6)
+    assert result.best.score() == pytest.approx(min(rmsecv(PLSRegression(count), FOLDS) for count in range(1, 5)), rel=1e-6)
 
 
 def test_attached_folds_select_the_preprocessing():
     result = nirs4all.run([{"_or_": [StandardScaler(), MinMaxScaler()]}, {"model": Ridge()}], dataset(FOLDS), **QUIET)
-    assert result.cv_best_score == pytest.approx(min(rmsecv(make_pipeline(scaler, Ridge()), FOLDS) for scaler in (StandardScaler(), MinMaxScaler())), rel=1e-5)
+    assert result.best.score() == pytest.approx(min(rmsecv(make_pipeline(scaler, Ridge()), FOLDS) for scaler in (StandardScaler(), MinMaxScaler())), rel=1e-5)
 
 
 def test_one_attached_fold_is_a_holdout():
     train, validation = FOLDS[0]
     result = nirs4all.run([{"model": PLSRegression(3)}], dataset([FOLDS[0]], test=False), **QUIET)
-    assert result.cv_best_score == pytest.approx(rmsep(PLSRegression(3), train, validation), rel=1e-6)
+    assert result.best.score() == pytest.approx(rmsep(PLSRegression(3), train, validation), rel=1e-6)
 
 
 def test_unknown_sample_ids_are_refused():

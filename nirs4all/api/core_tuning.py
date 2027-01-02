@@ -11,11 +11,12 @@ from typing import Any
 
 import pandas as pd
 from nirs4all_core._native import UnsupportedRecipe
-from nirs4all_io import metadata_columns
+from nirs4all_io import Dataset, typed_metadata
+from nirs4all_io.frame import write_message
 
 from nirs4all.data.inputs import read_dataset
 
-from .core_run import record_of
+from .core_run import dataset_of
 
 #: What a group of rows can have, in the order of a tuple.
 ROWS = ("X", "y", "sample_ids", "groups", "metadata")
@@ -42,8 +43,8 @@ class Tuning:
         self.options = given
 
     def rows_beside(self) -> dict[str, Any]:
-        """The records of `score_data` and `calibration_data`."""
-        return {part: _record(f"tuning.{part}", rows) for part, rows in self._beside.items()}
+        """The datasets of `score_data` and `calibration_data`."""
+        return {part: _rows(f"tuning.{part}", rows) for part, rows in self._beside.items()}
 
     @property
     def follow(self) -> Callable[[dict[str, Any]], None] | None:
@@ -83,8 +84,8 @@ def searched_steps(steps: list[Any]) -> list[Any]:
     return [written(step) for step in steps]
 
 
-def _record(place: str, data: Any) -> dict[str, Any]:
-    """The rows of an option as a record, from arrays or from some rows of a dataset. The models decide the task.
+def _rows(place: str, data: Any) -> Dataset:
+    """The rows of an option, from arrays or from some rows of a dataset. The models decide the task.
     IO joins the measured targets to those of the training rows and Core checks their identity."""
     if isinstance(data, (tuple, list)):
         data = dict(zip(ROWS, data, strict=False)) if 2 <= len(data) <= len(ROWS) else {}
@@ -93,16 +94,17 @@ def _record(place: str, data: Any) -> dict[str, Any]:
     if "dataset" in data:
         _known(data, SELECTION, place)
         dataset, selector = read_dataset(data["dataset"]), dict(data["selector"])
+        fields, lists = dataset._chosen(selector)
         request = {key: data[key] for key in ("sample_id_column", "group_column") if data.get(key) is not None}
         if data.get("sample_ids") is not None:
-            request["sample_ids"] = list(map(str, data["sample_ids"]))
+            lists["sample_ids"] = list(map(str, data["sample_ids"]))
         if (columns := data.get("metadata_columns")) is not None:
             request["metadata_columns"] = [columns] if isinstance(columns, str) else list(columns)
         if data.get("groups") is not None:
-            request["groups"] = metadata_columns({"groups": data["groups"]})["groups"]
+            lists["groups"] = typed_metadata({"groups": data["groups"]})["groups"]
         if (metadata := data.get("metadata")) is not None:
-            request["metadata"] = metadata_columns(pd.DataFrame(metadata, dtype=object))
-        return dataset._view.ask("selected_record", {"record": record_of(dataset), "selector": dataset._selector(selector), **request})
+            lists.update({f"metadata.{name}": cells for name, cells in typed_metadata(pd.DataFrame(metadata, dtype=object)).items()})
+        return dataset.declared().selected(dataset._view, write_message({"selector": fields, **request}, lists))
     if data.get("X") is None or data.get("y") is None:
         raise UnsupportedRecipe(f"`{place}` needs its features `X` and its target `y`: Core computes the scores itself.")
-    return record_of(data)
+    return dataset_of(data)

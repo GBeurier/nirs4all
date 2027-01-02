@@ -21,9 +21,10 @@ from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 import nirs4all
-from nirs4all.api.core_run import RunResult, UnsupportedRecipe, run_on_core
+from nirs4all.api.core_run import Results, UnsupportedRecipe, run_on_core
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor, TensorPCA
+from tests._core_reads import lines, numbers, searches
 
 ROWS, TRAIN = 32, 24
 FOLDS = list(GroupKFold(3).split(np.zeros(TRAIN), groups=[f"plant-{row // 2}" for row in range(TRAIN)]))
@@ -124,25 +125,25 @@ def _rmsecv(*, by_fold: bool = False, **options: Any) -> float:
 def _run(model: Any, data: Any, path: Path, **options: Any) -> Any:
     steps = model if isinstance(model, list) else [model if isinstance(model, dict) else {"model": model}]
     result = nirs4all.run([GroupKFold(3), *steps], data, workspace_path=path, random_state=0, verbose=0, save_charts=False, **options)
-    assert isinstance(result, RunResult)
+    assert isinstance(result, Results)
     return result
 
 
 def _held(result: Any) -> np.ndarray:
-    (entry,) = result.predictions.filter_predictions(partition="test", fold_id="final")
-    return np.ravel(entry["y_pred"])
+    (entry,) = lines(result, partition="test", fold="refit")
+    return np.ravel(entry["predicted"])
 
 
 def test_a_model_reads_each_source_in_its_form(tmp_path: Path) -> None:
     """In the folds, in the final model, and in its file, which another process reads."""
     result = _run(_model(), _cohort(), tmp_path / "workspace")
-    assert result.cv_best_score == pytest.approx(_rmsecv(), rel=1e-9)
+    assert result.best.score() == pytest.approx(_rmsecv(), rel=1e-9)
     train = np.arange(TRAIN)
     np.testing.assert_allclose(_held(result), _by_hand(train, BLOCKS)[TRAIN:], rtol=1e-9)
     expected = _by_hand(train, NEW)
-    np.testing.assert_allclose(nirs4all.predict(result, _new()).y_pred, expected, rtol=1e-9)
+    np.testing.assert_allclose(nirs4all.predict(result, _new()).predicted, expected, rtol=1e-9)
     path = result.export(tmp_path / "model.n4a")
-    code = f"import nirs4all, json; from tests.integration.api.test_fusion_on_core import _new; print(json.dumps(nirs4all.predict({str(path)!r}, _new()).y_pred.ravel().tolist()))"
+    code = f"import nirs4all, json; from tests.integration.api.test_fusion_on_core import _new; print(json.dumps(nirs4all.predict({str(path)!r}, _new()).predicted.ravel().tolist()))"
     answer = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, cwd=Path(__file__).parents[3])
     np.testing.assert_allclose(json.loads(answer.stdout.strip().splitlines()[-1]), expected, rtol=1e-9)
 
@@ -160,7 +161,7 @@ def test_a_sample_can_lack_an_image(form: str, tmp_path: Path) -> None:
         steps, weight = [{"branch": {"by_source": True, "missing_source_policy": "zero_with_indicator", "steps": lanes}}, {"merge": "features"}, {"model": Ridge(alpha=0.2)}], 1.0
     with pytest.warns(UserWarning, match="image"):
         result = _run(steps, _cohort(masks), tmp_path / "workspace")
-    assert result.cv_best_score == pytest.approx(_rmsecv(masks=masks, weight=weight), rel=1e-9)
+    assert result.best.score() == pytest.approx(_rmsecv(masks=masks, weight=weight), rel=1e-9)
     np.testing.assert_allclose(_held(result), _by_hand(np.arange(TRAIN), BLOCKS, masks=masks, weight=weight)[TRAIN:], rtol=1e-9)
 
 
@@ -179,8 +180,8 @@ def test_a_search_names_the_parameters_inside_the_fusion(form: str, tmp_path: Pa
         options["tuning"] = {"space": space, "sampler": "grid", "metric": "rmse"}
     result = _run(step, _cohort(), tmp_path / "workspace", **options)
     if form == "tuning":
-        assert tuple(result.tuning_best_params[name] for name in space) == best
-        assert result.tuning_best_value == pytest.approx(scores[best], rel=1e-9)  # The mean of the scores of the folds.
+        assert tuple(result.best.search["params"][name] for name in space) == best
+        assert result.best.search["score"] == pytest.approx(scores[best], rel=1e-9)  # The mean of the scores of the folds.
     np.testing.assert_allclose(_held(result), _by_hand(np.arange(TRAIN), BLOCKS, alpha=best[0], size=best[1], weight=best[2])[TRAIN:], rtol=1e-9)
 
 
@@ -191,12 +192,12 @@ def test_a_search_names_the_parameters_inside_the_fusion(form: str, tmp_path: Pa
 def test_each_way_to_search_gives_true_scores(engine: dict[str, str], tmp_path: Path) -> None:
     space = {"model__alpha": {"type": "float", "low": 0.01, "high": 10.0}}
     result = _run(_model(), _cohort(), tmp_path / "workspace", tuning={"engine": "n4m", "space": space, "n_trials": 4, "metric": "rmse", "seed": 3, **engine})
-    (search,) = result.searches
-    finished = {trial["params"]["model__alpha"]: trial["score"] for trial in search["trials"] if trial["status"] == "scored"}
+    (search,) = searches(result)
+    finished = {trial["params"]["model__alpha"]: trial["score"] for trial in search["trials"] if trial["state"] == "completed"}
     assert finished and len(search["trials"]) == 4
-    best = result.tuning_best_params["model__alpha"]
-    assert result.tuning_best_value == pytest.approx(_rmsecv(by_fold=True, alpha=best), rel=1e-9)
-    assert result.tuning_best_value == min(finished.values())
+    best = result.best.search["params"]["model__alpha"]
+    assert result.best.search["score"] == pytest.approx(_rmsecv(by_fold=True, alpha=best), rel=1e-9)
+    assert result.best.search["score"] == min(finished.values())
     np.testing.assert_allclose(_held(result), _by_hand(np.arange(TRAIN), BLOCKS, alpha=best)[TRAIN:], rtol=1e-9)
 
 
@@ -208,8 +209,8 @@ def test_a_search_names_a_step_of_a_source(tmp_path: Path) -> None:
     result = _run(steps, _cohort(), tmp_path / "workspace", tuning={"space": space, "sampler": "grid", "metric": "rmse"})
     scores = {(size, alpha): _rmsecv(by_fold=True, size=size, alpha=alpha, weight=1.0) for size in (1, 2) for alpha in (0.01, 100.0)}
     best = min(scores, key=scores.__getitem__)
-    assert result.tuning_best_params == dict(zip(space, best, strict=True))
-    assert result.tuning_best_value == pytest.approx(scores[best], rel=1e-9)
+    assert result.best.search["params"] == dict(zip(space, best, strict=True))
+    assert result.best.search["score"] == pytest.approx(scores[best], rel=1e-9)
 
 
 def test_the_rows_of_a_provider_train_as_the_same_dataset(tmp_path: Path) -> None:
@@ -223,7 +224,7 @@ def test_the_rows_of_a_provider_train_as_the_same_dataset(tmp_path: Path) -> Non
     provider = DataProvider(generate, provider_id="tests.fusion", base=_cohort(), replace_sources=["nir"])
     result = _run(_model(), provider, tmp_path / "workspace")
     assert calls == [1]
-    assert result.cv_best_score == pytest.approx(_rmsecv(), rel=1e-9)
+    assert result.best.score() == pytest.approx(_rmsecv(), rel=1e-9)
 
 
 def _changed(**changes: Any) -> MultimodalDataset:
@@ -245,8 +246,8 @@ def test_the_models_of_the_sources_give_their_mean(tmp_path: Path) -> None:
     held_out = np.empty(TRAIN)
     for train, rows in FOLDS:
         held_out[rows] = mean(train)[rows]
-    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - Y[:TRAIN]) ** 2)), rel=1e-9)
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(result, _cohort()).y_pred), mean(np.arange(TRAIN)), rtol=1e-9)
+    assert result.best.score() == pytest.approx(np.sqrt(np.mean((held_out - Y[:TRAIN]) ** 2)), rel=1e-9)
+    np.testing.assert_allclose(np.ravel(numbers(nirs4all.predict(result, _cohort()).predicted)), mean(np.arange(TRAIN)), rtol=1e-9)
 
 
 def test_a_stack_does_not_learn_the_targets_that_judge_it(tmp_path: Path) -> None:
@@ -258,9 +259,9 @@ def test_a_stack_does_not_learn_the_targets_that_judge_it(tmp_path: Path) -> Non
     predicted = []
     for name, targets in (("as they are", Y), ("changed", y)):
         result = _run(steps, _changed(y=targets), tmp_path / name)
-        rows = [row for row in result.predictions.filter_predictions(partition="val") if set(row["sample_indices"]) == set(judged)]
+        rows = [row for row in lines(result, partition="cv") if set(row["positions"]) == set(judged)]
         assert rows
-        predicted.append([np.ravel(row["y_pred"]) for row in rows])
+        predicted.append([np.ravel(row["predicted"]) for row in rows])
     np.testing.assert_array_equal(*predicted)
 
 
@@ -272,7 +273,7 @@ def test_a_model_of_blocks_reads_the_encoded_sources(tmp_path: Path) -> None:
     alone = model.fit({name: values[:TRAIN] for name, values in BLOCKS.items()}, Y[:TRAIN])
     np.testing.assert_allclose(_held(result), np.ravel(alone.predict({name: values[TRAIN:] for name, values in BLOCKS.items()})), rtol=1e-9)
     path = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(nirs4all.predict(path, _new()).y_pred, np.ravel(alone.predict(NEW)), rtol=1e-9)
+    np.testing.assert_allclose(nirs4all.predict(path, _new()).predicted, np.ravel(alone.predict(NEW)), rtol=1e-9)
 
 
 @pytest.mark.parametrize("names", [["low", "middle", "high"], [3.0, 5.0, 8.0], [2, 4, 6]], ids=["words", "numbers", "whole numbers"])
@@ -282,11 +283,11 @@ def test_classes_keep_their_names(names: list[Any], tmp_path: Path) -> None:
     model = MultimodalClassifier(_model().transformers, model=LogisticRegression(), source_weights={"image": 0.7})
     folds = StratifiedKFold(3)
     result = nirs4all.run([folds, {"model": model}], _changed(y=y, groups=None), workspace_path=tmp_path / "workspace", random_state=0, verbose=0, save_charts=False)
-    assert isinstance(result, RunResult)
+    assert isinstance(result, Results)
     alone = model.fit({name: values[:TRAIN] for name, values in BLOCKS.items()}, y[:TRAIN])
     given = nirs4all.predict(result.export(tmp_path / "model.n4a"), _new())
-    assert np.ravel(given.y_pred).tolist() == alone.predict(NEW).tolist()
-    np.testing.assert_allclose(given.y_proba, alone.predict_proba(NEW), atol=1e-6)
+    assert numbers(given.predicted).tolist() == alone.predict(NEW).tolist()
+    np.testing.assert_allclose(given.probabilities, alone.predict_proba(NEW), atol=1e-6)
 
 
 def test_two_targets_keep_their_columns(tmp_path: Path) -> None:
@@ -294,8 +295,8 @@ def test_two_targets_keep_their_columns(tmp_path: Path) -> None:
     result = _run(_model(), _changed(y=y, target_names=["sugar", "acid"]), tmp_path / "workspace")
     alone = _model().fit({name: values[:TRAIN] for name, values in BLOCKS.items()}, y[:TRAIN])
     given = nirs4all.predict(result.export(tmp_path / "model.n4a"), _new())
-    assert given.metadata["target_names"] == ["sugar", "acid"]
-    np.testing.assert_allclose(given.y_pred, alone.predict(NEW), rtol=1e-9)
+    assert [target["name"] for target in given.targets] == ["sugar", "acid"]
+    np.testing.assert_allclose(given.predicted, alone.predict(NEW), rtol=1e-9)
 
 
 def test_new_rows_of_several_sources_come_from_a_dataset(tmp_path: Path) -> None:
@@ -311,7 +312,7 @@ def test_new_rows_of_several_sources_come_from_a_dataset(tmp_path: Path) -> None
     result = nirs4all.run([KFold(3), {"branch": {"by_source": True, "steps": [StandardScaler()]}}, {"merge": "concat"}, {"model": Ridge()}], dataset(slice(TRAIN), "train"), workspace_path=tmp_path, verbose=0, save_charts=False)
     scaler = StandardScaler().fit(BLOCKS["nir"][:TRAIN])
     expected = Ridge().fit(scaler.transform(BLOCKS["nir"][:TRAIN]), y[:TRAIN]).predict(scaler.transform(BLOCKS["nir"][TRAIN:]))
-    np.testing.assert_allclose(nirs4all.predict(result, dataset(slice(TRAIN, ROWS), "test")).y_pred, expected, rtol=1e-9)
+    np.testing.assert_allclose(nirs4all.predict(result, dataset(slice(TRAIN, ROWS), "test")).predicted, expected, rtol=1e-9)
 
 
 def test_a_step_of_methods_names_the_source_that_it_cannot_read() -> None:

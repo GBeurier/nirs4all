@@ -71,7 +71,7 @@ pipeline = [
 ]
 with tempfile.TemporaryDirectory() as workspace:
     result = nirs4all.run(pipeline, (X, y, {"train": 40}), workspace_path=workspace, save_charts=False, verbose=0)
-    print(result.best_rmse)
+    print(result.best.score("test.rmse"))
 ```
 :::
 
@@ -124,7 +124,8 @@ steps that remove what it needs. The raw spectra do not go to this comparison un
 first: the folds hold rows of the first instrument alone, which raw spectra often fit best.
 
 The model keeps the chosen steps. A prediction or a retraining on new rows does not choose again.
-The measures and the rank of each chain are in the results of the run, under `transfer_choice`.
+The lines `auto_transfer_preproc` of `result.choices` have the chosen chains, the chains from the best one, and the score and the
+measures of each chain in the same order.
 
 ## What is refused
 

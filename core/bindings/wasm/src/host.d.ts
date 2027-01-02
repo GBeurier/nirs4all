@@ -34,5 +34,14 @@ export interface ColumnCount { form: 'exact' | 'at_most'; columns?: number }
 export interface Controller extends ControllerFunctions { task: ('regression' | 'classification')[] }
 export function controller(functions: ControllerFunctions): Controller;
 
+/** What a metric receives of one target: a list of numbers. With several targets, one list for each row. A class is its place in the
+ * classes of the run, whose names are in `info.class_names`, a list for each target. */
+export type MetricRows = any;
+export type MetricFunction = (measured: MetricRows, predicted: MetricRows, params: any, info: { class_names: string[][] }) => number;
+/** A metric of yours, wherever a recipe or `score` names one: a function, an object with such a function in `score`, or a class of
+ * these objects, which the host makes with the `params` of the step. `selection.direction` says whether the best value is the
+ * smallest. */
+export type Metric = MetricFunction | { score: MetricFunction } | (new (params: any) => { score: MetricFunction });
+
 /** Run the models of JavaScript for a recipe of any language: Core starts it in Node.js. */
 export function serve(): Promise<void>;

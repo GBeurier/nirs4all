@@ -12,6 +12,7 @@ from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold
 import nirs4all
 from nirs4all import open_workspace
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
 
 N_TRAIN = 30
 N_ROWS = 38
@@ -60,27 +61,25 @@ def test_the_workspace_gives_back_the_rows_of_the_run(tmp_path: Path, name: str)
     steps = [splitter, clone(estimator)]
     result = nirs4all.run(steps, _dataset(name, y, groups), workspace_path=tmp_path, random_state=3, save_charts=False, verbose=0)
     with open_workspace(tmp_path) as workspace:
-        stored = workspace.predictions(result.best["run_id"]).to_dicts()
-    live = result.predictions.to_dicts()
+        stored = lines(workspace.results(run=result.best.run))
+    live = lines(result)
     assert len(stored) == len(live) > 0
     for kept, row in zip(stored, live, strict=True):
-        assert kept["fold_id"] == row["fold_id"] and kept["partition"] == row["partition"]
-        np.testing.assert_array_equal(kept["y_pred"], row["y_pred"])
-        np.testing.assert_array_equal(kept["y_true"], row["y_true"])
+        assert kept["fold"] == row["fold"] and kept["partition"] == row["partition"]
+        np.testing.assert_array_equal(kept["predicted"], row["predicted"])
+        np.testing.assert_array_equal(kept["measured"], row["measured"])
     for number, (_, held_out) in enumerate(splitter.split(y[:N_TRAIN], y[:N_TRAIN], groups[:N_TRAIN])):
-        row = next(row for row in stored if row["partition"] == "val" and row["fold_id"] == f"fold{number}")
-        order = np.argsort(row["sample_indices"])
-        np.testing.assert_array_equal(np.sort(row["sample_indices"]), held_out)
-        truth = np.squeeze(np.asarray(row["y_true"])[order])
-        if name == "text_classes":  # The rows hold the numbers of the classes.
-            truth = np.asarray(row["class_names"])[truth.astype(int)]
-        np.testing.assert_array_equal(truth, y[held_out])
+        row = next(row for row in stored if row["partition"] == "cv" and row["fold"] == f"fold{number}")
+        order = np.argsort(row["positions"])
+        np.testing.assert_array_equal(np.sort(row["positions"]), held_out)
+        truth = np.squeeze(np.asarray(row["measured"])[order])
+        np.testing.assert_array_equal(truth.astype(y.dtype), y[held_out])
 
 
 def test_training_on_every_row_gives_a_final_model_without_score(tmp_path: Path) -> None:
     x = np.array([[31.0], [30.1], [33.0], [35.0], [36.0], [37.0]])
     result = nirs4all.run([KFold(2), {"model": PLSRegression(1), "name": "identity"}], (x, x.ravel()), workspace_path=tmp_path, save_charts=False, verbose=0)
-    (final,) = result.filter(fold_id="final")
+    (final,) = lines(result, fold="refit")
     assert final["partition"] == "train"
-    assert result.final["model_name"] == final["model_name"] == "identity"
-    assert np.isnan(result.final_score)
+    assert result.best.name == final["name"] == "identity"
+    assert np.isnan(result.best.score(partition="test"))

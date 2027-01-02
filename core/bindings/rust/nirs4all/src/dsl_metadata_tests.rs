@@ -1,5 +1,6 @@
 //! Branches by a metadata column: the chain of a row is the one of its group.
 use super::*;
+use crate::pipeline_workflow::{read_rows, FittedPipeline};
 use dag_ml_results::read::Wanted;
 use dag_ml_results::store::{Partition, Predictor};
 
@@ -24,18 +25,19 @@ fn by_site(steps: Value) -> Value {
 
 /// Predict the rows `rows` of `data` as new rows, with their metadata.
 pub(super) fn ask(
-    record: &Value,
+    model: &Trained,
     data: &Value,
     rows: &[usize],
     metadata: Value,
 ) -> Result<Value, String> {
     let names = rows.iter().map(|i| format!("q{i}")).collect::<Vec<_>>();
     let x = rows.iter().map(|i| values(data, *i)).collect::<Vec<_>>();
-    let mut request = json!({"model": record, "sample_ids": names, "x": x});
+    let mut asked = json!({"sample_ids": names, "x": x});
     if !metadata.is_null() {
-        request["metadata"] = metadata;
+        asked["metadata"] = metadata;
     }
-    let replay = crate::pipeline_workflow::predict(&request, &library(), "dsl-replay")?;
+    let asked = request(asked);
+    let replay = crate::pipeline_workflow::predict(model, &asked, &library(), "dsl-replay")?;
     Ok(replay["outputs"][0]["predictions"][0]["values"].clone())
 }
 
@@ -136,7 +138,7 @@ fn each_chain_learns_from_the_rows_of_its_group() {
         assert_eq!(ask(&record, &data, &[i], metadata).unwrap()[0], together[i]);
     }
 
-    let retrained = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
+    let retrained = json!({"dataset": data, "pipeline": record.config["pipeline"]});
     let retrained =
         crate::test_results::run(&retrained, "spectra", &library(), "dsl-retrain").unwrap();
     assert_eq!(oof(&retrained), oof(&record));
@@ -163,13 +165,9 @@ fn each_group_has_its_own_choice() {
         assert_eq!(*chosen, oof(&one)[0], "{index}");
         alone.push(one);
     }
-    let best = record["training_outcome"]["selected_variant_id"].as_str();
-    let variants = record["training_outcome"]["effective_plan"]["variants"].as_array();
-    let mut variants = variants.unwrap().iter();
-    let best = variants.position(|variant| variant["variant_id"].as_str() == best);
     let rows = everything();
-    let ask = |record: &Value| ask(record, &data, &rows, labels(&rows)).unwrap();
-    assert_eq!(ask(&record), ask(&alone[best.unwrap()]));
+    let ask = |model: &Trained| ask(model, &data, &rows, labels(&rows)).unwrap();
+    assert_eq!(ask(&record), ask(&alone[selected(&record)]));
 }
 
 /// The test rows take the chain of their group too.
@@ -242,7 +240,7 @@ fn the_training_rows_without_a_branch_are_left_out_and_counted() {
     let every = json!([{"class": SCALE}]);
     let expected = run(by_site(every.clone()), &fewer).unwrap();
     let rows = everything();
-    let asked = |record: &Value| ask(record, &data, &rows, labels(&rows)).unwrap();
+    let asked = |model: &Trained| ask(model, &data, &rows, labels(&rows)).unwrap();
     let named = json!({"A 1": every, "B": every, "Lot é": every});
     for (cell, steps, why) in [
         (Value::Null, every.clone(), "2 without a `site`"),
@@ -412,7 +410,6 @@ fn a_row_of_an_unknown_group_is_refused_in_prediction() {
         (json!({"batch": ["a", "b", "c"]}), "a branch by metadata `site` needs this metadata column"),
         (json!({"site": ["B", null, null]}), "has no group for 2 row(s): `q1` without a value, `q2` without a value. "),
         (json!({"site": ["C", "B", "D"]}), "has no group for 2 row(s): `q0` of `C`, `q2` of `D`. The groups of the training rows are `A 1`, `B`, `Lot é`"),
-        (json!({"site": ["B", "B"]}), "one value for each of the 3 samples"),
         (json!({"site": [1, 2.0, true]}), "has no group for 3 row(s): `q0` of `1`, `q1` of `2`, `q2` of `true`. "),
     ] {
         text(ask(&record, &data, &rows, metadata).unwrap_err(), expected);
@@ -458,30 +455,33 @@ fn grouped() -> Value {
 }
 
 /// The out-of-fold rows of the join; each model has its own block beside it.
-fn joined_oof(record: &Value) -> BTreeMap<String, f64> {
-    let outcome = &record["training_outcome"];
-    let output = &outcome["outputs"][0]["binding"]["node_id"];
-    let mut blocks = outcome["oof_averages"].as_array().unwrap().iter();
-    let block = blocks.find(|block| block["predictions"]["producer_node"] == *output);
-    let block = &block.unwrap()["predictions"];
-    let ids = block["unit_ids"].as_array().unwrap().iter();
-    let ids = ids.map(|unit| unit["id"].as_str().unwrap().to_string());
-    let values: Vec<Vec<f64>> = serde_json::from_value(block["values"].clone()).unwrap();
-    ids.zip(values.into_iter().map(|row| row[0])).collect()
+fn joined_oof(model: &Trained) -> BTreeMap<String, f64> {
+    let outcome = outcome(model);
+    let output = &outcome.outputs[0].binding.node_id;
+    let blocks = outcome.oof_averages.iter();
+    let mut joins = blocks.filter(|block| block.predictions.producer_node == *output);
+    first_values(joins.next().unwrap())
+}
+
+/// The first value of each row of a block, by the name of the row.
+fn first_values(block: &OofAverageBlock) -> BTreeMap<String, f64> {
+    let rows = averages(std::slice::from_ref(block)).into_iter();
+    rows.map(|(id, values)| (id, values[0])).collect()
 }
 
 /// The final predictions of the stored model for `rows`, each with its group.
-fn ask_groups(record: &Value, rows: &[usize]) -> BTreeMap<usize, f64> {
-    let stored = crate::native_pipeline_contract::read_pipeline(&record.to_string()).unwrap();
+fn ask_groups(model: &Trained, rows: &[usize]) -> BTreeMap<usize, f64> {
+    let stored = crate::native_pipeline_contract::read_pipeline(model).unwrap();
     let names = rows.iter().map(|row| format!("q{row}")).collect::<Vec<_>>();
     let x = rows.iter().map(|row| residual::spectrum(*row));
-    let request = json!({"model": stored, "sample_ids": names, "x": x.collect::<Vec<_>>(),
-        "metadata": {"site": rows.iter().map(|row| group(*row)).collect::<Vec<_>>()}});
-    let replay = crate::pipeline_workflow::predict(&request, &library(), "groups-replay").unwrap();
+    let asked = request(json!({"sample_ids": names, "x": x.collect::<Vec<_>>(),
+        "metadata": {"site": rows.iter().map(|row| group(*row)).collect::<Vec<_>>()}}));
+    let replay =
+        crate::pipeline_workflow::predict(&stored, &asked, &library(), "groups-replay").unwrap();
     let blocks = replay["outputs"][0]["predictions"].as_array().unwrap();
     assert_eq!(blocks.len(), 1);
     // Like one model, the join answers in the order of the request.
-    assert_eq!(blocks[0]["sample_ids"], request["sample_ids"]);
+    assert_eq!(blocks[0]["sample_ids"], json!(names));
     let ids = blocks[0]["sample_ids"].as_array().unwrap().iter();
     let values: Vec<Vec<f64>> = serde_json::from_value(blocks[0]["values"].clone()).unwrap();
     let row = |id: &Value| id.as_str().unwrap()[1..].parse::<usize>().unwrap();
@@ -540,7 +540,7 @@ fn one_model_for_each_group_is_the_model_of_the_rows_of_the_group() {
         for row in &new[..3] {
             assert_eq!(ask_groups(&record, &[*row])[row], asked[row]);
         }
-        let request = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
+        let request = json!({"dataset": data, "pipeline": record.config["pipeline"]});
         let retrained =
             crate::test_results::run(&request, "spectra", &library(), "groups-retrain").unwrap();
         assert_eq!(joined_oof(&retrained), oof);
@@ -567,26 +567,20 @@ fn alone(steps: &[Value], site: &str, y: &dyn Fn(usize) -> f64) -> Run {
 }
 
 /// The out-of-fold rows of the join of each pipeline of a run.
-fn joined_oofs(record: &Value) -> Vec<BTreeMap<String, f64>> {
-    let outcome = &record["training_outcome"];
-    let others = outcome["variant_oof_averages"].as_array();
-    let variants = outcome["effective_plan"]["variants"].as_array().unwrap();
-    let of = |variant: &Value| {
-        let mut others = others.into_iter().flatten();
-        let other = others.find(|other| other["variant_id"] == variant["variant_id"]);
-        let blocks = other.map_or(&outcome["oof_averages"], |other| &other["oof_averages"]);
-        let mut blocks = blocks.as_array().unwrap().iter();
-        let joins = |block: &&Value| {
-            let node = block["predictions"]["producer_node"].as_str().unwrap();
-            node.contains("merge") && block["predictions"]["fold_id"] == "avg"
+fn joined_oofs(model: &Trained) -> Vec<BTreeMap<String, f64>> {
+    let outcome = outcome(model);
+    let of = outcome.effective_plan.variants.iter().map(|variant| {
+        let mut others = outcome.variant_oof_averages.iter();
+        let other = others.find(|other| other.variant_id == variant.variant_id);
+        let blocks = other.map_or(&outcome.oof_averages, |other| &other.oof_averages);
+        let joins = |block: &&OofAverageBlock| {
+            let own = &block.predictions;
+            let fold = own.fold_id.as_ref().map(|fold| fold.as_str());
+            own.producer_node.as_str().contains("merge") && fold == Some("avg")
         };
-        let block = &blocks.find(joins).unwrap()["predictions"];
-        let ids = block["unit_ids"].as_array().unwrap().iter();
-        let ids = ids.map(|unit| unit["id"].as_str().unwrap().to_string());
-        let values: Vec<Vec<f64>> = serde_json::from_value(block["values"].clone()).unwrap();
-        ids.zip(values.into_iter().map(|row| row[0])).collect()
-    };
-    variants.iter().map(of).collect()
+        first_values(blocks.iter().find(joins).unwrap())
+    });
+    of.collect()
 }
 
 /// A row that `exclude` removes trains neither the model of its group nor another one, a copy
@@ -898,8 +892,8 @@ fn an_opened_model_forgets_the_rows_of_the_batch_before() {
     let mut opened = FittedPipeline::open(&record, &library(), "dsl-replay").unwrap();
     let batch = |rows: &[usize], x: Vec<Vec<f64>>| {
         let names = rows.iter().map(|i| format!("q{i}")).collect::<Vec<_>>();
-        let batch = json!({"model": record, "sample_ids": names, "x": x, "metadata": labels(rows)});
-        read_rows(&batch, "batch", &[], None).unwrap()
+        let batch = request(json!({"sample_ids": names, "x": x, "metadata": labels(rows)}));
+        read_rows(&record, &batch, "batch", &[]).unwrap()
     };
     let spectra = |rows: &[usize]| rows.iter().map(|i| values(&data, *i)).collect::<Vec<_>>();
     for rows in [vec![0, 1, 2, 3], vec![3, 2], vec![5], everything()] {

@@ -41,10 +41,10 @@ def test_an_imputer_before_an_n4m_step_trains_and_predicts(model: Any, tmp_path:
     X, y = _data()
     held_out = cross_val_predict(_by_hand(model, X, y), X, y, cv=KFold(4)).ravel()
     with nirs4all.run([KFold(4), SimpleImputer(), roles.SNV(), model], (X, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-4)
+        assert result.best.score() == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-4)
         result.export(tmp_path / "model.n4a")
     new, _ = _data(1)
-    predicted = np.ravel(nirs4all.predict(tmp_path / "model.n4a", new).y_pred)
+    predicted = np.ravel(nirs4all.predict(tmp_path / "model.n4a", new).predicted)
     np.testing.assert_allclose(predicted, np.ravel(_by_hand(model, X, y).predict(new)), rtol=1e-4)
 
 

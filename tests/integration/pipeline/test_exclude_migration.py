@@ -19,6 +19,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines
 
 
 def _within_iqr(y, threshold):
@@ -37,10 +38,10 @@ def _xy(dataset):
 
 def _assert_fitted_on(result, dataset, kept):
     x, y = _xy(dataset)
-    rows = np.asarray(result.final["sample_indices"])
+    rows = np.asarray(result.best.predictions("test").positions)
     assert set(rows) == set(np.flatnonzero(kept))
     expected = PLSRegression(n_components=5).fit(x[kept], y[kept]).predict(x[rows])
-    np.testing.assert_allclose(np.ravel(result.final["y_pred"]), np.ravel(expected), rtol=1e-9)
+    np.testing.assert_allclose(np.ravel(result.best.predictions("test").predicted), np.ravel(expected), rtol=1e-9)
 
 
 class TestExcludeBasicFunctionality:
@@ -185,10 +186,10 @@ class TestExcludeWithCrossValidation:
         x, y = _xy(cv_dataset)
         for fold, (train, validation) in enumerate(KFold(n_splits=3).split(x)):
             kept = train[_within_iqr(y[train], 2.0)]
-            (row,) = result.filter(partition="val", fold_id=f"fold{fold}")
-            assert list(row["sample_indices"]) == list(validation)
+            (row,) = lines(result, partition="cv", fold=f"fold{fold}")
+            assert list(row["positions"]) == list(validation)
             expected = PLSRegression(n_components=5).fit(x[kept], y[kept]).predict(x[validation])
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), np.ravel(expected), rtol=1e-9)
+            np.testing.assert_allclose(np.ravel(row["predicted"]), np.ravel(expected), rtol=1e-9)
         _assert_fitted_on(result, cv_dataset, _within_iqr(y, 2.0))
 
 

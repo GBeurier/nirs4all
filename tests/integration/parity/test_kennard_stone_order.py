@@ -15,8 +15,9 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all import RunResult
+from nirs4all import Results
 from nirs4all.data import DatasetConfigs
+from tests._core_reads import lines
 
 from ._datasets import dataset_path
 
@@ -48,15 +49,15 @@ def test_kennard_stone_respects_snv_position(tmp_path: Path, snv_first: bool) ->
         [*prefix, {"model": PLSRegression(n_components=10)}], config,
         workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
     )
-    assert isinstance(result, RunResult)
-    training, = [row for row in result.predictions.filter_predictions(partition="train") if row["fold_id"] == "fold0"]
-    validation, = result.predictions.filter_predictions(partition="val", fold_id="fold0")
-    np.testing.assert_array_equal(np.sort(training["sample_indices"]), np.sort(ids[train]))
-    order = [list(ids[valid]).index(row) for row in validation["sample_indices"]]
+    assert isinstance(result, Results)
+    training, = [row for row in lines(result, partition="train") if row["fold"] == "fold0"]
+    validation, = lines(result, partition="cv", fold="fold0")
+    np.testing.assert_array_equal(np.sort(training["positions"]), np.sort(ids[train]))
+    order = [list(ids[valid]).index(row) for row in validation["positions"]]
     assert sorted(order) == list(range(len(valid)))
-    np.testing.assert_array_equal(validation["y_true"], y[valid][order])
-    np.testing.assert_allclose(validation["y_pred"], expected[order], atol=1e-5, rtol=0)
-    assert result.cv_best_score == pytest.approx(rmse, abs=1e-6)
+    np.testing.assert_array_equal(validation["measured"], y[valid][order])
+    np.testing.assert_allclose(validation["predicted"], expected[order], atol=1e-5, rtol=0)
+    assert result.best.score() == pytest.approx(rmse, abs=1e-6)
 
 
 def test_kennard_stone_scaler_is_discarded_before_training(tmp_path: Path) -> None:
@@ -82,13 +83,13 @@ def test_kennard_stone_scaler_is_discarded_before_training(tmp_path: Path) -> No
         workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
     )
     assert not hasattr(scaler, "mean_")
-    assert isinstance(result, RunResult)
-    training, = [row for row in result.predictions.filter_predictions(partition="train") if row["fold_id"] == "fold0"]
-    validation, = result.predictions.filter_predictions(partition="val", fold_id="fold0")
-    np.testing.assert_array_equal(np.sort(training["sample_indices"]), np.sort(ids[train]))
+    assert isinstance(result, Results)
+    training, = [row for row in lines(result, partition="train") if row["fold"] == "fold0"]
+    validation, = lines(result, partition="cv", fold="fold0")
+    np.testing.assert_array_equal(np.sort(training["positions"]), np.sort(ids[train]))
     order = np.argsort(ids[valid])
-    np.testing.assert_array_equal(validation["sample_indices"], ids[valid][order])
-    np.testing.assert_allclose(validation["y_pred"], expected[order], atol=1e-5, rtol=0)
+    np.testing.assert_array_equal(validation["positions"], ids[valid][order])
+    np.testing.assert_allclose(validation["predicted"], expected[order], atol=1e-5, rtol=0)
 
 
 @pytest.mark.parametrize("before", [False, True])
@@ -106,9 +107,9 @@ def test_pca_split_geometry_preserves_fold_local_components(tmp_path: Path, befo
     prefix = [pca, ks] if before else [ks, pca]
     result = nirs4all.run([*prefix, Ridge()], (x, y), workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
     assert not hasattr(pca, "components_")
-    row, = result.predictions.filter_predictions(partition="val", fold_id="fold0")
-    np.testing.assert_array_equal(row["sample_indices"], validation)
-    np.testing.assert_allclose(row["y_pred"], expected, atol=1e-5, rtol=0)
+    row, = lines(result, partition="cv", fold="fold0")
+    np.testing.assert_array_equal(row["positions"], validation)
+    np.testing.assert_allclose(row["predicted"], expected, atol=1e-5, rtol=0)
 
 
 @pytest.mark.parametrize("order", ["split-first", "snv-first", "scaler-first", "split-last"])
@@ -131,12 +132,12 @@ def test_split_design_excludes_augmentation_children_without_moving_preprocessin
     result = nirs4all.run(
         [*prefix, Ridge()], (x, y, {"train": 40}), workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
     )
-    row, = result.predictions.filter_predictions(partition="val", fold_id="fold0")
-    np.testing.assert_array_equal(row["sample_indices"], validation)
-    heldout = result.predictions.filter_predictions(partition="test")
+    row, = lines(result, partition="cv", fold="fold0")
+    np.testing.assert_array_equal(row["positions"], validation)
+    heldout = lines(result, partition="test")
     assert heldout
     for row in heldout:
-        np.testing.assert_array_equal(row["sample_indices"], np.arange(40, 50))
+        np.testing.assert_array_equal(row["positions"], np.arange(40, 50))
 
 
 def test_train_only_repetition_design_uses_exact_preceding_transforms(tmp_path: Path) -> None:
@@ -164,16 +165,16 @@ def test_train_only_repetition_design_uses_exact_preceding_transforms(tmp_path: 
         pipeline = [StandardScaler(), PCA(n_components=3, svd_solver="full"), Ridge(alpha=4.0)]
         pipeline.insert(position, roles.KennardStone(test_size=0.25))
         result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / str(position), save_charts=False, verbose=0)
-        assert isinstance(result, RunResult)
+        assert isinstance(result, Results)
         with result:
-            training, = result.predictions.filter_predictions(partition="train", fold_id="fold0")
-            validation, = result.predictions.filter_predictions(partition="val", fold_id="fold0")
-            train, valid = np.asarray(training["sample_indices"]), np.asarray(validation["sample_indices"])
+            training, = lines(result, partition="train", fold="fold0")
+            validation, = lines(result, partition="cv", fold="fold0")
+            train, valid = np.asarray(training["positions"]), np.asarray(validation["positions"])
             np.testing.assert_array_equal(np.sort(valid), np.flatnonzero(np.isin(unit, held)))
             np.testing.assert_array_equal(np.sort(train), np.flatnonzero(~np.isin(unit, held)))
             model = make_pipeline(StandardScaler(), PCA(n_components=3, svd_solver="full"), Ridge(alpha=4.0))
             expected = model.fit(x[train], y[train]).predict(x[valid])
-            np.testing.assert_allclose(np.ravel(validation["y_pred"]), expected, rtol=0, atol=1e-5)
+            np.testing.assert_allclose(np.ravel(validation["predicted"]), expected, rtol=0, atol=1e-5)
     assert len(memberships) == 3
 
 
@@ -189,13 +190,13 @@ def test_choices_before_a_distance_splitter_with_several_models(tmp_path: Path) 
         nirs4all.run([{"_or_": choices}, splitter, Ridge()], (x, y), **options)
     for choice in choices:
         result = nirs4all.run([choice, splitter, *({"model": model} for model in models)], (x, y), **options)
-        rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] in ("fold0", "fold1", "fold2")]
+        rows = [row for row in lines(result, partition="cv") if row["fold"] in ("fold0", "fold1", "fold2")]
         assert len(rows) == 6
         for fold, (train, valid) in enumerate(splitter.split(clone(choice).fit_transform(x), y)):
             for model in models:
                 expected = make_pipeline(clone(choice), clone(model)).fit(x[train], y[train]).predict(x[valid])
                 same = [
                     row for row in rows
-                    if row["fold_id"] == f"fold{fold}" and list(row["sample_indices"]) == list(valid) and np.allclose(np.ravel(row["y_pred"]), expected, atol=1e-5)
+                    if row["fold"] == f"fold{fold}" and list(row["positions"]) == list(valid) and np.allclose(np.ravel(row["predicted"]), expected, atol=1e-5)
                 ]
                 assert len(same) == 1, (choice, model, fold)

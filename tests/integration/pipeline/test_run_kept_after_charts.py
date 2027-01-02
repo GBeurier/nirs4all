@@ -13,6 +13,7 @@ from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import KFold
 
 import nirs4all
+from tests._core_reads import lines, numbers
 
 pytestmark = pytest.mark.sklearn
 
@@ -21,12 +22,12 @@ Y = np.c_[_RNG.normal(size=60), _RNG.normal(size=60)]
 X = Y @ _RNG.normal(size=(2, 20)) + _RNG.normal(size=(60, 20))
 
 
-def _check(result: nirs4all.RunResult) -> None:
+def _check(result: nirs4all.Results) -> None:
     """The final model gives the predictions of scikit-learn."""
     expected = PLSRegression(2).fit(X[:45], Y[:45]).predict(X[45:])
-    row, = (row for row in result.predictions.filter_predictions(partition="test") if row["fold_id"] == "final")
-    np.testing.assert_allclose(row["y_pred"], expected, atol=1e-6)
-    assert row["test_score"] == pytest.approx(root_mean_squared_error(Y[45:], expected), abs=1e-6)
+    row, = (row for row in lines(result, partition="test") if row["fold"] == "refit")
+    np.testing.assert_allclose(row["predicted"], expected, atol=1e-6)
+    assert row["score"] == pytest.approx(root_mean_squared_error(Y[45:], expected), abs=1e-6)
 
 
 class _FailingModel(PLSRegression):
@@ -48,9 +49,9 @@ def test_transformer_is_stored(name: str, tmp_path: Path) -> None:
     target = (Y[:, 0] > 0).astype(int) if "classification" in name else Y[:, 0]
     pipeline = [KFold(2), {"model": network, "train_params": {"epochs": 1}}]
     with nirs4all.run(pipeline, (X, target, {"train": 45}), workspace_path=tmp_path / "ws", verbose=0, random_state=0) as result:
-        row, = (row for row in result.predictions.filter_predictions(partition="test") if row["fold_id"] == "final")
+        row, = (row for row in lines(result, partition="test") if row["fold"] == "refit")
         archive = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X[45:]).y_pred), np.ravel(row["y_pred"]), atol=1e-6)
+    np.testing.assert_allclose(numbers(nirs4all.predict(archive, X[45:]).predicted), np.ravel(row["predicted"]), atol=1e-6)
 
 
 @pytest.mark.parametrize("step", ["chart_2d", "chart_3d"])

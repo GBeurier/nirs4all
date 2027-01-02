@@ -33,10 +33,11 @@ pub(super) struct Notes {
     /// The first target of the rows of the dataset after each step on the target.
     targets: BTreeMap<Option<VariantId>, Vec<Vec<f64>>>,
     pub(super) widths: Vec<ModelWidth>,
+    pub(super) exclusions: Vec<Exclusion>,
     choices: OfVariant<Value>,
 }
 
-/// The columns of the matrix that a model read in one fit.
+/// The size of the matrix that a model read in one fit.
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct ModelWidth {
     pub variant: Option<VariantId>,
@@ -44,6 +45,18 @@ pub(crate) struct ModelWidth {
     /// `None` for the final model.
     pub fold: Option<dag_ml_core::FoldId>,
     pub columns: usize,
+    /// The rows of the dataset, without the copies that an augmentation made.
+    pub rows: usize,
+}
+
+/// How many rows of the dataset a step `exclude` took out of one fit.
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct Exclusion {
+    pub variant: Option<VariantId>,
+    pub node: dag_ml_core::NodeId,
+    /// `None` for the final model.
+    pub fold: Option<dag_ml_core::FoldId>,
+    pub rows: usize,
 }
 
 /// The original of a copy and the operator that made it.
@@ -215,6 +228,11 @@ impl ShownSteps {
         self.notes().widths.clone()
     }
 
+    /// What each step `exclude` took out of each fit.
+    pub(crate) fn exclusions(&self) -> Vec<Exclusion> {
+        self.notes().exclusions.clone()
+    }
+
     /// Associate a step with the refit that actually kept it.
     pub(crate) fn choices(&self, outcome: &dag_ml_core::TrainingOutcome) -> Vec<Value> {
         let notes = self.notes();
@@ -292,14 +310,19 @@ impl SharedState {
         }
     }
 
-    /// Note the columns that a model reads to learn.
+    /// Note the columns and the rows that a model reads to learn.
     pub(super) fn note_width(&self, task: &NodeTask, features: &FeatureSet) {
         if matches!(task.phase, Phase::FitCv | Phase::Refit) {
+            let rows = features.fit.sample_ids.iter();
+            let copied = |id: &&SampleId| {
+                is_generated_sample_id(id) || features.layout.copied_row(id).is_some()
+            };
             let note = RunNote::Width(ModelWidth {
                 variant: task.variant_id.clone(),
                 node: task.node_plan.node_id.clone(),
                 fold: task.fold_id.clone(),
                 columns: features.fit.x.cols,
+                rows: rows.filter(|id| !copied(id)).count(),
             });
             note.add();
         }

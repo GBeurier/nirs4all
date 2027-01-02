@@ -1,8 +1,7 @@
 //! The charts of the rows and of the steps of a run, from its results alone.
 use dag_ml_results::store::{Labels, Model, RowRole, RunStore};
-use serde_json::{json, Value};
 
-use super::data::{self, Samples};
+use super::data::{self, Fold, Samples};
 use super::{diagram, Chart, Result};
 use crate::ask::Results;
 
@@ -40,14 +39,14 @@ pub(super) fn run_of<'a>(results: &'a Results, dataset: Option<&str>) -> Result<
 }
 
 /// The folds with the names of their rows.
-pub(super) fn folds(store: &RunStore) -> Value {
+pub(super) fn folds(store: &RunStore) -> Vec<Fold> {
     let names = |rows: &[u32]| {
         let names = rows.iter().map(|row| &store.samples.names[*row as usize]);
-        names.cloned().collect::<Vec<_>>()
+        names.cloned().collect()
     };
-    let folds = store.folds.iter().map(|fold| {
-        json!({"fold_id": fold.name, "train_sample_ids": names(&fold.learned),
-            "validation_sample_ids": names(&fold.predicted)})
+    let folds = store.folds.iter().map(|fold| Fold {
+        name: fold.name.clone(),
+        sides: [names(&fold.learned), names(&fold.predicted)],
     });
     folds.collect()
 }

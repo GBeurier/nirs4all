@@ -1,4 +1,4 @@
-"""``predict`` and ``explain`` name the model that the run trained."""
+"""A model keeps the name of the recipe, in its file and in its explanations."""
 
 from pathlib import Path
 
@@ -18,6 +18,7 @@ def test_a_row_and_a_file_give_the_name_of_the_model(tmp_path: Path, step, name:
     y = x[:, 0] * 2 - x[:, 3]
     with nirs4all.run([KFold(3), step], (x, y), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         best = result.best
+        assert best.name == name
         for source in (best, result.export(tmp_path / "model.n4a")):
-            assert nirs4all.predict(source, x[:5]).model_name == name
+            assert nirs4all.load_model(source).name == name
             assert nirs4all.explain(source, x[:5], verbose=0).model_name == name

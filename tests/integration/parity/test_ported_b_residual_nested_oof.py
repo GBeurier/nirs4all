@@ -30,6 +30,7 @@ import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.residual import ResidualModel
+from tests._core_reads import lines
 
 pytestmark = [pytest.mark.parity]
 
@@ -175,25 +176,25 @@ def _assert_matches(result: Any, oracle: Callable[[np.ndarray, np.ndarray], np.n
     """Compare every outer fold, the pooled CV score and the held-out refit rows."""
     y = y.reshape(_ROWS, -1)
     # A run also gives the rows of the base model and of the learner.
-    model = model or next(name for name in result.get_models() if name.startswith("Residual_") and not name.endswith("(learner)"))
-    rows = result.filter(model_name=model)
+    model = model or next(name for name in (one.name for one in result.models) if name.startswith("Residual_") and not name.endswith("(learner)"))
+    rows = lines(result, name=model)
     pooled = np.full(y.shape, np.nan)
     for fold, (train, validation) in enumerate(folds.split(X[:_TRAIN])):
-        row, = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == f"fold{fold}"]
-        samples = np.asarray(row["sample_indices"])
+        row, = [row for row in rows if row["partition"] == "cv" and str(row["fold"]) == f"fold{fold}"]
+        samples = np.asarray(row["positions"])
         assert sorted(samples) == sorted(validation)
-        predicted = np.asarray(row["y_pred"]).reshape(len(samples), -1)
+        predicted = np.asarray(row["predicted"]).reshape(len(samples), -1)
         np.testing.assert_allclose(predicted, oracle(train, samples), rtol=0, atol=_TOLERANCE)
-        np.testing.assert_allclose(np.asarray(row["y_true"]).reshape(len(samples), -1), y[samples], rtol=0, atol=1e-12)
+        np.testing.assert_allclose(np.asarray(row["measured"]).reshape(len(samples), -1), y[samples], rtol=0, atol=1e-12)
         pooled[samples] = predicted
     if y.shape[1] == 1:
         expected_score = np.sqrt(np.mean((y[:_TRAIN] - pooled[:_TRAIN]) ** 2))
-        average, = [row for row in rows if row["partition"] == "val" and row["fold_id"] == "avg"]
-        assert average["val_score"] == pytest.approx(expected_score, abs=_TOLERANCE)
-    final, = [row for row in rows if row["partition"] == "test" and row["fold_id"] == "final"]
-    samples = np.asarray(final["sample_indices"])
+        average, = [row for row in rows if row["partition"] == "cv" and row["fold"] == "folds"]
+        assert average["score"] == pytest.approx(expected_score, abs=_TOLERANCE)
+    final, = [row for row in rows if row["partition"] == "test" and row["fold"] == "refit"]
+    samples = np.asarray(final["positions"])
     assert sorted(samples) == list(range(_TRAIN, _ROWS))
-    np.testing.assert_allclose(np.asarray(final["y_pred"]).reshape(len(samples), -1), oracle(np.arange(_TRAIN), samples), rtol=0, atol=_TOLERANCE)
+    np.testing.assert_allclose(np.asarray(final["predicted"]).reshape(len(samples), -1), oracle(np.arange(_TRAIN), samples), rtol=0, atol=_TOLERANCE)
 
 
 def _operator(**changes: Any) -> ResidualModel:
@@ -256,7 +257,7 @@ def test_residual_composition_matches_nested_oof_oracle(tmp_path, composition: s
         archive = result.export(tmp_path / "residual.n4a")
         # Reversed rows expose any join by position.
         query = {"X": X[test_rows[::-1]], "metadata": {"group": np.asarray(["b", "a"] * 6)}} if composition == "metadata_concat" else X[test_rows[::-1]]
-        replayed = np.asarray(nirs4all.predict(archive, query).y_pred).ravel()
+        replayed = np.asarray(nirs4all.predict(archive, query).predicted).ravel()
         np.testing.assert_allclose(replayed, oracle(np.arange(_TRAIN), test_rows[::-1]).ravel(), rtol=0, atol=_TOLERANCE)
 
 
@@ -336,11 +337,11 @@ def test_residual_choices_select_the_lowest_oof_error(tmp_path, prefix: str) -> 
 
     choice = {"residual": {"base": {"_or_": bases}, "learner": {"_or_": learners}, "lam": 0.6, "gate": False}}
     with _run([_FOLDS, *steps, choice], _dataset(), tmp_path) as result:
-        rows = [row for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"].startswith("Residual_") and not row["model_name"].endswith("(learner)")]
-        np.testing.assert_allclose(sorted(row["val_score"] for row in rows), ranked, rtol=0, atol=_TOLERANCE)
-        assert result.cv_best_score == pytest.approx(ranked[0], abs=_TOLERANCE)
+        rows = [row for row in lines(result, partition="cv", fold="folds") if row["name"].startswith("Residual_") and not row["name"].endswith("(learner)")]
+        np.testing.assert_allclose(sorted(row["score"] for row in rows), ranked, rtol=0, atol=_TOLERANCE)
+        assert result.best.score() == pytest.approx(ranked[0], abs=_TOLERANCE)
         archive = result.export(tmp_path / "winner.n4a")
-        replayed = np.asarray(nirs4all.predict(archive, X[_TRAIN:]).y_pred).ravel()
+        replayed = np.asarray(nirs4all.predict(archive, X[_TRAIN:]).predicted).ravel()
     refit = _residual_oracle(candidates[winner], np.arange(_TRAIN), np.arange(_TRAIN, _ROWS), **options).ravel()
     np.testing.assert_allclose(replayed, refit, rtol=0, atol=_TOLERANCE)
 

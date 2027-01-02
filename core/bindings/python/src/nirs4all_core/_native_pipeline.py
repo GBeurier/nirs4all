@@ -1,4 +1,4 @@
-"""Thin product façade over native DAG catalog pipelines and portable N4ME states."""
+"""Run recipes with Core, and call its commands."""
 
 from __future__ import annotations
 
@@ -10,16 +10,17 @@ import sys
 import tempfile
 import warnings
 from collections.abc import Callable, Mapping, Sequence
-from copy import deepcopy
+from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from . import _states
 from ._dataset import dataset as _dataset
-from ._exported_model import unpickled
-from ._step_rows import RecipeRows, StepRows, recipe_rows, step_rows
+
+if TYPE_CHECKING:
+    from ._results import Results
+    from ._sdk import Sdk
 
 
 class CommandRefused(RuntimeError, ValueError):
@@ -45,32 +46,31 @@ def _native_command(cli: str | Path | None, hosts: Sequence[Any]) -> Callable[..
 
 
 def _invoke(cli: str | Path | None, operation: str, record: Any, *, hosts: Sequence[Any] = (), **flags: Any) -> Any:
+    """The answer of a command. Each dataset of `record` is a file beside it."""
     with tempfile.TemporaryDirectory(prefix="nirs4all-request-") as directory:
         request = Path(directory) / "input.json"
         output = Path(directory) / "output.json"
         args = [operation, "--output", str(output)]
         native = _native_command(cli, hosts)
-        states: list[bytes] = []
         if record is not None:
-            request.write_text(_states.dumps(record, states if native else None, allow_nan=False), encoding="utf-8")
+            text, datasets = in_frames(record)
+            request.write_text(text, encoding="utf-8")
             args.extend(["--input", str(request)])
+            for number, data in enumerate(datasets):
+                file = Path(directory) / f"{number}.n4f"
+                file.write_bytes(data.write())
+                args.extend(["--data", str(file)])
         for name, value in flags.items():
             if value is not None:
                 args.extend(["--" + name.replace("_", "-"), str(value)])
-        made = None
         if native is not None:
-            made = native(args, list(hosts), states)
+            native(args, list(hosts))
         else:
             completed = subprocess.run([_command(cli), *args], capture_output=True, text=True, check=False)
             if completed.returncode:
                 raise CommandRefused(completed.stderr.strip() or completed.stdout.strip() or "Native workflow failed")
         text = output.read_text(encoding="utf-8")
-        if operation == "help":
-            return text
-        result = json.loads(text)
-        if not isinstance(result, dict):
-            return result
-        return _states.read(result, made, states)
+        return text if operation == "help" else json.loads(text)
 
 
 def command(name: str, options: Mapping[str, Any] | None = None, record: Any = None) -> Any:
@@ -78,13 +78,28 @@ def command(name: str, options: Mapping[str, Any] | None = None, record: Any = N
     return _invoke(None, name, record, **(options or {}))
 
 
-def native_json(object: Any) -> str:
-    """Write a Core record with the fitted states in the JSON text."""
-    from ._run_result import RunResult
+def in_frames(record: Any) -> tuple[str, list[Any]]:
+    """The JSON of a request, and its datasets and new rows: the text has ``{"frame": number}`` in the place of each one."""
+    given: list[Any] = []
 
-    if isinstance(object, RunResult):
-        object = object.pipeline
-    return _states.dumps(object.to_dict() if hasattr(object, "to_dict") else object, allow_nan=False)
+    def place(value: Any) -> Any:
+        if not hasattr(value, "lent"):
+            return plain(value)
+        if value not in given:
+            given.append(value)
+        return {"frame": given.index(value)}
+
+    return json.dumps(record, allow_nan=False, default=place), given
+
+
+def lent(datasets: Sequence[Any]) -> list[tuple[bytes, list[Any]]]:
+    """These datasets for a call of the native library: the frame of each one, and its matrices, which are not copied."""
+    return [(data.lent.header, data.lent.arrays) for data in datasets]
+
+
+def native_json(object: Any) -> str:
+    """Write a record of Core, such as a calibration or a dataset, as a JSON text."""
+    return json.dumps(object.to_dict() if hasattr(object, "to_dict") else object, allow_nan=False, default=plain)
 
 
 def operator(name: str, params: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -136,16 +151,17 @@ def _library(value: str | Path | None) -> str:
 
 def _rows(x: Any, dataset: Any, sample_ids: Any, metadata: Mapping[str, Sequence[str]] | None) -> dict[str, Any]:
     """The fields of a prediction, including names given beside the data."""
+    from ._frame import NewRows
+
     if (x is None) == (dataset is None):
         raise ValueError("Provide either x or dataset")
     if hasattr(x, "columns"):
-        from nirs4all_io import dataset_item, load_rows
+        from nirs4all_io import Dataset, load_rows
 
-        data = dataset_item(*load_rows({"X": x, "sample_ids": sample_ids, "metadata": metadata}))["dataset"]
-        source = data["dataset"]["sources"][0]
-        source["array"]["values"] = _cells(source["array"]["values"])
-        return {"dataset": data}
-    rows = {"x": x} if dataset is None else {"dataset": _record(dataset)}
+        return {"dataset": Dataset.of_rows(*load_rows({"X": x, "sample_ids": sample_ids, "metadata": metadata}))}
+    if dataset is None:
+        return {"x": NewRows(x, sample_ids, metadata)}
+    rows: dict[str, Any] = {"dataset": _record(dataset)}
     if sample_ids is not None:
         rows["sample_ids"] = [str(name) for name in sample_ids]
     if metadata is not None:
@@ -163,315 +179,86 @@ def _cells(x: Any) -> Any:
     return x.tolist()
 
 
-def _warned(replay: dict[str, Any]) -> dict[str, Any]:
-    """Show the warnings of a prediction, such as another version of the library of a model."""
-    for text in replay.get("warnings") or []:
+def plain(value: Any) -> Any:
+    """A value of NumPy, a path or a set for JSON."""
+    if hasattr(value, "tolist"):
+        return _cells(value)
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, (set, frozenset)):
+        return sorted(value)
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
+def _warned(answer: dict[str, Any]) -> dict[str, Any]:
+    """An answer of Core, after its warnings."""
+    for text in answer.get("warnings") or []:
         warnings.warn(text, stacklevel=4)
-    if "cut_targets" in replay:
-        replay["cut_points"] = dict(zip(replay.pop("cut_targets"), replay["cut_points"], strict=True))
-    return replay
+    return answer
 
 
 def _hosts(host: Any) -> list[Any]:
     return list(host) if isinstance(host, (list, tuple)) else [host] if host is not None else []
 
 
-class NativePipeline:
-    """CV-selected, fully refitted native pipeline.
+@dataclass(frozen=True)
+class Call:
+    """What `run` says and does not keep in its results: the charts that the steps of each run describe."""
 
-    Each transformer learns inside its training fold; native DAG owns OOF,
-    selection and refit. The envelope is a JSON package; the ``.n4a`` file of a DAG-ML
-    recipe holds the same model.
-    """
-
-    def __init__(
-        self,
-        record: Mapping[str, Any],
-        cli: str | Path | None = None,
-        methods_library_path: str | Path | None = None,
-        host: Any = None,
-    ) -> None:
-        self._record = _states.read(deepcopy(dict(record)))
-        self._hosts = _hosts(host)
-        self._cli = cli
-        self._methods_library_path = methods_library_path
-
-    @classmethod
-    def _of(cls, record: dict[str, Any], library: str, hosts: list[Any], cli: str | Path | None = None) -> NativePipeline:
-        """The answer of a run, which nobody else holds."""
-        made = cls({}, cli, library, hosts)
-        made._record = record
-        return made
-
-    @property
-    def outcome(self) -> dict[str, Any]:
-        return deepcopy(self._record["training_outcome"])
-
-    @property
-    def config(self) -> dict[str, Any]:
-        return deepcopy(self._record["config"])
-
-    @property
-    def blocks(self) -> list[RecipeRows]:
-        """The rows after the steps of a recipe without a model: ``values``, ``sample_ids`` and ``sources``, and the rows
-        that taught nothing in ``held_out``. For a run with ``prediction_names``, the predictions of each fold, then those of the
-        final model. Empty for a run with scores: see `transform`."""
-        return [recipe_rows(block) for block in self._record.get("blocks", [])]
-
-    @property
-    def classes(self) -> list[Any]:
-        """The classes of the final model, in the order of its probabilities: names or numbers. Empty for a regression,
-        and one list for each target when there are several."""
-        request = {"model": self._record, "request": {"name": "classes"}}
-        return list(_invoke(self._cli, "results", request)["rows"])
-
-    def model_of(self, row: Mapping[str, Any]) -> NativePipeline:
-        """Select a refitted model of this run, including a run read from its file."""
-        from ._run_result import _model_row
-
-        record = _invoke(self._cli, "model", {"model": self._record, "row": _model_row(row)})
-        return NativePipeline(record, self._cli, self._methods_library_path, self._hosts)
-
-    @property
-    def refits(self) -> list[NativePipeline]:
-        """The refitted pipelines. The first criterion of `refit`, or the cross-validation, puts the best one first."""
-        first = {key: value for key, value in self._record.items() if key != "other_refits"}
-        records = [record for record in (first, *self._record.get("other_refits", [])) if record["package"]]
-        return [NativePipeline(record, self._cli, self._methods_library_path, self._hosts) for record in records]
-
-    def to_dict(self) -> dict[str, Any]:
-        """The record of the run, which `json` can write: its fitted states are base64."""
-        return _states.complete(self._record)
-
-    def predict(
-        self,
-        x: Any = None,
-        *,
-        dataset: Any = None,
-        sample_ids: Any = None,
-        metadata: Mapping[str, Sequence[str]] | None = None,
-        methods_library_path: str | Path | None = None,
-        cli: str | Path | None = None,
-    ) -> dict[str, Any]:
-        """Predict new rows. `metadata` gives the text columns that a branch by metadata reads.
-
-        `dataset` gives the rows with their sources, names and metadata. A model that reads
-        several sources needs it. A matrix of NumPy crosses to the native library as it is.
-        """
-        return self._ask_rows("predict", {"model": self._record, **_rows(x, dataset, sample_ids, metadata)}, methods_library_path, cli)
-
-    def transform(
-        self,
-        x: Any = None,
-        *,
-        step: str | None = None,
-        dataset: Any = None,
-        sample_ids: Any = None,
-        metadata: Mapping[str, Sequence[str]] | None = None,
-        methods_library_path: str | Path | None = None,
-        cli: str | Path | None = None,
-    ) -> list[StepRows]:
-        """New rows after the fitted steps of the model, given as for `predict`.
-
-        Without ``step``, the rows as each model of the pipeline reads them: one table, or several for a stack and for
-        the models of a branch. ``step`` is the ``name`` or the ``node`` of one of `steps`: a name that several branches
-        or sources have gives one table for each of them.
-        """
-        record = {"model": self._record, **_rows(x, dataset, sample_ids, metadata)} | ({} if step is None else {"step": step})
-        return step_rows(self._ask_rows("transform", record, methods_library_path, cli))
-
-    @property
-    def steps(self) -> list[dict[str, Any]]:
-        """The steps before the models, in the order of the recipe: ``node``, ``kind``, ``name``, ``operator``, ``params``,
-        ``seed``, ``branch`` and ``sources``. A step of the kind ``y_transform`` is on the target."""
-        return list(_invoke(self._cli, "results", {"model": self._record, "request": {"name": "steps"}})["rows"])
-
-    def fitted_step(self, node: str) -> Any:
-        """The fitted object of the step ``node``: of its Python library, or an estimator of n4m. None for a step that learns nothing."""
-        from ._native import host_step_state
-
-        states: list[bytes] = []
-        text = _states.dumps(self._record, states)
-        return unpickled(host_step_state(text, node, states), lambda: self.classes)
-
-    def _ask_rows(self, what: str, record: dict[str, Any], library: str | Path | None, cli: str | Path | None) -> dict[str, Any]:
-        """The answer of Core for new rows. A matrix of NumPy crosses to the native library as it is."""
-        x = record.get("x")
-        if hasattr(x, "__array_interface__") and x.ndim == 2 and self._in_process(cli):
-            record["x"] = {"matrix": 0}
-            return self._ask(what, record, library, cli, [x if x.dtype == "float64" else x.astype("float64")])
-        if x is not None:
-            record["x"] = _cells(x)
-        return self._ask(what, record, library, cli)
-
-    def explain(
-        self,
-        x: Any = None,
-        *,
-        dataset: Any = None,
-        sample_ids: Any = None,
-        metadata: Mapping[str, Sequence[str]] | None = None,
-        methods_library_path: str | Path | None = None,
-        cli: str | Path | None = None,
-        **options: Any,
-    ) -> dict[str, Any]:
-        """Explain how much each group of columns moves the prediction of each row.
-
-        The numbers come from Methods and the predictions of the complete pipeline,
-        and the answer is a ``nirs4all.explanation.v1`` record. The rows are given as for
-        `predict`. The options are ``method`` (``auto``, ``linear``, ``permutation``,
-        ``kernel``, ``exact``, ``lime``, ``occlusion`` or a fitted profile
-        ``vip``, ``selectivity_ratio`` or ``coefficients``), ``baseline`` (``background``, ``mean`` or
-        ``interpolate``),
-        ``n_background``, ``background_indices``, ``sample_indices``, ``group_width`` or
-        ``group_ranges``, ``n_permutations``, ``n_coalitions``, ``lime_kernel_width``,
-        ``lime_ridge``, ``random_state``, ``output`` and ``feature_names``.
-        """
-        record = {"model": self._record, **_rows(_cells(x), dataset, sample_ids, metadata), "options": options}
-        return self._ask("explain", record, methods_library_path, cli)
-
-    def _in_process(self, cli: str | Path | None) -> bool:
-        """Whether the native library of this package answers, and not a command line."""
-        if cli or self._cli or os.environ.get("NIRS4ALL_CORE_CLI"):
-            return bool(self._hosts)
-        return find_spec("._native", __package__) is not None
-
-    def _ask(
-        self,
-        what: str,
-        record: dict[str, Any],
-        library: str | Path | None,
-        cli: str | Path | None,
-        matrices: Sequence[Any] = (),
-    ) -> dict[str, Any]:
-        """The answer of Core, in this process for the operators of a host and for `matrices`."""
-        library, run_id = _library(library or self._methods_library_path), f"run:{what}:{uuid4().hex}"
-        if self._hosts or matrices:
-            from . import _native
-
-            ask = getattr(_native, f"{what}_pipeline_json")
-            beside = [list(matrices)] if matrices else []
-            states: list[bytes] = []
-            text = _states.dumps(record, states)
-            return _warned(json.loads(ask(text, library, run_id, self._hosts, *beside, states=states)))
-        return _warned(
-            _invoke(cli or self._cli, what, record, methods_library=library, run_id=run_id)
-        )
-
-    def trained_on(self, dataset: Any) -> bool:
-        """Whether this run trained on `dataset`: the same samples, names, values and partitions."""
-        request = {"model": self._record, "dataset": _record(dataset)}
-        return bool(_invoke(self._cli, "trained_on", request)["trained_on"])
-
-    def retrain(self, data: Any, **options: Any) -> NativePipeline:
-        defaults = {"cli": self._cli, "methods_library_path": self._methods_library_path, "host": self._hosts}
-        return run_pipeline(data, _retrain_of=self._record, **(defaults | options))
-
-    def export(self, path: str | Path) -> Path:
-        """Write the model as a ``.n4a`` file, or as its JSON package in a ``.json`` file.
-
-        The answer is the written file: ``model_v1.2`` gives ``model_v1.2.n4a``.
-
-        The fitted objects of a host are members of the archive, with their library and its
-        version. Another language reads its scores, recipe and inventory, and predicts only
-        with the operators of Methods.
-        """
-        path = Path(path)
-        written = _invoke(self._cli, "export", self._record, destination=path.resolve())
-        return path.with_name(Path(written["path"]).name)
-
-    @classmethod
-    def load(
-        cls,
-        value: Mapping[str, Any] | str | Path,
-        *,
-        cli: str | Path | None = None,
-        methods_library_path: str | Path | None = None,
-        host: Any = None,
-    ) -> NativePipeline:
-        """Read a package or a ``.n4a`` file. A host runs its operators: see ``run_pipeline``.
-
-        Loading runs no code of a host. A prediction loads its pickles, which run code.
-        """
-        record = _invoke(cli, "load_model", dict(value)) if isinstance(value, Mapping) else _invoke(cli, "load_model", None, archive=Path(value).resolve())
-        if "config" not in record:
-            raise ValueError("NativePipeline.load reads a run. Use load_model for other models.")
-        return cls(record, cli, methods_library_path, host)
-
-
-class PipelineRuns(list[NativePipeline]):
-    """The runs of several recipes, those of the first dataset first.
-
-    `failed` has the recipes whose operator failed in cross-validation: `pipeline` and
-    `dataset`, their places in the call, `error`, the error of the operator with its fold, and
-    `message`, which names the step. `warnings` says it to the user.
-    """
-
-    failed: list[dict[str, Any]] = []
-    warnings: list[str] = []
+    charts: list[dict[str, Any]]
 
 
 def run_pipelines(
     datasets: Sequence[Mapping[str, Any]],
     pipelines: Sequence[Any],
     *,
+    sdk: Sdk,
     options: Mapping[str, Any] | None = None,
     source_id: str = "",
-    methods_library_path: str | Path | None = None,
     run_id: str | None = None,
-    host: Any = None,
     n_jobs: int | None = None,
     checkpoint: str | Path | None = None,
     workspace: str | Path | None = None,
     results_path: str | Path | None = None,
     progress: Callable[[dict[str, Any]], object] | None = None,
     trials: Callable[[dict[str, Any]], object] | None = None,
-) -> PipelineRuns:
-    """Run each recipe on each dataset, in this process. `RunResult` ranks them together.
+) -> tuple[Results, Call]:
+    """Run each recipe on each dataset, in this process. One `Results` ranks them together.
 
     An item of ``datasets`` has a ``dataset``, and optional ``operands``, ``folds``, ``score_data`` and
     ``test_data``, as `run_pipeline` takes them. ``row_numbers`` gives the numbers of its rows in the
-    ``sample_indices`` of the results, when the record leaves rows of the user out. The answer has the runs of the first dataset first.
-    A recipe whose operator fails in cross-validation is in the `failed` of the answer, and the others go on.
+    positions of the results, when the record leaves rows of the user out. The results have the runs of the first dataset first.
+    A recipe whose operator fails in cross-validation is in a warning, and the others go on.
+    ``sdk`` has the hosts and the library of Methods, and the results keep it.
     ``options`` holds what a recipe can also have at its root: ``name``, ``random_state``, ``refit``, ``selection`` and
-    ``tuning``, in the place of those of the recipe.
+    ``tuning``, in the place of those of the recipe, and ``keep_predictions`` and ``keep_models``.
     ``source_id``, ``n_jobs``, ``checkpoint``, ``workspace``, ``progress`` and ``trials`` are those of `run_pipeline`.
     One checkpoint holds every run, and a task has ``pair``, the recipe and the dataset of its run.
-    ``results_path`` names a folder that gets one experiment for each run, with its scores, its
-    predictions and its model: see `open_experiment`.
+    ``results_path`` names a folder that gets the results and the models: see `open_results`.
 
-    The `values` of a source in a dataset record can be a float64 matrix of NumPy, which
-    crosses to the native library as it is.
+    The native library reads the matrices of a dataset where they are.
     """
-    from ._native import run_pipeline_json
-
-    hosts = _hosts(host)
     rows = ("dataset", "score_data", "calibration_data", "test_data")
     given = {name: value for name, value in (options or {}).items() if value is not None}
     shared = {key: _record(given.pop(key)) for key in rows if key in given}
     request = {
         "datasets": [{name: _record(value) if name in rows else value for name, value in item.items()} for item in datasets],
-        "pipelines": [_recipe(pipeline, hosts) for pipeline in pipelines],
-        **_recipe(given, hosts),
+        "pipelines": [_recipe(pipeline, sdk.hosts) for pipeline in pipelines],
+        **_recipe(given, sdk.hosts),
         **shared,
         **_run_options(n_jobs, checkpoint, workspace, results_path),
     }
-    library, run_id = _library(methods_library_path), run_id or "run:pipeline:" + uuid4().hex
-    matrices: list[Any] = []
+    return _run(request, source_id, sdk, run_id, progress, trials)
 
-    def named(value: Any) -> Any:
-        """The place of a matrix in `matrices`, where the text of the request has none."""
-        if getattr(value, "ndim", 0) != 2:
-            raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
-        matrices.append(value)
-        return {"matrix": len(matrices) - 1}
 
-    text = _states.dumps(request, default=named)
-    answer, states = run_pipeline_json(text, source_id, library, run_id, hosts, progress, matrices, trials)
-    record = _states.read(json.loads(answer), states)
-    runs = PipelineRuns(NativePipeline._of(run, library, hosts) for run in record["runs"])
-    runs.failed, runs.warnings = record["failed"], record["warnings"]
-    return runs
+def _run(request: Mapping[str, Any], source_id: str | None, sdk: Sdk, run_id: str | None,
+         progress: Callable[[dict[str, Any]], object] | None, trials: Callable[[dict[str, Any]], object] | None) -> tuple[Results, Call]:
+    from ._native import run_pipeline
+    from ._results import Results
+
+    text, datasets = in_frames(request)
+    handle, call = run_pipeline(text, source_id or "", sdk.library, run_id or f"run:pipeline:{uuid4().hex}", sdk.hosts, progress, lent(datasets), trials)
+    return Results(handle, sdk), Call(**json.loads(call))
 
 
 def _run_options(n_jobs: int | None, checkpoint: str | Path | None, workspace: str | Path | None, results_path: str | Path | None = None) -> dict[str, Any]:
@@ -480,11 +267,10 @@ def _run_options(n_jobs: int | None, checkpoint: str | Path | None, workspace: s
     return {key: value for key, value in options.items() if value is not None}
 
 
-def _record(data: Any) -> dict[str, Any]:
-    """The record of a dataset. Core checks the record of a caller itself."""
-    if isinstance(data, Mapping) and str(data.get("schema", "")).startswith("nirs4all.dataset."):
-        return dict(data)
-    return dict(_dataset(data).to_dict())
+def _record(data: Any) -> Any:
+    """A dataset for a request. Core reads the written form of a caller itself."""
+    written = isinstance(data, Mapping) and str(data.get("schema", "")).startswith("nirs4all.dataset.")
+    return dict(data) if written else _dataset(data)
 
 
 def _recipe(pipeline: Any, hosts: Sequence[Any]) -> Any:
@@ -493,21 +279,16 @@ def _recipe(pipeline: Any, hosts: Sequence[Any]) -> Any:
 
 def run_pipeline(
     data: Any,
-    pipeline: Mapping[str, Any] | Sequence[Any] | None = None,
+    pipeline: Mapping[str, Any] | Sequence[Any],
     *,
     operands: Mapping[str, Any] | None = None,
-    folds: Sequence[Mapping[str, Any]] | None = None,
     search_checkpoint: str | Path | Mapping[str, Any] | None = None,
-    aggregate: Mapping[str, Any] | None = None,
-    repetition: Any = None,
-    row_numbers: Sequence[int] | None = None,
     score_data: Any = None,
     calibration_data: Any = None,
     test_data: Any = None,
     source_id: str | None = None,
     methods_library_path: str | Path | None = None,
     run_id: str | None = None,
-    cli: str | Path | None = None,
     host: Any = None,
     n_jobs: int | None = None,
     checkpoint: str | Path | None = None,
@@ -515,16 +296,11 @@ def run_pipeline(
     progress: Callable[[dict[str, Any]], object] | None = None,
     trials: Callable[[dict[str, Any]], object] | None = None,
     random_state: int | None = None,
-    _retrain_of: Mapping[str, Any] | None = None,
-) -> NativePipeline:
+) -> Results:
     """Compile a live-catalog native recipe, execute CV/OOF selection and refit.
 
     ``pipeline`` is a list of steps, or a mapping that has this list.
     ``operands`` supplies fit inputs declared by the selected recipe.
-    ``folds`` lists the folds of a pipeline, each with ``fold_id``,
-    ``train_sample_ids`` and ``validation_sample_ids``. A row may be validated
-    several times or never. A row that no fold names is not used, and a warning
-    counts these rows.
     ``search_checkpoint`` names a file that keeps the finished trials of ``tuning``, or is
     a mapping with ``storage``, ``study_name`` and ``resume``. A
     run that finds this file continues its search. A ``study_name`` that exists is refused
@@ -537,23 +313,18 @@ def run_pipeline(
     needs no ``score_data``: no model learns from them. ``test_data`` is a dataset with test rows.
     All have the sources of ``data``.
 
-    ``aggregate`` adds scores by sample, for repeated
-    measurements: ``column`` is the metadata column that names the sample of each row,
-    ``method`` is ``mean``, ``median`` or ``vote``, and ``exclude_outliers`` leaves out the
-    predictions far from the others of their sample.
-
     A recipe reads every source of the data: each step prepares each
     source alone, until a merge or the model joins them. ``source_id`` names the one
     source to read.
 
     The key ``refit`` of a recipe chooses the final models: ``True`` refits the
     best pipeline, ``False`` none, and ``{"top_k": 3}`` the best three. The result
-    predicts with the best one, and its ``refits`` lists them all.
+    predicts with the best one, and ``models.filter(refitted=True)`` gives them all.
 
     Default folds and splitters see the training rows in the order of the dataset.
     The run predicts and scores the rows of the ``test``
-    partition: see ``RunResult``. Other rows outside training are not used: pass
-    them to ``predict``. The outcome's ``warnings`` count these rows and name the
+    partition: see `Results`. Other rows outside training are not used: pass
+    them to ``predict``. The ``warnings`` of the results count these rows and name the
     operands that no step reads.
 
     ``host`` runs the operators that Methods does not have, such as
@@ -562,7 +333,7 @@ def run_pipeline(
     the first one. A `_HostProgram` is the program of another language, and Core also starts
     the one that the variable ``NIRS4ALL_HOST_R`` names. The pipeline can then hold classes and objects. The run stays in this process, and
     the result predicts with the same hosts. An operator whose ``random_state`` is
-    empty receives a seed; the outcome's ``warnings`` give it.
+    empty receives a seed, which a notice gives.
 
     ``n_jobs`` is the number of workers of the cross-validation, and -1 is one for each
     processor. The methods of Methods run in threads. A host of Python has one process for
@@ -586,47 +357,17 @@ def run_pipeline(
 
     ``random_state`` is the seed of the run, in place of the one of the recipe.
     """
-    if _retrain_of is None and pipeline is None:
-        raise ValueError("Provide a pipeline")
-    library = _library(methods_library_path)
-    hosts = _hosts(host)
-    request: dict[str, Any] = {"dataset": _record(data), **_run_options(n_jobs, checkpoint, workspace)}
-    if _retrain_of is not None:
-        request["retrain_of"] = _retrain_of
-    else:
-        request["pipeline"] = _recipe(pipeline, hosts)
+    from ._sdk import Sdk
+
+    sdk = Sdk(host, methods_library_path)
+    request: dict[str, Any] = {"dataset": _record(data), "pipeline": _recipe(pipeline, sdk.hosts), **_run_options(n_jobs, checkpoint, workspace)}
     if operands is not None:
         request["operands"] = dict(operands)
-    if folds is not None:
-        request["folds"] = [dict(fold) for fold in folds]
     if search_checkpoint is not None:
         given = isinstance(search_checkpoint, Mapping)
         request["search_checkpoint"] = dict(search_checkpoint) if given else str(Path(search_checkpoint).resolve())
-    if aggregate is not None:
-        request["aggregate"] = aggregate
-    if repetition is not None:
-        request["repetition"] = repetition
-    if row_numbers is not None:
-        request["row_numbers"] = row_numbers
     more = {"score_data": score_data, "calibration_data": calibration_data, "test_data": test_data}
     request |= {name: _record(rows) for name, rows in more.items() if rows is not None}
     if random_state is not None:
         request["random_state"] = random_state
-    if hosts or progress is not None or trials is not None:
-        from ._native import run_pipeline_json
-
-        run_id = run_id or "run:pipeline:" + uuid4().hex
-        states: list[bytes] = []
-        text = _states.dumps(request, states)
-        answer, made = run_pipeline_json(text, source_id or "", library, run_id, hosts, progress, [], trials, states)
-        record = _states.read(json.loads(answer), made)
-        return NativePipeline._of(record, library, hosts, cli)
-    record = _invoke(
-        cli,
-        "run",
-        request,
-        source_id=source_id or "",
-        methods_library=library,
-        run_id=run_id or "run:pipeline:" + uuid4().hex,
-    )
-    return NativePipeline(record, cli, library)
+    return _run(request, source_id, sdk, run_id, progress, trials)[0]

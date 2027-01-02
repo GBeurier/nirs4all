@@ -1,6 +1,8 @@
 //! `sample_augmentation`: copies of the training rows, by one augmenter or by several.
 //! The scores of shared scenarios come from an independent reference
 //! (`conformance/tools/derive_augmentation_scenarios.py`). These tests check the rows.
+use dag_ml_core::{FitObservation, LineageRecord, PredictionPartition};
+
 use super::*;
 use crate::test_results::{line_score, numbers};
 
@@ -38,34 +40,45 @@ fn lda() -> Value {
 
 type Copies = BTreeMap<String, Vec<Vec<String>>>;
 
+/// The held-out fold of a fit, or `refit`.
+fn fold_of(node: &LineageRecord) -> &str {
+    node.fold_id.as_ref().map_or("refit", |fold| fold.as_str())
+}
+
+fn names(ids: &[SampleId]) -> Vec<String> {
+    ids.iter().map(ToString::to_string).collect()
+}
+
 /// The originals that each step copies, by held-out fold or `refit`, and the number of
 /// rows of each model fit.
-fn made(record: &Value) -> (Copies, BTreeMap<String, f64>) {
+fn made(model: &Trained) -> (Copies, BTreeMap<String, f64>) {
     let (mut steps, mut models) = (Copies::new(), BTreeMap::new());
-    for node in record["training_outcome"]["lineage"].as_array().unwrap() {
-        let fold = node["fold_id"].as_str().unwrap_or("refit");
-        if let Some(rows) = node["metrics"]["native_fit_rows"].as_f64() {
-            models.insert(fold.to_string(), rows);
+    for node in &outcome(model).lineage {
+        let fold = fold_of(node).to_owned();
+        if let Some(rows) = node.metrics.get("native_fit_rows") {
+            models.insert(fold.clone(), *rows);
         }
-        if let Some(origins) = node["fit_observation"].get("origins") {
-            let origins = serde_json::from_value::<Vec<String>>(origins.clone()).unwrap();
-            assert_eq!(node["fit_observation"]["generated_count"], origins.len());
-            steps.entry(fold.to_string()).or_default().push(origins);
+        if let Some(FitObservation::SampleAugmentation {
+            generated_count,
+            origins: Some(origins),
+            ..
+        }) = &node.fit_observation
+        {
+            assert_eq!(*generated_count, origins.len());
+            steps.entry(fold).or_default().push(names(origins));
         }
     }
     (steps, models)
 }
 
 /// The training rows of each fold and of the refit, from the effective plan.
-fn training(record: &Value) -> BTreeMap<String, BTreeSet<String>> {
-    let plan = &record["training_outcome"]["effective_plan"];
-    let folds = plan["fold_set"]["folds"].as_array().unwrap().iter();
-    let mut rows = folds
-        .map(|fold| {
-            let rows = serde_json::from_value(fold["train_sample_ids"].clone()).unwrap();
-            (fold["fold_id"].as_str().unwrap().to_string(), rows)
-        })
-        .collect::<BTreeMap<_, BTreeSet<_>>>();
+fn training(model: &Trained) -> BTreeMap<String, BTreeSet<String>> {
+    let folds = outcome(model).effective_plan.fold_set.as_ref().unwrap();
+    let rows = folds.folds.iter().map(|fold| {
+        let rows = names(&fold.train_sample_ids).into_iter().collect();
+        (fold.fold_id.to_string(), rows)
+    });
+    let mut rows = rows.collect::<BTreeMap<_, BTreeSet<_>>>();
     let every = rows.values().flatten().cloned().collect();
     rows.insert("refit".into(), every);
     rows
@@ -80,7 +93,7 @@ fn close(left: &Value, right: &Value) {
     }
 }
 
-fn close_oof(left: &Value, right: &Value) {
+fn close_oof(left: &Trained, right: &Trained) {
     let (left, right) = (oof(left), oof(right));
     assert_eq!(left.len(), right.len());
     for (left, right) in left.iter().zip(&right) {
@@ -214,15 +227,11 @@ fn no_copy_comes_from_a_row_outside_the_fit() {
             assert_eq!(models[fold], 4.0 * rows.len() as f64, "{fold}");
         }
         let mut train_scores = 0;
-        for report in record["training_outcome"]["score_set"]["reports"]
-            .as_array()
-            .unwrap()
-        {
-            let rows = report["fold_id"]
-                .as_str()
-                .and_then(|fold| training.get(fold));
-            if let ("train", Some(rows)) = (report["partition"].as_str().unwrap(), rows) {
-                assert_eq!(report["row_count"], rows.len());
+        for report in &outcome(&record).score_set.reports {
+            let fold = report.fold_id.as_ref();
+            let rows = fold.and_then(|fold| training.get(fold.as_str()));
+            if let (PredictionPartition::Train, Some(rows)) = (&report.partition, rows) {
+                assert_eq!(report.row_count, rows.len());
                 train_scores += 1;
             }
         }
@@ -231,12 +240,9 @@ fn no_copy_comes_from_a_row_outside_the_fit() {
         for scored in oof(&record) {
             assert!(scored.keys().eq(&training["refit"]));
         }
-        assert!(!record["training_outcome"]["oof_averages"]
-            .to_string()
-            .contains("aug:"));
-        assert!(!record["training_outcome"]["score_set"]
-            .to_string()
-            .contains("aug:"));
+        let outcome = outcome(&record);
+        let told = json!([outcome.oof_averages, outcome.score_set]).to_string();
+        assert!(!told.contains("aug:"));
     }
     // A test row changes no copy.
     let first = run(dsl.clone(), &tested).unwrap();
@@ -280,11 +286,11 @@ fn the_order_of_the_rows_changes_no_copy_and_no_score() {
     for (dsl, data) in [(random, data()), (balanced, classes())] {
         let first = run(dsl.clone(), &data).unwrap();
         let second = run(dsl, &moved(data)).unwrap();
-        let sorted = |record: &Value| {
-            let mut steps = made(record).0;
+        let sorted = |model: &Trained| {
+            let mut steps = made(model).0;
             steps.values_mut().flatten().for_each(|rows| rows.sort());
             // The folds keep their rows; their numbers follow the order of the data.
-            let training = training(record);
+            let training = training(model);
             let steps = steps
                 .into_iter()
                 .map(|(fold, rows)| (training[&fold].clone(), rows));
@@ -541,13 +547,13 @@ fn a_record_is_loaded_and_trained_again_with_the_same_copies() {
     let all = copies(json!({"count": 3, "selection": "all", "random_state": 42}));
     let dsl = json!([{"class": SNV}, all, {"class": SCALE}, copies(json!({"count": 2})), ridge()]);
     let first = run(dsl, &data).unwrap();
-    let again = json!({"dataset": data, "pipeline": first["config"]["pipeline"]});
+    let again = json!({"dataset": data, "pipeline": first.config["pipeline"]});
     let second = crate::test_results::run(&again, "spectra", &library(), "again").unwrap();
     assert_eq!(predict(&first), predict(&second));
     assert_eq!(made(&first), made(&second));
     // Other targets change the model, not the copies.
     data["dataset"]["y"]["values"][0] = json!(3.0);
-    let again = json!({"dataset": data, "pipeline": first["config"]["pipeline"]});
+    let again = json!({"dataset": data, "pipeline": first.config["pipeline"]});
     let third = crate::test_results::run(&again, "spectra", &library(), "again").unwrap();
     assert_ne!(predict(&first), predict(&third));
     assert_eq!(made(&first), made(&third));
@@ -577,8 +583,8 @@ fn a_choice_gives_each_pipeline_its_own_copies() {
         json!({"engine": "n4m", "n_trials": 3, "model_params": {"alpha": [0.1, 1.0, 10.0]}});
     let searched = json!([last, {"model": model, "finetune_params": space}]);
     let record = run(searched, &data).unwrap();
-    let alpha = record["training_outcome"].to_string();
-    assert!(alpha.contains("alpha"));
+    let told = serde_json::to_string(outcome(&record)).unwrap();
+    assert!(told.contains("alpha"));
     predict(&record);
 }
 
@@ -593,15 +599,18 @@ fn mixed_copies_keep_two_parents_of_the_fit() {
     let record = run(json!([step(1), step(2), ridge()]), &data()).unwrap();
     let training = training(&record);
     let mut seen = 0;
-    for node in record["training_outcome"]["lineage"].as_array().unwrap() {
-        let observation = &node["fit_observation"];
-        if let Some(mixing) = observation["mixing"].as_array() {
-            let rows = &training[node["fold_id"].as_str().unwrap_or("refit")];
-            let origins = observation["origins"].as_array().unwrap();
+    for node in &outcome(&record).lineage {
+        if let Some(FitObservation::SampleAugmentation {
+            origins: Some(origins),
+            mixing: Some(mixing),
+            ..
+        }) = &node.fit_observation
+        {
+            let rows = &training[fold_of(node)];
             assert_eq!(mixing.len(), origins.len());
-            let partners = mixing.iter().map(|row| &row["partner"]);
+            let partners = mixing.iter().map(|row| &row.partner);
             for parent in partners.chain(origins) {
-                assert!(rows.contains(parent.as_str().unwrap()));
+                assert!(rows.contains(parent.as_str()));
             }
             seen += 1;
         }
@@ -672,7 +681,9 @@ fn copies_follow_their_rows_through_a_filter_and_a_branch() {
         let plain = run(plain, &data).unwrap();
         close_oof(&copied, &plain);
         let sites = json!({"site": super::metadata::SITES[..3]});
-        let ask = |record| super::metadata::ask(record, &data, &[0, 1, 2], sites.clone()).unwrap();
+        let ask = |model: &Trained| {
+            super::metadata::ask(model, &data, &[0, 1, 2], sites.clone()).unwrap()
+        };
         close(&ask(&copied), &ask(&plain));
     }
 }

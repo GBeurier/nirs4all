@@ -36,8 +36,8 @@ fn listed(more: Value) -> Value {
     search(options)
 }
 
-fn choice(record: &Value) -> Value {
-    record["package"]["template"]["campaign"]["metadata"]["transfer_choice"].clone()
+fn choice(model: &Trained) -> Value {
+    model.package().unwrap().template.campaign.metadata["transfer_choice"].clone()
 }
 
 #[test]
@@ -51,8 +51,8 @@ fn the_steps_that_align_the_instruments_take_the_place_of_the_search() {
     let written = run(json!([{"class": SNV}, ridge]), &data).unwrap();
     assert_eq!(oof(&record), oof(&written));
     assert_eq!(
-        record["config"]["pipeline"]["dsl"],
-        written["config"]["pipeline"]["dsl"]
+        record.config["pipeline"]["dsl"],
+        written.config["pipeline"]["dsl"]
     );
     assert_eq!(predict(&record), predict(&written));
     let notices = |run: &Run| run.store().run.notices.join("\n");
@@ -76,6 +76,50 @@ fn the_steps_that_align_the_instruments_take_the_place_of_the_search() {
         .find(|ranked| ranked["steps"] == json!([]))
         .unwrap();
     assert_eq!(raw["measures"], choice["raw"]);
+}
+
+/// The question `choices` has the chosen chains and the whole comparison.
+#[test]
+fn the_choices_of_the_results_have_the_comparison_of_the_chains() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let record = run(listed(json!({"top_k": 1})), &two_instruments()).unwrap();
+    let found = record.ask(json!([]), json!({"what": "choices"})).unwrap();
+    let cells = |name| crate::native_workspace::runs::tests::cells(&found, name);
+    let lines = cells("method").into_iter().zip(cells("entry"));
+    let lines = lines.zip(cells("value")).collect::<Vec<_>>();
+    let entry = |name: &str| {
+        let mut own = lines
+            .iter()
+            .filter(|((method, entry), _)| method == "auto_transfer_preproc" && entry == name);
+        own.next().unwrap().1.as_str().unwrap().to_owned()
+    };
+    assert_eq!(entry("chosen"), "[snv]");
+    let choice = choice(&record);
+    let ranking = choice["ranking"].as_array().unwrap();
+    let names = entry("ranking");
+    assert!(names.starts_with("[snv, "), "{names}");
+    assert!(names.contains("no step"), "{names}");
+    let score = serde_json::from_str::<Vec<f64>>(&entry("score")).unwrap();
+    assert_eq!(score.len(), ranking.len());
+    for (score, ranked) in score.iter().zip(ranking) {
+        assert_eq!(ranked["score"], *score);
+    }
+    for (measure, value) in choice["raw"].as_object().unwrap() {
+        let values = serde_json::from_str::<Vec<Value>>(&entry(measure)).unwrap();
+        assert_eq!(values.len(), ranking.len());
+        assert_eq!(ranking[0]["measures"][measure].as_f64(), values[0].as_f64());
+        let name = format!("raw.{measure}");
+        match value.as_f64() {
+            Some(value) => assert_eq!(entry(&name).parse::<f64>().unwrap(), value),
+            None => assert!(!cells("entry").contains(&json!(name))),
+        }
+    }
+    assert_eq!(
+        (entry("n_train"), entry("n_test")),
+        ("6".into(), "6".into())
+    );
 }
 
 #[test]
@@ -326,7 +370,7 @@ fn a_search_that_cannot_run_says_what_to_change() {
 fn the_comparison_alone_is_the_one_of_the_run() {
     let data = two_instruments();
     let options = listed(json!({"top_k": 2, "merge": true}))[0]["auto_transfer_preproc"].clone();
-    let request = json!({"dataset": data, "options": options});
+    let request = crate::test_fixture::request(json!({"dataset": data, "options": options}));
     let mut alone = crate::pipeline_workflow::transfer_choice(&request, &library()).unwrap();
     let alone = alone.as_object_mut().unwrap();
     assert_eq!(alone.remove("warnings").unwrap(), json!([]));
@@ -348,8 +392,8 @@ fn the_comparison_alone_is_the_one_of_the_run() {
 }
 
 /// The steps of each ranked candidate.
-fn ranked(record: &Value) -> Vec<Value> {
-    let ranking = choice(record)["ranking"].as_array().unwrap().clone();
+fn ranked(model: &Trained) -> Vec<Value> {
+    let ranking = choice(model)["ranking"].as_array().unwrap().clone();
     ranking.iter().map(|one| one["steps"].clone()).collect()
 }
 

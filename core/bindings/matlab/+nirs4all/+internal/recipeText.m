@@ -23,7 +23,7 @@ if isfield(value, 'method_id') && ~any(isfield(value, {'role', 'bases'}))
     value.class = ['n4m:' value.method_id]; value = rmfield(value, 'method_id');
 end
 for name = fieldnames(value).'
-    part = value.(name{1});
+    part = value.(name{1}); if strcmp(name{1}, 'finetune_params'), part = nirs4all.internal.withMetric(part); end
     if strcmp(name{1}, 'params') && isempty(part), part = struct(); end
     if any(strcmp(name{1}, {'pipeline', 'steps', 'candidates', 'bases'})) && isstruct(part), part = num2cell(part(:).'); end
     value.(name{1}) = steps(part);

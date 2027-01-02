@@ -5,7 +5,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
-from tests._core_reads import predict_stored
+from tests._core_reads import lines, predict_stored
 
 
 def test_missing_indicator_sees_actual_nan_values_and_replays(tmp_path):
@@ -17,15 +17,15 @@ def test_missing_indicator_sees_actual_nan_values_and_replays(tmp_path):
     workspace = tmp_path / "workspace"
     with nirs4all.run([KFold(4), MissingIndicator(), Ridge()], data, workspace_path=workspace,
                       verbose=0, save_charts=False) as result:
-        row, = result.predictions.filter_predictions(partition="train", fold_id="final")
-        chain_id = row["run_id"]
-        np.testing.assert_array_equal(row["sample_indices"], np.arange(len(X)))
+        row, = lines(result, partition="train", fold="refit")
+        chain_id = row["run"]
+        np.testing.assert_array_equal(row["positions"], np.arange(len(X)))
         # Regression targets keep their float64 source precision.
-        np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel(), y, strict=True)
+        np.testing.assert_array_equal(np.asarray(row["measured"]).ravel(), y, strict=True)
     indicator = MissingIndicator().fit(X)
     expected = Ridge().fit(indicator.transform(X), y).predict(indicator.transform(X))
     order = np.random.default_rng(54).permutation(len(X))
     ids = [f"specimen-{i}" for i in order]
     actual = predict_stored(workspace, chain_id, {"X": X[order], "sample_ids": ids})
     np.testing.assert_array_equal(actual.sample_ids, ids)
-    np.testing.assert_allclose(np.asarray(actual.y_pred).ravel(), expected[order], rtol=0, atol=1e-6)
+    np.testing.assert_allclose(np.asarray(actual.predicted).ravel(), expected[order], rtol=0, atol=1e-6)

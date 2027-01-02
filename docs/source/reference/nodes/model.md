@@ -98,7 +98,7 @@ The JSON and YAML recipes refer to Python classes. The Python tab creates the sa
 | Bare Python estimator | Automatically detect an object with `predict()` | Short Python pipelines |
 | Constructor `params` | Configure scientific/model choices | Components, regularization, kernel |
 | `train_params` beside `model` | Supported fitting arguments | Neural epochs or batch size |
-| `allow_training_rows_in_artifact` beside `model` | Accept a Methods model that stores its training spectra (kernel, Gaussian process and local PLS). Off by default: the run is refused | `true` |
+| `allow_training_rows_in_artifact` beside `model`, or beside another Methods step | Accept a fitted state that stores training spectra, as those of kernel, Gaussian process and local PLS models and of some outlier filters. Off by default: the run is refused | `true` |
 | `finetune_params` beside `model` | Search inside the model fitting scope | See {doc}`/user_guide/models/hyperparameter_tuning` |
 | `name` | Human-readable result label | `PLS-2` |
 
@@ -154,7 +154,7 @@ Take `dataset.json` and `spectra.csv` of {doc}`/guide/start`. After the Python t
 import nirs4all
 
 result = nirs4all.run(pipeline, "dataset.json", random_state=17)
-print(result.cv_best_score)
+print(result.best.score("cv.rmse"))
 ```
 
 **Expected result:** the RMSE of the cross-validation.

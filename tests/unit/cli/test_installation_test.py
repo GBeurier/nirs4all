@@ -14,7 +14,7 @@ def test_integration_passes_only_with_predictions(monkeypatch, capsys, rows, pas
     def run(*args, **kwargs):
         if rows is None:
             raise RuntimeError("pipeline execution is broken")
-        return SimpleNamespace(predictions=SimpleNamespace(num_predictions=rows))
+        return SimpleNamespace(best=SimpleNamespace(predictions=lambda partition: range(rows)))
 
     monkeypatch.setattr("nirs4all.run", run)
     assert installation_test.test_integration() is passes

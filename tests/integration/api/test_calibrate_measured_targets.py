@@ -12,6 +12,7 @@ from sklearn.linear_model import Ridge
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import interval
 
 pytestmark = pytest.mark.sklearn
 
@@ -27,8 +28,9 @@ def _half_width(targets: np.ndarray, model: Ridge) -> np.ndarray:
     dataset.add_samples(X[HELD], {"partition": "test"})
     dataset.add_targets(targets[HELD])
     calibration = nirs4all.calibrate(model, dataset, coverages=0.8, training_ids=())
-    interval = nirs4all.predict_calibrated(calibration, model.predict(X[NEW]), [f"new_{row}" for row in range(12)]).interval(0.8)
-    return (interval.upper - interval.lower) / 2
+    new = nirs4all.predictions(model.predict(X[NEW]), [f"new_{row}" for row in range(12)])
+    limits = interval(nirs4all.predict_calibrated(calibration, new), 0.8)
+    return (limits.upper - limits.lower) / 2
 
 
 @pytest.mark.parametrize(("given", "measured"), [(PROTEIN, PROTEIN), (WHOLE, WHOLE), (PROTEIN.astype(str), PROTEIN), (WHOLE.astype(str), WHOLE)],

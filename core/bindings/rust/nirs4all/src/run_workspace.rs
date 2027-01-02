@@ -9,7 +9,7 @@ use dag_ml_results::store::Trial;
 use serde_json::{json, Value};
 
 use crate::native_workspace::{self, runs, CATALOG, SCHEMA};
-use crate::pipeline_workflow::dsl_pipeline::{DslFit, ScoredRun};
+use crate::pipeline_workflow::dsl_pipeline::ScoredRun;
 use crate::runs::RunError;
 
 fn call(root: &Path, operation: Value) -> Result<Value, String> {
@@ -78,8 +78,8 @@ fn save(run_id: &str, run: &mut ScoredRun) {
     if root.is_none() && folder.is_none() {
         return;
     }
-    let (record, store) = run;
-    let files = crate::run_folder::files(record, store);
+    let (trained, store) = run;
+    let files = crate::run_folder::files(trained, store);
     let (mut kept, mut failed) = (false, Vec::new());
     let mut note = |place: &str, saved: Result<(), String>| match saved {
         Ok(()) => kept = true,
@@ -117,15 +117,15 @@ pub(crate) fn kept(
     run_id: &str,
     name: &Value,
     dataset_name: &Value,
-    run: impl FnOnce() -> Result<DslFit, RunError>,
-) -> Result<DslFit, RunError> {
+    run: impl FnOnce() -> Result<Box<ScoredRun>, RunError>,
+) -> Result<Box<ScoredRun>, RunError> {
     let run = || {
-        let mut fit = run()?;
+        let mut made = run()?;
         // Steps without a model have no scores to keep.
-        if let DslFit::Scored(record) = &mut fit {
-            save(run_id, record);
+        if made.0.rows.is_none() {
+            save(run_id, &mut made);
         }
-        Ok(fit)
+        Ok(made)
     };
     let Some(root) = crate::run_options::workspace() else {
         return run();
@@ -136,7 +136,7 @@ pub(crate) fn kept(
     let ran = run();
     let trials = TRIALS.take();
     let mut error = match ran {
-        Ok(record) => return Ok(record),
+        Ok(made) => return Ok(made),
         Err(error) => error,
     };
     if !error.unsupported && !crate::run_watch::is_stopped() {

@@ -69,7 +69,7 @@ def no_fit(*args, **kwargs):
 Ridge.fit = no_fit
 with np.load(sys.argv[2]) as data:
     replay = nirs4all.predict(sys.argv[1], data["features"])
-    np.testing.assert_allclose(np.ravel(replay.y_pred), data["expected"], rtol=2e-6, atol=1e-4)
+    np.testing.assert_allclose(np.ravel(replay.predicted), data["expected"], rtol=2e-6, atol=1e-4)
 """,
         [str(archive), str(tmp_path / "replay.npz")],
         tmp_path,

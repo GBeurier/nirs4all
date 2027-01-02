@@ -90,7 +90,10 @@
     "s10",
     "s03",
     "s02"
-   ]
+   ],
+   "metadata": {
+    "repetition": 1
+   }
   },
   {
    "fold_id": "fold4",
@@ -109,7 +112,10 @@
     "s16",
     "s04",
     "s14"
-   ]
+   ],
+   "metadata": {
+    "repetition": 1
+   }
   },
   {
    "fold_id": "fold5",
@@ -128,7 +134,10 @@
     "s15",
     "s09",
     "s08"
-   ]
+   ],
+   "metadata": {
+    "repetition": 1
+   }
   }
  ]
 }

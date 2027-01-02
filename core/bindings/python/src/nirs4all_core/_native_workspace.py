@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from ._workspace import Workspace
 
 
-def workspace(path: str | Path | Workspace, operation: str, *, read_only: bool = False, **fields: Any) -> Any:
+def workspace(path: str | Path | Workspace, operation: str, /, *, read_only: bool = False, **fields: Any) -> Any:
     """Run one operation on a workspace and return its result."""
     return native_workspace(path, operation, read_only=read_only, **fields)["result"]
 
@@ -19,6 +19,7 @@ def workspace(path: str | Path | Workspace, operation: str, *, read_only: bool =
 def native_workspace(
     path: str | Path | Workspace,
     operation: str,
+    /,
     *,
     read_only: bool = False,
     cli: str | Path | None = None,
@@ -34,12 +35,6 @@ def native_workspace(
     a directory. A stale precondition fails even on an identical retry.
     A read can pass at_revision instead, to see the project as it was at that
     revision after later writes. It fails once a run was removed since then.
-    For ``append_prediction``, an optional ``source_run`` with ``run_id``
-    and ``sha256`` requires both pins and a matching retained experiment.
-    For a named output set include the selected ``output_binding_id`` in
-    ``source_run``. Omit this field for a single fitted model.
-    This records the host's declaration. It does not certify execution.
-    The reference survives removal of the experiment.
     """
     from ._workspace import Workspace
 

@@ -109,32 +109,31 @@ result = nirs4all.run(
 )
 best = result.best
 
-print(f"\nBest model: {best['model_name']}")
-print(f"Held-out test RMSE: {result.best_rmse:.4f}")
+print(f"\nBest model: {best.name}")
+print(f"Held-out test RMSE: {best.score('test.rmse'):.4f}")
 
 # The predictions of the final model on the test rows, to compare with
-(final_test,) = result.filter(partition="test", fold_id="final", model_name=best["model_name"])
-reference_predictions = np.asarray(final_test["y_pred"]).ravel()
+reference_predictions = best.predictions("test").predicted
 print(f"Test predictions (first 5): {reference_predictions[:5]}")
 
 # =============================================================================
-# Section 3: Prediction with a Row of the Result
+# Section 3: Prediction with a Model of the Result
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 3: Prediction with a Row of the Result")
+print("Section 3: Prediction with a Model of the Result")
 print("-" * 60)
 
 print("""
-Method 1: Use the best row of the open result.
+Method 1: Use the best model of the open result.
 """)
 
 training_dataset = dataset_config.get_datasets()[0]
 X_holdout = training_dataset.x({"partition": "test"}, layout="2d")
 
-prediction = nirs4all.predict(best, X_holdout)
-print(f"New predictions shape: {prediction.shape}")
-print(f"New predictions (first 5): {prediction.flatten()[:5]}")
-np.testing.assert_allclose(prediction.flatten(), reference_predictions, rtol=1e-5)
+prediction = best.predict(X_holdout)
+print(f"Number of new predictions: {len(prediction)}")
+print(f"New predictions (first 5): {prediction.predicted[:5]}")
+np.testing.assert_allclose(prediction.predicted, reference_predictions, rtol=1e-5)
 
 # =============================================================================
 # Section 4: Prediction with a Model File
@@ -145,13 +144,14 @@ print("-" * 60)
 
 print("""
 Method 2: Export the model, and predict from the file. The file is enough
-in another session and on another computer.
+in another session and on another computer. It holds the model and its scores,
+and no laboratory data.
 """)
 
 model_file = result.export("U01_model.n4a")
 replay = nirs4all.predict(model_file, X_holdout)
-print(f"Predictions (first 5): {replay.flatten()[:5]}")
-np.testing.assert_allclose(replay.y_pred, prediction.y_pred)
+print(f"Predictions (first 5): {replay.predicted[:5]}")
+np.testing.assert_allclose(replay.predicted, prediction.predicted)
 
 # =============================================================================
 # Section 5: Prediction with a Stored Run
@@ -165,9 +165,12 @@ Method 3: Find a run of an earlier session in the workspace, and export its mode
 """)
 
 with open_workspace(workspace_path) as workspace:
-    stored = workspace.runs()[-1]
-    stored_file = workspace.export_model(stored["run_id"], "U01_stored.n4a")
-print(f"Run {stored['run_id']}: {stored_file}")
+    stored = workspace.results(dataset=best.dataset, status="finished")
+    print(stored.runs)
+    last = stored.runs.sort_values("completed")["run"].iloc[-1]
+    with workspace.results(run=last) as earlier:
+        stored_file = earlier.export("U01_stored.n4a")
+print(f"Run {last}: {stored_file}")
 
 # =============================================================================
 # Section 6: Prediction on New Data
@@ -181,9 +184,8 @@ Predict new spectra. The fitted preprocessing applies automatically.
 """)
 
 X_new = np.random.default_rng(123).standard_normal((10, X_holdout.shape[1]))
-for row in result.filter(partition="test", fold_id="final"):
-    candidate = nirs4all.predict(row, X_new)
-    print(f"   {candidate.model_name}: {candidate.flatten()[:3]}")
+for model in result.models.filter(refitted=True):
+    print(f"   {model.name}: {model.predict(X_new).predicted[:3]}")
 
 # =============================================================================
 # Summary
@@ -198,8 +200,9 @@ Model Persistence Workflow:
      result = nirs4all.run(pipeline, dataset,
                            workspace_path="workspace", save_artifacts=True)
 
-  2. PREDICT WITH THE RESULT, OR WITH ONE OF ITS ROWS:
-     prediction = nirs4all.predict(result, X_new)
+  2. PREDICT WITH THE RESULT, OR WITH ONE OF ITS MODELS:
+     prediction = result.predict(X_new)
+     prediction = result.models[0].predict(X_new)
 
   3. EXPORT THE MODEL AND PREDICT FROM THE FILE:
      result.export("model.n4a")
@@ -207,7 +210,7 @@ Model Persistence Workflow:
 
   4. EXPORT THE MODEL OF AN EARLIER RUN:
      with nirs4all.open_workspace("workspace") as workspace:
-         workspace.export_model(run_id, "model.n4a")
+         workspace.results(run=run_id).export("model.n4a")
 
 Next: U02_export_bundle.py - Export portable model bundles
 """)

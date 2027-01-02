@@ -149,8 +149,8 @@ pipeline = [
     {"model": PLSRegression(n_components=3)},
 ]
 result = nirs4all.run(pipeline, dataset)
-print("CV validation score:", result.cv_best_score)
-print("Selected model test RMSE:", result.best_rmse)
+print("Cross-validation RMSE:", result.best.score("cv.rmse"))
+print("Test RMSE:", result.best.score("test.rmse"))
 ```
 :::
 

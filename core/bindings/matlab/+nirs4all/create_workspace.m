@@ -1,5 +1,5 @@
-function made = create_workspace(path, project_id)
-%CREATE_WORKSPACE A new workspace in the folder PATH, with a name for the project.
-if nargin < 2, project_id = 'workspace'; end
-nirs4all.workspace(path, 'create', 'project_id', project_id); made = nirs4all.open_workspace(path);
+function made = create_workspace(path, name)
+%CREATE_WORKSPACE A new Workspace in the folder PATH.
+if nargin < 2, name = 'workspace'; end
+nirs4all.workspace(path, 'create', 'project_id', name); made = nirs4all.open_workspace(path);
 end

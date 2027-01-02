@@ -6,6 +6,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
+from tests._core_reads import numbers
 
 rng = np.random.default_rng(3)
 X = rng.normal(size=(43, 8))
@@ -28,8 +29,7 @@ def scores(ranking, metric):
 def refitted(refit):
     """The penalties of the final models, the best one first."""
     result = nirs4all.run([KFold(4), {"model": {"_or_": [Ridge(alpha) for alpha in ALPHAS]}}], (X, Y), verbose=0, save_artifacts=False, refit=refit)
-    [run] = result.pipelines
-    return [member.fitted_step(member.outcome["outputs"][0]["binding"]["node_id"]).alpha for member in run.refits]
+    return [model.params["alpha"] for model in result.models.filter(refitted=True)]
 
 
 @pytest.mark.parametrize("ranking", ["rmsecv", "mean_val"])
@@ -64,7 +64,7 @@ def test_a_failed_final_model_keeps_the_campaign():
     recipe = [KFold(4), {"model": {"_or_": [FailsOnAllRows(5.0), Ridge(1e6)]}}]
     with pytest.warns(UserWarning, match="has no final model.*too many rows"):
         result = nirs4all.run(recipe, (X, Y), verbose=0, save_artifacts=False)
-    assert result.cv_best["rank_score"] == pytest.approx(scores("rmsecv", "rmse")[1], abs=1e-9)
+    assert result.best.score() == pytest.approx(scores("rmsecv", "rmse")[1], abs=1e-9)
     with pytest.raises(ValueError, match="its refit on all the training rows failed.*too many rows"):
         result.predict(X)
 
@@ -76,13 +76,13 @@ def test_a_failed_final_model_keeps_the_campaign():
 def test_the_next_final_model_predicts_when_the_best_one_failed(tmp_path, recipe, refit):
     with pytest.warns(UserWarning, match="use `Ridge`, number 2 of the cross-validation"):
         result = nirs4all.run(recipe, (X, Y), refit=refit, verbose=0, save_artifacts=False)
-    assert result.num_predictions and len(result.pipeline.refits) == 2
+    assert len(result.models) and len(result.models.filter(refitted=True)) == 2
     expected = Ridge(300.0).fit(X, Y).predict(X)
-    np.testing.assert_allclose(np.ravel(result.predict(X)["y_pred"]), expected, rtol=1e-8)
+    np.testing.assert_allclose(numbers(result.predict(X).predicted), expected, rtol=1e-8)
     file = result.export(tmp_path / "next.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(file, X).y_pred), expected, rtol=1e-8)
+    np.testing.assert_allclose(numbers(nirs4all.predict(file, X).predicted), expected, rtol=1e-8)
 
 def test_a_dataset_that_cannot_be_split_does_not_stop_the_others():
     with pytest.warns(UserWarning, match="1 of 2 recipes failed"):
         result = nirs4all.run([KFold(4), Ridge()], [(X, Y), (X[:2], Y[:2])], verbose=0, save_artifacts=False)
-    assert len(result.pipelines) == 1
+    assert len(result.runs) == len(result.failures) == 1

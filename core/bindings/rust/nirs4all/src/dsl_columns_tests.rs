@@ -9,7 +9,8 @@ fn asked(dsl: Value, given: Value) -> Result<Value, String> {
     let mut record = json!({"pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl}});
     let fields = given.as_object().unwrap().clone();
     record.as_object_mut().unwrap().extend(fields);
-    Ok(pipeline_columns(&record, "", &library())?)
+    let asked = crate::test_fixture::request(record);
+    Ok(pipeline_columns(&asked, "", &library())?)
 }
 
 /// `step: reads > gives` of each row, with its place.

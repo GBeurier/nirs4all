@@ -6,11 +6,12 @@ function data = dataset(X, y, varargin)
 %   sources. Or X names files: the path of a table, of a file of an instrument, of a folder or of a
 %   configuration in YAML or JSON; a cell array of paths; or a configuration, as
 %   struct('train_x', 'X.csv', 'train_y', 'y.csv'). Matrices, tables and structs of columns can take the
-%   place of these files. Or X is the record of IO, as a struct or as JSON text.
+%   place of these files. Or X is a dataset in its written form, nirs4all.dataset.v4: the JSON text that the property
+%   record of a dataset gives, or a struct where a list of one item is a cell.
 %   Y has numbers (NaN when not measured), or classes as text or logical values ('' when missing), with one
 %   column for each target; or a struct with one field for each target.
 %
-%   Read an array or file dataset with nirs4all.rows(data, struct('partition', 'train', 'site', 'A')).
+%   Read a dataset with nirs4all.rows(data, struct('partition', 'train', 'site', 'A')).
 %   Conditions must all hold. Use a cell for alternatives or '1..3' for a closed numeric range.
 %   Positions start at one. Use the same conditions with x, y, metadata and metadata_numeric.
 %   Use nirs4all.x_rows(data, {'s1', 's0'}) to read spectra in the given order.
@@ -34,7 +35,8 @@ function data = dataset(X, y, varargin)
 %                   are bare numbers have no unit
 %     feature_names  the names of the columns, in place of wavelengths; target_names those of the targets
 %     task_type      'regression' or 'classification', when the type of y does not say it
-%     folds         your folds: structs with fold_id, train_sample_ids and validation_sample_ids
+%     folds         your folds: structs with fold_id, train_sample_ids and validation_sample_ids. With a repeated
+%                   cross-validation, metadata is struct('repetition', n), the number of the repetition from 0
 %     aggregate     the name of a column, or struct('column', name, 'method', method): also score the joined
 %                   predictions of the rows with the same value in this column. Without repetition, the folds
 %                   keep these rows together too
@@ -43,100 +45,128 @@ function data = dataset(X, y, varargin)
 if nargin == 1 && isstruct(X) && isscalar(X) && isfield(X, 'X')
     data = nirs4all.internal.asDataset(X); return
 end
-held = isstruct(X) && isscalar(X) && isfield(X, 'kind') && strcmp(X.kind, 'dataset');
+held = isa(X, 'nirs4all.internal.Dataset');
 if held && nargin == 1, data = X; return; end
 if nargin < 2, y = []; end
 o = nirs4all.internal.options(struct('sample_ids', {{}}, 'metadata', [], 'groups', [], 'repetition', '', 'independent_unit_ids', '', 'partition', '', ...
     'wavelengths', [], 'unit', '', 'feature_names', {{}}, 'target_names', {{}}, 'task_type', '', 'folds', [], ...
     'aggregate', [], 'operands', [], 'target', '', 'name', ''), varargin);
-text = known(X); some = @nirs4all.internal.optional; quoted = @jsonencode;
-beside = struct('folds', nirs4all.internal.datasetFolds(o.folds), 'operands', some(o.operands), 'aggregate', some(o.aggregate), 'repetition', some(o.repetition, quoted), 'row_numbers', '');
-if held || ~isempty(text)
-    if ~all(cellfun(@isempty, {y, o.sample_ids, o.metadata, o.groups, o.independent_unit_ids, o.partition, o.target, o.wavelengths, o.unit, o.feature_names, o.target_names}))
-        error('nirs4all:Argument', 'This dataset already holds its target, its names, its partitions and its metadata');
-    end
-    if ~held, data = struct('kind', 'dataset', 'record', text, 'beside', beside); return; end
-    data = X; given = varargin(1:2:end);
-    if ~isfield(data, 'view')
-        for key = given
-            if isfield(beside, key{1}), data.beside.(key{1}) = beside.(key{1}); end
-        end
-        return
-    end
-    if any(strcmp(given, 'operands')), data.inputs = beside.operands; end
-    if any(strcmp(given, 'folds')), data = nirs4all.set_folds(data, o.folds); end
-    fields = struct();
-    for key = {'name', 'task_type', 'aggregate', 'repetition'}
-        if any(strcmp(given, key{1})), fields.(key{1}) = o.(key{1}); end
-    end
-    changed = nirs4all.internal.datasetEdit(data, 'declare', fields);
-    data = nirs4all.internal.asDataset(changed);
-    data.view = changed.view; return
+text = known(X); some = @nirs4all.internal.optional; quoted = @jsonencode; operands = some(o.operands);
+if (held || ~isempty(text)) && ~all(cellfun(@isempty, {y, o.sample_ids, o.metadata, o.groups, o.independent_unit_ids, o.partition, o.target, o.wavelengths, o.unit, o.feature_names, o.target_names}))
+    error('nirs4all:Argument', 'This dataset already holds its target, its names, its partitions and its metadata');
 end
-[input, tables] = files(X); sources = ''; matrices = {}; count = 0;
+if held, data = changed(X, o, operands, varargin(1:2:end)); return; end
+input = text; frame = struct(); sources = {}; count = 0;
+if isempty(text), [input, frame] = files(X); end
 if isempty(input)
-    [described, matrices] = nirs4all.internal.datasetSources(X);
-    sources = nirs4all.internal.toJSON(described); count = size(matrices{1}, 1);
-    if isempty(o.name), o.name = 'dataset'; end
-end
-[columns, names] = nirs4all.internal.datasetTargets(y, count, o.target_names);
-single_ = ''; if isa(y, 'single'), single_ = '"float32"'; end
-metadata = ''; if ~isempty(o.metadata), metadata = nirs4all.internal.metadataText(o.metadata); end
-groups = ''; if (ischar(o.groups) && size(o.groups, 1) == 1) || (isstring(o.groups) && isscalar(o.groups)), groups = jsonencode(o.groups); elseif ~isempty(o.groups), groups = nirs4all.internal.list(o.groups); end
-rows = nirs4all.internal.object('name', some(o.name, quoted), 'sources', sources, 'sample_ids', some(o.sample_ids, @(ids) nirs4all.internal.nameList(ids, 'sample_ids')), ...
-    'wavelengths', some(o.wavelengths, @nirs4all.internal.list), 'feature_names', some(o.feature_names, @nirs4all.internal.list), ...
-    'unit', some(o.unit, quoted), 'targets', columns, 'target_dtype', single_, 'target_names', names, 'task_type', some(o.task_type, quoted), 'metadata', metadata, 'groups', groups, 'repetition', beside.repetition, ...
-    'independent_unit_ids', some(o.independent_unit_ids, quoted), 'partitions', some(o.partition, @partitions), 'folds', beside.folds, 'aggregate', beside.aggregate);
-data = nirs4all.internal.readDataset(rows, matrices, beside, input, some(o.target, quoted), tables);
+    [sources, matrices] = nirs4all.internal.datasetSources(X); count = size(matrices{1}, 1); if isempty(o.name), o.name = 'dataset'; end
+    for k = 1:numel(sources), sources{k} = nirs4all.internal.object(sources{k}{:}, 'values', sprintf('{"array":%d}', k - 1)); end
 end
 
-% The text of a record, or '' for matrices and files.
+% What the user says of each row goes in columns, and the rest in JSON.
+[target_names, targets] = nirs4all.internal.datasetTargets(y, count, o.target_names); [lists, others] = nirs4all.internal.columnsOf(targets); mixed = ''; order = '';
+if ~isempty(others)
+    texts = cellfun(@nirs4all.internal.list, targets(2:2:end), 'UniformOutput', false); mixed = ['[' strjoin(texts, ',') ']']; lists = {};
+end
+if ~isempty(o.metadata)
+    [names, values] = nirs4all.internal.named(o.metadata, 'metadata'); [own, others] = nirs4all.internal.columnsOf(nirs4all.internal.prefixed('metadata', names, values));
+    lists = [lists own];
+    if ~isempty(others)
+        % null keeps the place of a column of the frame.
+        texts = repmat({'null'}, size(names)); [~, at] = ismember(others(1:2:end), cellfun(@(name) ['metadata.' name], names, 'UniformOutput', false));
+        texts(at) = others(2:2:end); pairs = [names; texts]; order = nirs4all.internal.object(pairs{:});
+    end
+end
+if ~isempty(o.sample_ids), [~, ids] = nirs4all.internal.nameList(o.sample_ids, 'sample_ids'); lists = [lists nirs4all.internal.columnsOf({'row.name', ids})]; end
+groups = ''; parts = '';
+if nirs4all.internal.isPath(o.groups), groups = jsonencode(o.groups); elseif ~isempty(o.groups), lists = [lists nirs4all.internal.columnsOf({'row.group', o.groups})]; end
+if nirs4all.internal.isPath(o.partition), parts = jsonencode(o.partition); elseif isstruct(o.partition), parts = partitions(o.partition);
+elseif ~isempty(o.partition), lists = [lists nirs4all.internal.columnsOf({'row.partition', o.partition})]; end
+single_ = ''; if isa(y, 'single'), single_ = '"float32"'; end
+rows = nirs4all.internal.object('name', some(o.name, quoted), 'wavelengths', some(o.wavelengths, @nirs4all.internal.list), 'feature_names', some(o.feature_names, @nirs4all.internal.list), ...
+    'unit', some(o.unit, quoted), 'targets', mixed, 'target_dtype', single_, 'target_names', target_names, 'task_type', some(o.task_type, quoted), 'metadata', order, 'groups', groups, ...
+    'repetition', some(o.repetition, quoted), 'independent_unit_ids', some(o.independent_unit_ids, quoted), 'partitions', parts, ...
+    'folds', nirs4all.internal.datasetFolds(o.folds), 'aggregate', some(o.aggregate));
+frame.columns = lists; kept = nirs4all.internal.Folder();
+if isempty(input)
+    frame.record = nirs4all.internal.object('rows', rows, 'sources', ['[' strjoin(sources, ',') ']']); arrays = [repmat({'X'}, 1, numel(matrices)); matrices]; frame.arrays = arrays(:).';
+    nirs4all.internal.writeFrame(kept.at('data'), frame); data = nirs4all.internal.Dataset(operands, kept, matrices); data.check(); return
+end
+flags = struct('output_data', kept.at('data')); request = nirs4all.internal.object('input', input, 'target', some(o.target, quoted), 'rows', rows, 'operands', operands, 'editable', 'true');
+if ~isempty(lists) || isfield(frame, 'record'), given = nirs4all.internal.Folder(); nirs4all.internal.writeFrame(given.at('data'), frame); flags.data = {given}; end
+nirs4all.internal.warn(nirs4all.internal.call('dataset', flags, request)); data = nirs4all.internal.Dataset(operands, kept, {});
+end
+
+% The options that a dataset can still take. GIVEN has the names of those that the user wrote.
+function data = changed(data, o, operands, given)
+if any(strcmp(given, 'operands')), data = data.with_operands(operands); end
+if any(strcmp(given, 'folds')), data = nirs4all.set_folds(data, o.folds); end
+fields = struct();
+for key = {'name', 'task_type', 'aggregate', 'repetition'}
+    if any(strcmp(given, key{1})), fields.(key{1}) = o.(key{1}); end
+end
+if ~isempty(fieldnames(fields)), data = nirs4all.declare(data, fields); end
+data.check();
+end
+
+% The JSON of a written dataset, or '' for matrices and files.
 function text = known(X)
 text = '';
 if isstring(X) && isscalar(X), X = char(X); end
 if isstruct(X) && isscalar(X) && isfield(X, 'schema') && isfield(X, 'dataset')
-    if isfield(X, 'native_json'), text = X.native_json; else, text = nirs4all.internal.toJSON(X, true); end
+    X.dataset.sources = nirs4all.internal.cells(X.dataset.sources); text = nirs4all.internal.toJSON(X, true);
 elseif ischar(X) && ~isempty(regexp(X, '^\s*\{.*"nirs4all\.dataset\.v\d+"', 'once'))
     text = X;
 end
 end
 
-% What IO reads: one path or several, or a configuration. '' for matrices.
-function [text, tables] = files(X)
-text = ''; tables = '';
+% What IO reads: one path or several, or a configuration, whose matrices and tables go in FRAME. '' for matrices.
+function [text, frame] = files(X)
+text = ''; frame = struct();
 if isstring(X), X = cellstr(X); if isscalar(X), X = X{1}; end, end
 if ischar(X)
     text = X; if nirs4all.internal.isPath(X), text = jsonencode(X); end
 elseif iscell(X)
     text = nirs4all.internal.list(X);
 elseif isstruct(X) && isscalar(X)
-    parts = {}; input = X;
+    if all(structfun(@(v) isnumeric(v) || isa(v, 'table'), X)) && ~any(cellfun(@(name) isTable(name), fieldnames(X))), return; end
+    input = X; labels = {}; frame.arrays = {}; frame.tables = {};
     for key = fieldnames(X).'
         name = key{1}; value = X.(name);
-        if isempty(regexp(name, '^((train|val|test)_(x|y|groups?|m|(sample)?meta(data)?)|metadata)$', 'once')) || ischar(value) || isstring(value) || iscell(value), continue; end
-        if isstruct(value) && any(isfield(value, {'input', 'path', 'file'})), continue; end
+        if ~isTable(name) || ischar(value) || isstring(value) || iscell(value) || isstruct(value) && any(isfield(value, {'input', 'path', 'file'})), continue; end
         [values, columns] = nirs4all.internal.tableColumns(value);
         if isempty(columns) && isrow(values) && ~endsWith(name, '_x')
             spectra = [strtok(name, '_') '_x'];
             if ~isfield(input, spectra) || size(input.(spectra), 1) ~= 1, values = values(:); end
         end
-        if iscell(values) || islogical(values)
-            rows = arrayfun(@(i) nirs4all.internal.list(values(i, :)), 1:size(values, 1), 'UniformOutput', false);
-            rows = ['[' strjoin(rows, ',') ']'];
-        else
-            rows = nirs4all.internal.matrixJSON(values);
+        X.(name) = ['<' name '>']; named = ~isempty(columns); if ~named, columns = '[]'; end
+        labels = [labels {X.(name), nirs4all.internal.object('columns', columns, 'named', jsonencode(named))}]; %#ok<AGROW>
+        if isfloat(values) && ~isempty(regexp(name, '_[xy]$', 'once')), frame.arrays = [frame.arrays {X.(name), full(double(values))}]; continue; end
+        titles = arrayfun(@(k) sprintf('%d', k), 0:size(values, 2) - 1, 'UniformOutput', false); if named, titles = nirs4all.internal.cells(jsondecode(columns)); end
+        own = {};
+        for k = 1:numel(titles)
+            one = nirs4all.internal.column('table', values(:, k));
+            if ischar(one), one = nirs4all.internal.column('table', cellfun(@plain, values(:, k), 'UniformOutput', false)); end
+            own = [own {titles{k}, one}]; %#ok<AGROW>
         end
-        X.(name) = ['<' name '>'];
-        parts{end+1} = nirs4all.internal.object('name', jsonencode(X.(name)), 'columns', columns, 'rows', rows); %#ok<AGROW>
+        frame.tables = [frame.tables {X.(name), own}];
     end
-    if ~isempty(parts), tables = ['[' strjoin(parts, ',') ']']; end
-    if ~all(structfun(@(v) isnumeric(v) || isa(v, 'table'), X)), text = nirs4all.internal.toJSON(X); end
+    text = nirs4all.internal.toJSON(X); if ~isempty(labels), frame.record = nirs4all.internal.object('tables', nirs4all.internal.object(labels{:})); end
 end
 end
 
-% The partition of the rows, or the rows of each partition, which IO counts from 0.
+% Whether the field of a configuration names a table.
+function answer = isTable(name)
+answer = ~isempty(regexp(name, '^((train|val|test)_(x|y|groups?|m|(sample)?meta(data)?)|metadata)$', 'once'));
+end
+
+% A cell of a table as text.
+function text = plain(cell_)
+if ischar(cell_), text = cell_; elseif isempty(cell_) || isequaln(cell_, NaN), text = ''; else, text = nirs4all.internal.toJSON(cell_); end
+end
+
+% The rows of each partition, which IO counts from 0.
 function text = partitions(value)
-if ~isstruct(value), text = nirs4all.internal.list(value); return; end
 pairs = [fieldnames(value).'; cellfun(@(rows) nirs4all.internal.list(double(rows) - 1), struct2cell(value).', 'UniformOutput', false)];
 text = nirs4all.internal.object(pairs{:});
 end

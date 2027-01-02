@@ -91,8 +91,7 @@ fn read(selected: &Selected, text: Option<&str>, split: Split) -> Result<Scores,
                     None => selected.score(*place, &name),
                     Some(_) => {
                         let wanted = selected.wanted(*place, partition, None)?;
-                        let reader = selected.reader(*place)?;
-                        reader.score(&wanted, name.basis, &name.metric, *target)
+                        selected.score_of(*place, &wanted, name.basis, &name.metric, *target)
                     }
                 };
                 match score.value {

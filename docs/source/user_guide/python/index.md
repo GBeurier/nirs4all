@@ -7,6 +7,7 @@ The config-first workflow is portable. In Python, a recipe also takes objects an
 | Need | Use |
 | --- | --- |
 | Train/evaluate | `nirs4all.run(pipeline, dataset, ...)` |
+| Read the results | `result.models`, `result.best`, `result.best.score("cv.rmse")` |
 | Predict | `nirs4all.predict(model=..., data=...)` |
 | Explain | `nirs4all.explain(model=..., data=...)` |
 | Retrain | `nirs4all.retrain(source=..., data=..., mode="full")` |
@@ -123,9 +124,8 @@ pipeline = [
 ]
 ```
 
-Core ranks these configurations by their out-of-fold scores. Each prediction
-row carries its own configuration and sample IDs. Only the winner receives a
-final fit. Pass `refit=False` to compare candidates without fitting a final model.
+nirs4all ranks these configurations by their cross-validation scores: `result.models.sort()` has the best first. Only
+the winner receives a final fit. Pass `refit=False` to compare candidates without fitting a final model.
 If you reserve a separate test set, its scores never decide the winner.
 
 ## Recipe: Session for Multiple Runs
@@ -137,7 +137,8 @@ with nirs4all.session(verbose=1, workspace_path="workspace") as s:
     pls = nirs4all.run("pls_pipeline.yaml", "dataset.yaml", session=s)
     rf = nirs4all.run("rf_pipeline.yaml", "dataset.yaml", session=s)
 
-print(pls.cv_best_score, rf.cv_best_score)
+print(pls.best.score("cv.rmse"), rf.best.score("cv.rmse"))
+pls.join(rf).models.sort("cv.rmse").table()       # both in one table
 ```
 
 ## Recipe: Predict with a Stored Run
@@ -146,10 +147,11 @@ print(pls.cv_best_score, rf.cv_best_score)
 from nirs4all import open_workspace
 
 with open_workspace("workspace") as workspace:
-    run_id = workspace.runs()[0]["run_id"]
-    model = workspace.export_model(run_id, "best_model.n4a")
+    stored = workspace.results(dataset="dataset")
+    best = stored.models.top(1)[0]                 # the best of all the runs on this dataset
+    best.export("best_model.n4a")
 
-pred = nirs4all.predict(model, X_new)
+pred = nirs4all.predict("best_model.n4a", X_new)
 ```
 
 With a file:
@@ -166,7 +168,7 @@ pred = nirs4all.predict(
 ```python
 calibration = nirs4all.calibrate("best_model.n4a", (X_cal, y_cal, cal_names), coverages=0.9)
 prediction = nirs4all.predict("best_model.n4a", {"X": X_new, "sample_ids": new_names})
-intervals = nirs4all.predict_calibrated(calibration, prediction).interval(0.9)
+intervals = nirs4all.predict_calibrated(calibration, prediction).intervals
 
 report = nirs4all.robustness("best_model.n4a", (X_new, y_new, new_names), scenarios=[{"kind": "spectral_shift", "severity": 1}])
 nirs4all.robustness_rows(report).to_csv("robustness.csv", index=False)
@@ -206,7 +208,7 @@ with nirs4all.run(
     pipeline, (X, y), refit=False,
     save_artifacts=False, save_charts=False, verbose=0,
 ) as result:
-    print(result.cv_best_score)
+    print(result.best.score("cv.rmse"))
 ```
 
 `fit` and `predict` of your class can also have the arguments `sample_ids`,

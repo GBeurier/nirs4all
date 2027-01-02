@@ -7,6 +7,8 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import RobustScaler, StandardScaler
 
+from tests._core_reads import lines
+
 
 @pytest.mark.parametrize("with_split", [True, False])
 def test_successive_models_preserve_prefix_and_captured_export(tmp_path, with_split):
@@ -23,19 +25,19 @@ def test_successive_models_preserve_prefix_and_captured_export(tmp_path, with_sp
         make_pipeline(StandardScaler(), Ridge(0.1)).fit(X, y).predict(X),
         make_pipeline(StandardScaler(), RobustScaler(), Ridge(10)).fit(X, y).predict(X),
     ]
-    finals = result.filter(fold_id="final")
+    finals = lines(result, fold="refit")
     assert len(finals) == 2
     memberships = []
     for index, final in enumerate(finals):
-        rows = [row for row in result.predictions.filter_predictions() if row["model_id"] == final["model_id"]]
+        rows = [row for row in lines(result) if row["id"] == final["id"]]
         assert all([step["name"] for step in row["steps"]] == prefixes[index] for row in rows)
-        memberships.append({row["fold_id"]: tuple(row["sample_indices"]) for row in rows if row["partition"] == "val"})
-        path = result.export(tmp_path / f"model-{index}.n4a", source=final)
-        np.testing.assert_allclose(np.ravel(nirs4all.predict(path, X).y_pred), expected[index], atol=1e-6)
+        memberships.append({row["fold"]: tuple(row["positions"]) for row in rows if row["partition"] == "cv"})
+        path = final["model"].export(tmp_path / f"model-{index}.n4a")
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(path, X).predicted), expected[index], atol=1e-6)
     # The splitter has no seed: both models still have the same folds.
     assert memberships[0] == memberships[1]
     # The less penalised model wins.
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(result.export(tmp_path / "model.n4a"), X).y_pred), expected[0], atol=1e-6)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(result.export(tmp_path / "model.n4a"), X).predicted), expected[0], atol=1e-6)
 
 
 def test_successive_models_preserve_explicit_groups():
@@ -57,11 +59,11 @@ def test_successive_models_preserve_explicit_groups():
         dataset, save_artifacts=False,
     )
     memberships = []
-    names = {row["model_id"] for row in result.predictions.filter_predictions()}
+    names = {row["id"] for row in lines(result)}
     assert len(names) == 2
     for name in names:
-        rows = [row for row in result.predictions.filter_predictions() if row["model_id"] == name]
-        by_fold = {str(row["fold_id"]): set(row["sample_indices"]) for row in rows if row["partition"] == "val"}
+        rows = [row for row in lines(result) if row["id"] == name]
+        by_fold = {str(row["fold"]): set(row["positions"]) for row in rows if row["partition"] == "cv"}
         for samples in by_fold.values():
             assert all((2 * group in samples) == (2 * group + 1 in samples) for group in range(12))
         memberships.append(by_fold)

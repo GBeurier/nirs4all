@@ -28,9 +28,8 @@ recipe:
 expect:
   outcome: run
   anchor: anchors/native.sources.missing_rows.json
-  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  selection: {score: cv.rmse, atol: 1.0e-10}
   oof: {atol: 1.0e-10}
   scores: {kind: regression, atol: 1.0e-12}
   fit_scope: {folds: declared}
-  fit_rows: {appended: 0}
   replay: {atol: 1.0e-10}

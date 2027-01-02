@@ -79,6 +79,9 @@ def leaves() -> None:
     held = [np.flatnonzero(np.isin(own, kept)) for _, kept in KFold(3).split(kinds)]
     values, score = made(held)
     cut = made([rows for _, rows in KFold(3).split(x)])[1]
+    # `aggregate` gives one prediction for each leaf: the mean of those of its scans.
+    of_leaf = {leaf: (found[own[rows] == leaf].mean(), y[own == leaf][0]) for rows, found in zip(held, values, strict=True) for leaf in np.unique(own[rows])}
+    by_leaf = float(np.sqrt(np.mean([(mean - measured) ** 2 for mean, measured in of_leaf.values()])))
     assert abs(score - cut) > 0.1, (score, cut)
     final = Ridge(0.5).fit(x, y).predict(new).tolist()
     average = {names[row]: value for rows, found in zip(held, values, strict=True) for row, value in zip(rows, found.tolist(), strict=True)}
@@ -97,7 +100,7 @@ def leaves() -> None:
         for place, rows in enumerate(held)
     ]})
     write_json(ANCHORS / "host.dataset.aggregate_arrays.json", {
-        "provenance": provenance, "average": average, "rmse": score, "other_scores": other, "replay": dict(zip(query["sample_ids"], final, strict=True)),
+        "provenance": provenance, "average": average, "rmse": score, "rmse_by_sample": by_leaf, "other_scores": other, "replay": dict(zip(query["sample_ids"], final, strict=True)),
         "folds": {f"fold{place}": {names[row]: value for row, value in zip(rows, found.tolist(), strict=True)} for place, (rows, found) in enumerate(zip(held, values, strict=True))},
     })
 
@@ -110,9 +113,9 @@ def leaves() -> None:
     write_json(folder / "dataset.json", {"name": "leaves", "train_x": "x.csv", "train_y": "y.csv", "train_group": "scans.csv", "aggregate": "leaf"})
     present = {"dtype": "bool", "shape": [18], "values": [True] * 18}
     write_json(DATA / "leaves.record.json", {
-        "schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": order, "fold_ids": [None] * 18,
+        "schema": "nirs4all.dataset.v4", "schema_version": 4, "origin_ids": order, "fold_ids": [None] * 18,
         "dataset": {
-            "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "source_alignment": "strict", "name": "leaves", "groups": None, "task_type": None,
+            "source_alignment": "strict", "name": "leaves", "groups": None, "task_type": None,
             "y": {"dtype": "float64", "shape": [18], "values": y.tolist()}, "target_names": ["moisture"], "target_mask": present, "sample_ids": names,
             "sources": [{
                 "name": "spectra", "axes": ["sample", "feature"], "axis_units": {}, "axis_coordinates": {}, "feature_names": bands,
@@ -123,7 +126,7 @@ def leaves() -> None:
         },
     })
     write_json(ANCHORS / "dataset.aggregate_files.json", {
-        "provenance": provenance, "selection": {"ranked_scores": [score], "selected_patch": {}}, "oof": average, "other_scores": other,
+        "provenance": provenance, "selection": {"ranked_scores": [by_leaf], "value": score, "selected_patch": {}}, "oof": average, "other_scores": other,
         "replay": {"sample_ids": query["sample_ids"], "values": final}, "folds": [sorted(names[row] for row in rows) for rows in held],
     })
 

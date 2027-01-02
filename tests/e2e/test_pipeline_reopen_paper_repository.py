@@ -12,7 +12,7 @@ from sklearn.model_selection import ShuffleSplit
 import nirs4all
 from nirs4all import open_workspace
 from nirs4all.data.config import DatasetConfigs
-from tests._core_reads import predict_stored
+from tests._core_reads import lines, predict_stored
 from tests.integration.parity._datasets import dataset_path
 
 PIPELINE_DESCRIPTOR = {
@@ -90,32 +90,32 @@ def test_native_paper_recipe_reopens_and_replays_held_out_by_id(tmp_path, monkey
         _load_saved_pipeline(saved_pipeline), dataset, random_state=42, refit=True,
         workspace_path=project, save_charts=False, verbose=0,
     ) as result:
-        final = result.final
+        final = result.best
         assert final is not None
-        assert (final["partition"], final["fold_id"]) == ("test", "final")
-        np.testing.assert_array_equal(final["sample_indices"], test_ids)
-        np.testing.assert_array_equal(_vector(final["y_true"]), y_test)
-        np.testing.assert_allclose(_vector(final["y_pred"]), expected_test, rtol=0, atol=1e-8)
+        assert final.refitted
+        np.testing.assert_array_equal(final.predictions("test").positions, test_ids)
+        np.testing.assert_array_equal(_vector(final.predictions("test").measured), y_test)
+        np.testing.assert_allclose(_vector(final.predictions("test").predicted), expected_test, rtol=0, atol=1e-8)
         rmse = np.sqrt(np.mean((expected_test - y_test) ** 2))
-        np.testing.assert_allclose(final["test_score"], rmse, rtol=0, atol=1e-9)
+        np.testing.assert_allclose(final.score(partition="test"), rmse, rtol=0, atol=1e-9)
         archive = result.export(tmp_path / "retained-paper-refit.n4a")
-        run_id = result.run_id
+        run_id = result.best.run
 
     def unexpected_fit(*args, **kwargs):
         raise AssertionError("Cold paper archive replay fitted a model")
 
     monkeypatch.setattr(PLSRegression, "fit", unexpected_fit)
     with open_workspace(project) as workspace:
-        (stored,) = workspace.predictions(run_id).filter_predictions(partition="test", fold_id="final")
-    assert stored["sample_ids"] == final["sample_ids"]
-    np.testing.assert_array_equal(stored["sample_indices"], test_ids)
-    np.testing.assert_array_equal(_vector(stored["y_true"]), y_test)
-    np.testing.assert_allclose(_vector(stored["y_pred"]), expected_test, rtol=0, atol=1e-8)
+        (stored,) = lines(workspace.results(run=run_id), partition="test", fold="refit")
+    assert list(stored["sample_ids"]) == list(final.predictions("test").sample_ids)
+    np.testing.assert_array_equal(stored["positions"], test_ids)
+    np.testing.assert_array_equal(_vector(stored["measured"]), y_test)
+    np.testing.assert_allclose(_vector(stored["predicted"]), expected_test, rtol=0, atol=1e-8)
     cold = predict_stored(project, run_id, {"X": x_test[::-1], "sample_ids": stored["sample_ids"][::-1]})
-    assert cold.sample_ids == stored["sample_ids"][::-1]
-    np.testing.assert_allclose(_vector(cold.y_pred), expected_test[::-1], rtol=0, atol=1e-8)
+    assert list(cold.sample_ids) == list(stored["sample_ids"])[::-1]
+    np.testing.assert_allclose(_vector(cold.predicted), expected_test[::-1], rtol=0, atol=1e-8)
     for matrix, expected, ids in ((x_test, expected_test, test_ids), (x_train, _vector(model.predict(snv(x_train))), train_ids)):
         replay_ids = [f"sample.{index}" for index in reversed(ids)]
         replay = nirs4all.predict(archive, {"X": matrix[::-1], "sample_ids": replay_ids})
-        assert replay.sample_ids == replay_ids
-        np.testing.assert_allclose(_vector(replay.y_pred), expected[::-1], rtol=0, atol=1e-8)
+        assert list(replay.sample_ids) == replay_ids
+        np.testing.assert_allclose(_vector(replay.predicted), expected[::-1], rtol=0, atol=1e-8)

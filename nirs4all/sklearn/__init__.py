@@ -9,18 +9,17 @@ Example:
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Self
 
 import numpy as np
-from nirs4all_core._native_pipeline import NativePipeline
-from nirs4all_core._run_result import RunResult
+from nirs4all_core._models import Model
+from nirs4all_core._predictions import Predictions, _label
+from nirs4all_core._results import Results
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
 
-from nirs4all.api.core_model import core_model, name_of
+from nirs4all.api.core_model import core_model
 from nirs4all.api.predict import predict
-from nirs4all.api.results import PredictResult
 from nirs4all.api.transform import transform
 
 __all__ = ["NIRSPipeline", "NIRSPipelineClassifier"]
@@ -30,18 +29,18 @@ class _TrainedModel(BaseEstimator):
     """What a regressor and a classifier share: a model that `nirs4all.run` trained.
 
     Args:
-        model: The result of `nirs4all.run`, one of its rows, or a `.n4a` file.
+        model: The result of `nirs4all.run`, one of its models, or a `.n4a` file.
     """
 
     def __init__(self, model: Any = None) -> None:
         self.model = model
 
     @classmethod
-    def from_result(cls, result: RunResult, source: Mapping[str, Any] | None = None) -> Self:
-        """The selected model of a result, or the one of the row `source`."""
-        if source is None and not result.num_predictions:
-            raise ValueError("This result has no predictions, so it has no model to take.")
-        return cls(result if source is None else result.model_of(source))
+    def from_result(cls, result: Results, model: Model | None = None) -> Self:
+        """The best model of a result, or the one of its models that `model` is."""
+        if model is None and not len(result.models):
+            raise ValueError("This result has no scored model to take.")
+        return cls(result if model is None else model)
 
     @classmethod
     def from_bundle(cls, path: str | Path) -> Self:
@@ -67,16 +66,16 @@ class _TrainedModel(BaseEstimator):
     def model_name(self) -> str:
         """The name of the final model."""
         model = core_model(self.model)
-        return name_of(model) if isinstance(model, NativePipeline) else ""
+        return "" if model is None else model.name or ""
 
-    def _answer(self, X: Any) -> PredictResult:
+    def _answer(self, X: Any) -> Predictions:
         if self.model is None:
             raise ValueError(f"`{type(self).__name__}` has no model: use `from_result(result)` or `from_bundle(path)`.")
         return predict(self.model, np.asarray(X))
 
     def predict(self, X: Any) -> np.ndarray:
         """The predictions for new rows."""
-        return self._answer(X).values
+        return self._answer(X).predicted
 
     def transform(self, X: Any) -> np.ndarray:
         """The rows that the model reads: `X` after the fitted steps. `nirs4all.transform` also gives them after one step."""
@@ -89,7 +88,7 @@ class _TrainedModel(BaseEstimator):
         """The steps before the model: `name`, `operator`, `params`, `kind`, `branch`, `node`, and in `fitted` the fitted object of the
         step: of its Python library, or an estimator of n4m. A step that learns nothing can have None there."""
         model: Any = core_model(self.model)
-        return [] if model is None else [{**step, "fitted": model.fitted_step(step["node"])} for step in model.steps]
+        return [] if model is None else [{**step, "fitted": model.fitted_step(step["node"])} for step in model._fitted_steps]
 
 
 class NIRSPipeline(RegressorMixin, _TrainedModel):
@@ -101,16 +100,23 @@ class NIRSPipelineClassifier(ClassifierMixin, _TrainedModel):
 
     @property
     def classes_(self) -> np.ndarray:
-        """The labels of the columns of `predict_proba`."""
+        """The labels of the columns of `predict_proba`, as `y` had them: a class `1` is a number, and a class `"1"` a text."""
         model = core_model(self.model)
-        labels = model.classes if isinstance(model, NativePipeline) else []
+        labels = None if model is None else model._facts.get("class_names")
         if not labels:
-            raise AttributeError("This model does not say its classes. `nirs4all.predict` gives them in `class_names`.")
+            raise AttributeError("This model does not say its classes. `nirs4all.predict` gives them in `classes`.")
         return np.asarray(labels)
+
+    def predict(self, X: Any) -> np.ndarray:
+        """The class of each new row, one of `classes_`."""
+        found = super().predict(X)
+        labels = getattr(self, "classes_", found)
+        own = {_label(label): label for label in labels.tolist()} if labels.ndim == found.ndim == 1 else {}
+        return np.asarray([own.get(name, name) for name in found]) if own else found
 
     def predict_proba(self, X: Any) -> np.ndarray:
         """The probability of each class of `classes_`."""
-        found = self._answer(X).y_proba
+        found = self._answer(X).probabilities
         if found is None:
             raise AttributeError("This model gives no probabilities.")
         return np.asarray(found)

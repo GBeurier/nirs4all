@@ -9,6 +9,7 @@ from sklearn.model_selection import GroupKFold
 import nirs4all
 from nirs4all import open_workspace
 from nirs4all.data.config import DatasetConfigs
+from tests._core_reads import lines
 
 _ROWS = [
     ("train", "001", "0010", "01", "g-a", 1.0, 12.25),
@@ -71,9 +72,8 @@ def test_csv_package_preserves_padded_identity_tokens(tmp_path):
     with _run(_config(spec), project):
         pass
     with open_workspace(project) as workspace:
-        run, = workspace.runs()
-        saved = workspace.query_predictions(run["run_id"])
-    val = [row for row in saved if row["partition"] == "val" and str(row["fold_id"]).removeprefix("fold").isdigit()]
+        saved = lines(workspace.results())
+    val = [row for row in saved if row["partition"] == "cv" and str(row["fold"]).removeprefix("fold").isdigit()]
     assert {frozenset(row["sample_ids"]) for row in val} == {frozenset({"0010", "10"}), frozenset({"0020", "0021"})}
 
 
@@ -100,8 +100,7 @@ def test_repeated_specimens_keep_distinct_observations_in_folds_and_reopen(tmp_p
     with _run(config, project, explicit=explicit):
         pass
     with open_workspace(project) as workspace:
-        run, = workspace.runs()
-        saved = workspace.query_predictions(run["run_id"])
+        saved = lines(workspace.results())
 
     by_id = {row[2]: row for row in _ROWS}
 
@@ -114,11 +113,11 @@ def test_repeated_specimens_keep_distinct_observations_in_folds_and_reopen(tmp_p
     def check_predictions(row, train_ids):
         ids = row["sample_ids"]
         model = Ridge().fit(x(train_ids), truth(train_ids))
-        np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel(), truth(ids))
-        np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel(), model.predict(x(ids)), rtol=0, atol=1e-10)
+        np.testing.assert_array_equal(np.asarray(row["measured"]).ravel(), truth(ids))
+        np.testing.assert_allclose(np.asarray(row["predicted"]).ravel(), model.predict(x(ids)), rtol=0, atol=1e-10)
 
     train_ids = ids_by_partition["train"]
-    val_rows = [row for row in saved if row["partition"] == "val" and str(row["fold_id"]).removeprefix("fold").isdigit()]
+    val_rows = [row for row in saved if row["partition"] == "cv" and str(row["fold"]).removeprefix("fold").isdigit()]
     assert len(val_rows) == 2
     expected_folds = {
         frozenset(train_ids[i] for i in val): [train_ids[i] for i in train]
@@ -131,8 +130,8 @@ def test_repeated_specimens_keep_distinct_observations_in_folds_and_reopen(tmp_p
             assert {by_id[obs][col] for obs in fold_train}.isdisjoint(by_id[obs][col] for obs in row["sample_ids"])
         check_predictions(row, fold_train)
 
-    final, = [row for row in saved if row["partition"] == "test" and row["fold_id"] == "final"]
-    assert final["sample_ids"] == ids_by_partition["test"]
+    final, = [row for row in saved if row["partition"] == "test" and row["fold"] == "refit"]
+    assert list(final["sample_ids"]) == ids_by_partition["test"]
     check_predictions(final, train_ids)
 
 
@@ -187,6 +186,6 @@ def test_a_missing_group_or_scan_label_gives_one_block_and_a_warning(tmp_path):
 def test_group_and_scan_labels_do_not_need_to_be_wire_ids(tmp_path):
     rows = [(part, f"lot: {sid}", obs, f"scan {scan}", f"équipe {group}", x, y) for part, sid, obs, scan, group, x, y in _ROWS]
     with _run(_config(_spec(tmp_path / "labels.parquet", rows)), tmp_path / "project") as result:
-        held = [row for row in result.predictions.to_dicts() if row["partition"] == "test" and row["fold_id"] == "final"]
+        held = [row for row in lines(result) if row["partition"] == "test" and row["fold"] == "refit"]
         assert len(held) == 1
         assert list(held[0]["sample_ids"]) == ["0101", "0102"]

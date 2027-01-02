@@ -339,7 +339,9 @@ impl Picked {
     ) -> Option<&'s CommonRows> {
         let ranking = self.ranking.as_ref().or(selected.ranking.as_ref())?;
         let (group, ranked) = ranking.find(place)?;
-        let common = group.common.as_ref()?;
+        let shown = Some(selected.scoring.unit(selected.store(place)));
+        let of_unit = |rows: &&CommonRows| rows.unit.is_none() || rows.unit == shown;
+        let common = group.common.as_ref().filter(of_unit)?;
         if self.ranking.is_none() {
             // An option on the scores after the order asks for other rows.
             let shown = selected.score(place, &group.score);

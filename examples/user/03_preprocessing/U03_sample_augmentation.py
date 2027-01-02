@@ -80,8 +80,8 @@ Available Augmenters:
   🎲 SCATTER
      roles.ScatterSimMSC   - Simulate scatter effects
 
-Use augmentation.mixup.mixup in a train-only catalog sample step.
-It mixes spectra and targets together and records both parents.
+  🔀 MIXUP
+     roles.Mixup           - Mix two training samples, spectra and targets together
 """)
 
 # This file declares that the data have no row of band names. Otherwise the first sample would be
@@ -125,7 +125,7 @@ result_basic = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nResult with augmentation: RMSE = {result_basic.best_rmse:.4f}")
+print(f"\nResult with augmentation: RMSE = {result_basic.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Section 3: Balanced Augmentation for Classification
@@ -195,7 +195,7 @@ result_fixed = nirs4all.run(
     name="FixedSize",
     verbose=0
 )
-print(f"   target_size=30 CV balanced accuracy {result_fixed.cv_best_score:.1%}")
+print(f"   target_size=30 CV balanced accuracy {result_fixed.best.score('cv.balanced_accuracy'):.1%}")
 
 # Option 2: Max factor
 
@@ -214,7 +214,7 @@ result_maxfactor = nirs4all.run(
     name="MaxFactor",
     verbose=0
 )
-print(f"   max_factor=2.0 CV balanced accuracy {result_maxfactor.cv_best_score:.1%}")
+print(f"   max_factor=2.0 CV balanced accuracy {result_maxfactor.best.score('cv.balanced_accuracy'):.1%}")
 
 # =============================================================================
 # Section 5: Regression Balancing with Binning
@@ -254,7 +254,7 @@ result_reg_balanced = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nBalanced regression augmentation: RMSE = {result_reg_balanced.best_rmse:.4f}")
+print(f"\nBalanced regression augmentation: RMSE = {result_reg_balanced.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Section 6: Comprehensive Augmentation Example
@@ -298,7 +298,7 @@ result_comprehensive = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nComprehensive augmentation: RMSE = {result_comprehensive.best_rmse:.4f}")
+print(f"\nComprehensive augmentation: RMSE = {result_comprehensive.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Summary

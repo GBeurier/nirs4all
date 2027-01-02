@@ -117,8 +117,8 @@ The PLSRegression trains on:
 
 You can put transforms, `y_processing`, `exclude`, `sample_augmentation` and several models there. A model can have
 `finetune_params` or a generator: each branch then has its own search, and a generator compares its choices on all the
-branches. The run refits each model on each branch. To export one of them, use `result.export(path, source=row)` with its
-final row.
+branches. The run refits each model on each branch. To export one of them, take it by its branch:
+`result.models.filter(branch="snv")[0].export("snv.n4a")`.
 
 A merge ends the branches. In `[branch, PCA(5), {"merge": "features"}, Ridge()]`, each branch has its PCA, and one Ridge
 reads the scores of all of them.
@@ -147,41 +147,33 @@ write `{"merge": "concat"}` before the next step.
 ### Scores of the branches
 
 ```python
-import pandas as pd
-
-rows = result.filter(partition="val", fold_id="avg")
-table = pd.DataFrame({"branch": row["branch_name"], "model": row["model_name"], **row["scores"]["val"]} for row in rows)
-print(table.groupby("branch")["rmse"].agg(["count", "mean", "std", "min", "max"]))
+result.models.summary(each="branch", scores="cv.rmse")       # count, mean, deviation and limits of each branch
+result.models.chart("branch_summary", score="cv.rmse", file="branches.svg")
 ```
 
 ### Branch × Fold Heatmap
 
 ```python
-from nirs4all import chart
-
-chart("score_heatmap", result, x="steps", y="fold", scope="cv").save("branches_and_folds.svg")
+result.models.chart("score_heatmap", x="branch", y="fold", file="branches_and_folds.svg")
 ```
 
 ### Branch × Model Heatmap
 
 ```python
-chart("score_heatmap", result, x="steps", y="model").save("branches_and_models.svg")
+result.models.chart("score_heatmap", x="branch", y="name", file="branches_and_models.svg")
 ```
 
 ## Filtering by Branch
 
 ```python
-# By branch name
-snv_rows = result.filter(branch_name='snv_pca')
-
-# Top model per branch
-top = result.top(n=1, rank_metric='rmse', branch_name='snv_pca')
+result.models.filter(branch="snv_pca").table()       # the models of one branch
+result.models.top(1, each="branch").table()          # the best model of each branch
 ```
 
 ## Names of the branches
 
 ```python
-branches = sorted({row["branch_name"] for row in result.filter() if row.get("branch_name")})
+branches = sorted({model.branch for model in result.models if model.branch})
 # ['derivative', 'msc_detrend', 'snv_pca']
 ```
 
@@ -193,7 +185,7 @@ The branches of a list are named `branch_0`, `branch_1` and so on.
 2. **Independent contexts**: Each branch has its own X and Y processing state
 3. **Single dataset load**: No redundant I/O
 4. **Model after the branch**: It is fitted once per branch and per fold
-5. **Branch metadata**: Predictions include `branch_name`
+5. **Name of the branch**: `model.branch` says which branch a model comes from
 
 ## Branches or Generators
 

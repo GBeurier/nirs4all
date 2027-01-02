@@ -59,3 +59,15 @@ test_that("the text of an answer keeps the integers that R rounds", {
   expect_output(print(attr(answer, "native_json")), "bytes")
   expect_error(nirs4all_native_json(list(1)), "no JSON of Core")
 })
+
+test_that("the matrices of a request are files", {
+  skip_on_os("windows")
+  seen <- stub('{"trained_on": true}')
+  X <- matrix(1:4, 2L)
+  rows <- nirs4all:::.nirs4all_new_rows(list(X = X, sample_ids = c("a", "b"), metadata = list(site = c("n", NA))))
+  expect_identical(rows$members, list(x = '{"frame":0}'))
+  expect_identical(names(rows$data[[1L]]$columns), c("row.name", "metadata.site"))
+  nirs4all:::.nirs4all_call("predict", record = do.call(nirs4all:::.nirs4all_object, rows$members), data = rows$data)
+  expect_identical(seen()$args[1:2], c("predict", "--data"))
+  expect_identical(seen()$input, '{"x":{"frame":0}}')
+})

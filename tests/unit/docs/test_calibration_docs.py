@@ -20,8 +20,9 @@ def test_the_code_of_the_page_runs(page, tmp_path, monkeypatch):
     script.write_text("\n".join(re.findall(r"```python\n(.*?)```", text, re.S)), encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     seen = runpy.run_path(str(script))
-    interval = (seen.get("intervals") or seen["result"].prediction).interval(0.9)
-    assert (interval.lower < interval.upper).all()
+    found = [value.intervals for value in seen.values() if isinstance(value, nirs4all.Predictions)]
+    limits = next(table for table in found if 0.9 in set(table["coverage"]))
+    assert (limits["lower"] < limits["upper"]).all()
 
 
 @pytest.mark.parametrize("page", ["calibration_and_robustness.md"])

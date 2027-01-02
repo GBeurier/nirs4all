@@ -10,21 +10,20 @@ shap
 
 ```python
 import nirs4all
-from nirs4all import chart
 
 result = nirs4all.run(pipeline, dataset="data/")
 
-chart("top_models", result, k=5).save("top_models.svg")
-chart("observed_predicted", result).save("best_model.png")
-chart("score_distribution", result).figure()                     # a figure of matplotlib
+result.models.chart("top_models", n=5, file="top_models.svg")
+result.best.chart("measured_predicted", file="best_model.png")
+result.models.chart("score_distribution").figure()                 # a figure of matplotlib
 ```
 
 | Chart | Call |
 | --- | --- |
-| Observed and predicted values, with the residuals | `chart("observed_predicted", result)`, `chart("residuals", result)` |
-| The best models | `chart("top_models", result)` |
-| Confusion matrix | `chart("confusion_matrix", result)` |
-| Scores of all models | `chart("score_distribution", result)`, `chart("score_heatmap", result)` |
+| Measured and predicted values, and the residuals | `result.best.chart("measured_predicted")`, `result.best.chart("residuals")` |
+| The best models | `result.models.chart("top_models")` |
+| Confusion matrix | `result.best.chart("confusion_matrix")` |
+| Scores of all the models | `result.models.chart("score_distribution")`, `result.models.chart("score_heatmap")` |
 | Spectra, folds and targets of a dataset | {doc}`in_pipeline_charts` |
 | Which wavelengths a model uses | {doc}`shap` |
 

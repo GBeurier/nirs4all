@@ -16,3 +16,6 @@ recipe:
     - {model: {class: 'n4m:models.regularized.ridge', params: {scale_x: false, alpha: 1.0}}}
 expect:
   outcome: {refused: {default: "the sample ids of a prediction must be unique", r: "must be unique ('a' is repeated)"}}
+hosts:
+  python:
+    difference: {outcome: run, reason: "Rows with the same name are scans of one sample in the Python arrays"}

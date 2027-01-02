@@ -19,12 +19,12 @@ recipe:
 expect:
   outcome: run
   anchor: anchors/native.models.by_metadata.classes.json
-  selection: {metric: balanced_accuracy, objective: maximize, scope: oof, atol: 1.0e-12}
+  selection: {score: cv.balanced_accuracy, atol: 1.0e-12}
   oof: {atol: 1.0e-12}
   scores: {kind: classification, atol: 1.0e-12}
   fit_scope: {folds: declared}
   replay: {atol: 1.0e-12, probabilities: 1.0e-08}
   probabilities: {atol: 1.0e-08}
   cross_host:
-    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    fields: [recipe_id, dataset_id, folds_id]
     numeric_atol: 0.0

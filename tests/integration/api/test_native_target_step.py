@@ -28,7 +28,7 @@ def test_n4m_scaler_on_the_target_equals_scikit_learn(tmp_path, targets, model, 
                               dataset=(X, y, {"train": 48}), verbose=0)
         archive = tmp_path / f"{type(scaler).__name__}.n4a"
         result.export(archive)
-        results.append((result.cv_best_score, result.best_score, nirs4all.predict(archive, X[48:]).y_pred))
+        results.append((result.best.score(), result.best.score(partition="test"), nirs4all.predict(archive, X[48:]).predicted))
     (cv, test, predicted), (native_cv, native_test, native_predicted) = results
     assert native_cv == pytest.approx(cv, rel=1e-10)
     assert native_test == pytest.approx(test, rel=1e-10)

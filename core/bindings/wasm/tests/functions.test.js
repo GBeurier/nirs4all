@@ -18,49 +18,51 @@ function close(found, expected, relative = 1e-9) {
   assert.equal(a.length, b.length);
   a.forEach((value, i) => assert.ok(Math.abs(value - b[i]) <= relative * Math.max(1, Math.abs(b[i])), `${value} is not ${b[i]}`));
 }
-const predicts = async (model, data, expected) => close((await n4a.predict(model, data)).y_pred, expected);
+const values = async (model, data, options) => (await n4a.predict(model, data, options)).predicted;
+const predicts = async (model, data, expected) => close(Array.from(await values(model, data)), expected);
 
-let place, runs, rows, best, file;
+let place, runs, second, best, file;
 before(async () => {
   if (skip) return;
   place = mkdtempSync(join(tmpdir(), 'n4a-test-'));
   const { search, failing } = exact(text('cases')).recipes;
   runs = await n4a.run([search, failing], text('train'), quiet);
-  rows = await n4a.results(runs);
-  best = await n4a.model(runs, rows[0]);
+  second = await runs.models.sort().get(1);
+  best = runs.best;
   file = await n4a.export(best, join(place, 'model.n4a'));
 });
 after(() => place && rmSync(place, { recursive: true }));
 
 test('several recipes give one table, with the failures and the notices', { skip }, async () => {
-  assert.deepEqual(runs.failed.map(({ pipeline, dataset, error }) => ({ pipeline, dataset, error })), wanted.failed);
-  const { notices, warnings } = await n4a.results(runs, 'notes');
-  assert.deepEqual([notices, warnings], [wanted.notices, wanted.warnings]);
+  assert.ok((await runs.failures).columns.message.some((message) => message.includes(wanted.failed[0].error)));
+  assert.deepEqual(runs.notices, wanted.notices);
+  for (const warning of wanted.warnings) assert.ok(runs.warnings.includes(warning));
+  const ranked = runs.models.sort(), { columns } = await ranked.table(['id', 'name', 'cv.rmse']);
+  close(Array.from(columns['cv.rmse']), wanted.top.map(({ rank_score }) => rank_score));
+  assert.deepEqual((await ranked.provenance()).columns.variant, wanted.top.map(({ variant_id }) => variant_id));
   for (const [i, top] of wanted.top.entries()) {
-    close(rows[i].rank_score, top.rank_score);
-    assert.deepEqual([rows[i].variant_id, rows[i].params], [top.variant_id, top.params]);
-    assert.equal(rows[i].y_pred.length, rows[i].sample_ids.length);
+    const model = await ranked.get(i), { method_id, ...params } = top.params;
+    assert.deepEqual([model.name, model.params], [top.model_name, params]);
+    assert.match(model.operator, new RegExp(method_id.replaceAll('.', '\\.')));
+    const held = model.predictions('cv');
+    assert.equal((await held.predicted).length, (await held.sample_ids).length);
   }
-  assert.equal((await n4a.results(runs, 'best')).final.variant_id, wanted.best_variant);
-  assert.equal((await n4a.results(runs, 'query', { filters: { partition: 'val', fold_id: 'avg' } }))[0].partition, 'val');
-  assert.ok((await n4a.results(runs, 'report')).length);
-  const [first, second] = wanted.top.map(({ variant_id }) => ({ variant_id }));
-  assert.ok('difference' in (await n4a.results(runs, 'compare', { rows: [first, second] }))[0]);
-  assert.ok((await n4a.results(runs, 'summary', { by: 'model_name', metrics: 'rmse' }))[0].count > 1);
-  await assert.rejects(n4a.results(runs, 'worst'), /unknown variant .worst./);
+  assert.equal(best.id, columns.id[0]);
+  assert.ok((await runs.models.report()).rows);
+  const compared = await runs.models.compare(best.id);
+  assert.equal(compared.rows, 1);
+  close(compared.columns.difference[0], wanted.top[1].rank_score - wanted.top[0].rank_score);
+  assert.ok((await runs.models.summary('name')).columns.n[0] > 1);
+  assert.equal(runs.models.worst, undefined);
 });
 
-test('each model predicts, also from its record and from its file', { skip }, async () => {
-  const overall = await n4a.model(runs);
-  assert.deepEqual([overall.run.random_state.seed, overall.outcome.selected_variant_id], [wanted.seed, wanted.best_variant]);
-  for (const source of [runs, await n4a.export(runs), await n4a.export(runs, join(place, 'run.n4a'))])
-    await predicts(await n4a.model(source, rows[1]), text('new'), wanted.predict.second);
-  const [fold] = await n4a.results(runs, 'query', { filters: { partition: 'val', fold_id: 'fold0' } });
-  await assert.rejects(n4a.model(runs, fold), /no model of a single fold/);
-  const bytes = await n4a.export(best), record = await n4a.export(best, join(place, 'model.json'));
-  for (const model of [runs, best, file, bytes, record, await n4a.load_session(file)]) await predicts(model, text('new'), wanted.predict.best);
+test('each model predicts, also from its file', { skip }, async () => {
+  assert.equal(runs.random_state, wanted.seed);
+  for (const source of [second, await second.export(), await n4a.export(second, join(place, 'second.n4a'))]) await predicts(source, text('new'), wanted.predict.second);
+  await assert.rejects(best.predict(text('new'), { predictor: 'fold0' }), /keep_models/);
+  for (const model of [runs, best, file, await n4a.export(best), await n4a.load_model(file), await n4a.load_session(file)]) await predicts(model, text('new'), wanted.predict.best);
   for (const model of [best, file]) close((await n4a.explain(model, text('new'), { method: 'linear' })).attributions, wanted.explain);
-  assert.ok((await n4a.inspect_n4a(file)) && (await n4a.inspect_n4a(bytes)));
+  assert.ok((await n4a.inspect_n4a(file)) && (await n4a.inspect_n4a(await best.export())));
 });
 
 test('a transfer keeps the fitted steps', { skip }, async () => {
@@ -74,7 +76,7 @@ test('a transfer keeps the fitted steps', { skip }, async () => {
 });
 
 test('new rows after the only step, and the columns of another instrument', { skip }, async () => {
-  const [step] = await n4a.results(best, 'steps'), { dataset } = JSON.parse(text('train'));
+  const [step] = best.steps, { dataset } = JSON.parse(text('train'));
   assert.equal(step.name, 'standard_scale');
   const train = dataset.sources[0].array.values.filter((_, i) => dataset.partitions.values[i] === 'train');
   const { sample_ids: sample_ids, sources } = JSON.parse(text('new')).dataset, X = sources[0].array.values;
@@ -82,19 +84,26 @@ test('new rows after the only step, and the columns of another instrument', { sk
     const column = train.map((one) => one[c]), mean = column.reduce((a, b) => a + b, 0) / column.length;
     return (value - mean) / Math.sqrt(column.reduce((sum, one) => sum + (one - mean) ** 2, 0) / column.length);
   }));
-  for (const name of [undefined, 'standard_scale', step.node]) {
+  const [{ node }] = await best.transform(X, { sample_ids });
+  for (const name of [undefined, 'standard_scale', node]) {
     const [found] = await n4a.transform(best, X, name, { sample_ids });
     close(found.values, scaled);
     assert.deepEqual(found.sample_ids, sample_ids);
   }
-  const cut = await n4a.scoring_targets({ cut_points: [[10, 20]] }, Float64Array.of(5, 10, NaN, 30), [true, true, true, false]);
-  assert.deepEqual(cut, { values: [0, 1, null, null], validity_mask: [true, true, false, false], task_type: 'multiclass_classification' });
-  const named = { cut_points: [[11], [189]], cut_targets: ['low', 'high'] };
-  const mask = { low: [true, false], high: [false, true] };
-  const measured = await n4a.scoring_targets(named, { high: [190, 188], low: [10, 12] }, mask);
-  assert.deepEqual(measured.values, [[null, 0], [0, null]]);
-  assert.equal(await n4a.scoring_targets(await n4a.predict(best, X, { sample_ids }), X.map(() => 1)), null);
   for (const trained of [best, file, text('train')]) assert.deepEqual(await n4a.training_columns(trained, text('wide')), wanted.columns_from_zero);
+});
+
+test('a model that cuts its target cuts the measured values too', { skip }, async () => {
+  // Points at 10 and 20: a value on a point goes up, and a missing one stays missing.
+  const X = Array.from({ length: 9 }, (_, i) => [i, i * i]), y = X.map((_, i) => [5, 15, 30][i % 3] + i / 10);
+  const cut = { y_processing: n4a.operator('n4m:preprocessing.resampling.range_discretizer', { edges: [10, 20] }) };
+  const nearest = { model: n4a.operator('ml-knn', { k: 1 }), allow_training_rows_in_artifact: true };
+  const run = await n4a.run([cut, nearest], { X, y }, quiet), found = await run.predict(X.slice(0, 4));
+  // The nearest row is the row itself.
+  const classes = await found.predicted, [low, middle, high] = classes;
+  const measured = await found.with_measured(Float64Array.of(5, 10, NaN, 30));
+  assert.deepEqual(await measured.measured, [low, middle, null, high]);
+  close(await measured.score('accuracy'), 2 / 3);
 });
 
 test('intervals follow the calibration', { skip }, async () => {
@@ -106,10 +115,11 @@ test('intervals follow the calibration', { skip }, async () => {
   assert.equal(repeated.options.unit, 'site');
   await n4a.calibrate(file, text('calibration'), { coverages, group_by, archive });
   const { site } = JSON.parse(text('new')).dataset.metadata, cells = wanted.intervals.cells.flat();
+  assert.deepEqual((await (await n4a.predict(best, text('new'))).metadata).site, site);
   for (const [from, model] of [[calibration, best], [archive, archive]]) {
-    const { intervals: [first] } = await n4a.predict_calibrated(from, await n4a.predict(model, text('new')), { groups: { site } });
-    close(first.lower, cells.map(({ lower }) => lower));
-    close(first.upper, cells.map(({ upper }) => upper));
+    const { columns } = await (await n4a.predict_calibrated(from, await n4a.predict(model, text('new')))).intervals;
+    close(Array.from(columns.lower), cells.map(({ lower }) => lower));
+    close(Array.from(columns.upper), cells.map(({ upper }) => upper));
   }
 });
 
@@ -120,7 +130,7 @@ test('robustness has the errors after each change of the spectra', { skip }, asy
     [wanted.robustness.reference, ...wanted.robustness.scenarios, wanted.robustness.slice]);
   assert.ok((await n4a.robustness_rows(report)).length > 2);
   const changed = await n4a.change_spectra([text('new'), text('calibration')], scenarios[1]);
-  changed.forEach((record, i) => close(JSON.parse(record).dataset.sources[0].array.values, wanted.changed[i]));
+  changed.forEach((data, i) => close(data.toJSON().dataset.sources[0].array.values, wanted.changed[i]));
   const alone = await n4a.robustness_report(text('new'), { points }, [{ points, scenario: scenarios[0] }]);
   close(rmse(alone.reference), wanted.report.reference);
 });
@@ -130,8 +140,8 @@ test('a run keeps its checkpoint, whatever the number of workers', { skip }, asy
     { n_jobs: 2, checkpoint: join(place, 'folds.jsonl'), workspace_path: join(place, 'ws'), save_charts: false });
   await train();
   const again = await train();
-  assert.match(again.run.notices.join(' '), /folds\.jsonl/);
-  close((await n4a.results(again))[0].rank_score, wanted.top[0].rank_score);
+  assert.match(again.notices.join(' '), /folds\.jsonl/);
+  close(await again.best.score(), wanted.top[0].rank_score);
 });
 
 test('a recipe gives its variants, and its language its words', { skip }, async () => {
@@ -162,9 +172,9 @@ test('a session keeps its options and its last model', { skip }, async () => {
   const session = n4a.session([n4a.operator('n4m:preprocessing.scaling.standard_scale'), { model }], { ...quiet, random_state: 3 });
   await assert.rejects(n4a.predict(session, X), /no model yet/);
   await session.run({ X, y });
-  const found = await n4a.predict(session, X.slice(0, 3)), saved = await n4a.load_session(await n4a.export(session, join(place, 'session.n4a')));
-  close(found.y_pred, y.slice(0, 3), 0.1);
-  assert.deepEqual((await n4a.predict(saved, X.slice(0, 3))).y_pred, found.y_pred);
+  const found = Array.from(await values(session, X.slice(0, 3))), saved = await n4a.load_session(await n4a.export(session, join(place, 'session.n4a')));
+  close(found, y.slice(0, 3), 0.1);
+  assert.deepEqual(Array.from(await values(saved, X.slice(0, 3))), found);
   await assert.rejects(session.run({ X, y }, { njobs: 2 }), /n_jobs/);
   await assert.rejects(session.run({ X, y, sample_ids: X.map(() => 'a') }), /'a' is on several rows/);
   await assert.rejects(n4a.predict(session, X.map((row) => row.slice(1))), /4/);
@@ -178,11 +188,12 @@ test('a session keeps its options and its last model', { skip }, async () => {
   assert.equal(counts.length, 2);
 });
 
-test('diagnostics accepts typed arrays and label strings', { skip }, async () => {
-  const scores = await n4a.diagnostics({
-    task: 'classification', truth: ['a', 'b'], predicted: Float64Array.of(.5, .5), prediction_kind: 'probabilities',
-  });
-  assert.equal(typeof scores.roc_auc, 'number');
+test('two arrays have their scores, from typed arrays and from texts', { skip }, async () => {
+  const numbers = await n4a.predictions(Float32Array.of(1, 2, 4), { measured: Float64Array.of(1, 2, 3) });
+  close(await numbers.score('rmse'), Math.sqrt(1 / 3));
+  const even = await n4a.predictions(null, { measured: ['a', 'b'], probabilities: [Float64Array.of(.5, .5), Float64Array.of(.5, .5)], classes: ['a', 'b'] });
+  const scores = Object.fromEntries([...await even.scores()].map(({ metric, value }) => [metric, value]));
+  assert.equal(scores.roc_auc, 0.5);
 });
 
 test('full retraining keeps the predictions and scores by sample', { skip }, async () => {
@@ -192,25 +203,32 @@ test('full retraining keeps the predictions and scores by sample', { skip }, asy
   });
   const run = await n4a.run([{ model: 'n4m:models.regularized.ridge' }], data, { ...quiet, random_state: 7 });
   const again = await n4a.retrain(run, data, { random_state: 7 });
-  const read = async (result) => (await n4a.results(result, 'query')).map(({ partition, fold_id, scores, y_pred }) => [partition, fold_id, scores, y_pred]);
-  const first = await read(run);
-  const options = { partition: 'train', scope: 'refit' };
-  const [stored] = await n4a.results(run, 'top', { ...options, aggregated: true });
-  assert.equal(stored.y_pred.length, 8);
-  for (const by_repetition of [true, 'leaf']) {
-    const [joined] = await n4a.results(run, 'top', { ...options, by_repetition });
-    close(joined.rank_score, stored.rank_score);
-    close(joined.y_pred, stored.y_pred);
+  // The leaves with one name are one sample.
+  assert.equal(await run.best.predictions('cv').length, 8);
+  const scores = async ({ models }) => { const { columns: { model, ...others } } = await models.scores('fold'); return others; };
+  assert.deepEqual(await scores(again), await scores(run));
+  for (const partition of ['cv', 'train']) assert.deepEqual(await again.best.predictions(partition).predicted, await run.best.predictions(partition).predicted);
+  // Each leaf has the mean of its two scans.
+  const scans = run.best.score_on('scan').predictions('cv'), [names, found] = await Promise.all([scans.sample_ids, scans.predicted]);
+  assert.equal(names.length, 16);
+  const means = Object.fromEntries([...new Set(names)].map((leaf) => [leaf, names.reduce((sum, name, row) => sum + (name === leaf ? found[row] / 2 : 0), 0)]));
+  const expected = Math.sqrt(Object.entries(means).reduce((sum, [leaf, mean]) => sum + (mean - Number(leaf)) ** 2, 0) / 8);
+  for (const model of [run.best.score_on({ unit: 'sample' }), run.best.average_scans(), run.best.average_scans('leaf')]) {
+    const joined = model.predictions('cv');
+    close(Array.from(await joined.predicted), (await joined.sample_ids).map((leaf) => means[leaf]));
+    close(Array.from(await joined.n_scans), Array(8).fill(2));
+    close(await model.score('cv.rmse'), expected);
   }
-  assert.deepEqual(await read(again), first);
 });
 
-test('scoring keeps vectors and refuses unequal target or mask lengths', { skip }, async () => {
-  const cut = await n4a.scoring_targets({ cut_points: [[11]] }, [null, 10, 12]);
-  assert.deepEqual(cut.values, [null, 0, 1]);
-  assert.deepEqual(cut.validity_mask, [false, true, true]);
-  const prediction = { cut_points: [[11], [189]], cut_targets: ['low', 'high'] };
-  const values = { low: [10, 12], high: [190, 188] };
-  await assert.rejects(n4a.scoring_targets(prediction, { ...values, high: [190] }), /2.*1/);
-  await assert.rejects(n4a.scoring_targets(prediction, values, { high: [true], low: [true, false] }), /1.*2/);
+test('measured values of several targets keep their names and their missing ones', { skip }, async () => {
+  const found = await n4a.predictions([[1, 10], [2, 20]], { sample_ids: ['a', 'b'], targets: ['low', 'high'] });
+  const residuals = await (await found.with_measured({ high: [11, NaN], low: [null, 2] })).residuals;
+  assert.deepEqual([Array.from(residuals.low), Array.from(residuals.high)], [[NaN, 0], [-1, NaN]]);
+  // The names say which column is which, in any order.
+  const turned = await n4a.predictions({ high: [10, 20], low: [1, 2] }, { targets: ['low', 'high'], measured: { low: [1, 2], high: [10, 20] } });
+  assert.deepEqual((await turned.table()).columns['predicted.low'], Float64Array.of(1, 2));
+  assert.equal(await turned.score('rmse'), 0);
+  await assert.rejects(found.with_measured({ low: [10, 12], wet: [1, 2] }), /wet/);
+  await assert.rejects(found.with_measured({ low: [10, 12], high: [190] }));
 });

@@ -24,13 +24,13 @@ if isempty(getenv('NIRS4ALL_CORE_CLI')), disp('values: without the program of Co
 
 read = @(data) jsondecode(data.record);
 
-% A record of IO: missing spectra and targets, classes, names in UTF-8.
+% The record of a dataset: missing spectra and targets, classes, names in UTF-8.
 data = nirs4all.dataset([1 NaN; 3 4], {['bl' char([195 169])]; 'orge'}, 'sample_ids', {'x', 'y'}, 'metadata', struct('site', {{'n'; ''}}), 'wavelengths', [1100 1102]);
 record = jsondecode(data.record); source = record.dataset.sources(1);
 assert(isnan(source.array.values(1, 2)) && source.array.values(2, 2) == 4 && isequal(source.axis_coordinates.feature(:).', [1100 1102]));
 assert(iscellstr(record.dataset.y.values));
 data = nirs4all.dataset([1 2; 3 4], [NaN; 2]); record = jsondecode(data.record);
-assert(isempty(record.dataset.task_type) && isequal(record.dataset.target_mask.values(:).', [false true]) && isequal(record.dataset.sample_ids(:).', {'s0', 's1'}));
+assert(isempty(record.dataset.task_type) && isequaln(record.dataset.y.values(:).', [NaN 2]) && isequal(record.dataset.sample_ids(:).', {'s0', 's1'}));
 refused(@() nirs4all.dataset([1 2; 3 4], [1; 2], 'colour', 1), 'colour');
 record = read(nirs4all.dataset([1e17 2^60], 2^62)); assert(isequal(record.dataset.sources(1).array.values(:).', [1e17 2^60]) && record.dataset.y.values == 2^62);
 record = read(nirs4all.dataset([1 2; 3 4], [true; false])); assert(isequal(record.dataset.y.values(:).', [1 0]));
@@ -48,7 +48,7 @@ assert(strcmp(groups{2}, groups{3}) && ~isempty(strfind(lastwarn(), '2 of 3 trai
 record = read(nirs4all.dataset(X, [1 2 3], 'partition', struct('test', 1, 'train', 2:3)));
 assert(isequal(record.dataset.partitions.values(:).', {'test', 'train', 'train'}) && isequal(record.dataset.y.values(:).', [1 2 3]));
 folds = struct('fold_id', 'mine', 'train_sample_ids', {{'s0', 's1'}}, 'validation_sample_ids', {{'s2'}}); data = nirs4all.dataset(X, [1 2 3], 'folds', folds);
-found = jsondecode(data.beside.folds); assert(strcmp(found.fold_id, 'mine') && isequal(cellstr(found.validation_sample_ids), {'s2'}));
+info = nirs4all.dataset_summary(data); found = info.folds; assert(strcmp(found.fold_id, 'mine') && isequal(cellstr(found.validation_sample_ids), {'s2'}));
 refused(@() nirs4all.dataset(data.record, [1 2 3]), 'already holds');
 
 named = nirs4all.dataset(data, [], 'name', 'new');
@@ -68,12 +68,12 @@ selected = nirs4all.rows(marked, struct('checked', true));
 assert(isequal(selected.position, 2));
 assert(isequal(nirs4all.x_rows(marked, {'s1', 's0'}), block(2:-1:1, :)));
 assert(isequal(nirs4all.x(marked, struct('checked', true)), block(selected.position, :)));
-assert(isempty(nirs4all.dataset_summary(nirs4all.remove_tag(marked, 'checked')).tags));
+info = nirs4all.dataset_summary(nirs4all.remove_tag(marked, 'checked')); assert(isempty(info.tags));
 
 % Core gives back every digit, and names in UTF-8.
 digits = [1 / 3, 1 + 2^-52, 2^-60, pi * 1e-300]; name = ['bl' char([195 169]) '"1"'];
 back = nirs4all.change_spectra({nirs4all.dataset(digits, 1, 'sample_ids', {name})}, struct('kind', 'spectral_offset', 'severity', 0));
-record = nirs4all.internal.fromJSON(back{1});
+record = nirs4all.internal.fromJSON(back{1}.record);
 assert(isequal(bits(record.dataset.sources(1).array.values), bits(digits)) && isequal(cellstr(record.dataset.sample_ids), {name}));
 % A step names its method as a class, and a stack keeps its own.
 stack = struct('method_id', 'models.ensembles.moment_stack', 'bases', {{struct('method_id', 'models.regularized.ridge', 'role', 'regressor')}});

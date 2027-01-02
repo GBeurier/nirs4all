@@ -17,5 +17,5 @@ recipe:
 expect:
   outcome: run
   batch:
-    pipelines: [ridge, ridge]
+    runs: [ridge, ridge]
     refit: false

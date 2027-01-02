@@ -2,6 +2,7 @@
 // calls, and the same case as a browser pipeline. The pack README defines both.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { foldsOf } from './folds.mjs';
 
 export const pack = process.env.NIRS4ALL_NODE_BATTERY;
 export const read = (...path) => JSON.parse(readFileSync(join(pack, ...path), 'utf8'));
@@ -111,9 +112,9 @@ export function record(item, partition) {
   const training = partition === 'train', column = (dtype, values) => ({ dtype, shape: [n], values });
   const y = pick(data.y, rows), width = Array.isArray(y[0]) ? y[0].length : 1;
   const names = data.y_columns ? ['time', 'event'] : width > 1 ? y[0].map((_, j) => `y${j}`) : ['response'];
-  return { schema: 'nirs4all.dataset.v1', schema_version: 1, origin_ids: ids,
+  return { schema: 'nirs4all.dataset.v4', schema_version: 4, origin_ids: ids,
     fold_ids: rows.map((row) => (training && item.role !== 'splitter' ? `fold.${data.fold[row]}` : null)),
-    dataset: { schema: 'nirs4all.multimodal-dataset', schema_version: 1, name: 'battery', sample_ids: ids,
+    dataset: { name: 'battery', sample_ids: ids,
       task_type: data.labels ? 'classification' : 'regression',
       sources: [{ name: 'spectra', sample_ids: ids, representation_id: 'signal_1d', axes: ['sample', 'wavelength'],
         feature_names: data.columns, axis_units: { wavelength: 'nm' }, axis_coordinates: { wavelength: data.axis.values },
@@ -156,18 +157,19 @@ export function pipelineCase(node, item, downstream) {
     ...(Object.keys(operands).length > 0 && { operands }), ...(data.y_columns && { prediction_names: ['risk'] }) } };
 }
 
-export const byId = (ids, values) => Object.fromEntries(ids.map((id, i) => [id, values[i]]));
+const byId = (ids, values) => Object.fromEntries(ids.map((id, i) => [id, values[i]]));
+
+/** The predictions by sample ID, a row of numbers for each one. Classes come back as their names, which are numbers here. */
+export async function rowsById(predictions) {
+  const [ids, predicted] = await Promise.all([predictions.sample_ids, predictions.predicted]);
+  const columns = ArrayBuffer.isView(predicted) || Array.isArray(predicted) ? [predicted] : Object.values(predicted);
+  return byId(ids, ids.map((_, row) => columns.map((cells) => Number(cells[row]))));
+}
 
 /** What the pipeline reports: out-of-fold predictions and folds, by sample ID. */
-export function reported(model) {
-  if (model.blocks) {
-    const held = model.blocks.filter((block) => block.fold_id != null);
-    return { oof: Object.assign({}, ...held.map((block) => byId(block.sample_ids, block.values))) };
-  }
-  const { oof_averages: averages, effective_plan: plan } = model.outcome;
-  const { predictions } = averages.find((entry) => entry.predictions.partition === 'validation' && entry.predictions.fold_id === 'avg');
-  return { oof: byId(predictions.unit_ids.map((unit) => unit.id ?? unit), predictions.values),
-    folds: plan.fold_set.folds.map((fold) => [[...fold.train_sample_ids].sort(), [...fold.validation_sample_ids].sort()]) };
+export async function reported(model) {
+  return { oof: await rowsById(model.best.predictions(['cv', 'validation'], 'average')),
+    folds: (await foldsOf(model)).map(([learned, predicted]) => [learned.sort(), predicted.sort()]) };
 }
 
 /** Sample IDs that are missing, extra or not equal in every bit (or within the declared tolerance). */

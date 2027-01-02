@@ -15,6 +15,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -38,8 +39,8 @@ def test_every_variant_has_its_own_out_of_fold_score(form: str, components: tupl
                 model = make_pipeline(scaler(), PLSRegression(count)).fit(x[fit], y[fit])
                 expected.append((f"fold{fold}", np.sqrt(np.mean((y[validation] - np.ravel(model.predict(x[validation]))) ** 2))))
     with nirs4all.run(steps, (x, y), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(partition="val")
-    observed = [(str(row["fold_id"]), row["val_score"]) for row in rows if str(row["fold_id"]).removeprefix("fold").isdigit()]
-    assert len({row["variant_id"] for row in rows}) == len(SCALERS) * len(components)
+        rows = lines(result, partition="cv")
+    observed = [(str(row["fold"]), row["score"]) for row in rows if str(row["fold"]).removeprefix("fold").isdigit()]
+    assert len({row["variant"] for row in rows}) == len(SCALERS) * len(components)
     assert [fold for fold, _ in sorted(observed)] == [fold for fold, _ in sorted(expected)]
     np.testing.assert_allclose([score for _, score in sorted(observed)], [score for _, score in sorted(expected)], rtol=1e-4)

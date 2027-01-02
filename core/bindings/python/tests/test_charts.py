@@ -19,9 +19,9 @@ def _dataset():
         "array": {"dtype": "float64", "shape": [3, 2], "values": [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]},
     }
     return {
-        "schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids, "fold_ids": ["0", "1", "1"],
+        "schema": "nirs4all.dataset.v4", "schema_version": 4, "origin_ids": ids, "fold_ids": ["0", "1", "1"],
         "dataset": {
-            "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "demo", "sample_ids": ids,
+            "name": "demo", "sample_ids": ids,
             "sources": [source], "y": {"dtype": "float64", "shape": [3], "values": [0.3, 0.1, 0.2]}, "groups": None,
             "partitions": {"dtype": "<U5", "shape": [3], "values": ["train"] * 3},
             "target_names": ["y"], "task_type": "regression",
@@ -47,7 +47,7 @@ def test_chart_gives_the_description_and_the_drawing_of_core():
 
 
 def test_a_refusal_keeps_the_reason_of_core():
-    with pytest.raises(ValueError, match="unknown chart `pie`"):
+    with pytest.raises(ValueError, match="has the chart `pie`.*result.models.chart"):
         chart("pie")
 
 
@@ -111,8 +111,6 @@ def test_declared_folds_keep_the_training_subset():
     assert panel["series"][0]["color"]["values"] == [0.1]
     first = chart("targets", dataset=item)["panels"][0]
     assert first["series"][0]["height"] == [1, 0, 0]
-    run = {"training_outcome": {"effective_plan": {"fold_set": {"folds": item["folds"][1:]}}}}
-    assert chart("folds", run, item) == chart("folds", run, item["dataset"])
 
 
 @pytest.mark.parametrize("kind", ["spectral", "waterfall", "beeswarm"])

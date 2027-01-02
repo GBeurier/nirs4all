@@ -8,6 +8,8 @@ from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from tests._core_reads import lines
+
 
 @pytest.mark.parity
 @pytest.mark.parametrize("with_preprocessing", [False, True])
@@ -36,19 +38,19 @@ def test_by_source_auto_exports_each_explicit_fitted_model_cold(tmp_path, monkey
         pipeline, dataset, workspace_path=workspace,
         save_charts=False, verbose=0,
     ) as result:
-        final_rows = result.predictions.filter_predictions(partition="test", fold_id="final")
-        assert len(final_rows) == 2 and {row["branch_name"] for row in final_rows} == {"source_0", "source_1"}
+        final_rows = lines(result, partition="test", fold="refit")
+        assert len(final_rows) == 2 and {row["branch"] for row in final_rows} == {"source_0", "source_1"}
         for row in final_rows:
-            branch = int(row["branch_name"].removeprefix("source_"))
+            branch = int(row["branch"].removeprefix("source_"))
             oracle = make_pipeline(StandardScaler(), Ridge(alpha=1.0)) if with_preprocessing else Ridge(alpha=1.0)
             oracle.fit(train_sources[branch], targets)
             expected = oracle.predict(test_sources[branch]).ravel()
-            archive = result.export(tmp_path / f"source_{branch}.n4a", source=row)
+            archive = row["model"].export(tmp_path / f"source_{branch}.n4a")
             cases.append((archive, test_sources[branch], expected))
 
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("a prediction does not fit"))
     for archive, raw, expected in cases:
-        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, raw).y_pred), expected, rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, raw).predicted), expected, rtol=1e-5, atol=1e-5)
 
 
 @pytest.mark.parity
@@ -111,7 +113,7 @@ def test_by_metadata_concat_predicts_the_rows_of_every_trained_partition(
         assert len(row["sample_ids"]) == len(set(row["sample_ids"])) == len(indices)
         indexed = dict(zip([expected_ids[i] for i in indices], expected, strict=True))
         assert set(row["sample_ids"]) == indexed.keys()
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), [indexed[sid] for sid in row["sample_ids"]], rtol=0, atol=1e-6)
+        np.testing.assert_allclose(np.ravel(row["predicted"]), [indexed[sid] for sid in row["sample_ids"]], rtol=0, atol=1e-6)
 
     # Metadata is part of the prediction contract. This fresh request includes
     # both groups in a different order than their physical training positions.
@@ -128,11 +130,10 @@ def test_by_metadata_concat_predicts_the_rows_of_every_trained_partition(
             pass
     predictable = testing[groups[testing] != "alien"]
     with nirs4all.open_workspace(workspace) as project:
-        run_record, = project.runs()
-        assert run_record["model_retained"]
-        chain = run_record["run_id"]
-        rows = project.query_predictions(chain)
-        holdout = [row for row in rows if row["partition"] == "test" and row["fold_id"] == "final" and row["model_name"] == "Ridge by group"]
+        assert len(project.results().runs) == 1 and project.results().best.refitted
+        chain = project.results().best.run
+        rows = lines(project.results(run=chain))
+        holdout = [row for row in rows if row["partition"] == "test" and row["fold"] == "refit" and row["name"] == "Ridge by group"]
         if testing.size:
             row, = holdout
             compare(row, predictable, points(full, dataset.x({"partition": "test"}, layout="2d")[predictable - len(training)], groups[predictable]))
@@ -141,10 +142,10 @@ def test_by_metadata_concat_predicts_the_rows_of_every_trained_partition(
             assert not holdout
         if with_cv:
             for fold, (fit, val) in enumerate(KFold(2).split(x_train)):
-                row, = [row for row in rows if row["partition"] == "val" and row["fold_id"] == f"fold{fold}" and row["model_name"] == "Ridge by group"]
+                row, = [row for row in rows if row["partition"] == "cv" and row["fold"] == f"fold{fold}" and row["name"] == "Ridge by group"]
                 compare(row, val, points(fits(fit), x_train[val], groups[val]))
         else:
-            row, = [row for row in rows if row["partition"] == "train" and row["fold_id"] == "final" and row["model_name"] == "Ridge by group"]
+            row, = [row for row in rows if row["partition"] == "train" and row["fold"] == "refit" and row["name"] == "Ridge by group"]
             compare(row, training, points(full, x_train, groups[training]))
 
     def forbid_refit(*args, **kwargs):
@@ -152,10 +153,10 @@ def test_by_metadata_concat_predicts_the_rows_of_every_trained_partition(
 
     monkeypatch.setattr(Ridge, "fit", forbid_refit)
     with nirs4all.open_workspace(workspace) as project:
-        model = project.export_model(chain, tmp_path / "model.n4a")
+        model = project.results(run=chain).best.export(tmp_path / "model.n4a")
     inputs = {"X": replay_x, "metadata": {"group": replay_groups}, "sample_ids": replay_ids}
     cold = nirs4all.predict(model, inputs)
-    assert cold.sample_ids == replay_ids
-    np.testing.assert_allclose(np.ravel(cold.y_pred), expected_replay, rtol=0, atol=1e-6)
+    assert list(cold.sample_ids) == replay_ids
+    np.testing.assert_allclose(np.ravel(cold.predicted), expected_replay, rtol=0, atol=1e-6)
     with pytest.raises(ValueError, match="no group for 1 row.*`r.9` of `alien`"):
         nirs4all.predict(model, {**inputs, "metadata": {"group": [*replay_groups[:-1], "alien"]}})

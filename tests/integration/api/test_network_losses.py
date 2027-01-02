@@ -75,23 +75,23 @@ def test_a_function_is_the_loss(library, make, loss, tmp_path):
     found = []
     for given in (loss, local):
         result = learned(make(), given)
-        found.append(float(np.ravel(result.predict(X)["y_pred"])[0]))
+        found.append(float(np.ravel(result.predict(X).predicted)[0]))
         path = result.export(tmp_path / "model.n4a")
-        np.testing.assert_allclose(np.ravel(nirs4all.predict(path, X).y_pred), found[-1], rtol=1e-6)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(path, X).predicted), found[-1], rtol=1e-6)
     assert found[0] == pytest.approx(found[1], rel=1e-6)
     assert np.quantile(Y, 0.75) < found[0] < Y.max()
 
 
 def test_an_object_or_a_class_is_the_loss():
     torch = pytest.importorskip("torch")
-    by_name, by_object, by_class = (np.ravel(learned(torch_constant(), loss).predict(X)["y_pred"]) for loss in ("L1Loss", torch.nn.L1Loss(), torch.nn.L1Loss))
+    by_name, by_object, by_class = (np.ravel(learned(torch_constant(), loss).predict(X).predicted) for loss in ("L1Loss", torch.nn.L1Loss(), torch.nn.L1Loss))
     np.testing.assert_array_equal(by_name, by_object)
     np.testing.assert_array_equal(by_name, by_class)
 
 
 def test_a_keras_object_is_the_loss():
     keras = pytest.importorskip("keras")
-    by_name, by_object = (np.ravel(learned(keras_constant(), loss).predict(X)["y_pred"]) for loss in ("mae", keras.losses.MeanAbsoluteError()))
+    by_name, by_object = (np.ravel(learned(keras_constant(), loss).predict(X).predicted) for loss in ("mae", keras.losses.MeanAbsoluteError()))
     np.testing.assert_allclose(by_name, by_object, rtol=1e-6)
 
 
@@ -104,10 +104,10 @@ def test_a_loss_of_classes_reads_whole_numbers():
 
     recipe = [StratifiedKFold(3), {"model": torch.nn.Sequential(torch.nn.Flatten(), torch.nn.Linear(4, 2)), "train_params": {"epochs": 60, "lr": 0.05, "loss": smoothed}}]
     result = nirs4all.run(recipe, (X, np.where(X[:, 0] > 0, "high", "low")), verbose=0, save_artifacts=False)
-    assert result.cv_best["rank_score"] > 0.85
+    assert result.best.score() > 0.85
 
 
 def test_a_search_compares_losses():
     pytest.importorskip("torch")
     recipe = [KFold(2), {"model": torch_constant(), "train_params": {"epochs": 100, "lr": 0.05}, "finetune_params": {"n_trials": 2, "approach": "grouped", "train_params": {"loss": ["mse", quantile_loss]}}}]
-    assert nirs4all.run(recipe, (X, Y), verbose=0, save_artifacts=False).num_predictions > 0
+    assert len(nirs4all.run(recipe, (X, Y), verbose=0, save_artifacts=False).models) > 0

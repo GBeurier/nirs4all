@@ -10,6 +10,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -28,7 +29,7 @@ def _targets(sources: list[np.ndarray]) -> np.ndarray:
 
 def _validation(data: Any, workspace: Path) -> np.ndarray:
     with nirs4all.run([KFold(3), {"model": Ridge()}], data, workspace_path=workspace, save_charts=False, verbose=0) as result:
-        rows = {str(row["fold_id"]): np.ravel(row["y_pred"]) for row in result.predictions.filter_predictions(partition="val")}
+        rows = {str(row["fold"]): np.ravel(row["predicted"]) for row in lines(result, partition="cv")}
     return np.concatenate([rows[f"fold{fold}"] for fold in range(3)])
 
 
@@ -54,12 +55,12 @@ def test_held_out_rows_and_prediction_accept_the_same_list(case: str, tmp_path: 
     with nirs4all.run(
         [KFold(3), {"model": Ridge()}], (sources, y, {"train": 48}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0,
     ) as result:
-        row, = result.predictions.filter_predictions(partition="test", fold_id="final")
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=1e-4, atol=1e-5)
+        row, = lines(result, partition="test", fold="refit")
+        np.testing.assert_allclose(np.ravel(row["predicted"]), expected, rtol=1e-4, atol=1e-5)
         archive = result.export(tmp_path / "model.n4a")
     held = [source[TEST] for source in sources]
     for data in ((held, y[TEST]), {"X": held}):
-        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, data).y_pred), expected, rtol=1e-4, atol=1e-5)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, data).predicted), expected, rtol=1e-4, atol=1e-5)
 
 
 @pytest.mark.parametrize(("data", "message"), [
@@ -102,7 +103,7 @@ def test_a_recipe_that_reads_any_number_of_columns_still_predicts(tmp_path: Path
     with nirs4all.run([RowMean(), KFold(3), Ridge()], (x, x[:, 0]), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         archive = result.export(tmp_path / "model.n4a")
     expected = Ridge().fit(RowMean().transform(x), x[:, 0]).predict(RowMean().transform(x[:, :9]))
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[:, :9]).y_pred), expected, rtol=1e-4, atol=1e-5)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[:, :9]).predicted), expected, rtol=1e-4, atol=1e-5)
 
 
 def test_prediction_without_a_source_names_it(tmp_path: Path) -> None:

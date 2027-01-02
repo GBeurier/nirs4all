@@ -40,25 +40,25 @@ def _new_rows(folder: str) -> DatasetConfigs:
 
 def test_full_retrain(folders, trained):
     again = nirs4all.retrain(trained, DatasetConfigs(folders["again"]), mode="full")
-    assert again.num_predictions > 0
-    assert 0 < again.top(n=1)[0]["val_score"] < np.inf
+    assert len(again.models) > 0
+    assert 0 < again.best.score() < np.inf
 
 
 def test_transfer_keeps_the_preprocessing(folders, trained):
     moved = nirs4all.retrain(trained, DatasetConfigs(folders["again"]), mode="transfer")
-    assert np.isfinite(nirs4all.predict(moved, _new_rows(folders["train"])).values).all()
+    assert np.isfinite(nirs4all.predict(moved, _new_rows(folders["train"])).predicted).all()
 
 
 def test_transfer_with_a_new_model(folders, trained):
     moved = nirs4all.retrain(trained, DatasetConfigs(folders["again"]), mode="transfer", new_model=RandomForestRegressor(n_estimators=10, random_state=42))
     rows = _new_rows(folders["train"])
-    assert not np.allclose(nirs4all.predict(moved, rows).values, nirs4all.predict(trained, rows).values)
+    assert not np.allclose(nirs4all.predict(moved, rows).predicted, nirs4all.predict(trained, rows).predicted)
 
 
 def test_transfer_from_a_file(folders, trained, tmp_path):
     path = trained.export(tmp_path / "model.n4a")
     moved = nirs4all.retrain(path, DatasetConfigs(folders["again"]), mode="transfer")
-    assert np.isfinite(nirs4all.predict(moved, _new_rows(folders["train"])).values).all()
+    assert np.isfinite(nirs4all.predict(moved, _new_rows(folders["train"])).predicted).all()
 
 
 def test_the_file_is_a_zip_archive(trained, tmp_path):
@@ -76,6 +76,6 @@ def test_the_file_predicts_as_the_result(folders, tmp_path, steps):
     """The scaling of the target once went to the spectra when a file predicted."""
     result = nirs4all.run([MinMaxScaler(), *steps, SPLIT, {"model": PLSRegression(n_components=5)}], DatasetConfigs(folders["train"]), verbose=0)
     rows = _new_rows(folders["train"])
-    from_file = nirs4all.predict(result.export(tmp_path / "model.n4a"), rows).values
+    from_file = nirs4all.predict(result.export(tmp_path / "model.n4a"), rows).predicted
     assert len(from_file) and np.isfinite(from_file).all()
-    np.testing.assert_allclose(from_file, nirs4all.predict(result, rows).values, rtol=1e-9)
+    np.testing.assert_allclose(from_file, nirs4all.predict(result, rows).predicted, rtol=1e-9)

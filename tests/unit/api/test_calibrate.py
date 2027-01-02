@@ -21,10 +21,10 @@ from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 import nirs4all
 from nirs4all.api.calibrate import PROFILE
-from nirs4all.api.core_run import record_of
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.inputs import read_dataset
+from tests._core_reads import interval, numbers, record_of
 
 NEW = [f"new{at}" for at in range(20)]
 
@@ -42,8 +42,7 @@ def radius(errors, coverage):
 
 
 def limits(prediction, coverage):
-    interval = prediction.interval(coverage)
-    return interval.lower, interval.upper
+    return tuple(interval(prediction, coverage))
 
 
 def spectro(X, y, partitions, **columns):
@@ -63,16 +62,15 @@ def test_an_estimator_gives_the_intervals_and_their_coverage(data):
     calibration = nirs4all.calibrate(model, (X[30:60], y[30:60]), coverages=[0.9, 0.8], training_ids=["other"])
     assert (calibration["guarantee"], calibration["training_overlap"]) == ("active", "none")
     points = model.predict(X[60:])
-    prediction = nirs4all.predict_calibrated(calibration, points, NEW)
-    assert prediction.sample_ids == NEW and prediction.interval_coverages == (0.8, 0.9)
+    prediction = nirs4all.predict_calibrated(calibration, nirs4all.predictions(points, NEW))
+    assert list(prediction.sample_ids) == NEW and sorted(set(prediction.intervals["coverage"])) == [0.8, 0.9]
     metrics = {result["coverage"]: result for result in nirs4all.conformal_metrics(prediction, y[60:])}
     for coverage in (0.8, 0.9):
         half = radius(y[30:60] - model.predict(X[30:60]), coverage)
         np.testing.assert_allclose(limits(prediction, coverage), (points - half, points + half))
         assert metrics[coverage]["unit_coverage"] == np.mean(np.abs(points - y[60:]) <= half)
         assert metrics[coverage]["row_metrics"]["mean_width"] == pytest.approx(2 * half)
-    table = prediction.to_dataframe()
-    np.testing.assert_allclose(table["interval_0.9_upper"], limits(prediction, 0.9)[1])
+    np.testing.assert_allclose(prediction.table()["upper.0.9"], limits(prediction, 0.9)[1])
 
 
 def test_a_model_with_two_targets(data):
@@ -80,12 +78,12 @@ def test_a_model_with_two_targets(data):
     targets = np.column_stack([y, 2 * y + X[:, 0]])
     model = PLSRegression(3).fit(X[:30], targets[:30])
     errors, points = np.abs(targets[30:60] - model.predict(X[30:60])), model.predict(X[60:])
-    alone = nirs4all.predict_calibrated(nirs4all.calibrate(model, (X[30:60], targets[30:60]), training_ids=()), points, NEW)
+    alone = nirs4all.predict_calibrated(nirs4all.calibrate(model, (X[30:60], targets[30:60]), training_ids=()), nirs4all.predictions(points, NEW))
     half = np.array([radius(errors[:, target], 0.9) for target in (0, 1)])
     np.testing.assert_allclose(limits(alone, 0.9), (points - half, points + half))
     together = nirs4all.calibrate(model, (X[30:60], targets[30:60]), multi_target_policy="joint_max", training_ids=())
     half = radius(errors.max(axis=1), 0.9)
-    np.testing.assert_allclose(limits(nirs4all.predict_calibrated(together, points, NEW), 0.9), (points - half, points + half))
+    np.testing.assert_allclose(limits(nirs4all.predict_calibrated(together, nirs4all.predictions(points, NEW)), 0.9), (points - half, points + half))
 
 
 def test_a_run_and_its_file_on_a_dataset_with_repeated_scans(data, tmp_path):
@@ -95,19 +93,19 @@ def test_a_run_and_its_file_on_a_dataset_with_repeated_scans(data, tmp_path):
     dataset.set_repetition("berry")
     with nirs4all.run([KFold(3), Ridge()], dataset, verbose=0, workspace_path=tmp_path / "ws") as result:
         path = result.export(tmp_path / "model.n4a")
-        errors = np.abs(np.ravel(nirs4all.predict(result, X[30:60]).y_pred) - y[30:60])
+        errors = np.abs(np.ravel(numbers(nirs4all.predict(result, X[30:60]).predicted)) - y[30:60])
         selector = {"partition": "test"}
         from_run = nirs4all.calibrate(result, dataset, selector=selector, coverages=0.8)
         from_file = nirs4all.calibrate(path, dataset, selector=selector, coverages=0.8, archive=tmp_path / "calibrated.n4a")
-        new = nirs4all.predict(tmp_path / "calibrated.n4a", {"X": X[60:], "sample_ids": NEW})
-        points = np.ravel(new.y_pred)
+        units = [f"new berry{at}" for at in range(20)]
+        new = nirs4all.predict(tmp_path / "calibrated.n4a", {"X": X[60:], "sample_ids": NEW, "metadata": {"berry": units}})
+        points = np.ravel(numbers(new.predicted))
     # One score for each berry, the larger error of its two scans.
     half = radius(errors.reshape(-1, 2).max(axis=1), 0.8)
     assert from_run["options"]["unit"] == "berry" and len(from_run["calibrators"][0]["[]"]["scores"]) == 15
     assert (from_run["training_overlap"], from_file["training_overlap"]) == ("none", "none")
-    units = [f"new berry{at}" for at in range(20)]
     for calibration in (from_run, from_file, tmp_path / "calibrated.n4a"):
-        prediction = nirs4all.predict_calibrated(calibration, new, unit_ids=units)
+        prediction = nirs4all.predict_calibrated(calibration, new)
         np.testing.assert_allclose(limits(prediction, 0.8), (points - half, points + half), rtol=1e-6)
         assert nirs4all.conformal_metrics(prediction, y[60:])[0]["n_units"] == 20
 
@@ -118,14 +116,14 @@ def test_groups_have_their_own_intervals(data):
     site = np.where(np.arange(30) < 12, "north", "south")
     calibration = nirs4all.calibrate(model, {"X": X[30:60], "y": y[30:60], "metadata": {"site": site}}, coverages=0.8, group_by="site", training_ids=())
     points, errors = model.predict(X[60:62]), y[30:60] - model.predict(X[30:60])
-    prediction = nirs4all.predict_calibrated(calibration, points, NEW[:2], groups={"site": ["south", "north"]})
+    prediction = nirs4all.predict_calibrated(calibration, nirs4all.predictions(points, NEW[:2], metadata={"site": ["south", "north"]}))
     half = np.array([radius(errors[site == name], 0.8) for name in ("south", "north")])
     np.testing.assert_allclose(limits(prediction, 0.8), (points - half, points + half))
     # The groups that gave the intervals count: with an error of 0 and an infinite one, one row is covered.
     [result] = nirs4all.conformal_metrics(prediction, points + [0, 1e9])
     assert {name: group["unit_coverage"] for name, group in result["groups"].items()} == {'["south"]': 1.0, '["north"]': 0.0}
-    with pytest.raises(RuntimeError, match="west"):
-        nirs4all.predict_calibrated(calibration, points, NEW[:2], groups={"site": ["south", "west"]})
+    with pytest.raises(ValueError, match="west"):
+        nirs4all.predict_calibrated(calibration, nirs4all.predictions(points, NEW[:2], metadata={"site": ["south", "west"]}))
 
 
 class ByPlace(ClassifierMixin, BaseEstimator):
@@ -165,7 +163,7 @@ def test_a_result_of_core_is_calibrated_by_core(data):
             assert nirs4all.calibrate(result, unnamed, selector=selector, coverages=0.8)["training_overlap"] == "not checked"
     calibration = nirs4all.calibrate(result, (X[30:60], y[30:60], [f"cal{at}" for at in range(30)]), coverages=0.8)
     model = Ridge().fit(X[:30], y[:30])
-    prediction = nirs4all.predict_calibrated(calibration, model.predict(X[60:]), NEW)
+    prediction = nirs4all.predict_calibrated(calibration, nirs4all.predictions(model.predict(X[60:]), NEW))
     half = radius(y[30:60] - model.predict(X[30:60]), 0.8)
     np.testing.assert_allclose(limits(prediction, 0.8)[1], model.predict(X[60:]) + half)
     assert calibration["training_overlap"] == "none"
@@ -197,7 +195,7 @@ def test_the_rows_of_a_run_without_names_are_found_in_its_dataset_alone(data, tm
             nirs4all.calibrate(result, DatasetConfigs([{"train_x": X, "train_y": y}] * 2))
         new = nirs4all.predict(result, X[60:])
     # The number of a new row is not the one of a calibration row.
-    prediction = nirs4all.predict_calibrated(calibration, new, [f"s{at}" for at in range(20)])
+    prediction = nirs4all.predict_calibrated(calibration, new)
     assert len(limits(prediction, 0.8)[0]) == 20
 
 
@@ -216,9 +214,9 @@ def test_a_prediction_of_the_calibration_rows_is_refused_with_and_without_names(
             nirs4all.predict_calibrated(calibration, same)
         # A number that nobody gave is no declared name.
         prediction = nirs4all.predict_calibrated(calibration, nirs4all.predict(result, rows(other)))
-        half = radius(y[held] - same.y_pred, 0.8)
-        np.testing.assert_allclose(prediction.interval(0.8).upper, prediction.y_pred + half)
-        assert nirs4all.conformal_metrics(prediction, y[other])[0]["unit_coverage"] == np.mean(np.abs(prediction.y_pred - y[other]) <= half)
+        half = radius(y[held] - same.predicted, 0.8)
+        np.testing.assert_allclose(interval(prediction, 0.8).upper, prediction.predicted + half)
+        assert nirs4all.conformal_metrics(prediction, y[other])[0]["unit_coverage"] == np.mean(np.abs(prediction.predicted - y[other]) <= half)
 
 
 def test_a_transferred_model_knows_the_calibration_rows_that_nobody_named(data):
@@ -230,7 +228,7 @@ def test_a_transferred_model_knows_the_calibration_rows_that_nobody_named(data):
         calibration = nirs4all.calibrate(moved, held, coverages=0.8)
     with pytest.raises(ValueError, match="20 samples or units were used to calibrate"):
         nirs4all.predict_calibrated(calibration, nirs4all.predict(moved, held))
-    assert len(nirs4all.predict_calibrated(calibration, nirs4all.predict(moved, other)).interval(0.8).lower) == 20
+    assert len(nirs4all.predict_calibrated(calibration, nirs4all.predict(moved, other)).intervals) == 20
 
 
 def test_a_transferred_file_recognizes_calibration_arrays_in_a_dataset(data, tmp_path):
@@ -270,7 +268,7 @@ def test_an_estimator_calibrates_only_the_selected_arrays(data):
     calibration = nirs4all.calibrate(model, split, selector={"partition": "test"}, training_ids=())
     assert calibration["sample_ids"][0] == "s60"
     # A user can give another sample the name of this row number.
-    nirs4all.predict_calibrated(calibration, [1.0], ["s60"])
+    nirs4all.predict_calibrated(calibration, nirs4all.predictions([1.0], ["s60"]))
 
 
 def test_selected_scans_keep_the_names_given_to_an_estimator(data):
@@ -300,14 +298,14 @@ def test_a_transferred_model_predicts_the_selected_rows_alone_and_knows_their_pl
         nirs4all.predict_calibrated(calibration, nirs4all.predict(moved, held))
 
 
-def test_names_that_come_after_the_prediction_are_names(data):
+def test_names_given_to_the_prediction_are_names(data):
     X, y = data
     result = nirs4all.run([KFold(3), Ridge()], {"X": X[:30], "y": y[:30], "sample_ids": [f"train{at}" for at in range(30)]}, verbose=0, save_artifacts=False)
     names = [f"predict:{at + 1}" for at in range(20)]
     calibration = nirs4all.calibrate(result, {"X": X[30:50], "y": y[30:50], "sample_ids": names}, coverages=0.8)
     with pytest.raises(ValueError, match="20 samples or units were used to calibrate"):
-        nirs4all.predict_calibrated(calibration, nirs4all.predict(result, X[30:50]), names)
-    assert nirs4all.predict_calibrated(calibration, nirs4all.predict(result, X[30:50]), NEW).sample_ids == NEW
+        nirs4all.predict_calibrated(calibration, nirs4all.predict(result, X[30:50], names))
+    assert list(nirs4all.predict_calibrated(calibration, nirs4all.predict(result, X[30:50], NEW)).sample_ids) == NEW
 
 
 def test_a_calibrated_prediction_in_a_workspace(data, tmp_path):
@@ -316,11 +314,11 @@ def test_a_calibrated_prediction_in_a_workspace(data, tmp_path):
     calibration = nirs4all.calibrate(model, (X[30:60], y[30:60]), coverages=[0.99, 0.8], small_sample_policy="unbounded", training_ids=())
     key = nirs4all.save_workspace_calibrated_result(tmp_path / "a", calibration, name="oven", conformal_id="oven-1")
     assert nirs4all.load_workspace_calibrated_result(tmp_path / "a", key) == calibration
-    prediction = nirs4all.predict_calibrated(calibration, model.predict(X[60:]), NEW)
+    prediction = nirs4all.predict_calibrated(calibration, nirs4all.predictions(model.predict(X[60:]), NEW))
     assert np.isinf(limits(prediction, 0.99)).all()
-    stored = nirs4all.predict_calibrated(nirs4all.load_workspace_calibrated_result(tmp_path / "a", key), model.predict(X[60:]), NEW)
+    stored = nirs4all.predict_calibrated(nirs4all.load_workspace_calibrated_result(tmp_path / "a", key), nirs4all.predictions(model.predict(X[60:]), NEW))
     np.testing.assert_array_equal(limits(stored, 0.8), limits(prediction, 0.8))
-    assert stored.conformal_guarantee_status["status"] == "active"
+    assert set(stored.intervals["guarantee"]) == {"active"}
     assert nirs4all.conformal_metrics(stored, y[60:])[0]["n_units"] == 20
     with pytest.raises(RuntimeError, match="invalid_record_id"):
         nirs4all.save_workspace_calibrated_result(tmp_path / "a", calibration, conformal_id="")
@@ -338,19 +336,17 @@ def test_a_calibrated_prediction_in_a_workspace(data, tmp_path):
 def test_a_column_and_a_vector_of_targets_have_the_same_coverage():
     """Half width 1 from three errors: a value inside, one below and one above."""
     calibration = nirs4all.calibrate_predictions([1.0, 1.0, 2.0], np.zeros(3), list("abc"), coverages=0.5)
-    prediction = nirs4all.predict_calibrated(calibration, np.array([10.0, 20.0, 30.0]), list("xyz"))
-    np.testing.assert_array_equal(limits(prediction, 0.5), ([9, 19, 29], [11, 21, 31]))
-    truth = np.array([10.5, 18.0, 32.0])
-    for observed in (truth, truth[:, None]):
-        for points in (prediction.y_pred.ravel(), prediction.y_pred.reshape(-1, 1)):
-            prediction.y_pred = points
+    points, truth = np.array([10.0, 20.0, 30.0]), np.array([10.5, 18.0, 32.0])
+    for predicted in (points, points[:, None]):
+        prediction = nirs4all.predict_calibrated(calibration, nirs4all.predictions(predicted, list("xyz")))
+        np.testing.assert_array_equal(limits(prediction, 0.5), ([9, 19, 29], [11, 21, 31]))
+        for observed in (truth, truth[:, None], dict(zip("zyx", truth[::-1], strict=True))):
             [metrics] = nirs4all.conformal_metrics(prediction, observed)
             assert (metrics["n_units"], metrics["unit_coverage"]) == (3, pytest.approx(1 / 3))
-    with pytest.raises(RuntimeError, match="needs 1 values"):
+    with pytest.raises(ValueError, match="no measured value is one of"):
         nirs4all.conformal_metrics(prediction, np.c_[truth, truth])
-    prediction.sample_ids = None
-    with pytest.raises(ValueError, match="sample_ids"):
-        nirs4all.conformal_metrics(prediction, truth)
+    with pytest.raises(ValueError, match="2 measured values for 3 predicted rows"):
+        nirs4all.conformal_metrics(prediction, truth[:2])
 
 
 def test_two_names_for_one_row_are_refused(data):
@@ -364,19 +360,10 @@ def test_two_names_for_one_row_are_refused(data):
         nirs4all.calibrate(model, rows | {"sample_ids": list("abcd")}, coverages=0.5, training_ids=list("abcd"))
 
     calibration = nirs4all.calibrate(model, (X[30:60], y[30:60], [f"c{at}" for at in range(30)]), training_ids=())
-    with pytest.raises(ValueError, match=r"metadata\['sample_ids'\] give other names"):
-        nirs4all.PredictResult([1.0, 2.0], sample_ids=["p1", "p2"], metadata={"sample_ids": ["c1", "c2"]})
-    known = nirs4all.PredictResult([1.0, 2.0], metadata={"sample_ids": ["c1", "c2"]})
-    with pytest.raises(RuntimeError, match="2 samples or units were used to calibrate: c1, c2"):
-        nirs4all.predict_calibrated(calibration, known)
-    with pytest.raises(RuntimeError, match='" c1 " has spaces around it'):
-        nirs4all.predict_calibrated(calibration, [1.0], [" c1 "])
-
-    # Without its names, a prediction could be compared with the targets of other rows.
-    prediction = nirs4all.predict_calibrated(calibration, model.predict(X[60:]), NEW)
-    prediction.sample_ids = None
-    with pytest.raises(ValueError, match="this prediction has no calibration"):
-        nirs4all.conformal_metrics(prediction, y[60:], sample_ids=NEW)
+    with pytest.raises(ValueError, match="2 samples or units were used to calibrate: c1, c2"):
+        nirs4all.predict_calibrated(calibration, nirs4all.predictions([1.0, 2.0], ["c1", "c2"]))
+    with pytest.raises(ValueError, match='" c1 " has spaces around it'):
+        nirs4all.predict_calibrated(calibration, nirs4all.predictions([1.0], [" c1 "]))
 
 
 def test_an_estimator_that_names_its_rows_keeps_their_order(data):
@@ -387,7 +374,7 @@ def test_an_estimator_that_names_its_rows_keeps_their_order(data):
         order = 1
 
         def predict(self, X, sample_ids):
-            return nirs4all.PredictResult(model.predict(X)[::self.order], sample_ids=sample_ids[::self.order])
+            return nirs4all.predictions(model.predict(X)[::self.order], sample_ids=sample_ids[::self.order])
 
     rows, estimator = (X[30:60], y[30:60], [f"c{at}" for at in range(30)]), Labelled()
     assert nirs4all.calibrate(estimator, rows, training_ids=()) == nirs4all.calibrate(model, rows, training_ids=())
@@ -414,34 +401,34 @@ def test_a_stack_that_cannot_bring_the_names_is_refused_for_given_names_only(dat
         nirs4all.calibrate(stack, (*rows, [f"c{at}" for at in range(30)]), training_ids=())
 
 
-def test_the_calibration_that_was_applied_wins_over_the_metadata_of_the_user(data):
+def test_the_metadata_of_the_user_does_not_change_the_guarantee(data):
     X, y = data
     model = Ridge().fit(X[:30], y[:30])
     calibration = nirs4all.calibrate(model, (X[30:60], y[30:60]), training_ids=())
-    mine = {"calibration": {"guarantee": "mine"}, "conformal_guarantee_status": {"status": "mine"}, "oven": 3}
-    given = nirs4all.PredictResult(model.predict(X[60:]), sample_ids=NEW, metadata=mine)
+    mine = {"calibration": ["mine"] * 20, "guarantee": ["mine"] * 20, "oven": [3] * 20}
+    given = nirs4all.predictions(model.predict(X[60:]), sample_ids=NEW, metadata=mine)
     prediction = nirs4all.predict_calibrated(calibration, given)
-    assert prediction.metadata["oven"] == 3 and prediction.metadata["calibration"] != mine["calibration"]
-    assert prediction.conformal_guarantee_status == {"status": "active", "coverages": [0.9], "training_overlap": "none"}
-    assert "guarantee" not in repr(given) and repr(prediction).endswith("coverages=(0.9,), guarantee='active')")
-    alone = nirs4all.predict_calibrated(calibration, model.predict(X[60:]), NEW)
+    assert set(prediction.metadata["oven"]) == {3} and set(prediction.metadata["guarantee"]) == {"mine"}
+    assert set(prediction.intervals["guarantee"]) == {"active"} and set(prediction.intervals["coverage"]) == {0.9}
+    assert len(given.intervals) == 0
+    alone = nirs4all.predict_calibrated(calibration, nirs4all.predictions(model.predict(X[60:]), NEW))
     np.testing.assert_array_equal(limits(prediction, 0.9), limits(alone, 0.9))
-    assert mine["calibration"] == {"guarantee": "mine"}
+    assert nirs4all.conformal_metrics(prediction, y[60:])[0]["coverage"] == 0.9
 
 
 def test_refusals_name_what_to_give(data):
     X, y = data
     model = Ridge().fit(X[:30], y[:30])
     calibration = nirs4all.calibrate(model, {"X": X[30:60], "y": y[30:60], "sample_ids": [f"cal{at}" for at in range(30)]}, training_ids=())
-    with pytest.raises(RuntimeError, match="1 samples or units were used to calibrate: cal3"):
-        nirs4all.predict_calibrated(calibration, [1.0], ["cal3"])
-    with pytest.raises(ValueError, match="needs sample_ids"):
+    with pytest.raises(ValueError, match="1 samples or units were used to calibrate: cal3"):
+        nirs4all.predict_calibrated(calibration, nirs4all.predictions([1.0], ["cal3"]))
+    with pytest.raises(TypeError, match="Give the values of another program with"):
         nirs4all.predict_calibrated(calibration, [1.0])
-    prediction = nirs4all.predict_calibrated(calibration, [1.0, 2.0], ["b", "a"])
-    with pytest.raises(ValueError, match="sample_ids must match"):
-        nirs4all.conformal_metrics(prediction, [1.0, 2.0], sample_ids=["a", "b"])
+    prediction = nirs4all.predict_calibrated(calibration, nirs4all.predictions([1.0, 2.0], ["b", "a"]))
+    with pytest.raises(ValueError, match="no measured value has the name of a predicted sample"):
+        nirs4all.conformal_metrics(prediction, {"c": 1.0, "d": 2.0})
     with pytest.raises(ValueError, match="this prediction has no calibration"):
-        nirs4all.conformal_metrics(nirs4all.PredictResult(np.zeros(2)), [1.0, 2.0])
+        nirs4all.conformal_metrics(nirs4all.predictions(np.zeros(2)), [1.0, 2.0])
     with pytest.raises(ValueError, match="no metadata column plot; it has: site"):
         nirs4all.calibrate(model, {"X": X, "y": y, "metadata": {"site": y}}, unit="plot")
     with pytest.raises(ValueError, match="no row in the partition val. Its partitions are: test, train"):
@@ -451,7 +438,7 @@ def test_refusals_name_what_to_give(data):
         nirs4all.calibrate(classifier, (X, y > 0))
     for points in (np.array([True, False]), np.array(["1.2", "3"])):
         with pytest.raises(ValueError, match="need predictions that are numbers"):
-            nirs4all.predict_calibrated(calibration, points, ["a", "b"])
+            nirs4all.predict_calibrated(calibration, nirs4all.predictions(points, ["a", "b"]))
 
 
 def test_only_selected_rows_reach_the_run_its_row_session_and_file(data, tmp_path):

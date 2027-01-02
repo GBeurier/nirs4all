@@ -18,6 +18,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all import open_workspace
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines, searches
 
 RNG = np.random.default_rng(11)
 
@@ -39,9 +40,9 @@ def _dataset(n_train: int, metadata: dict[str, list[Any]], *, repetition: str | 
 def _validation_rows(result: Any) -> dict[tuple[str, str], tuple[int, ...]]:
     """Validation rows of each fold, by candidate."""
     return {
-        (row["config_name"], str(row["fold_id"])): tuple(sorted(int(i) for i in row["sample_indices"]))
-        for row in result.predictions.filter_predictions(partition="val")
-        if str(row["fold_id"]).removeprefix("fold").isdigit()
+        (row["id"], str(row["fold"])): tuple(sorted(int(i) for i in row["positions"]))
+        for row in lines(result, partition="cv")
+        if str(row["fold"]).removeprefix("fold").isdigit()
     }
 
 
@@ -82,19 +83,19 @@ def test_a_run_with_missing_repetitions_is_stored(tmp_path: Path) -> None:
     assert sum(set(range(12)) <= set(fold) for fold in folds) == 1
     assert all(set(range(row - row % 3, row - row % 3 + 3)) <= set(fold) for fold in folds for row in fold if row >= 12)
     x, y = dataset.x({"partition": "train"}), np.ravel(dataset.y({"partition": "train"}))
-    for row in result.filter(partition="val"):
-        if row["fold_id"] in ("fold0", "fold1", "fold2"):
-            held = np.isin(np.arange(24), row["sample_indices"])
+    for row in lines(result.models.score_on("scan"), partition="cv"):
+        if row["fold"] in ("fold0", "fold1", "fold2"):
+            held = np.isin(np.arange(24), row["positions"])
             expected = np.sqrt(np.mean((Ridge().fit(x[~held], y[~held]).predict(x[held]) - y[held]) ** 2))
-            assert row["scores"]["val"]["rmse"] == pytest.approx(expected, rel=1e-9)
+            assert row["score"] == pytest.approx(expected, rel=1e-9)
     with open_workspace(tmp_path / "ws") as workspace:
-        stored = workspace.predictions().filter_predictions()
+        stored = lines(workspace.results())
 
     def scores(rows: list[dict[str, Any]]) -> dict[tuple[str, str], tuple[Any, ...]]:
-        return {(row["fold_id"], row["partition"]): (row["scores"], np.asarray(row["y_pred"]).tolist()) for row in rows}
+        return {(row["fold"], row["partition"]): (row["score"], np.asarray(row["predicted"]).tolist()) for row in rows}
 
     assert len(stored) == len(scores(stored))
-    assert scores(stored) == scores(result.predictions.filter_predictions())
+    assert scores(stored) == scores(lines(result))
 
 
 def test_a_site_may_be_in_training_and_test_but_not_on_both_sides_of_a_fold() -> None:
@@ -216,8 +217,8 @@ def test_tuning_selects_the_parameter_that_grouped_validation_selects() -> None:
     best = min(grouped, key=grouped.__getitem__)
     assert best > 3
     expected = KNeighborsRegressor(best).fit(X[:120], y[:120]).predict(X[120:])
-    final = result.predictions.filter_predictions(partition="test", fold_id="final")[0]
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=1e-6)
+    final = lines(result, partition="test", fold="refit")[0]
+    np.testing.assert_allclose(np.ravel(final["predicted"]), expected, rtol=1e-6)
 
 
 @pytest.mark.parametrize("method", ["mean", "median"])
@@ -230,16 +231,16 @@ def test_each_target_is_aggregated_per_sample(method: str) -> None:
     dataset.set_aggregate("sample")
     dataset.set_aggregate_method(method)
     result = _run([KFold(3), LinearRegression()], dataset)
-    row, = result.predictions.filter_predictions(partition="test", fold_id="final_agg")
+    row, = lines(result.models.average_scans(), partition="test", fold="refit")
     reduce = getattr(np, method)
     predicted = LinearRegression().fit(X[:36], y[:36]).predict(X[36:]).reshape(4, 3, 2)
     expected, observed = reduce(predicted, axis=1), reduce(y[36:].reshape(4, 3, 2), axis=1)
-    np.testing.assert_allclose(row["y_pred"], expected, atol=1e-5)
-    np.testing.assert_allclose(row["y_true"], observed, atol=1e-6)
+    np.testing.assert_allclose(row["predicted"], expected, atol=1e-5)
+    np.testing.assert_allclose(row["measured"], observed, atol=1e-6)
     # The multi-target RMSE is the mean of the target RMSEs, as for the rows that are not aggregated.
-    raw, = result.predictions.filter_predictions(partition="test", fold_id="final")
+    raw, = lines(result.models.score_on("scan"), partition="test", fold="refit")
     for scored, prediction, truth in ((row, expected, observed), (raw, predicted.reshape(12, 2), y[36:])):
-        assert scored["test_score"] == pytest.approx(np.sqrt(np.mean((prediction - truth) ** 2, axis=0)).mean(), rel=1e-4)
+        assert scored["score"] == pytest.approx(np.sqrt(np.mean((prediction - truth) ** 2, axis=0)).mean(), rel=1e-4)
 
 
 def test_ignore_repetition_changes_no_fold_and_says_so() -> None:
@@ -255,7 +256,7 @@ def test_ignore_repetition_changes_no_fold_and_says_so() -> None:
     folds = _validation_rows(result)
     assert sorted(folds.values()) == sorted(_validation_rows(expected).values())
     assert all((row ^ 1) in fold for fold in folds.values() for row in fold)
-    assert result.cv_best_score == expected.cv_best_score
+    assert result.best.score() == expected.best.score()
 
 
 def test_the_last_search_gives_the_parameters_of_the_final_model() -> None:
@@ -267,10 +268,10 @@ def test_the_last_search_gives_the_parameters_of_the_final_model() -> None:
         [KFold(3), {"model": Ridge(), "finetune_params": {"n_trials": 4, "sampler": "grid", "model_params": {"alpha": choices}}}],
         _dataset(60, {"sample": list(range(78))}, X=X, y=y),
     )
-    final, = result.predictions.filter_predictions(partition="test", fold_id="final")
-    params = result.searches[-1]["params"]
+    final, = lines(result, partition="test", fold="refit")
+    params = searches(result)[-1]["params"]
     assert set(params) == {"alpha"}
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), Ridge(**params).fit(X[:60], y[:60]).predict(X[60:]), atol=1e-5)
+    np.testing.assert_allclose(np.ravel(final["predicted"]), Ridge(**params).fit(X[:60], y[:60]).predict(X[60:]), atol=1e-5)
 
 
 def test_a_model_of_each_site_never_learns_a_scan_of_a_validated_specimen(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -289,9 +290,9 @@ def test_a_model_of_each_site_never_learns_a_scan_of_a_validated_specimen(monkey
     monkeypatch.setattr(Lasso, "fit", recorded)
     result = _run([KFold(3, shuffle=True, random_state=4), {"branch": {"by_metadata": "site", "steps": [Lasso(0.01)]}}, {"merge": "concat"}], dataset)
     folds = {}
-    for row in result.predictions.filter_predictions(partition="val"):
-        if str(row["fold_id"]).removeprefix("fold").isdigit():
-            folds.setdefault(row["fold_id"], set()).update(int(i) for i in row["sample_indices"])
+    for row in lines(result, partition="cv"):
+        if str(row["fold"]).removeprefix("fold").isdigit():
+            folds.setdefault(row["fold"], set()).update(int(i) for i in row["positions"])
     assert sorted(i for rows in folds.values() for i in rows) == list(range(36))
     expected = []
     for rows in folds.values():

@@ -88,9 +88,9 @@ fn trained(steps: &Value, data: &Value) -> Result<Run, String> {
     Ok(crate::test_results::run(&record, "", &library(), "series")?)
 }
 
-fn asked(record: &Value, data: &Value) -> Result<Value, String> {
-    let request = json!({"model": record, "dataset": data});
-    let answer = crate::pipeline_workflow::predict(&request, &library(), "series-replay")?;
+fn asked(model: &Trained, data: &Value) -> Result<Value, String> {
+    let rows = request(json!({ "dataset": data }));
+    let answer = crate::pipeline_workflow::predict(model, &rows, &library(), "series-replay")?;
     Ok(answer["outputs"][0]["predictions"][0].clone())
 }
 
@@ -140,7 +140,7 @@ fn a_summary_replaces_the_series_in_a_run_and_in_its_file() {
         let rows = in_the_run(&record);
         close(&rows, &in_the_run(&expected));
         // The recipe is stored as written, and new rows go through the same step.
-        assert_eq!(record["config"]["pipeline"]["dsl"], summed);
+        assert_eq!(record.config["pipeline"]["dsl"], summed);
         let answer = asked(&record, &data).unwrap();
         let ids: Vec<String> = serde_json::from_value(answer["sample_ids"].clone()).unwrap();
         let values: Vec<Vec<f64>> = serde_json::from_value(answer["values"].clone()).unwrap();
@@ -150,8 +150,11 @@ fn a_summary_replaces_the_series_in_a_run_and_in_its_file() {
         let made = again(&archive, &data, RetrainMode::Full).unwrap();
         close(&replayed(&made.container, &data).unwrap().0, &rows);
         let transfer = RetrainMode::Transfer { new_model: None };
-        let made = again(&archive, &data, transfer).unwrap();
-        close(&replayed(&made.container, &data).unwrap().0, &rows);
+        for mode in [RetrainMode::Model, transfer] {
+            let made = again(&archive, &data, mode);
+            let made = made.unwrap_or_else(|error| panic!("{summed}: {error}"));
+            close(&replayed(&made.container, &data).unwrap().0, &rows);
+        }
     }
 }
 
@@ -174,7 +177,7 @@ fn a_series_that_nothing_reads_needs_no_step() {
     }
     let rows = in_the_run(&record);
     close(&rows, &in_the_run(&expected));
-    assert_eq!(record["config"]["pipeline"]["dsl"], steps);
+    assert_eq!(record.config["pipeline"]["dsl"], steps);
     for data in [&data, &alone] {
         let answer = asked(&record, data).unwrap();
         let ids: Vec<String> = serde_json::from_value(answer["sample_ids"].clone()).unwrap();
@@ -189,9 +192,9 @@ fn a_series_that_nothing_reads_needs_no_step() {
         close(&replayed(&made.container, &data).unwrap().0, &rows);
     }
     // No number is computed for it.
-    let (made, ..) = summarized(&data, &steps, "").unwrap().unwrap();
-    let made = &made["dataset"]["sources"][1]["array"]["values"];
-    assert!(!made.to_string().contains(['1', '2', '3']), "{made}");
+    let (made, ..) = summarized(&dataset(&data), &steps, "").unwrap().unwrap();
+    let made = made.sources[1].matrix(&Vec::from_iter(0..12)).unwrap();
+    assert!(made.values().iter().all(|cell| *cell == 0.0), "{made:?}");
     let halves = json!([{"split": {"class": "toy:lib.Halves"}}, swir, ridge]);
     with_toys(&[&toy("toy")], || trained(&halves, &data)).unwrap();
     let spxy = json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 2}}});

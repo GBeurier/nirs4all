@@ -19,5 +19,5 @@ recipe:
 expect:
   outcome: run
   anchor: anchors/host.dataset.aggregate_arrays.json
-  host_run: {atol: 1.0e-10}
+  folds: {atol: 1.0e-10}
   cross_host: {numeric_atol: 1.0e-10}

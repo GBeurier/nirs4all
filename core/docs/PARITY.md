@@ -18,9 +18,9 @@ All four read every file, including their own.
 | `native.stack.new_rows.mean` | Stack predictions for new rows |
 | `native.sources.named` | Predictions after matching named sources and rows |
 | `native.workspace.shared` | Stored out-of-fold predictions and scores |
-| `native.model.folder` | Scores and predictions from the experiment's model |
+| `native.model.folder` | Scores and predictions from the model of a folder of results |
 
-The first four models are exported as `.n4a`. The workspace and experiment
+The first four models are exported as `.n4a`. The workspace and the results
 are folders. Model predictions are compared with the writer's answers,
 including sample and target names, with absolute tolerance `1e-12` for numbers.
 

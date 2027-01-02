@@ -27,6 +27,12 @@ MARGIN = 1e-4
 SOURCES = {"mir": (slice(0, 10), 2), "raman": (slice(10, 18), 3)}
 
 
+def by_sample(owners, values) -> dict:
+    """The mean prediction of each sample, which a model gives for new scans."""
+    names = list(dict.fromkeys(owners))
+    return {"sample_ids": names, "values": [float(np.mean([value for owner, value in zip(owners, values, strict=True) if owner == name])) for name in names]}
+
+
 def scan(x, sample, number, name):
     """One scan of a sample: another gain, and a wave of its own."""
     bands = np.arange(x.shape[1])
@@ -211,7 +217,7 @@ def main() -> None:
             "selection": {"ranked_scores": [error], "selected_patch": {}},
             "oof": {own[k]: float(oof[k]) for k in range(len(own)) if owners[k] in train},
             "other_scores": others,
-            "replay": {"sample_ids": named(fresh, new_ids), "values": replay.tolist()},
+            "replay": by_sample([new_ids[i] for i in fresh[1]], replay),
         }, 1)
 
     written("rows")
@@ -236,7 +242,7 @@ def main() -> None:
         "selection": {"ranked_scores": [rmse([oof[i] - y[i] for i in train])], "selected_patch": {}},
         "oof": {own[k]: oof[i] for k, i in enumerate(owners) if i in train},
         "other_replays": {"each_row_alone": [float(alone[row]) for row in rows_new]},
-        "replay": {"sample_ids": [f"{new_ids[i]}:{scan}" for i, scan in rows_new], "values": [replay[i] for i, _ in rows_new]},
+        "replay": by_sample([new_ids[i] for i, _ in rows_new], [replay[i] for i, _ in rows_new]),
     }, 1)
 
 

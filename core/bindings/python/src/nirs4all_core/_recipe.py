@@ -40,6 +40,8 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
                 item = {**item, "callbacks": _write_callbacks(item["callbacks"], reference)}
             if key in ("_or_", "_chain_") and isinstance(item, list):
                 item = [[op] if _writer(op) else op for op in _of_one_kind(item)]
+            if key in ("selection", "refit", "finetune_params", "tuning"):
+                item = _with_metrics(item, reference)
             if key in ("finetune_params", "tuning") and isinstance(item, Mapping):
                 item = {name: _as_written(v) if name in ("model_params", "space", "train_params") else v for name, v in item.items()}
             written[key] = write_recipe(item, reference, _steps=_steps, _transforms=key in _TRANSFORMS)
@@ -78,6 +80,15 @@ def _write_loss(value: Any, reference: Callable[..., Any]) -> Any:
 def _write_callbacks(value: Any, reference: Callable[..., Any]) -> list[Any]:
     """The callbacks of a network, which are no steps either."""
     return [one if isinstance(one, str) else reference(one, role="callback") for one in (value if isinstance(value, (list, tuple)) else [value])]
+
+
+def _with_metrics(value: Any, reference: Callable[..., Any]) -> Any:
+    """What ranks models, with the name of a metric of the user. It is no step either."""
+    if isinstance(value, (list, tuple)):
+        return [_with_metrics(item, reference) for item in value]
+    if not isinstance(value, Mapping) or not callable(value.get("metric")) and not hasattr(value.get("metric"), "score"):
+        return value
+    return {**value, "metric": reference(value["metric"], role="metric")}
 
 
 def _of_one_kind(choices: list[Any]) -> list[Any]:
@@ -172,6 +183,19 @@ def _as_written(value: Any) -> Any:
     if isinstance(value, tuple):
         return {"tuple": [_as_written(item) for item in value]}
     return [_as_written(item) for item in value] if isinstance(value, list) else value
+
+
+def as_read(value: Any) -> Any:
+    """A copy of a parameter as Python wrote it: a tuple, infinity and a number that is not one have their own words in JSON."""
+    if isinstance(value, list):
+        return [as_read(item) for item in value]
+    if isinstance(value, dict):
+        if value.keys() == {"float"} and value["float"] in ("nan", "inf", "-inf"):
+            return float(value["float"])
+        if value.keys() == {"tuple"} and isinstance(value["tuple"], list):
+            return tuple(as_read(value["tuple"]))
+        return {key: as_read(item) for key, item in value.items()}
+    return value
 
 
 def enum_text(value: Enum) -> dict[str, str]:

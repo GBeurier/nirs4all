@@ -3,6 +3,7 @@ use crate::native_workspace::runs::tests::{cells, opened};
 use crate::native_workspace::{Filter, Pins};
 use crate::open_model::OpenModel;
 use crate::run_output::RunOutput;
+use crate::test_fixture::{request as asked, written};
 use dag_ml_results::store::{Kept, Model, Partition, Predictor, RunStore};
 use dag_ml_results::table::Answer;
 use std::collections::BTreeSet;
@@ -38,7 +39,8 @@ fn library() -> PathBuf {
 }
 
 fn run(record: &Value, run_id: &str) -> Result<RunOutput, RunError> {
-    crate::pipeline_workflow::run(record, "spectra", &library(), run_id)
+    let run = crate::test_results::run(record, "spectra", &library(), run_id);
+    run.map(|run| run.0)
 }
 
 fn command(root: &Path, name: &str, options: &[(&str, &str)]) -> Result<Value, String> {
@@ -114,8 +116,9 @@ fn the_workspace_of_a_run_keeps_its_success_and_its_failure() {
     let mut request = json!({"datasets": [{"dataset": data()}],
         "pipelines": [recipe("good", 2), recipe("bad", 500)], "workspace": root});
     let answer = run(&request, "run:pair").unwrap();
-    assert_eq!(answer.stores.len(), 1);
-    let message = answer.record["failed"][0]["message"].as_str().unwrap();
+    assert_eq!(answer.stores.len(), 2);
+    assert_eq!(answer.stores[1].failures.len(), 1);
+    let message = answer.failed[0]["message"].as_str().unwrap();
 
     let runs = command(&root, "workspace-runs", &[]).unwrap();
     let shown = |field: &str| {
@@ -157,7 +160,7 @@ fn the_workspace_of_a_run_keeps_its_success_and_its_failure() {
         "tags": ["pls", "kept"]}])
     );
     let saved = command(&root, "workspace-recipe", &[("recipe-id", "best")]).unwrap();
-    let again = json!({"dataset": data(), "pipeline": saved["pipeline"]});
+    let again = json!({"dataset": data(), "pipeline": saved["recipe"]});
     let again = run(&again, "run:again").unwrap();
     assert_eq!(opened(&root, "run:pair.1").scores, again.stores[0].scores);
 
@@ -204,8 +207,8 @@ fn a_model_of_the_workspace_predicts_what_its_run_predicted() {
     ] {
         let expected = tested(store, at);
         let rows = json!({"x": rows_of_the_test()});
-        let model = native_workspace::model(&root, "run:two", id).unwrap();
-        let answer = model.predict(rows.clone(), None, &library(), "new");
+        let model = native_workspace::model(&root, &Pins::default(), "run:two", id).unwrap();
+        let answer = model.predict(asked(rows.clone()), &library(), "new");
         assert_close(&answered(&answer.unwrap()), &expected);
 
         let request = json!({"schema": SCHEMA, "operation": {"name": "predict_matrix",
@@ -221,17 +224,55 @@ fn a_model_of_the_workspace_predicts_what_its_run_predicted() {
         named.extend(id.map(|id| ("model", id)));
         command(&root, "workspace-export-model", &named).unwrap();
         let file = OpenModel::open(&path, None).unwrap();
-        let answer = file.predict(rows, None, &library(), "new");
+        let answer = file.predict(asked(rows), &library(), "new");
         assert_close(&answered(&answer.unwrap()), &expected);
     }
     // A dataset has the names of its rows already.
     let both = json!({"schema": SCHEMA, "operation": {"name": "predict_matrix",
         "run": "run:two", "dataset": data(), "sample_ids": ["a"]}});
-    let error = native_workspace::execute(&root, &both.to_string(), Some(&library()));
+    let both = written(both).to_string();
+    let error = native_workspace::execute(&root, &both, Some(&library()));
     let error = error.unwrap_err().to_string();
     assert!(error.contains("give `dataset`, or `x`"), "{error}");
-    let none = native_workspace::model(&root, "run:two", Some("other"));
+    let none = native_workspace::model(&root, &Pins::default(), "run:two", Some("other"));
     assert!(none.err().unwrap().to_string().contains("`other`"));
+}
+
+/// Results read from a snapshot do not see the runs that came after it, and their models open.
+#[test]
+fn the_results_of_a_snapshot_keep_its_state() {
+    use crate::open_results::OpenResults;
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let train = |id: &str| {
+        let request =
+            json!({"dataset": data(), "pipeline": recipe(id, 1), "workspace": temp.path()});
+        run(&request, &format!("run:{id}")).unwrap();
+    };
+    train("one");
+    let request = json!({"schema": SCHEMA, "operation": {"name": "identity"}});
+    let seen = native_workspace::execute(temp.path(), &request.to_string(), None).unwrap();
+    let pins = |name: &str| {
+        let pins = json!({name: seen["revision"], "expected_workspace_id": seen["workspace_id"]});
+        serde_json::from_value::<Pins>(pins).unwrap()
+    };
+    let open = |pins: &Pins| OpenResults::of_workspace(temp.path(), pins, &Value::Null);
+    let before = open(&pins("expected_revision")).unwrap();
+    train("two");
+    let ids = |results: &OpenResults| {
+        let stores = results.results().stores.iter();
+        stores.map(|store| store.run.id.clone()).collect::<Vec<_>>()
+    };
+    let snapshot = open(&pins("at_revision")).unwrap();
+    assert_eq!(ids(&snapshot), ["run:one"]);
+    for results in [&before, &snapshot] {
+        assert!(results.model(None).is_ok());
+    }
+    assert_eq!(ids(&open(&Pins::default()).unwrap()).len(), 2);
+    let error = open(&pins("expected_revision")).err().unwrap();
+    assert!(error.contains("revision_conflict"), "{error}");
 }
 
 /// The list of runs tells which run left a model out, and its results say why.
@@ -329,7 +370,7 @@ fn a_stored_run_is_the_same_as_in_memory() {
         let label = [("recipe-id", name.as_str()), ("from-run", id.as_str())];
         command(temp.path(), "workspace-recipe-save", &label).unwrap();
         let saved = command(temp.path(), "workspace-recipe", &[("recipe-id", &name)]).unwrap();
-        request["pipeline"] = saved["pipeline"].clone();
+        request["pipeline"] = saved["recipe"].clone();
         request.as_object_mut().unwrap().remove("workspace");
         let again = run(&request, "run:again").unwrap();
         assert_eq!(again.stores[0].models.len(), 2, "{saved}");
@@ -469,9 +510,13 @@ fn a_folder_of_results_gets_one_folder_for_each_run() {
         names.iter().filter(|name| name.ends_with(".n4a")).count()
     };
     assert_eq!((models("run-pair.1"), models("run-pair.2")), (1, 1));
+    // The folder opens as the results of all its runs.
+    let all = crate::run_folder::open(&folder).unwrap();
+    let ids = all.stores.iter().map(|store| store.run.id.as_str());
+    assert_eq!(ids.collect::<Vec<_>>(), ["run:pair.1", "run:pair.2"]);
     let root = temp.path().join("project");
     ensure(&root).unwrap();
-    let add = json!({"name": "add", "folder": folder.join("run-pair.1")});
+    let add = json!({"name": "add", "results": folder.join("run-pair.1")});
     call(&root, add).unwrap();
     assert_eq!(opened(&root, "run:pair.1").scores, made.stores[0].scores);
 
@@ -512,19 +557,15 @@ fn a_run_that_cannot_be_written_keeps_its_result_with_a_warning() {
                 let _ = std::fs::remove_dir_all(&folder);
                 std::fs::write(&folder, "a file").unwrap();
                 let store = (*plain.stores[0]).clone();
-                Ok(DslFit::Scored(Box::new((plain.record.clone(), store))))
+                Ok(Box::new((plain.runs[0].clone(), store)))
             })
         });
-        let DslFit::Scored(made) =
-            made.unwrap_or_else(|error| panic!("{option}: {}", error.message))
-        else {
-            panic!("{option}: no scores");
-        };
-        let (record, store) = *made;
+        let made = made.unwrap_or_else(|error| panic!("{option}: {}", error.message));
+        let (trained, store) = *made;
         let last = store.run.warnings.last().unwrap();
         assert!(last.starts_with(reason), "{last}");
         assert!(last.ends_with("export it to keep it"), "{last}");
-        crate::run_folder::files(&record, &store).unwrap();
+        crate::run_folder::files(&trained, &store).unwrap();
     }
     // The error of a run that fails stays the first one.
     let folder = temp.path().join("failed");

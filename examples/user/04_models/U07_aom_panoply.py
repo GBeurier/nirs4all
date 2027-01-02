@@ -83,18 +83,16 @@ result = nirs4all.run(
     verbose=1,
     random_state=42,
 )
-validate_result(result, "U07_AOM_Panoply", min_predictions=5)
+validate_result(result, "U07_AOM_Panoply", min_models=5)
 
 print("\nTop AOM panoply results:")
-top_rows = result.top(n=10)
-for rank, pred in enumerate(top_rows, 1):
-    model_name = str(pred.get("model_name", "Unknown"))
-    rmse, r2 = pred["scores"]["val"]["rmse"], pred["scores"]["val"]["r2"]
-    print(f"  {rank:2d}. {model_name:<24s} RMSE={rmse:.4f}  R2={r2:.4f}")
+top_models = result.models.top(10)
+for rank, model in enumerate(top_models, 1):
+    print(f"  {rank:2d}. {model.name:<24s} RMSE={model.score('cv.rmse'):.4f}  R2={model.score('cv.r2'):.4f}")
 
 if args.plots:
-    labels = [str(pred.get("model_name", "Unknown")) for pred in top_rows]
-    rmses = [float(pred["scores"]["val"].get("rmse", 0.0)) for pred in top_rows]
+    labels = [model.name for model in top_models]
+    rmses = [model.score("cv.rmse") for model in top_models]
     fig, ax = plt.subplots(figsize=(10, 4))
     ax.bar(range(len(labels)), rmses, color="#2f6f73")
     ax.set_xticks(range(len(labels)))

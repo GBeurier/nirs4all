@@ -3,13 +3,15 @@
 mod numerical;
 #[path = "catalog_runner/stack.rs"]
 mod stack;
+use dag_ml_results::store::{Kept, Predictor, RunStore};
 use n4m::{
     roles::{self, Estimator, FitInputs, ParamType, ParamValue, Params},
     Context, MatrixRef,
 };
+use nirs4all::{n4a_owner_native, request::Request, trained::Fitted};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::error::Error;
+use std::{error::Error, path::Path};
 
 type Output = Result<Value, Box<dyn Error>>;
 
@@ -237,6 +239,105 @@ fn generated_ids(result: &mut Value) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Run the recipe of a case on its dataset, and give what the catalog compares.
+fn recipe_run(case: &Value, replay: bool, library: &Path) -> Output {
+    let known = ["dataset", "operands", "pipeline", "prediction_names"];
+    let fields = known
+        .iter()
+        .filter_map(|name| Some((*name, case.get(*name)?)));
+    let request = Request::of_json(json!(std::collections::BTreeMap::from_iter(fields)))?;
+    let run = nirs4all::pipeline_workflow::run(&request, "spectra", library, "catalog")?;
+    if let Some(rows) = &run.runs[0].rows {
+        return Ok(json!([rows]));
+    }
+    let model = run.model(None)?;
+    let source = &case["dataset"]["dataset"];
+    // The training rows as new ones, for the model that its file gives back.
+    let cold = || -> Output {
+        let file = n4a_owner_native::recipe_archive(&model, Default::default())?;
+        let rows = Request::of_json(json!({
+            "sample_ids": source["sample_ids"], "x": source["sources"][0]["array"]["values"],
+        }))?;
+        let mut answer = n4a_owner_native::predict_rows(&file, &rows, library, "cold")?;
+        let output = answer["outputs"][0].take();
+        // A fit without folds answers with one block, not with a list.
+        let block = output.get("prediction");
+        Ok(block.unwrap_or(&output["predictions"][0]).clone())
+    };
+    let same = |deployed: &Value, fitted: &Value| {
+        let names = ["sample_ids", "values"];
+        let other = names.iter().find(|name| deployed[**name] != fitted[**name]);
+        other.map_or(Ok(()), |name| Err(format!("cold replay differs on {name}")))
+    };
+    if let Some(names) = case.get("prediction_names") {
+        let blocks = unscored(&run.stores[0], names)?;
+        if replay {
+            same(&cold()?, &blocks[0])?;
+        }
+        return Ok(json!(blocks));
+    }
+    let outcome = model.outcome.as_ref().ok_or("missing training")?;
+    if case.get("stack").is_some() {
+        let Some(Fitted::Package(package)) = &model.fitted else {
+            return Err("missing refit".into());
+        };
+        let record = json!({
+            "package": {"effective_plan": package.effective_plan}, "training_outcome": **outcome,
+        });
+        return stack::project(&record, &json!({"outputs": [{"predictions": [cold()?]}]}));
+    }
+    let result = &outcome.outputs[0].predictions[0];
+    if json!(result.target_names) != source["target_names"] {
+        return Err("target identity or order changed".into());
+    }
+    if result.partition != dag_ml_core::PredictionPartition::Final {
+        return Err("missing refit".into());
+    }
+    let fitted = json!({"sample_ids": result.sample_ids, "values": result.values});
+    if replay {
+        let deployed = cold()?;
+        same(&deployed, &fitted)?;
+        if deployed["target_names"] != source["target_names"] {
+            return Err("cold replay differs on target_names".into());
+        }
+    }
+    let oof = &outcome
+        .oof_averages
+        .first()
+        .ok_or("missing OOF")?
+        .predictions;
+    let ids = oof.unit_ids.iter().map(|unit| json!(unit)["id"].take());
+    let ids = ids.collect::<Vec<_>>();
+    Ok(json!([fitted, {"sample_ids": ids, "values": oof.values}]))
+}
+
+/// The predictions of a model whose outputs, the `names`, have no score: the final fit, and then
+/// the validation rows of its two folds.
+fn unscored(store: &RunStore, names: &Value) -> Result<Vec<Value>, Box<dyn Error>> {
+    let targets = store.samples.targets.iter().map(|target| &target.name);
+    if json!(targets.collect::<Vec<_>>()) != *names {
+        return Err("incorrect prediction names".into());
+    }
+    let mut blocks = Vec::new();
+    for predictor in [Predictor::Refit, Predictor::Fold(0), Predictor::Fold(1)] {
+        let mut own = store.evaluations.iter();
+        let own = own.find(|own| own.predictor == predictor);
+        let own = own.ok_or("expected two folds plus refit")?;
+        let Kept::Here(predicted) = &own.predicted else {
+            return Err("the run did not keep its predictions".into());
+        };
+        let ids = own.rows.iter();
+        let ids = ids.map(|row| &store.samples.names[*row as usize]);
+        blocks.push(json!({
+            "sample_ids": ids.collect::<Vec<_>>(), "values": predicted.values,
+        }));
+    }
+    if store.folds.len() != 2 || store.evaluations.len() != 3 {
+        return Err("expected two folds plus refit".into());
+    }
+    Ok(blocks)
+}
+
 fn cell(operation: impl FnOnce() -> Output) -> Value {
     let start = std::time::Instant::now();
     let mut cell = match operation() {
@@ -298,95 +399,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             return Ok(json!([{"sample_ids":result.sample_ids,"outputs":result.outputs}]));
         }
-        let record = nirs4all::pipeline_workflow::run(case, "spectra", &path, "catalog")?.record;
-        if case.get("stack").is_some() {
-            return stack::sdk(case, &record, &path);
-        }
-        if let Some(blocks) = record.get("blocks") {
-            if blocks.as_array().is_some_and(Vec::is_empty) {
-                return Ok(record["split"]["fold_set"]["folds"].clone());
-            }
-            if let Some(names) = case.get("prediction_names") {
-                let mut blocks = blocks.as_array().unwrap().clone();
-                if blocks.len() != 3 {
-                    return Err("expected two folds plus refit".into());
-                }
-                blocks.rotate_right(1);
-                if input["replay"] == true {
-                    let model =
-                        nirs4all::N4mRolePipeline::from_json(&blocks[0]["fitted"].to_string())?;
-                    let x: Vec<Vec<f64>> = serde_json::from_value(
-                        case["dataset"]["dataset"]["sources"][0]["array"]["values"].clone(),
-                    )?;
-                    let values = match model.predict(&x.concat(), x.len(), None)? {
-                        nirs4all::RolePredictions::Values { data, cols, .. } => {
-                            json!(data.chunks(cols).collect::<Vec<_>>())
-                        }
-                        nirs4all::RolePredictions::ClassIds(v) => {
-                            json!(v.iter().map(|n| vec![*n as f64]).collect::<Vec<_>>())
-                        }
-                        _ => return Err("unexpected label representation".into()),
-                    };
-                    if values != blocks[0]["values"] {
-                        return Err("operation replay mismatch".into());
-                    }
-                    // DAG only publishes probability blocks on CV partitions.
-                    // Check final probabilities on the imported classifier.
-                    if blocks[1].get("probabilities").is_some() {
-                        let flat = x.concat();
-                        let p = model.pipeline().predict_proba(
-                            &Context::new()?,
-                            MatrixRef::row_major(&flat, x.len(), x[0].len())?,
-                            None,
-                        )?;
-                        blocks[0]["classes"] = json!(model.pipeline().classes()?);
-                        blocks[0]["probabilities"] =
-                            json!(p.data.chunks(p.cols).collect::<Vec<_>>());
-                    }
-                }
-                for b in &mut blocks {
-                    if b["prediction_names"] != *names {
-                        return Err("incorrect prediction names".into());
-                    }
-                    for key in ["fitted", "phase", "fold_id", "prediction_names"] {
-                        b.as_object_mut().unwrap().remove(key);
-                    }
-                }
-                return Ok(json!(blocks));
-            }
-            return Ok(blocks.clone());
-        }
-        let result = &record["training_outcome"]["outputs"][0]["predictions"][0];
-        if result["target_names"] != case["dataset"]["dataset"]["target_names"] {
-            return Err("target identity or order changed".into());
-        }
-        if result["partition"] != "final" {
-            return Err("missing refit".into());
-        }
-        if input["replay"] == true {
-            let source = &case["dataset"]["dataset"];
-            let replay = nirs4all::pipeline_workflow::predict(
-                &json!({"model":record,"sample_ids":source["sample_ids"],"x":source["sources"][0]["array"]["values"]}),
-                &path,
-                "cold",
-            )?;
-            let cold = &replay["outputs"][0]["predictions"][0];
-            for key in ["sample_ids", "values", "target_names"] {
-                if cold[key] != result[key] {
-                    return Err(format!("cold replay differs on {key}").into());
-                }
-            }
-        }
-        let oof = &record["training_outcome"]["oof_averages"][0]["predictions"];
-        let ids = oof["unit_ids"]
-            .as_array()
-            .ok_or("missing OOF")?
-            .iter()
-            .map(|u| &u["id"])
-            .collect::<Vec<_>>();
-        Ok(
-            json!([{"sample_ids":result["sample_ids"],"values":result["values"]},{"sample_ids":ids,"values":oof["values"]}]),
-        )
+        recipe_run(case, input["replay"] == true, &path)
     });
     println!(
         "{}",

@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 import os
 from enum import StrEnum
-from typing import Any
 
 import nirs4all_io as nio
 import numpy as np
+from nirs4all_io.frame import write_message
 
 
 class SignalType(StrEnum):
@@ -51,17 +51,17 @@ def detect_signal_type(
         The signal type, its confidence from 0 to 1, and the reason.
     """
     x = np.atleast_2d(spectra)
-    info = {"rows": len(x), "cols": x.shape[1], "bands": None if wavelengths is None else np.asarray(wavelengths).tolist(),
-            "unit": wavelength_unit, "confidence_threshold": confidence_threshold}
-    return _signal(x, info)
+    columns = {"position": np.arange(len(x))} | ({} if wavelengths is None else {"bands": np.asarray(wavelengths, dtype=float)})
+    return _signal(x, write_message({"rows": len(x), "cols": x.shape[1], "unit": wavelength_unit, "confidence_threshold": confidence_threshold}, columns))
 
 
-def _signal(x: np.ndarray, info: dict[str, Any]) -> tuple[SignalType, float, str]:
+def _signal(x: np.ndarray, info: bytes) -> tuple[SignalType, float, str]:
+    """The signal of these rows. `info` is a frame that says what IO knows of them."""
     import n4m
     from nirs4all_core._native import dataset_signal_json
 
     if x.ndim != 2:
         raise ValueError("The spectra are a matrix with one row for each sample")
     library = os.environ.get("N4M_LIBRARY_PATH") or str(n4m.library_path())
-    answer = json.loads(dataset_signal_json(json.dumps(info), np.asarray(x, dtype="<f8").tobytes(), library))
+    answer = json.loads(dataset_signal_json(info, np.asarray(x, dtype="<f8").tobytes(), library))
     return SignalType(answer["signal"]), answer["confidence"], answer["reason"]

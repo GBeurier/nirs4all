@@ -4,7 +4,7 @@ import {
   inspect_onnx_linear, predict_onnx_linear, write_onnx_linear,
   predict, inspect_onnx_neural, predict_onnx_neural, write_onnx_neural,
   type OnnxNeuralInspection, type OnnxNeuralPrediction,
-  type OnnxLinearInspection, type OnnxLinearPrediction,
+  type OnnxLinearInspection, type OnnxLinearPrediction, type Values,
 } from '../../src/index.js';
 
 const axes = {
@@ -47,7 +47,7 @@ const rows = {
   feature_names: axes.feature_names, input_representation: axes.input_representation,
 } as const;
 const rowPrediction = await predict(neuralArchive, rows, { ort });
-const matrix: number[][] = rowPrediction.y_pred;
-void [matrix, rowPrediction.raw_values, rowPrediction.container_sha256];
+const predicted: Values = await rowPrediction.predicted;
+void [predicted, await rowPrediction.sample_ids];
 // @ts-expect-error The neural profile requires an explicit runtime even through predict.
 await predict(neuralArchive, rows);

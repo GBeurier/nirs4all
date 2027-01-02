@@ -44,7 +44,6 @@ except ImportError:
 from n4m.roles import FirstDerivative, Haar
 
 import nirs4all
-from nirs4all import chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U03 Basic Classification Example')
@@ -134,7 +133,7 @@ result = nirs4all.run(
 )
 
 print("\n📊 Training complete!")
-print(f"   Generated {result.num_predictions} predictions")
+print(f"   Compared models: {len(result.models)}")
 
 # =============================================================================
 # Section 3: Display Results
@@ -143,19 +142,10 @@ print("\n" + "-" * 60)
 print("Top 5 Models by Balanced Accuracy")
 print("-" * 60)
 
-# Get predictions object for analysis
-predictions = result.predictions
-
-# Display top models with classification metrics
-top_models = predictions.top(5, rank_metric='balanced_accuracy')
-assert isinstance(top_models, list)
-for i, pred in enumerate(top_models, 1):
-    model_name = pred.get('model_name', 'unknown')
-    preproc = pred.get('preprocessings', 'N/A')
-    scores = pred['scores']['val']
-    print(f"{i}. {model_name}")
-    print(f"   accuracy: {scores['accuracy']:.4f} | balanced accuracy: {scores['balanced_accuracy']:.4f}")
-    print(f"   Preprocessing: {preproc}")
+for i, model in enumerate(result.models.top(5, by="cv.balanced_accuracy"), 1):
+    print(f"{i}. {model.name}")
+    print(f"   accuracy: {model.score('cv.accuracy'):.4f} | balanced accuracy: {model.score('cv.balanced_accuracy'):.4f}")
+    print(f"   Preprocessing: {model.preprocessings}")
 
 # =============================================================================
 # Section 4: Visualize Results
@@ -165,9 +155,9 @@ print("Creating Visualizations")
 print("-" * 60)
 
 charts = {
-    "confusion_matrix": chart("confusion_matrix", result, k=4, partition="val", scope="cv"),
-    "models_and_steps": chart("score_heatmap", result, x="model", y="steps", partition="val"),
-    "f1": chart("score_distribution", result, metric="f1", scope="cv"),
+    "confusion_matrix": result.models.chart("confusion_matrix", n=4, partition="cv"),
+    "models_and_steps": result.models.chart("score_heatmap", x="name", y="preprocessings"),
+    "f1": result.models.chart("score_distribution", score="cv.f1", folds=True),
 }
 for name, drawn in charts.items():
     if args.plots:
@@ -194,7 +184,7 @@ Key classification metrics:
   balanced_accuracy - Average of the recall of the classes (for classes of different sizes)
 
 Key visualization:
-  chart("confusion_matrix", result, k=4)  - Confusion matrices for top K
+  result.models.chart("confusion_matrix", n=4)  - Confusion matrices of the four best models
 
 Dataset formats supported:
   - Folder path: auto-detects X/Y files

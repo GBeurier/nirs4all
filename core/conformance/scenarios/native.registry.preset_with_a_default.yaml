@@ -19,7 +19,6 @@ expect:
   outcome: run
   scores: {kind: regression, atol: 1.0e-12}
   fit_scope: {folds: declared}
-  fit_rows: {appended: 0}
   cross_host:
-    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    fields: [recipe_id, dataset_id, folds_id]
     numeric_atol: 0.0

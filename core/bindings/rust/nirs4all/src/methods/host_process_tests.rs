@@ -149,6 +149,26 @@ fn a_program_answers_numbers_bytes_and_refusals_and_says_why_it_stops() {
 }
 
 #[test]
+fn the_metadata_goes_as_one_list_for_each_column() {
+    use nirs4all_io_core::dataset::{Cell, Column};
+    let mixed = vec![
+        Cell::Number(3.0, true),
+        Cell::Number(1.5, false),
+        Cell::None,
+    ];
+    let rows = HostRows {
+        metadata: BTreeMap::from([
+            ("lot", Column::of_texts([Some("2"), None, Some("1")])),
+            ("age", Column::Mixed(mixed.into())),
+        ]),
+        ..HostRows::default()
+    };
+    let written = serde_json::to_value(rows).unwrap();
+    let expected = serde_json::json!({"age": [3, 1.5, null], "lot": ["2", null, "1"]});
+    assert_eq!(written["metadata"], expected);
+}
+
+#[test]
 #[cfg(unix)]
 fn another_version_of_the_frames_and_a_missing_program_are_refused() {
     let other = ask(&program(PROTOCOL + 1), "adds", None)
@@ -168,28 +188,29 @@ fn another_version_of_the_frames_and_a_missing_program_are_refused() {
 #[cfg(unix)]
 fn chart_renderer_runs_only_for_a_picture() {
     use crate::charts::chart_json;
+    use crate::test_fixture::request;
     let host = Arc::new(program(PROTOCOL));
     crate::methods::host::with_hosts(vec![host.clone()], || {
         let chart = serde_json::json!({
             "schema": crate::charts::CHART_SCHEMA, "chart": "spectra", "renderer": "toy:draw",
             "title": "Corn", "columns": 1, "legend": [],
             "panels": [{"title":"", "x":{"label":"Wavelength"}, "y":{}, "series":[]}]
-        })
-        .to_string();
-        let description = chart_json(&chart, "description").unwrap();
+        });
+        let description = chart_json(&request(chart), "description").unwrap();
         assert!(host.program().is_none());
-        let description = std::str::from_utf8(&description).unwrap();
+        let description = serde_json::from_slice::<serde_json::Value>(&description).unwrap();
         assert_eq!(
-            chart_json(description, "svg").unwrap(),
+            chart_json(&request(description.clone()), "svg").unwrap(),
             b"<svg>Wavelength</svg>"
         );
-        let error = chart_json(description, "png").unwrap_err();
+        let error = chart_json(&request(description.clone()), "png").unwrap_err();
         assert!(
             error.contains("toy:draw") && error.contains("svg"),
             "{error}"
         );
-        let broken = description.replace("toy:draw", "toy:refuses");
-        let error = chart_json(&broken, "svg").unwrap_err();
+        let mut broken = description;
+        broken["renderer"] = "toy:refuses".into();
+        let error = chart_json(&request(broken), "svg").unwrap_err();
         assert!(
             error.contains("toy:refuses") && error.contains("2 rows"),
             "{error}"

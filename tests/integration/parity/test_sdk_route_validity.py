@@ -33,6 +33,7 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor
+from tests._core_reads import fit_seeds, interval, lines, searches
 
 torch = pytest.importorskip("torch")
 
@@ -63,28 +64,30 @@ def _observe(result: Any) -> list[dict[str, Any]]:
     """Copy the public prediction rows into plain, mutable records."""
     # Models inside a branch, or before a merge, are additional outputs. Only the final model has no branch name.
     rows = []
-    outputs = [run.predictions.filter_predictions() for run in getattr(result, "runs", None) or [result]]
-    for row in (row for output in outputs for row in output if not row.get("branch_name")):
-        index = np.asarray(row["sample_indices"], dtype=int)
-        if not len(index):  # structural tuning reports its train and test averages as scores only
-            assert row["partition"] != "val" and row["fold_id"] in ("avg", "w_avg")
-            continue
-        proba, labels = np.asarray(row["y_proba"], float), np.asarray(row["y_pred"], float).reshape(len(index), -1)
+    for row in (row for row in lines(result) if not row["branch"]):
+        index, proba = np.array(row["positions"], dtype=int), row["probabilities"]
+        labels = _codes(row["predicted"]).reshape(len(index), -1)
         rows.append({
-            "variant": row["variant_id"], "partition": row["partition"], "fold": str(row["fold_id"]), "index": index, "labels": labels,
-            "values": proba.reshape(len(index), -1) if proba.size else labels, "has_values": bool(proba.size) or row["task_type"] == "regression", "truth": np.asarray(row["y_true"], float).reshape(len(index), -1),
-            "scores": {name: row[f"{name}_score"] for name in ("train", "val", "test")},
+            "variant": row["variant"], "partition": row["partition"], "fold": row["fold"], "index": index, "labels": labels,
+            "values": labels.copy() if proba is None else np.array(proba, float).reshape(len(index), -1),
+            "has_values": proba is not None or row["model"].task == "regression", "truth": _codes(row["measured"]).reshape(len(index), -1),
+            "score": row["score"],
         })
     return rows
 
 
+def _codes(values: np.ndarray) -> np.ndarray:
+    """The names of the classes `high` and `low` as 0 and 1, which is their order. Other values are numbers."""
+    return (values == "low").astype(float) if values.dtype.kind in "OU" else np.array(values, float)
+
+
 def _variants(rows: list[dict[str, Any]], folds: int) -> list[dict[tuple[str, str], dict[str, Any]]]:
     """Group the rows by variant. The one that has the final model comes first."""
-    groups: dict[str, dict[tuple[str, str], dict[str, Any]]] = {row["variant"]: {} for row in rows if row["fold"] == "final"}
+    groups: dict[str, dict[tuple[str, str], dict[str, Any]]] = {row["variant"]: {} for row in rows if row["fold"] == "refit"}
     for row in rows:
-        if row["fold"] != "final":
+        if row["fold"] != "refit":
             groups.setdefault(row["variant"], {})[row["partition"], row["fold"]] = row
-    assert all(sum(p == "val" and f.removeprefix("fold").isdigit() for p, f in group) == folds for group in groups.values())
+    assert all(sum(p == "cv" and f.removeprefix("fold").isdigit() for p, f in group) == folds for group in groups.values())
     return list(groups.values())
 
 
@@ -122,44 +125,46 @@ def _errors(
         order = np.concatenate([held for _, held in folds])
         evaluated.append((fit, models, oof[np.argsort(order)], [_score(task, y[held], model(held)) for model, (_, held) in zip(models, folds, strict=True)]))
     totals = [_score(task, y[pool], oof) for _, _, oof, _ in evaluated]
+    # Several targets are ranked by the mean of their errors, each divided by the deviation of its training values.
+    ranked = [_score(task, y[pool] / y[pool].std(0), oof / y[pool].std(0)) for _, _, oof, _ in evaluated] if y.ndim == 2 else totals
 
     # Match each reported variant with the candidate that has the nearest out-of-fold values.
     left, matched = list(range(len(candidates))), []
     for group in _variants(rows, len(folds)):
         if not left:
             return {"variants"}
-        reported = group["val", "avg"]
+        reported = group["cv", "folds"]
         ordered = reported["values"][np.argsort(reported["index"])]
         choice = min(left, key=lambda i: float(np.abs(evaluated[i][2] - ordered).max()) if evaluated[i][2].shape == ordered.shape else np.inf)
         left.remove(choice)
         matched.append(choice)
         _, models, oof, scores = evaluated[choice]
         same(reported, pool, lambda index, oof=oof: oof[np.searchsorted(pool, index)], "oof")
-        if abs(reported["scores"]["val"] - totals[choice]) > tol * 10:
+        if abs(reported["score"] - totals[choice]) > tol * 10:
             bad.add("oof score")
         for number, (train, held) in enumerate(folds):
             fold = f"fold{number}"
-            same(group["val", fold], held, models[number], "validation")
-            if abs(group["val", fold]["scores"]["val"] - scores[number]) > tol * 10:
+            same(group["cv", fold], held, models[number], "validation")
+            if abs(group["cv", fold]["score"] - scores[number]) > tol * 10:
                 bad.add("fold score")
             for part, members, model in (("train", train, _of_training_rows(models[number])), ("test", test, models[number])):
                 if (part, fold) in group:
                     same(group[part, fold], members, model, part)
-                    if abs(group[part, fold]["scores"][part] - _score(task, y[members], model(members))) > tol * 10:
+                    if abs(group[part, fold]["score"] - _score(task, y[members], model(members))) > tol * 10:
                         bad.add(f"{part} score")
-        if ("test", "avg") in group:
-            average = _mean if group["test", "avg"]["has_values"] else _vote
-            same(group["test", "avg"], test, lambda index, models=models, average=average: average([model(index) for model in models]), "test average")
+        if ("test", "average") in group:
+            average = _mean if group["test", "average"]["has_values"] else _vote
+            same(group["test", "average"], test, lambda index, models=models, average=average: average([model(index) for model in models]), "test average")
     if left:
         bad.add("variants")
     # Exact ties follow the variant identifier, so any of the best candidates is valid.
-    if sign * totals[matched[0]] > min(sign * total for total in totals) + 1e-12:
+    if sign * ranked[matched[0]] > min(sign * total for total in ranked) + 1e-12:
         bad.add("winner")
     refit = candidates[matched[0]](pool)
-    for row in (row for row in rows if row["fold"] == "final"):
+    for row in (row for row in rows if row["fold"] == "refit"):
         members, model = (pool, _of_training_rows(refit)) if row["partition"] == "train" else (test, refit)
         same(row, members, model, f"refit {row['partition']}")
-        if abs(row["scores"][row["partition"]] - _score(task, y[members], model(members))) > tol * 10:
+        if abs(row["score"] - _score(task, y[members], model(members))) > tol * 10:
             bad.add("refit score")
     return bad
 
@@ -266,7 +271,7 @@ def _torch_fit(case: dict[str, Any], result: Any) -> Fit:
     folds, _ = _group_folds(case)
     fitted = {}
     template = _network(3 if classes else 1)
-    seeds = {fit["fold_id"] and int(fit["fold_id"].rsplit(":", 1)[1]): fit["seed"] for fit in result.random_state["fits"]}
+    seeds = {fit["fold"] and int(fit["fold"].rsplit(":", 1)[1]): fit["seed"] for fit in fit_seeds(result)}
     for fold, train in [*enumerate(rows for rows, _ in folds), (None, np.sort(np.concatenate([held for _, held in folds])))]:
         torch.manual_seed(seeds[fold])
         model = copy.deepcopy(template)
@@ -339,13 +344,13 @@ def _run_multimodal_tuning(case: dict[str, Any], workspace: Path, order: Rows | 
 def _tuned_fusion(case: dict[str, Any], result: Any, rows: list[dict[str, Any]]) -> list[Fit]:
     """Recompute every trial: its value is the mean of the fold scores, and the lowest one wins."""
     folds, _ = _group_folds(case)
-    trials = result.searches[0]["trials"]
+    trials = searches(result)[0]["trials"]
     for trial in trials:
         fit = _early_fusion(case, trial["params"]["model__alpha"])
         scores = [_score("regression", case["y"][held], fit(train)(held)) for train, held in folds]
         np.testing.assert_allclose(trial["score"], np.mean(scores), rtol=1e-8)
     best = min(trials, key=lambda trial: trial["score"])
-    assert result.tuning_best_params == best["params"] and result.tuning_best_value == best["score"]
+    assert result.best.search["params"] == best["params"] and result.best.search["score"] == best["score"]
     return [_early_fusion(case, best["params"]["model__alpha"])]
 
 
@@ -377,15 +382,15 @@ def _structural_winner(case: dict[str, Any], result: Any, rows: list[dict[str, A
     """Each trial value must equal one of the two recipes allowed by its active parameter."""
     folds, _ = _group_folds(case, "cba")
     recipes = []
-    for trial in result.searches[0]["trials"]:
+    for trial in searches(result)[0]["trials"]:
         assert len(trial["params"]) == 1
         options = [_recipe(case, trial["params"], scaled) for scaled in (False, True)]
         values = [np.mean([_score("regression", case["y"][held], fit(train)(held)) for train, held in folds]) for fit in options]
         nearest = int(np.argmin(np.abs(np.array(values) - trial["score"])))
         np.testing.assert_allclose(trial["score"], values[nearest], rtol=1e-6)
         recipes.append(options[nearest])
-    values = [trial["score"] for trial in result.searches[0]["trials"]]
-    assert result.tuning_best_value == min(values)
+    values = [trial["score"] for trial in searches(result)[0]["trials"]]
+    assert result.best.search["score"] == min(values)
     return [recipes[int(np.argmin(values))]]
 
 
@@ -505,7 +510,7 @@ def _sampled(case: dict[str, Any], result: Any, rows: list[dict[str, Any]]) -> l
     folds, _ = _group_folds(case)
     fits = []
     for group in _variants(rows, len(folds)):
-        row = group["val", "fold0"]
+        row = group["cv", "fold0"]
 
         def gap(log_alpha: float, row: dict[str, Any] = row) -> float:
             return float(np.sum((_ridge(case, 10.0**log_alpha)(folds[0][0])(row["index"]) - row["values"]) ** 2))
@@ -578,7 +583,7 @@ def test_rows_outside_a_fit_never_change_it(name: str, tmp_path: Path) -> None:
     kept = [(before, after) for before, after in zip(reference, changed, strict=True) if before["partition"] != "test"]
     for before, after in kept:
         np.testing.assert_array_equal(before["values"], after["values"])
-    assert name.startswith(("late_fusion", "model_before")) or any(row["fold"] == "final" for row, _ in kept)
+    assert name.startswith(("late_fusion", "model_before")) or any(row["fold"] == "refit" for row, _ in kept)
 
     # One candidate, so that a different winner cannot hide a changed fit.
     searches = name.startswith(("three_sources", "two_sources", "absent_rows", "multimodal", "structural"))
@@ -593,8 +598,8 @@ def test_rows_outside_a_fit_never_change_it(name: str, tmp_path: Path) -> None:
     else:  # a late fusion reports its fold models on validation rows only: alter the targets of fold 0 alone
         targets = {**case, "y": _with_extremes(case, folds[0][1])["y"]}
         third = {(row["partition"], row["fold"]): row["values"] for row in _observe(route.run(targets, tmp_path / "targets"))}
-        np.testing.assert_array_equal(first["val", "fold0"], third["val", "fold0"])
-        assert any(not np.allclose(first["val", fold], third["val", fold]) for fold in ("fold1", "fold2"))
+        np.testing.assert_array_equal(first["cv", "fold0"], third["cv", "fold0"])
+        assert any(not np.allclose(first["cv", fold], third["cv", fold]) for fold in ("fold1", "fold2"))
 
 
 @pytest.mark.parametrize("name", [name for name in ROUTES if not name.startswith("torch")])
@@ -630,7 +635,7 @@ for name in json.loads(sys.argv[2]):
             {f"source{i}": TensorSource(block, ids, representation_id="tabular_numeric", presence_mask=data[f"mask{i}"]) for i, block in enumerate(blocks)},
             sample_ids=ids, partitions=["predict"] * len(ids),
         )
-    outputs[name] = np.asarray(nirs4all.predict(f"{sys.argv[1]}/{name}.n4a", inputs).y_pred).tolist()
+    outputs[name] = np.asarray(nirs4all.predict(f"{sys.argv[1]}/{name}.n4a", inputs).predicted).tolist()
 print("RESULT" + json.dumps(outputs))
 """
 
@@ -641,7 +646,7 @@ def test_archives_predict_unseen_rows_in_a_new_process(tmp_path: Path) -> None:
         case, new = route.build(4), route.build(5)
         with route.run(case, tmp_path / f"ws-{name}") as result:
             result.export(tmp_path / f"{name}.n4a")
-            final = next(row for row in _observe(result) if (row["partition"], row["fold"]) == ("test", "final"))
+            final = next(row for row in _observe(result) if (row["partition"], row["fold"]) == ("test", "refit"))
             # Unseen rows follow the known ones in the same arrays; every fit still names its training rows.
             joined = {
                 **case, "blocks": [np.vstack(pair) for pair in zip(case["blocks"], new["blocks"], strict=True)],
@@ -650,7 +655,7 @@ def test_archives_predict_unseen_rows_in_a_new_process(tmp_path: Path) -> None:
             pool = np.flatnonzero(np.array(case["groups"]) != "t")
             fits = route.candidates(joined, result, _observe(result))
             if name == "model_before_a_feature_merge":  # the archive holds the best output, here the PLS model of the second branch
-                assert (result.best["model_name"], result.best["branch_name"]) == ("PLSRegression", "branch_1")
+                assert (result.best.name, result.best.branch) == ("PLSRegression", ["branch_1"])
                 fits = [_recipe(joined, {"model.n_components": 2}, scaled=True)]
             refits = [fit(pool) for fit in fits]
         distance = [np.abs((model(final["index"]) if final["has_values"] else model(final["index"]).argmax(1)[:, None]) - final["values"]).max() for model in refits]
@@ -663,7 +668,7 @@ def test_archives_predict_unseen_rows_in_a_new_process(tmp_path: Path) -> None:
     for name, want in expected.items():
         got = np.asarray(replayed[name])
         if ROUTES[name].build(4)["task"] == "classification":
-            labels = np.array(["high", "low"])[want.argmax(1)] if len(route_sources[name]) > 1 else want.argmax(1)
+            labels = np.array(["high", "low"])[want.argmax(1)] if len(route_sources[name]) > 1 else want.argmax(1).astype(str)
             np.testing.assert_array_equal(got.ravel(), labels, err_msg=name)
         else:
             np.testing.assert_allclose(got.reshape(want.shape), want, rtol=max(ROUTES[name].tol, 1e-7), atol=1e-7, err_msg=name)
@@ -676,11 +681,6 @@ def _radius(residuals: np.ndarray, coverage: float) -> float:
     """The k-th smallest absolute residual with k = ceil((n + 1) * coverage); no finite interval beyond n."""
     rank = math.ceil((len(residuals) + 1) * coverage - 1e-12)
     return float(np.sort(residuals)[rank - 1]) if rank <= len(residuals) else math.inf
-
-
-def _intervals(result: Any, coverage: float) -> tuple[np.ndarray, np.ndarray]:
-    block = result.intervals[coverage]
-    return np.asarray(block.lower, float), np.asarray(block.upper, float)
 
 
 def _names(prefix: str, count: int) -> list[str]:
@@ -703,15 +703,15 @@ def test_conformal_intervals_of_an_archived_model_use_held_out_residuals(tmp_pat
     scaler = StandardScaler().fit(reference[training])
     direct = Ridge(2.0).fit(scaler.transform(reference[training]), y[training]).predict(scaler.transform(reference))
     calibration_record = nirs4all.calibrate(archive, data, selector={"partition": "test"}, coverages=[0.5, 0.8, 0.9, 0.99], small_sample_policy="unbounded")
-    calibrated = nirs4all.predict_calibrated(calibration_record, np.ravel(nirs4all.predict(archive, x[new]).y_pred), _names("n", len(new)))
+    calibrated = nirs4all.predict_calibrated(calibration_record, nirs4all.predict(archive, {"X": x[new], "sample_ids": _names("n", len(new))}))
     residuals = np.abs(y[calibration] - direct[calibration])
     for coverage in (0.5, 0.8, 0.9):
-        lower, upper = _intervals(calibrated, coverage)
+        lower, upper = interval(calibrated, coverage)
         np.testing.assert_allclose(upper, direct[new] + _radius(residuals, coverage), rtol=0, atol=1e-6)
         np.testing.assert_allclose(lower, direct[new] - _radius(residuals, coverage), rtol=0, atol=1e-6)
         # The number of calibration residuals inside the radius is exactly the rank.
         assert np.sum(residuals <= _radius(residuals, coverage)) == math.ceil(40 * coverage)
-    lower, upper = _intervals(calibrated, 0.99)
+    lower, upper = interval(calibrated, 0.99)
     assert np.isneginf(lower).all() and np.isposinf(upper).all()  # 39 samples cannot support 99 %
 
 
@@ -723,21 +723,21 @@ def test_conformal_groups_joint_targets_order_and_overlap() -> None:
     residuals = np.abs(truth - predicted)
 
     record = nirs4all.calibrate_predictions(truth, predicted, names, coverages=0.8, multi_target_policy="joint_max", training_ids=())
-    joint = nirs4all.predict_calibrated(record, new, rows_new)
-    np.testing.assert_allclose(_intervals(joint, 0.8)[1], new + _radius(residuals.max(1), 0.8), rtol=1e-12)
+    joint = nirs4all.predict_calibrated(record, nirs4all.predictions(new, rows_new))
+    np.testing.assert_allclose(interval(joint, 0.8).upper, new + _radius(residuals.max(1), 0.8), rtol=1e-12)
 
     labels = np.array(["a"] * 12 + ["b"] * 18)
     order = rng.permutation(30)
     for rows in (np.arange(30), order):
         record = nirs4all.calibrate_predictions(
             truth[rows, 1], predicted[rows, 1], [f"c{i}" for i in rows], coverages=0.8, group_by="site", groups={"site": labels[rows]}, training_ids=())
-        grouped = nirs4all.predict_calibrated(record, new[:, 1], rows_new, groups={"site": list("abab")})
+        grouped = nirs4all.predict_calibrated(record, nirs4all.predictions(new[:, 1], rows_new, metadata={"site": list("abab")}))
         want = new[:, 1] + [_radius(residuals[labels == site, 1], 0.8) for site in "abab"]
-        np.testing.assert_allclose(_intervals(grouped, 0.8)[1], want, rtol=1e-12)
+        np.testing.assert_allclose(interval(grouped, 0.8).upper, want, rtol=1e-12)
 
     record = nirs4all.calibrate_predictions(truth[:, 0], predicted[:, 0], names, coverages=0.8, training_ids=())
-    with pytest.raises(RuntimeError, match="used to calibrate: c7"):
-        nirs4all.predict_calibrated(record, new[:, 0], ["n0", "c7", "n2", "n3"])
+    with pytest.raises(ValueError, match="used to calibrate: c7"):
+        nirs4all.predict_calibrated(record, nirs4all.predictions(new[:, 0], ["n0", "c7", "n2", "n3"]))
 
 
 def _explicit_tuning(pipeline: list[Any], data: tuple[Any, ...], x: np.ndarray, y: np.ndarray, workspace: Path) -> Any:
@@ -765,14 +765,14 @@ def test_tuning_on_explicit_arrays_scores_the_declared_cohort(tmp_path: Path) ->
     def predict(alpha: float, rows: slice) -> np.ndarray:
         return Ridge(alpha).fit(scaler.transform(x[:14]), y[:14]).predict(scaler.transform(x[rows]))
 
-    trials = result.searches[0]["trials"]
+    trials = searches(result)[0]["trials"]
     assert len({trial["params"]["model.alpha"] for trial in trials}) > 1
     for trial in trials:
         np.testing.assert_allclose(trial["score"], np.sqrt(np.mean((predict(trial["params"]["model.alpha"], slice(14, 20)) - y[14:20]) ** 2)), rtol=1e-10)
     best = min(trials, key=lambda trial: trial["score"])
-    assert result.tuning_best_value == best["score"] and result.tuning_best_params == best["params"]
-    (row,) = result.predictions.filter_predictions(partition="test", fold_id="final")
-    np.testing.assert_allclose(np.ravel(row["y_pred"]), predict(best["params"]["model.alpha"], slice(20, None)), rtol=1e-10)
+    assert result.best.search["score"] == best["score"] and result.best.search["params"] == best["params"]
+    (row,) = lines(result, partition="test", fold="refit")
+    np.testing.assert_allclose(np.ravel(row["predicted"]), predict(best["params"]["model.alpha"], slice(20, None)), rtol=1e-10)
 
 
 # The oracle itself ----------------------------------------------------------
@@ -796,7 +796,7 @@ def test_oracle_detects_deliberate_errors(name: str, tmp_path: Path) -> None:
         row["values"][[0, 1]] = row["values"][[1, 0]]
 
     def in_sample(data: list[dict[str, Any]]) -> None:
-        row, final = find(data, "val", "fold0"), find(data, "train", "final")
+        row, final = find(data, "cv", "fold0"), find(data, "train", "refit")
         row["values"][0] = final["values"][final["index"] == row["index"][0]][0]
 
     def other_fold(data: list[dict[str, Any]]) -> None:
@@ -805,26 +805,26 @@ def test_oracle_detects_deliberate_errors(name: str, tmp_path: Path) -> None:
     def reverse_variants(data: list[dict[str, Any]]) -> None:
         best, *others = (group for group in _variants(data, len(folds)))
         for key in best:
-            if key[0] == "val":
+            if key[0] == "cv":
                 rows_of_key = [best[key], others[0][key], others[1][key]]
                 for row, value in zip(rows_of_key, [row["values"].copy() for row in reversed(rows_of_key)], strict=True):
                     row["values"] = value
 
     def drop_variant(data: list[dict[str, Any]]) -> None:
-        lost = next(row["variant"] for row in data if row["variant"] != find(data, "test", "final")["variant"])
+        lost = next(row["variant"] for row in data if row["variant"] != find(data, "test", "refit")["variant"])
         data[:] = [row for row in data if row["variant"] != lost]
 
     alterations: dict[str, tuple[Callable[[list[dict[str, Any]]], Any], str]] = {
-        "two validation rows exchanged": (lambda data: swap(find(data, "val", "fold0")), "validation"),
-        "two out-of-fold rows exchanged": (lambda data: swap(find(data, "val", "avg")), "oof"),
+        "two validation rows exchanged": (lambda data: swap(find(data, "cv", "fold0")), "validation"),
+        "two out-of-fold rows exchanged": (lambda data: swap(find(data, "cv", "folds")), "oof"),
         "in-sample value used as validation": (in_sample, "validation"),
         "wrong fold model": (other_fold, "test"),
-        "one tiny change": (lambda data: find(data, "val", "fold1")["values"].__iadd__(1e-6), "validation"),
-        "wrong sample identity": (lambda data: find(data, "val", "fold0")["index"].__setitem__(0, find(data, "val", "fold1")["index"][0]), "validation rows"),
-        "score off by 1e-5": (lambda data: find(data, "val", "avg")["scores"].__setitem__("val", find(data, "val", "avg")["scores"]["val"] + 1e-5), "oof score"),
-        "fold model instead of the refit": (lambda data: find(data, "test", "final").__setitem__("values", find(data, "test", "fold0")["values"][np.argsort(find(data, "test", "fold0")["index"])]), "refit test"),
-        "wrong target": (lambda data: find(data, "val", "fold0")["truth"].__iadd__(1), "validation targets"),
-        "average without one fold": (lambda data: find(data, "test", "avg").__setitem__("values", find(data, "test", "fold0")["values"].copy()), "test average"),
+        "one tiny change": (lambda data: find(data, "cv", "fold1")["values"].__iadd__(1e-6), "validation"),
+        "wrong sample identity": (lambda data: find(data, "cv", "fold0")["index"].__setitem__(0, find(data, "cv", "fold1")["index"][0]), "validation rows"),
+        "score off by 1e-5": (lambda data: find(data, "cv", "folds").__setitem__("score", find(data, "cv", "folds")["score"] + 1e-5), "oof score"),
+        "fold model instead of the refit": (lambda data: find(data, "test", "refit").__setitem__("values", find(data, "test", "fold0")["values"][np.argsort(find(data, "test", "fold0")["index"])]), "refit test"),
+        "wrong target": (lambda data: find(data, "cv", "fold0")["truth"].__iadd__(1), "validation targets"),
+        "average without one fold": (lambda data: find(data, "test", "average").__setitem__("values", find(data, "test", "fold0")["values"].copy()), "test average"),
         "losing variant selected": (reverse_variants, "winner"),
         "variant missing": (drop_variant, "variants"),
     }

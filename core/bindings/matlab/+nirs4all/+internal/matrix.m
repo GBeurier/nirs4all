@@ -7,5 +7,5 @@ if any(isinf(X(:))), error('nirs4all:Argument', '%s has an infinite value: write
 if isa(X, 'int64') || isa(X, 'uint64')
     if any(abs(double(X(:))) >= 2^53), error('nirs4all:Argument', '%s has an integer of 2^53 or more, which a double rounds', what); end
 end
-X = double(X);
+X = full(double(X));
 end

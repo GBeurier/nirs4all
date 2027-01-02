@@ -44,7 +44,7 @@ def test_each_step_of_python_fits_once_for_each_fold_and_never_in_a_prediction(t
     assert sorted(CALLS) == sorted(once)
     file = result.export(tmp_path / "model.n4a")
     CALLS.clear()
-    np.testing.assert_allclose(nirs4all.predict(file, X[:4]).y_pred, result.final["y_pred"][:4], atol=1e-9)
+    np.testing.assert_allclose(nirs4all.predict(file, X[:4]).predicted, result.best.predictions("test").predicted[:4], atol=1e-9)
     assert CALLS == []
 
 
@@ -84,7 +84,7 @@ def test_a_failing_candidate_leaves_the_global_generators_as_they_were(tmp_path)
     expected = random.random(), np.random.random()
     random.seed(7), np.random.seed(7)
     result = nirs4all.run([KFold(3), {"model": {"_or_": [Draws(alpha=10.0), Draws(alpha=0.1)]}}], (X, Y), workspace_path=tmp_path, **QUIET)
-    assert any("too large" in text for text in result.warnings) and result.final is not None
+    assert any("too large" in text for text in result.warnings) and result.best.refitted
     assert (random.random(), np.random.random()) == expected
 
 

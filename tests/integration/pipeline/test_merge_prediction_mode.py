@@ -96,8 +96,8 @@ class TestFeatureMergePredictionMode:
 
         new_data = create_new_prediction_data()
         expected = make_pipeline(make_union(roles.SNV(), roles.MSC()), Ridge(alpha=1.0)).fit(*_part(dataset, "train")).predict(_part(new_data, "test")[0])
-        np.testing.assert_allclose(np.ravel(nirs4all.predict(result.final, new_data).y_pred), expected, rtol=1e-6)
-        np.testing.assert_allclose(np.ravel(predict_stored(workspace_path, result.run_id, new_data).y_pred), expected, rtol=1e-6)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(result.best, new_data).predicted), expected, rtol=1e-6)
+        np.testing.assert_allclose(np.ravel(predict_stored(workspace_path, result.best.run, new_data).predicted), expected, rtol=1e-6)
 
 class TestPredictionMergePredictionMode:
     """Test prediction merge (stacking) train → predict roundtrip."""
@@ -132,8 +132,8 @@ class TestPredictionMergePredictionMode:
 
         result = nirs4all.run(pipeline, dataset, workspace_path=workspace_path, verbose=0)
 
-        replay = predict_stored(workspace_path, result.run_id, _part(dataset, "test")[0])
-        np.testing.assert_allclose(np.ravel(replay.y_pred), np.ravel(result.final["y_pred"]), rtol=1e-9)
+        replay = predict_stored(workspace_path, result.best.run, _part(dataset, "test")[0])
+        np.testing.assert_allclose(np.ravel(replay.predicted), np.ravel(result.best.predictions("test").predicted), rtol=1e-9)
 
 
 class TestMixedMergePredictionMode:
@@ -172,8 +172,8 @@ class TestMixedMergePredictionMode:
 
         result = nirs4all.run(pipeline, dataset, workspace_path=workspace_path, verbose=0)
 
-        replay = predict_stored(workspace_path, result.run_id, _part(dataset, "test")[0])
-        np.testing.assert_allclose(np.ravel(replay.y_pred), np.ravel(result.final["y_pred"]), rtol=1e-9)
+        replay = predict_stored(workspace_path, result.best.run, _part(dataset, "test")[0])
+        np.testing.assert_allclose(np.ravel(replay.predicted), np.ravel(result.best.predictions("test").predicted), rtol=1e-9)
 
 
 class TestMergeWithBranching:

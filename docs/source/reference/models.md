@@ -217,6 +217,8 @@ Classifiers:
 `KOPLS`, `KernelPLS` and `LWPLS` need their training rows to predict, so the rows
 are written in every exported model. A run refuses them until you accept this
 with `{"model": roles.LWPLS(n_neighbors=30), "allow_training_rows_in_artifact": True}`.
+The same option goes beside any other Methods step whose fitted state holds
+training rows.
 
 To select wavelength intervals, put a selector such as `roles.IntervalSelect()`,
 `roles.BiPLS()` or `roles.SiPLS()` before the model. See

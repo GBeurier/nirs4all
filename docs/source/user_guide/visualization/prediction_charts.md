@@ -1,86 +1,94 @@
 # Charts of Results
 
-`chart` draws the results of a run. Nirs4all Core computes the numbers of each chart, so Python, R, the
-browser and the command line show the same ones.
+The results draw themselves: call `chart` on a selection of models, on one model, or on predictions. Each language draws the
+same numbers.
 
 ```python
 import nirs4all
-from nirs4all import chart
 
-result = nirs4all.run(pipeline, "sample_data/regression.yaml")
-drawn = chart("top_models", result, k=3)
-drawn.save("top_models.svg")
+result = nirs4all.run(pipeline, "sample_data/regression.yaml", random_state=1)
+
+result.best.chart("measured_predicted", file="best.svg")          # one model
+result.models.chart("top_models", n=3, file="top_models.svg")     # several models
+result.best.predictions("test").chart("residuals")                # the rows that you choose
 ```
 
 ![Top models](../../assets/top_models.png)
 
-The first argument is the name of the chart, the second one a result of `nirs4all.run`,
-or an experiment of a workspace: `open_workspace(path).experiment(run_id)`. A result of several recipes or datasets shows
-the models of all of them, and `pipeline_diagram` the best one. The third argument keeps one dataset:
-`chart("top_models", result, "wheat")`.
+Select first, then draw: `result.models.filter(dataset="wheat").chart("score_heatmap")`.
 
 | Name | Shows |
 | --- | --- |
-| `top_models` | Predicted against observed values and residuals of the best models |
-| `observed_predicted` | Predicted against observed values |
-| `residuals` | Predicted minus observed values |
-| `confusion_matrix` | Observed rows and predicted columns, for classification |
-| `score_heatmap` | One score for each pair of models, datasets, steps, folds, ... |
-| `score_distribution` | A histogram of the scores, with their mean and median |
-| `candlestick` | The range, the quartiles and the mean of the scores of each model, or of each value of `x` |
+| `measured_predicted` | Predicted against measured values |
+| `residuals` | Predicted minus measured values, along the predicted ones. `x="measured"` changes the axis |
+| `top_models` | Both of them, for the best models |
+| `confusion_matrix` | Measured classes in the rows and predicted classes in the columns |
+| `score_heatmap` | One score for each pair of models, datasets, preprocessings, folds or parameters |
+| `score_distribution` | A histogram of the scores |
+| `candlestick` | The range, the quartiles and the mean of the scores of each group |
+| `score_bars` | One bar for each model, the best first |
 | `branch_summary` | A table of the scores of each branch |
-| `pipeline_diagram` | The steps, branches, merges and models of the run, with their rows, columns and scores |
-| `preprocessing_planes`, `preprocessing_measures`, `dataset_distances` | Preprocessings: see [Compare preprocessings](#compare-preprocessings) |
-| `spectra`, `spectral_distribution`, `folds`, `targets`, `exclusion_chart` | A dataset: see [Charts of a dataset](#charts-of-a-dataset) |
+| `pipeline_diagram` | The steps, branches and merges of the run of the best model |
+| `folds`, `targets` | The folds and the measured values of this run |
+
+Predictions have `measured_predicted`, `residuals`, `top_models` and `confusion_matrix`.
+
+`nirs4all.chart` draws what is not a result: see [Charts of a dataset](#charts-of-a-dataset) and
+[Compare preprocessings](#compare-preprocessings).
 
 ## Save, show or change a chart
 
 ```python
-drawn.save("chart.svg")     # Or .png: the picture of Core
-figure = drawn.figure()     # A matplotlib figure of the same numbers, to show or to change
+drawn = result.models.chart("top_models", n=3)
+drawn.save("chart.svg")     # or .png
+figure = drawn.figure()     # a matplotlib figure of the same numbers, to show or to change
 figure.axes[0].set_title("Protein")
 figure.savefig("chart.pdf")
-drawn.description           # The numbers, axes, units and colours, as a dictionary
+drawn.description           # the numbers, axes, units and colours, as a dictionary
 ```
 
-A notebook shows the picture when a cell ends with `drawn`. `drawn.figure()` explicitly requests the built-in matplotlib view.
+A notebook shows the picture when a cell ends with `drawn`.
 
 ## Choose what is shown
 
-| Option | Values | Default |
+| Option | Values | Without it |
 | --- | --- | --- |
-| `metric` | A metric that the run stores: `"rmse"`, `"r2"`, `"mae"` and `"mse"`, or `"balanced_accuracy"`, `"accuracy"` and `"f1"` | The metric of the run |
-| `rank_partition` | The partition that ranks the models: `"train"`, `"val"`, `"test"` | `"val"` |
-| `partition` | The partition to show | Depends on the chart |
-| `scope` | `"refit"`: models trained on all training rows. `"cv"`: models of the folds. `"average"`: averages over the folds. `"all"` | The refitted models when the run has them |
-| `k` | The number of models | 5 |
-| `dataset`, `model` | Show one dataset or one model | All |
+| `partition` | One or several of `"cv"`, `"validation"`, `"test"`, `"train"` | All those that the model has. A confusion matrix shows the test rows, or else those of the cross-validation |
+| `score` | A score, such as `"cv.r2"`. `score_bars` and `score_distribution` take a list | The score that chose |
+| `n` | The number of models | 1 for `measured_predicted` and `residuals` when nothing is selected, else 5 |
+| `by` | The score that ranks the models | The order of the selection |
+| `each` | One panel, or `n` models, for each value of a field, such as `"dataset"` | |
+| `x`, `y` | The axes of `score_heatmap`: a field of a model (`"name"`, `"preprocessings"`, `"dataset"`, `"branch"`, `"params.n_components"`), `"fold"`, `"partition"` or `"target"`. `candlestick` uses `x` only | `"name"` for `y` |
+| `cell` | How a cell of a heatmap joins its scores: `"mean"`, `"median"`, `"best"`, `"worst"` | `"mean"` |
+| `show` | `"value"` or `"relative"`: the position between the worst and the best one. For a confusion matrix, the percentage of the measured class | `"value"` |
+| `scale` | The colours go over `"all"` the chart, each `"column"` or each `"row"` | `"all"` |
+| `order` | The order of the rows of a heatmap: `"name"`, `"mean"`, `"median"`, or a column | `"name"` |
+| `folds` | `True`: each fold is one score, in `score_distribution`, `candlestick` and `branch_summary` | `False` |
 | `bins` | The number of bars of a histogram | 20 |
-| `x`, `y` | The axes of a heatmap: `"dataset"`, `"model"`, `"steps"`, `"config"`, `"variant"`, `"fold"`, `"partition"`, `"branch"`. `candlestick` uses `x` only | `"model"`, `"dataset"` |
-| `aggregate` | How a cell of a heatmap joins its scores: `"mean"`, `"median"`, `"best"`, `"worst"` | `"mean"` |
+| `clip` | Leaves out of the axis the scores farther than this number of interquartile ranges from the quartiles | 1.5 |
+| `style` | `{"colors": {"test": "#d62728"}, "legend": False}` | |
 
 An unknown option is refused, with the list of the known ones.
 
-Keep `rank_partition="val"`: a model chosen on the test rows looks better than it is.
+Rank by a `cv` score: a model chosen on the test rows looks better than it is.
 
-Each variant of a sweep and each branch has its own panel. When two of them have the same model name, the
-title adds what tells them apart, for example `PLSRegression [SNV > Detrend]`.
+When two models have the same name, the title adds what tells them apart, for example their preprocessing.
 
 ```python
-# Test rows of the three best models by R2 on validation
-chart("top_models", result, k=3, metric="r2", partition="test")
+# The test rows of the three best models, ranked by the R2 of the cross-validation
+result.models.sort("cv.r2").chart("top_models", n=3, partition="test")
 
-# Models and preprocessing steps
-chart("score_heatmap", result, x="model", y="steps")
+# Preprocessings and numbers of components
+result.models.chart("score_heatmap", x="params.n_components", y="preprocessings")
 
 # Models and folds
-chart("score_heatmap", result, x="model", y="fold", scope="cv")
+result.models.chart("score_heatmap", x="fold", y="name")
 
-# The scores of all folds
-chart("score_distribution", result, metric="r2", scope="cv")
+# The scores of all the folds
+result.models.chart("score_distribution", score="cv.r2", folds=True)
 
 # The spread of the fold scores of each model
-chart("candlestick", result, scope="cv", partition="val")
+result.models.chart("candlestick", folds=True)
 ```
 
 ![Scores by fold](../../assets/score_heatmap.png)
@@ -129,8 +137,8 @@ A distance is measured on the `components` common components: it does not count 
 ## The diagram of a run
 
 ```python
-chart("pipeline_diagram", result).save("pipeline.svg")
-chart("branch_summary", branched, scope="cv", partition="val")
+result.best.chart("pipeline_diagram", file="pipeline.svg")
+branched.models.chart("branch_summary", folds=True)
 ```
 
 Each box shows the shape after a step. For the summary, `branched` is a run with a model in each branch.
@@ -144,27 +152,25 @@ Each box shows the shape after a step. For the summary, `branched` is a run with
 For a classification run `classes`, the axes show the class names.
 
 ```python
-chart("confusion_matrix", classes, k=4)
+classes.models.chart("confusion_matrix", n=4)
+classes.best.chart("confusion_matrix", show="relative")
 ```
 
 ![Confusion matrix](../../assets/confusion_matrix.png)
 
-The matrix counts the test rows of the final model. A run without test rows shows the validation predictions of all its folds.
-With `scope="cv"` it shows one fold, which the title names.
+The matrix counts the test rows of the refit. A run without test rows shows the cross-validation predictions of all its folds.
+`partition="cv"` asks for these.
 
 ## Several scans of a sample
 
-For a run `scans` with a `sample_id` column, join the predictions of each sample before drawing.
+For a run `scans` whose dataset declares its repetitions, join the predictions of each sample before you draw:
 
 ```python
-chart("top_models", scans, by_repetition="sample_id")
+scans.models.average_scans().chart("top_models")
 ```
 
-Use `by_repetition=True` to join the repetitions declared by the dataset. With either form,
-`repetition_method` is `"mean"`, `"median"` or `"vote"`, and `repetition_exclude_outliers=True` leaves out the
-scans that are far from the others. By default the method is that of the run, for every column: the one declared by the dataset,
-else for classes the vote when the dataset declares repetitions, else the mean. For classes, `"mean"` takes the largest mean
-probability. In a heatmap, `aggregate` combines the scores in each cell.
+`average_scans(by="sample_id")` names the metadata column when the dataset does not declare it. {doc}`/user_guide/data/aggregation`
+has the other options.
 
 ## Charts of a dataset
 
@@ -182,7 +188,7 @@ By default `folds` shows the folds of the dataset. Give the recipe and the same 
 spectra sees the preprocessing steps before it.
 
 ```python
-preview = chart("folds", dataset=dataset, pipeline=recipe, random_state=7)
+preview = chart("folds", dataset=dataset, pipeline=pipeline, random_state=7)
 for fold in preview.description["folds"]:
     print(fold["fold_id"], fold["train_sample_ids"], fold["validation_sample_ids"])
 ```
@@ -225,14 +231,13 @@ extension, `.svg()` or `.png()` that you ask for. Recipe pictures use the return
 for a figure. If drawing fails, the warning names the renderer and the run keeps its results.
 Only draw descriptions from a trusted source.
 
-To work directly with the rows of the run, use `result.filter()`:
+The charts of results take `renderer` too: `result.best.chart("residuals", renderer=draw)`.
+
+To draw with your own tools, take the numbers from a table:
 
 ```python
-import pandas as pd
-
-rows = result.filter(partition="val", fold_id="avg")
-table = pd.DataFrame({"model": row["model_name"], "rmse": row["scores"]["val"]["rmse"]} for row in rows)
-table.boxplot(column="rmse", by="model")
+table = result.models.folds()                       # one line for each fold of each model
+table.boxplot(column="cv.rmse", by="model")
 ```
 
 ```{seealso}

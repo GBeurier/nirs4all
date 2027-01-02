@@ -3,8 +3,13 @@
 //! scikit-learn (`conformance/tools/derive_composition_scenarios.py`).
 use nirs4all::n4a::*;
 use nirs4all::n4a_owner_native::*;
+use nirs4all::request;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+
+#[path = "../src/test_fixture.rs"]
+#[allow(dead_code)]
+mod test_fixture;
 
 fn library() -> std::path::PathBuf {
     std::env::var_os("N4M_LIBRARY_PATH")
@@ -101,16 +106,16 @@ fn runtime<T>(run: impl FnOnce(NativeRuntime<'_>) -> T) -> T {
 
 struct Trained {
     container: OwnedN4a,
-    outcome: Value,
+    outcome: std::sync::Arc<dag_ml_core::TrainingOutcome>,
 }
 
 fn train(steps: Value, record: &Value) -> Trained {
-    let request = json!({"dataset": record, "pipeline": steps});
+    let request = test_fixture::request(json!({"dataset": record, "pipeline": steps}));
     let run = nirs4all::pipeline_workflow::run(&request, "spectra", &library(), "run:first");
-    let mut run = run.unwrap().record;
+    let model = run.unwrap().model(None).unwrap();
     Trained {
-        container: recipe_archive(&run, N4aMemoryBudget::default()).unwrap(),
-        outcome: run["training_outcome"].take(),
+        container: recipe_archive(&model, N4aMemoryBudget::default()).unwrap(),
+        outcome: model.outcome.unwrap(),
     }
 }
 
@@ -132,7 +137,7 @@ fn retrain(
         let request = NativeRetrainRequest {
             random_state: None,
             mode,
-            record: &serde_json::to_vec(record).unwrap(),
+            record: &test_fixture::dataset(record),
             runtime,
             run_id: "run:again",
             container_id: "again",
@@ -167,11 +172,11 @@ fn refusal(source: &OwnedN4a, record: &Value, new_model: Option<Value>) -> Strin
 fn predict(container: &OwnedN4a, dtype: &str) -> Value {
     let mut query = record(&scenario!("data/composition.query.json"), "predict");
     query["dataset"]["sources"][0]["array"]["dtype"] = json!(dtype);
-    let bytes = serde_json::to_vec(&query).unwrap();
+    let query = test_fixture::dataset(&query);
     runtime(|runtime| {
         let action = NativeActionRequest {
             entrypoint: "predict-external",
-            record: &bytes,
+            record: &query,
             source_id: "spectra",
             partition: "predict",
             request_id: "request:transfer",
@@ -276,8 +281,8 @@ fn a_transfer_fits_the_selected_configuration_on_the_training_rows() {
     choice["model"]["params"]["alpha"] = json!({"_or_": [900.0, 1.0, 50.0]});
     let source = train(json!([scale(), choice]), &old());
     assert_ne!(
-        source.outcome["selected_variant_id"],
-        source.outcome["effective_plan"]["variants"][0]["variant_id"]
+        source.outcome.selected_variant_id,
+        source.outcome.effective_plan.variants[0].variant_id
     );
     let moved = transfer(&source.container, &new());
     assert_close(&values(&moved.container), &expected);
@@ -394,11 +399,11 @@ fn a_model_of_text_classes_gives_the_names_back() {
     let answer = |container: &OwnedN4a| {
         let mut query = record(&scenario!("data/composition.query.json"), "predict");
         query["dataset"]["task_type"] = json!("classification");
-        let bytes = serde_json::to_vec(&query).unwrap();
+        let query = test_fixture::dataset(&query);
         let predicted = runtime(|runtime| {
             let action = NativeActionRequest {
                 entrypoint: "predict-external",
-                record: &bytes,
+                record: &query,
                 source_id: "spectra",
                 partition: "predict",
                 request_id: "request:text",
@@ -493,7 +498,7 @@ fn what_a_transfer_cannot_do_is_refused() {
         assert!(found.contains(reason), "{found}");
     }
     for (mode, step, reason) in [
-        ("finetune", None, "mode must be full or transfer"),
+        ("finetune", None, "mode must be full, model or transfer"),
         ("full", Some(ridge(9.0)), "new_model needs mode transfer"),
     ] {
         let message = retrain(&source, &new(), mode, step).err().unwrap();

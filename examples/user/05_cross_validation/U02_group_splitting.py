@@ -115,7 +115,7 @@ result_groupkfold = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nGroupKFold CV balanced accuracy {result_groupkfold.cv_best_score:.1%}")
+print(f"\nGroupKFold CV balanced accuracy {result_groupkfold.best.score('cv.balanced_accuracy'):.1%}")
 print("Note: Each validation fold holds out complete sample_id groups.")
 
 # =============================================================================
@@ -149,7 +149,7 @@ result_strat_group = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nStratifiedGroupKFold CV balanced accuracy {result_strat_group.cv_best_score:.1%}")
+print(f"\nStratifiedGroupKFold CV balanced accuracy {result_strat_group.best.score('cv.balanced_accuracy'):.1%}")
 print("Note: Stratification approximates class proportions subject to group boundaries.")
 
 # =============================================================================
@@ -188,7 +188,7 @@ result_auto = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nKFold + repetition CV balanced accuracy {result_auto.cv_best_score:.1%}")
+print(f"\nKFold + repetition CV balanced accuracy {result_auto.best.score('cv.balanced_accuracy'):.1%}")
 
 # =============================================================================
 # Section 5: ShuffleSplit with repetition
@@ -219,7 +219,7 @@ result_shuffle_group = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nShuffleSplit + repetition CV balanced accuracy {result_shuffle_group.cv_best_score:.1%}")
+print(f"\nShuffleSplit + repetition CV balanced accuracy {result_shuffle_group.best.score('cv.balanced_accuracy'):.1%}")
 
 # =============================================================================
 # Section 6: StratifiedKFold with repetition
@@ -248,7 +248,7 @@ result_strat_auto = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nStratifiedKFold + repetition CV balanced accuracy {result_strat_auto.cv_best_score:.1%}")
+print(f"\nStratifiedKFold + repetition CV balanced accuracy {result_strat_auto.best.score('cv.balanced_accuracy'):.1%}")
 
 # =============================================================================
 # Section 7: Comparison Without vs With Group Splitting
@@ -291,10 +291,10 @@ result_with_group = nirs4all.run(
 # Compare the held-out folds. Both final models can see the same training
 # rows during refit, so their test scores cannot diagnose leakage in CV.
 print("\nCV balanced accuracy")
-print(f"   Without group splitting  {result_no_group.cv_best_score:.1%}")
-print(f"   With group splitting     {result_with_group.cv_best_score:.1%}")
+print(f"   Without group splitting  {result_no_group.best.score('cv.balanced_accuracy'):.1%}")
+print(f"   With group splitting     {result_with_group.best.score('cv.balanced_accuracy'):.1%}")
 
-if result_no_group.cv_best_score > result_with_group.cv_best_score:
+if result_no_group.best.score("cv.balanced_accuracy") > result_with_group.best.score("cv.balanced_accuracy"):
     print("Sharing specimens across folds may inflate the ungrouped score.")
 
 # =============================================================================

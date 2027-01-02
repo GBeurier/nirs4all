@@ -7,7 +7,7 @@ origin:
   ref: Two penalties on the same folds
 route: native
 data: data/composition_batches_12x3.record.json
-operations: [fit, models, diagram]
+operations: [fit, diagram]
 recipe:
   datasets: 1
   chart_dataset: catalog
@@ -20,7 +20,7 @@ recipe:
 expect:
   outcome: run
   batch:
-    pipelines: [first, second]
+    runs: [first, second]
     models: 2
-    cv_score: 0.4040488262021628
+    best: {cv.rmse: 0.4040488262021628, test.rmse: null}
     diagram: standard_scale

@@ -3,6 +3,11 @@ use std::sync::Arc;
 
 use super::*;
 use crate::methods::MethodsCohort;
+use dag_ml_core::training::PredictionSource;
+use dag_ml_data_crate::Codes;
+use indexmap::IndexMap;
+use nirs4all_io_core::dataset::Column;
+
 /// A refusal of the library of Methods, or of the rows given to a fitted model.
 #[derive(Debug)]
 pub struct MethodsError(pub(super) String);
@@ -19,24 +24,6 @@ pub(super) fn methods_error(detail: impl std::fmt::Display) -> MethodsError {
     MethodsError(detail.to_string())
 }
 
-pub(crate) fn matrix_from_rows(
-    rows: Vec<Vec<f64>>,
-    label: &str,
-) -> Result<NumericMatrix, MethodsError> {
-    let row_count = rows.len();
-    let columns = rows.first().map(Vec::len).unwrap_or(0);
-    if row_count == 0 || columns == 0 || rows.iter().any(|row| row.len() != columns) {
-        return Err(methods_error(format!(
-            "DAG-ML rejected {label}: expected a non-empty rectangular matrix"
-        )));
-    }
-    Ok(NumericMatrix {
-        values: rows.into_iter().flatten().collect(),
-        rows: row_count,
-        cols: columns,
-    })
-}
-
 pub(super) fn require_exactly_one_matrix_data_requirement(
     count: usize,
 ) -> Result<(), MethodsError> {
@@ -49,15 +36,15 @@ pub(super) fn require_exactly_one_matrix_data_requirement(
 }
 
 /// New rows of one feature matrix.
-pub(crate) struct MatrixRows<'a> {
+pub(crate) struct MatrixRows {
     pub sample_ids: Vec<String>,
     /// The independent unit of each row.
     pub units: Option<Vec<String>>,
     /// The group of each row, for a model that reads it.
     pub groups: Option<Vec<String>>,
     pub x: NumericMatrix,
-    /// The text columns that a branch reads.
-    pub metadata: Option<&'a serde_json::Value>,
+    /// The columns that a branch reads, as texts.
+    pub metadata: IndexMap<String, Column>,
     /// The targets of the model, when they are not those of its output.
     pub target_names: Option<Vec<String>>,
     pub request_id: String,
@@ -97,24 +84,28 @@ pub(crate) fn matrix_sample_ids(
 /// The rows of a matrix under each data requirement of a validated package.
 pub(crate) fn matrix_cohort(
     package: &PortablePredictorPackage,
-    rows: MatrixRows<'_>,
+    rows: MatrixRows,
     product_pipeline: bool,
 ) -> Result<MethodsCohort, MethodsError> {
     let [binding] = package.output_bindings.as_slice() else {
         return Err(methods_error("a prediction from a matrix needs one output"));
     };
-    if binding.prediction_source != dag_ml_core::training::PredictionSource::FinalRefit
+    // The final model, or those of the folds of a run without a refit.
+    let fitted = [PredictionSource::FinalRefit, PredictionSource::CvEnsemble];
+    if !fitted.contains(&binding.prediction_source)
         || (binding.prediction_kind != PredictionKind::RegressionPoint
             && !(product_pipeline && binding.prediction_kind == PredictionKind::ClassLabel))
     {
         return Err(methods_error(
-            "a prediction from a matrix needs one final model that gives values or classes",
+            "a prediction from a matrix needs a fitted model that gives values or classes",
         ));
     }
     let x = rows.x;
     let sample_ids = matrix_sample_ids(rows.sample_ids, x.rows)?;
 
-    let columns = serde_json::json!({ "metadata": rows.metadata });
+    let columns = rows.metadata.iter();
+    let columns = columns.map(|(name, cells)| (name, cells.texts()));
+    let columns = columns.collect::<Vec<(&String, Codes)>>();
     let relations = Shared::from(SampleRelationSet {
         records: sample_ids
             .iter()
@@ -126,8 +117,9 @@ pub(crate) fn matrix_cohort(
                     ))
                 })?;
                 let mut relation = SampleRelation::new(observation_id, sample_id.clone());
-                relation.metadata =
-                    nirs4all_io_core::public_dataset::metadata_row(&columns, row).collect();
+                let cells = columns.iter();
+                let cells = cells.map(|(name, texts)| ((*name).clone(), texts.text(row).into()));
+                relation.metadata = cells.collect();
                 if let Some(groups) = &rows.groups {
                     let group =
                         dag_ml_core::GroupId::new(groups[row].as_str()).map_err(|error| {

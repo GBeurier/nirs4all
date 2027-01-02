@@ -21,6 +21,7 @@ from sklearn.pipeline import make_pipeline, make_union
 from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
 
 import nirs4all
+from tests._core_reads import lines
 
 pytestmark = [pytest.mark.parity]
 
@@ -66,23 +67,23 @@ def test_step_between_models_is_learned_in_each_fold_of_the_second_model(tmp_pat
     pipeline = [_CV, {"model": PLSRegression(n_components=2)}, step, {"model": _RIDGE}]
     with nirs4all.run(pipeline, (x, y, {"train": _TRAIN}), workspace_path=tmp_path,
                       save_artifacts=False, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions()
-        best = result.cv_best
+        rows = lines(result)
+        best = result.best
     errors = {}
     for model in models:
-        shown = {(row["partition"], str(row["fold_id"])): row for row in rows if row["model_name"] == model}
+        shown = {(row["partition"], str(row["fold"])): row for row in rows if row["name"] == model}
         oof = np.full(_TRAIN, np.nan)
         for fold, (train, validation) in enumerate(folds):
-            row = shown["val", f"fold{fold}"]
-            samples = np.asarray(row["sample_indices"])
+            row = shown["cv", f"fold{fold}"]
+            samples = np.asarray(row["positions"])
             assert sorted(samples) == sorted(validation)
             oof[samples] = predict(model, train, samples)
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), oof[samples], rtol=0, atol=1e-5)
+            np.testing.assert_allclose(np.ravel(row["predicted"]), oof[samples], rtol=0, atol=1e-5)
         errors[model] = np.sqrt(np.mean((y[:_TRAIN] - oof) ** 2))
-        assert shown["val", "avg"]["val_score"] == pytest.approx(errors[model], abs=1e-5)
-        final = shown["test", "final"]
-        assert sorted(final["sample_indices"]) == list(range(_TRAIN, _ROWS))
-        expected = predict(model, np.arange(_TRAIN), np.asarray(final["sample_indices"]))
-        np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=0, atol=1e-5)
-    assert best["model_name"] == min(errors, key=errors.__getitem__)
-    assert best["val_score"] == pytest.approx(min(errors.values()), abs=1e-5)
+        assert shown["cv", "folds"]["score"] == pytest.approx(errors[model], abs=1e-5)
+        final = shown["test", "refit"]
+        assert sorted(final["positions"]) == list(range(_TRAIN, _ROWS))
+        expected = predict(model, np.arange(_TRAIN), np.asarray(final["positions"]))
+        np.testing.assert_allclose(np.ravel(final["predicted"]), expected, rtol=0, atol=1e-5)
+    assert best.name == min(errors, key=errors.__getitem__)
+    assert best.score() == pytest.approx(min(errors.values()), abs=1e-5)

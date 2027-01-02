@@ -9,7 +9,7 @@ function result = run(pipeline, dataset, varargin)
 %
 %   Options:
 %     name           a name for the recipe in the results
-%     random_state    the seed. By default the one of the recipe, or one that Core sets: see result.run
+%     random_state    the seed. By default the one of the recipe, or one that Core sets: see result.random_state
 %     refit          true, false for no final model, or struct('top_k', 3) for the three best variants. By default
 %                    what the recipe says, or true
 %     selection      the score that chooses the variant, as struct('metric', 'r2')
@@ -29,52 +29,69 @@ function result = run(pipeline, dataset, varargin)
 %     results_path    a folder that gets one folder with the results of each run
 %     test_data       a dataset with test rows, when DATASET has none
 %     source_id      the name of the one source to read: by default a recipe reads every source
+%     keep_predictions   'scores' keeps the predictions of the refitted models alone, 'default' adds those of the folds,
+%                    and 'all' those of the training rows of each fold
+%     keep_models    'refits', or 'all' to keep the models of the folds too: see the option predictor of nirs4all.predict
 %     prediction_names   names for the outputs of one fixed model that no target scores, as {'risk'} for a survival model
 %
-%   nirs4all.results reads the scores, nirs4all.predict predicts with the model, and nirs4all.export writes it.
+%   A metric, in selection, in refit, in tuning or in finetune_params of a step, is the name of one, or yours: a
+%   function of the measured and the predicted values, or an object with a method score(measured, predicted). Then
+%   direction says what is better, as struct('metric', @(y, p) max(abs(y - p)), 'direction', 'minimize').
+%
+%   RESULT has models, the best one, and the tables of the run: see help nirs4all.internal.Results. Its method predict predicts
+%   with the best model, export writes this model, and save keeps the results.
 %
 %   Example:
 %     X = randn(30, 20); y = X(:, 1) - X(:, 2);
 %     recipe = {nirs4all.operator('n4m:preprocessing.scatter.snv'), ...
 %         struct('model', nirs4all.operator('n4m:models.pls.pls_regression', 'n_components', 3))};
 %     result = nirs4all.run(recipe, struct('X', X, 'y', y));
-%     found = nirs4all.predict(result, X(1:3, :)); found.y_pred
+%     result.best.score('cv.rmse')
+%     found = result.predict(X(1:3, :)); found.predicted
 defaults = struct('name', '', 'session', [], 'random_state', [], 'refit', 'of the recipe', 'selection', [], 'tuning', [], 'n_jobs', [], ...
     'checkpoint', '', 'save_artifacts', true, 'workspace_path', '', 'save_charts', true, 'results_path', '', ...
-    'test_data', [], 'source_id', '', 'prediction_names', [], 'progress', []);
+    'test_data', [], 'source_id', '', 'prediction_names', [], 'progress', [], 'keep_predictions', 'default', 'keep_models', 'refits');
 o = nirs4all.internal.options(defaults, varargin);
 if ~isempty(o.session), o = nirs4all.internal.options(defaults, [o.session.options varargin]); end
-follow = struct(); if ~isempty(o.progress), follow.task = o.progress; end
-extra = struct('score_data', '', 'calibration_data', '');
+flags = nirs4all.internal.flags('pipeline'); follow = struct(); if ~isempty(o.progress), follow.task = o.progress; end
+extra = struct('score_data', '', 'calibration_data', '', 'test_data', '');
 if isfield(o.tuning, 'progress_callback')
     callback = o.tuning.progress_callback; follow.trials = @(found) callback(struct('checkpoint', found)); o.tuning = rmfield(o.tuning, 'progress_callback');
 end
 if ~isempty(o.tuning)
+    o.tuning = nirs4all.internal.withMetric(o.tuning);
     for part = {'score_data', 'calibration_data'}
-        if isfield(o.tuning, part{1}), extra.(part{1}) = nirs4all.internal.datasetText(o.tuning.(part{1})); o.tuning = rmfield(o.tuning, part{1}); end
+        if isfield(o.tuning, part{1}), [extra.(part{1}), flags] = nirs4all.internal.sent(o.tuning.(part{1}), flags); o.tuning = rmfield(o.tuning, part{1}); end
     end
     if isfield(o.tuning, 'storage'), o.tuning.storage = nirs4all.internal.fullPath(o.tuning.storage); end
 end
-datasets = {dataset}; if iscell(dataset), datasets = dataset; end
-refit = ''; if ~isequal(o.refit, 'of the recipe'), refit = nirs4all.internal.toJSON(o.refit); end
+if ~isempty(o.test_data), [extra.test_data, flags] = nirs4all.internal.sent(o.test_data, flags); end
+items = {dataset}; if iscell(dataset), items = dataset(:).'; end
+for k = 1:numel(items), [text, flags, operands] = nirs4all.internal.sent(items{k}, flags); items{k} = nirs4all.internal.object('dataset', text, 'operands', operands); end
+refit = ''; if ~isequal(o.refit, 'of the recipe'), refit = nirs4all.internal.toJSON(nirs4all.internal.withMetric(o.refit)); end
 names = '';
 if iscell(o.prediction_names) || ~isempty(o.prediction_names), names = nirs4all.internal.list(o.prediction_names); end
 beside = {'prediction_names', names, ...
     'name', jsonencode(char(o.name)), 'random_state', nirs4all.internal.optional(o.random_state), 'refit', refit, ...
-    'selection', nirs4all.internal.optional(o.selection), 'tuning', nirs4all.internal.optional(o.tuning)};
+    'selection', nirs4all.internal.optional(nirs4all.internal.withMetric(o.selection)), 'tuning', nirs4all.internal.optional(o.tuning)};
+% What the user leaves as it is stays the choice of Core.
+for name = {'keep_predictions', 'keep_models'}
+    if ~strcmp(o.(name{1}), defaults.(name{1})), beside = [beside {name{1}, jsonencode(o.(name{1}))}]; end %#ok<AGROW>
+end
 workspace = '';
 if o.save_artifacts, workspace = o.workspace_path; if isempty(workspace), workspace = nirs4all.get_active_workspace(); end, end
 workspace = nirs4all.internal.fullPath(workspace);
-items = cellfun(@nirs4all.internal.members, datasets(:).', 'UniformOutput', false);
-items = cellfun(@(item) nirs4all.internal.object(item{:}), items, 'UniformOutput', false);
 request = nirs4all.internal.object('datasets', ['[' strjoin(items, ',') ']'], 'pipeline', nirs4all.internal.recipeText(pipeline, true), beside{:}, ...
-    'score_data', extra.score_data, 'calibration_data', extra.calibration_data, 'test_data', nirs4all.internal.optional(o.test_data, @nirs4all.internal.datasetText), ...
+    'score_data', extra.score_data, 'calibration_data', extra.calibration_data, 'test_data', extra.test_data, ...
     'save_charts', nirs4all.internal.toJSON(logical(o.save_charts)), 'n_jobs', nirs4all.internal.optional(o.n_jobs), ...
     'checkpoint', nirs4all.internal.pathJSON(o.checkpoint), 'workspace', nirs4all.internal.pathJSON(workspace), 'results_path', nirs4all.internal.pathJSON(o.results_path));
-flags = nirs4all.internal.ask('pipeline'); flags.source_id = o.source_id;
+flags.source_id = o.source_id; kept = nirs4all.internal.Folder(); flags.destination = kept.at('results');
 [answer, text] = nirs4all.internal.call('run', flags, request, '', follow);
-single = ~isfield(answer, 'runs'); answers = {text}; if ~single, answers = nirs4all.internal.parts(nirs4all.internal.member(text, 'runs')); end
-kinds = {'runs', 'run'}; result = nirs4all.internal.Model(kinds{single + 1}, answer);
+pictures = {};
+for one = nirs4all.internal.parts(nirs4all.internal.member(text, 'charts'))
+    pictures = [pictures nirs4all.internal.draw(jsondecode(nirs4all.internal.member(one{1}, 'run')), nirs4all.internal.member(one{1}, 'charts'), workspace)]; %#ok<AGROW>
+end
+rows = cellfun(@(one) one.rows, nirs4all.internal.cells(answer.rows), 'UniformOutput', false);
+result = nirs4all.internal.Results({answer.results}, {kept}, 'pictures', pictures, 'transformed', rows);
 if ~isempty(o.session), o.session.model = result; end
-drawn = cellfun(@(one) nirs4all.internal.draw(one, workspace), answers, 'UniformOutput', false); result.charts = [drawn{:}];
 end

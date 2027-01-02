@@ -109,14 +109,16 @@ pub(super) fn residual_rows(task: &NodeTask, rows: &NumericView) -> Result<Optio
                 task.node_plan.node_id
             ))
         })?;
-    let mut learned = rows.clone();
-    learned.y = Some(NumericMatrix {
+    let y = NumericMatrix {
         rows: values.len(),
         cols: rows.target_names.len(),
         values: values.into_iter().flatten().copied().collect(),
-    });
-    learned.validate("residual targets", true)?;
-    Ok(Some(learned))
+    };
+    y.validate("residual targets.y")?;
+    Ok(Some(NumericView {
+        y: Some(y),
+        ..rows.clone()
+    }))
 }
 
 /// A controller that ignored them would learn the observed target without an error.

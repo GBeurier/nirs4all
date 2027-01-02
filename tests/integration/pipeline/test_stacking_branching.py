@@ -19,6 +19,7 @@ import pytest
 from sklearn.linear_model import Ridge
 
 from nirs4all.operators.models.meta import BranchScope, MetaModel, StackingConfig
+from tests._core_reads import lines
 
 # Stacking imports
 
@@ -68,7 +69,7 @@ def test_a_choice_between_a_stack_and_the_mean_of_a_shared_branch():
     def best(*steps):
         return nirs4all.run([{"split": "kfold", "n_splits": 3}, branch, *steps], data, verbose=0, save_artifacts=False)
 
-    alone = {end: best(step).cv_best_score for end, step in zip(("stack", "mean"), ends, strict=True)}
+    alone = {end: best(step).best.score() for end, step in zip(("stack", "mean"), ends, strict=True)}
     both = best({"_or_": ends})
-    assert both.cv_best_score == min(alone.values())
-    assert {row["val_score"] for row in both.filter(fold_id="avg", partition="val")} >= set(alone.values())
+    assert both.best.score() == min(alone.values())
+    assert {row["score"] for row in lines(both, fold="folds", partition="cv")} >= set(alone.values())

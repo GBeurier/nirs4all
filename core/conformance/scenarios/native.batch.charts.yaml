@@ -1,10 +1,10 @@
 schema: nirs4all.test-scenario.v0
 id: native.batch.charts
-title: A run that saves no artifacts writes no charts
+title: The steps that ask for a chart change no result
 families: [T05]
 origin:
   kind: new
-  ref: run with save_artifacts false and save_charts true
+  ref: run with save_charts true and a chart step
 route: native
 data: data/native_dense_14x3.no_folds.json
 operations: [fit]
@@ -17,5 +17,5 @@ recipe:
 expect:
   outcome: run
   batch:
-    pipelines: [ridge, ridge]
-    charts: false
+    runs: [ridge, ridge]
+    models: 2

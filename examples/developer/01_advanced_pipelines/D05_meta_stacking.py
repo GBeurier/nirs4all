@@ -113,7 +113,7 @@ result_basic = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nMeta-stacking predictions: {result_basic.num_predictions}")
+print(f"\nMeta-stacking models: {len(result_basic.models)}")
 
 # =============================================================================
 # Section 2: Understanding Stacking Levels
@@ -205,7 +205,7 @@ result_cross = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nCross-branch stacking predictions: {result_cross.num_predictions}")
+print(f"\nCross-branch stacking models: {len(result_cross.models)}")
 
 # =============================================================================
 # Section 4: Coverage Strategies
@@ -247,7 +247,7 @@ result_coverage = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nWith coverage strategy: {result_coverage.num_predictions} predictions")
+print(f"\nWith coverage strategy: {len(result_coverage.models)} models")
 
 # =============================================================================
 # Section 5: Multi-Level Stacking (3 Levels)
@@ -290,7 +290,7 @@ result_3level = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nMulti-level stacking predictions: {result_3level.num_predictions}")
+print(f"\nMulti-level stacking models: {len(result_3level.models)}")
 
 # =============================================================================
 # Section 6: Stacking with Feature Augmentation
@@ -325,7 +325,7 @@ result_augmented = nirs4all.run(
     save_charts=args.plots or args.show,
     plots_visible=args.show,
 )
-print(f"Augmented stack RMSECV: {result_augmented.cv_best_score:.4f}")
+print(f"Augmented stack RMSECV: {result_augmented.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 
@@ -425,7 +425,7 @@ result_heterogeneous = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nHeterogeneous stacking predictions: {result_heterogeneous.num_predictions}")
+print(f"\nHeterogeneous stacking models: {len(result_heterogeneous.models)}")
 
 # =============================================================================
 # Summary

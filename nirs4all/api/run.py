@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict, TypeGuard, Unpack, overload
+from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict, TypeGuard, Unpack
 
 import numpy as np
 import pandas as pd
-from nirs4all_core._native_pipeline import NativePipeline
-from nirs4all_core._run_result import RunResult
+from nirs4all_core._results import Results
 from nirs4all_io import DataProvider, Dataset, MultimodalDataset
 
 from nirs4all import get_active_workspace
@@ -45,17 +44,11 @@ class RunOptions(TypedDict, total=False):
     n_jobs: int | None
     checkpoint: str | Path | None
     progress: Callable[[dict[str, Any]], None] | None
+    keep_predictions: str
+    keep_models: str
 
 
-@overload
-def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: str = "", session: Session | None = None, prediction_names: list[str], **options: Unpack[RunOptions]) -> list[NativePipeline]: ...
-
-
-@overload
-def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: str = "", session: Session | None = None, prediction_names: None = None, **options: Unpack[RunOptions]) -> RunResult: ...
-
-
-def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: str = "", session: Session | None = None, prediction_names: list[str] | None = None, **options: Unpack[RunOptions]) -> RunResult | list[NativePipeline]:
+def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: str = "", session: Session | None = None, prediction_names: list[str] | None = None, **options: Unpack[RunOptions]) -> Results:
     """Train a recipe on a dataset: folds, variants, selection, final model and scores.
 
     Args:
@@ -66,11 +59,11 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
             ``DataProvider`` that makes one. A list gives several datasets.
         name: A name for the recipe, in the results.
         session: A session, whose options apply unless they are given here.
-        prediction_names: Names of the outputs of one fixed model that no target scores, as ``["risk"]`` for a survival model. Returns the runs in dataset order, without scores.
-            Use ``save_artifacts=False`` and read each run's ``to_dict()["blocks"]``.
+        prediction_names: Names of the outputs of one fixed model that no target scores, as ``["risk"]`` for a survival model. The results have no score, and ``transformed`` has the predictions.
+            Use ``save_artifacts=False``.
         **options: More options.
 
-            - ``verbose``: 0 prints warnings only, 1 what Core reports of the run too (default), and 2 the details.
+            - ``verbose``: 0 prints warnings only, 1 the results and what Core reports of the run too (default), and 2 the details.
             - ``save_artifacts``: keep the scores, the predictions and the models in the workspace (default: True).
             - ``workspace_path``: the folder of the workspace. By default the active one, see :func:`nirs4all.get_active_workspace`.
             - ``save_charts``: draw the chart steps of the recipe, in ``charts/`` of the workspace when saving artifacts (default: True).
@@ -90,12 +83,15 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
             - ``n_jobs``: how many folds train at the same time, and -1 for one per processor. The scores do not depend on it.
             - ``checkpoint``: a file that keeps each finished fold. The same call with the same file goes on after a stop.
             - ``progress``: a function that receives each finished task as a dictionary. An error that it raises stops the run.
-            - ``results_path``: a folder that gets one folder with the scores, the predictions and the model of each run.
+            - ``results_path``: a folder that gets the results and the models, which :func:`nirs4all.open_results` reads.
+            - ``keep_predictions``: ``"default"`` keeps the predictions of the folds and of the refits, ``"all"`` those of the training rows
+              of each fold too, and ``"scores"`` only those of the refitted models.
+            - ``keep_models``: ``"refits"`` (default), or ``"all"`` to keep the fitted models of the folds of each refitted model too.
 
     Returns:
-        A recipe without a model gives the list of its runs, one for each dataset. ``blocks[0]`` of a run has the spectra after
-        the last step: ``values``, ``sample_ids`` and ``sources``. Such a recipe also runs on ``X`` alone, without ``y``.
-        Every other recipe gives the result of Core: ``best``, ``best_score``, ``top(n)``, ``predictions``, ``predict(X)`` and ``export("model.n4a")``.
+        The `Results` of all the runs: ``models``, ``best``, ``predict(X)``, ``save(folder)`` and ``export("model.n4a")``.
+        A recipe without a model has no scores. Its ``transformed[0]`` has the spectra after the last step: ``values``, ``sample_ids``
+        and ``sources``. Such a recipe also runs on ``X`` alone, without ``y``.
 
     Raises:
         UnsupportedRecipe: Core does not run this recipe, this dataset or this option. The text says what to change.
@@ -108,13 +104,14 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
         >>> from sklearn.cross_decomposition import PLSRegression
         >>> from sklearn.model_selection import ShuffleSplit
         >>> result = nirs4all.run([roles.SNV(), ShuffleSplit(n_splits=3), PLSRegression(10)], "sample_data/regression.yaml")
-        >>> print(result.best_rmse)
+        >>> result.best.score("rmse", "test")
         >>> result.export("model.n4a")
     """
     if session is not None:
         session.check_open()
     given: dict[str, Any] = {**(session.options if session is not None else {}), **options}
-    configure_run_logging(given.pop("verbose", 1))
+    verbose = given.pop("verbose", 1)
+    configure_run_logging(verbose)
     workspace, keep = given.pop("workspace_path", None), given.pop("save_artifacts", True)
     visible, charts = given.pop("plots_visible", False), given.pop("save_charts", True)
     folder = Path(workspace or get_active_workspace()) if keep else None
@@ -126,6 +123,8 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
         given, prediction_names=prediction_names, name=name, random_state=given.pop("random_state", None), refit=given.pop("refit", None),
         charts=charts, visible=visible, workspace=folder,
     )
+    if verbose:
+        print(result.text())
     if visible:
         from matplotlib import pyplot
 

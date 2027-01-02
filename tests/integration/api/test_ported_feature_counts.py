@@ -10,6 +10,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
+from tests._core_reads import lines
 
 SELECT_3 = SelectKBest(f_regression, k=3)
 
@@ -25,5 +26,5 @@ def test_rows_report_the_width_seen_by_the_model(steps: list[Any], expected: dic
     x = rng.normal(size=(48, 5))
     y = x @ np.arange(1.0, 6.0) + rng.normal(scale=0.1, size=48)
     with nirs4all.run([*splitter, *steps], (x, y, {"train": 36}), save_artifacts=False, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions()
-    assert {(row["model_name"], row["n_features"]) for row in rows} == set(expected.items())
+        rows = lines(result)
+    assert {(row["name"], row["n_features"]) for row in rows} == set(expected.items())

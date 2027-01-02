@@ -1,6 +1,6 @@
 //! The metrics of the user: a recipe names one where it ranks models, and its host computes it.
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use dag_ml_core::runtime::NumericMatrix;
 use dag_ml_core::selection::MetricObjective;
@@ -17,6 +17,10 @@ pub(crate) struct UserMetric {
     objective: MetricObjective,
     reference: String,
     params: BTreeMap<String, Value>,
+    /// The names of the classes of each target, by number. Empty for a target without them.
+    class_names: Vec<Vec<String>>,
+    /// The first error of the function.
+    failure: OnceLock<String>,
     /// For a thread without a session.
     host: Arc<dyn Host>,
 }
@@ -25,6 +29,7 @@ impl UserMetric {
     fn of(
         metric: &DslHostMetric,
         objective: MetricObjective,
+        class_names: &[Vec<String>],
         session: &HostSession,
     ) -> Result<Self, String> {
         let refused = |error: String| format!("the metric `{}`: {error}", metric.class);
@@ -34,11 +39,35 @@ impl UserMetric {
             objective,
             params: metric.params.clone().into_iter().collect(),
             reference: metric.class.clone(),
+            class_names: class_names.to_vec(),
+            failure: OnceLock::new(),
             host: session.host(&metric.class).ok_or_else(unknown)?,
         };
         let described = own.call(HostAction::Describe, HostRows::default());
         described.map_err(refused)?.ok_or_else(unknown)?;
         Ok(own)
+    }
+
+    /// The first error of the function, in the words of its host.
+    pub(crate) fn failure(&self) -> Option<&str> {
+        self.failure.get().map(String::as_str)
+    }
+
+    /// The names of the classes of `width` targets, when every one has some. One target of several
+    /// comes without its place, so it has names when those of all the targets are the same.
+    fn names(&self, width: usize) -> Vec<&[String]> {
+        let names = &self.class_names;
+        let same = names.windows(2).all(|pair| pair[0] == pair[1]);
+        let names: &[Vec<String>] = match names.len() {
+            count if count == width => &names[..],
+            0 => &[],
+            _ if width == 1 && same => &names[..1],
+            _ => &[],
+        };
+        match names.iter().any(Vec::is_empty) {
+            true => Vec::new(),
+            false => names.iter().map(Vec::as_slice).collect(),
+        }
     }
 
     fn call(&self, action: HostAction, rows: HostRows<'_>) -> Result<Option<Value>, String> {
@@ -83,11 +112,16 @@ impl HostMetric for UserMetric {
         let rows = HostRows {
             x: Some(&predicted),
             y: Some(&measured),
+            class_names: self.names(width),
             ..HostRows::default()
         };
-        let value = self.call(HostAction::Score, rows)?;
-        let value = value.as_ref().and_then(Value::as_f64);
-        value.ok_or_else(|| "your function gave no number".into())
+        let value = self.call(HostAction::Score, rows).and_then(|value| {
+            let value = value.as_ref().and_then(Value::as_f64);
+            value.ok_or_else(|| "your function gave no number".into())
+        });
+        value.inspect_err(|error| {
+            self.failure.get_or_init(|| error.clone());
+        })
     }
 }
 
@@ -144,22 +178,32 @@ fn bind_one(metric: &mut Value, session: Option<&HostSession>) -> Result<(), Str
     Ok(())
 }
 
-/// Find the metrics of a bound recipe in their hosts, before any fit.
-pub(crate) fn keep(recipe: &DslTrainingRecipe) -> Result<(), String> {
+/// Find the metrics of a bound recipe in their hosts, before any fit. `class_names` has a list for
+/// each target of the dataset.
+pub(crate) fn keep(recipe: &DslTrainingRecipe, class_names: &[Vec<String>]) -> Result<(), String> {
     let Some(session) = host_session() else {
         return Ok(());
     };
     let mut found = Vec::new();
     for (metric, objective) in recipe.host_metrics().map_err(|e| e.to_string())? {
-        let own = UserMetric::of(&metric, objective, &session)?;
+        let own = UserMetric::of(&metric, objective, class_names, &session)?;
         found.push(Arc::new(own));
     }
     session.keep_metrics(found);
     Ok(())
 }
 
-/// The metric of a question on results, in its host.
-pub(crate) fn find(metric: &Value) -> Result<Arc<dyn HostMetric>, String> {
+/// The first error of a metric of the recipe that runs.
+pub(crate) fn failure() -> Option<String> {
+    let session = host_session()?;
+    let metrics = session.metrics();
+    let mut failures = metrics.iter().filter_map(|metric| metric.failure());
+    failures.next().map(str::to_owned)
+}
+
+/// The metric of a question on results, in its host. `class_names` has a list for each target that
+/// it scores.
+pub(crate) fn find(metric: &Value, class_names: &[Vec<String>]) -> Result<Arc<UserMetric>, String> {
     let session = host_session();
     let mut bound = metric.clone();
     bind_one(&mut bound, session.as_deref())?;
@@ -173,6 +217,7 @@ pub(crate) fn find(metric: &Value) -> Result<Arc<dyn HostMetric>, String> {
     Ok(Arc::new(UserMetric::of(
         &found,
         MetricObjective::Minimize,
+        class_names,
         &session,
     )?))
 }
@@ -190,4 +235,99 @@ pub(crate) fn kept() -> Vec<Arc<dyn HostMetric>> {
 pub(crate) fn register(controllers: &mut RuntimeControllerRegistry) -> dag_ml_core::Result<()> {
     let mut metrics = kept().into_iter();
     metrics.try_for_each(|metric| controllers.register_metric(metric))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::methods::host::{with_hosts, HostAnswer, HostError};
+    use crate::open_results::OpenResults;
+    use crate::run_store::labels;
+    use dag_ml_results::store::Column;
+    use dag_ml_results::table::{Answer, Table};
+
+    /// `lab.names` gives the number of classes of the first target, and fails without their names.
+    struct Lab;
+
+    impl Host for Lab {
+        fn language(&self) -> &str {
+            "toy"
+        }
+
+        fn call(&self, call: &HostCall) -> Result<HostAnswer, HostError> {
+            let answer = match (call.action, call.rows.class_names.first()) {
+                (HostAction::Describe, _) => json!({"operator": {"roles": []}}),
+                (_, Some(names)) => json!({"result": names.len()}),
+                (_, None) => {
+                    return Err(HostError {
+                        message: "ValueError: no class has a name".into(),
+                        refused: false,
+                        pruned: false,
+                    })
+                }
+            };
+            Ok(serde_json::from_value(answer).unwrap())
+        }
+    }
+
+    #[test]
+    fn a_metric_of_the_user_reads_the_names_of_the_classes_and_tells_its_error() {
+        let metric = json!({"class": "toy:lab.names"});
+        let named = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let (two, three) = (named(&["a", "b"]), named(&["a", "b", "c"]));
+        with_hosts(vec![Arc::new(Lab)], || {
+            let of = |names: &[Vec<String>]| find(&metric, names).unwrap();
+            let both = of(&[three.clone(), two.clone()]);
+            assert_eq!(both.score(&[0.0, 1.0], &[0.0, 1.0], 2), Ok(3.0));
+            assert_eq!(both.failure(), None);
+            assert_eq!(of(&[two.clone()]).score(&[1.0], &[1.0], 1), Ok(2.0));
+            assert_eq!(
+                of(&[two.clone(), two.clone()]).score(&[1.0], &[1.0], 1),
+                Ok(2.0)
+            );
+            // One of two targets with other classes, and a target without classes.
+            for other in [both, of(&[Vec::new()]), of(&[])] {
+                let error = other.score(&[1.0], &[1.0], 1).unwrap_err();
+                assert_eq!(error, "ValueError: no class has a name");
+                assert_eq!(other.failure(), Some(&*error));
+            }
+        });
+    }
+
+    #[test]
+    fn the_error_of_a_metric_is_the_answer_of_score() {
+        let text = |cells: [&str; 2]| labels(cells.map(|cell| Some(cell.to_string())).into_iter());
+        let score = |predicted: Column, measured: Column| {
+            let names = Column::Text(text(["s1", "s2"]).unwrap());
+            let columns = [
+                ("sample_ids", names),
+                ("predicted", predicted),
+                ("measured", measured),
+            ];
+            let table = Table {
+                name: "predictions".into(),
+                columns: columns.map(|(name, cells)| (name.into(), cells)).into(),
+                rows: 2,
+                notes: Vec::new(),
+            };
+            let answer = Answer {
+                record: json!({}),
+                tables: vec![table],
+                ..Answer::default()
+            };
+            let results = OpenResults::of_predictions(crate::given_results::of_frame(&answer)?);
+            let question = json!({"ask": {"what": "score", "metric": "toy:lab.names"}});
+            results.ask(&serde_json::from_value(question).unwrap())
+        };
+        with_hosts(vec![Arc::new(Lab)], || {
+            let classes = || Column::Text(text(["soft", "hard"]).unwrap());
+            assert_eq!(score(classes(), classes()).unwrap().record["value"], 2.0);
+            let numbers = || Column::Number([1.0, 2.0].as_slice().into());
+            let error = score(numbers(), numbers()).unwrap_err();
+            assert!(
+                error.ends_with("ValueError: no class has a name"),
+                "{error}"
+            );
+        });
+    }
 }

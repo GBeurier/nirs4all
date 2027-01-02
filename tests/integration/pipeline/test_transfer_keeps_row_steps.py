@@ -47,8 +47,8 @@ def test_the_model_learns_from_the_rows_of_the_recipe(tmp_path, monkeypatch, ste
     with nirs4all.run([*steps, StandardScaler(), KFold(3), {"model": models}], OLD, verbose=0, save_charts=False) as original:
         origin = original.export(tmp_path / "source.n4a")
         with nirs4all.retrain(origin if source == "archive" else original.best, NEW, mode=mode, verbose=0, save_charts=False) as result:
-            alpha = (result if mode == "full" else original).final["params"].get("alpha", 1.0)
-            predicted = np.ravel(nirs4all.predict(result.export(tmp_path / "new.n4a"), NEW[0]).y_pred)
+            alpha = result if mode == "full" else original.best.params.get("alpha", 1.0)
+            predicted = np.ravel(nirs4all.predict(result.export(tmp_path / "new.n4a"), NEW[0]).predicted)
 
     # In transfer mode the scaler keeps the state of the original rows. The filter is fitted on the new targets.
     first = np.ones(len(OLD[1]), dtype=bool)
@@ -98,10 +98,10 @@ def test_the_model_learns_with_the_weight_column_of_the_new_data(tmp_path, monke
     scatter = roles.MSC().fit((OLD if mode == "transfer" else NEW)[0])
     expected = _by_hand(scatter, new["metadata"]["w"])
     assert np.abs(expected - _by_hand(scatter, np.ones(len(NEW[1])))).max() > 1
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(again, NEW[0]).y_pred), expected, atol=1e-3)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(again, NEW[0]).predicted), expected, atol=1e-3)
     # The retrained model keeps the declaration, and a full retrain learns the frozen preprocessing again.
     with nirs4all.retrain(again, new, mode="full", verbose=0, save_charts=False) as result:
-        last = np.ravel(nirs4all.predict(result.export(tmp_path / "last.n4a"), NEW[0]).y_pred)
+        last = np.ravel(nirs4all.predict(result.export(tmp_path / "last.n4a"), NEW[0]).predicted)
     np.testing.assert_allclose(last, _by_hand(roles.MSC().fit(NEW[0]), new["metadata"]["w"]), atol=1e-3)
 
 
@@ -111,7 +111,7 @@ def test_a_full_retrain_after_a_transfer_fits_the_preprocessing_with_its_declare
     new = _weighted_data(NEW)
 
     def predicted(result, name):
-        return np.ravel(nirs4all.predict(result.export(tmp_path / name), NEW[0]).y_pred)
+        return np.ravel(nirs4all.predict(result.export(tmp_path / name), NEW[0]).predicted)
 
     with nirs4all.run(steps, _weighted_data(OLD), verbose=0, save_charts=False) as original:
         origin = original.export(tmp_path / "source.n4a")

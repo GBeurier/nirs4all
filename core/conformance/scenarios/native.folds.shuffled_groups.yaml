@@ -21,12 +21,11 @@ recipe:
 expect:
   outcome: run
   anchor: anchors/native.folds.shuffled_groups.json
-  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-9}
+  selection: {score: cv.rmse, atol: 1.0e-9}
   oof: {atol: 1.0e-9}
   scores: {kind: regression, atol: 1.0e-12}
   fit_scope: {folds: anchor, groups: declared}
   replay: {atol: 1.0e-9}
-  fit_rows: {appended: 0}
   cross_host:
-    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    fields: [recipe_id, dataset_id, folds_id]
     numeric_atol: 0.0

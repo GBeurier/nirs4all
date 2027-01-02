@@ -121,7 +121,7 @@ pub(super) fn load(root: &Path, pins: &Pins, name: &str) -> Result<Results> {
     let entry: Entry = serde_json::from_value(stored)?;
     Ok(Results {
         stores: vec![runs::open(root, &entry.members)?.into()],
-        call: None,
+        ..Results::default()
     })
 }
 

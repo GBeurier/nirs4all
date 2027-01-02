@@ -22,7 +22,7 @@ A web page needs neither: see [In a web page](#in-a-web-page).
 ## A first model
 
 ```js
-import { operator, run, results, predict, export as save } from 'nirs4all';
+import { operator, run, load_model } from 'nirs4all';
 
 const X = Array.from({ length: 40 }, (_, i) => Array.from({ length: 6 }, (_, j) => Math.sin(i * (j + 1) * 0.7) + 0.02 * i));
 const y = X.map((row) => 2 * row[0] - row[2] + 0.1 * Math.sin(row[4] * 9));
@@ -32,12 +32,12 @@ const recipe = [
   { model: operator('n4m:models.pls.pls_regression', { n_components: 3 }) }];
 
 const result = await run(recipe, { X, y }, { save_artifacts: false });
-const best = await results(result, 'best');
-console.log('RMSE in cross-validation:', best.cv.val_score);
+console.log(result.best.name, 'has the RMSE', await result.best.score('cv.rmse'));
 
-await save(result, 'model.n4a');
-const prediction = await predict('model.n4a', X.slice(0, 3), { sample_ids: ['a', 'b', 'c'] });
-console.log(prediction.y_pred);
+await result.export('model.n4a');
+const model = await load_model('model.n4a');
+const predictions = await model.predict(X.slice(0, 3), { sample_ids: ['a', 'b', 'c'] });
+console.log(await predictions.predicted);
 ```
 
 The other languages read `model.n4a` too. `NaN` is a missing value, and text in `y` makes a classification. A
@@ -51,7 +51,84 @@ search, `tuning.progress_callback` receives the finished trials, and `false` sto
 functions stops the run too.
 
 `run` keeps its results in a workspace, the folder that `await get_active_workspace()` names. `save_artifacts: false`
-keeps them in memory only.
+keeps them out of it: they are then in a temporary folder, until `result.close()` or the end of the program.
+
+## Read the results
+
+`run` gives a `Results`. What you read is a question to Core, so it is a promise. `best`, its fields, `warnings`,
+`notices` and `random_state` are there at once. `filter`, `sort` and `top` give a new selection, without a question.
+
+```js
+import { operator, run, predictions, open_results } from 'nirs4all';
+
+const X = Array.from({ length: 40 }, (_, i) => Array.from({ length: 6 }, (_, j) => Math.sin(i * (j + 1) * 0.7) + 0.02 * i));
+const y = X.map((row) => 2 * row[0] - row[2] + 0.1 * Math.sin(row[4] * 9)), sample_ids = X.map((_, i) => `leaf ${i}`);
+const ridges = [{ split: 'kfold', params: { n_splits: 4 } },
+  { model: { class: 'n4m:models.regularized.ridge' }, _range_: [1, 3], param: 'alpha' }];
+const result = await run(ridges, { X, y, sample_ids }, { save_artifacts: false });
+
+// Results: everything that the run gave.
+const { columns } = await result.fold_samples;
+
+// Models: a selection. Loop on it, or ask for a table.
+for await (const model of result.models.sort('cv.rmse')) console.log(model.name, model.params.alpha);
+const table = await result.models.filter({ params: { alpha: { min: 2 } } }).table(['name', 'params.alpha', 'cv.rmse']);
+for (const row of table) console.log(row['params.alpha'], row['cv.rmse']);
+
+// Model: its fields, its scores and its predictions.
+const { best } = result;
+console.log(best.params, await best.score('cv.r2'), (await best.folds()).rows, 'folds');
+
+// Predictions: columns with one value for each sample, and the scores of these rows.
+const held = best.predictions('cv'), first = held.filter({ sample_ids: ['leaf 0', 'leaf 1', 'leaf 2'] });
+console.log(await first.predicted, await first.residuals, await first.score('mae'));
+
+// A metric of yours is a function, or an object with a function `score`. A recipe takes it in `selection.metric` too.
+const largest = (measured, predicted) => Math.max(...measured.map((value, row) => Math.abs(value - predicted[row])));
+console.log(await best.score(largest, 'cv'));
+// For classes it reads numbers, from 0 in the order of `classes`, and a fourth argument has the names in `class_names[0]`.
+
+// The predictions of another program stand beside the models, by the names of the samples.
+const other = await predictions(y.map((value) => value + 0.5), { sample_ids, name: 'laboratory' });
+const all = await result.add(other, { partition: 'cv' });
+console.log(await all.models.sort('cv.rmse').table(['name', 'cv.rmse']));
+
+await result.save('wheat');
+const again = await open_results('wheat');
+```
+
+A table has `columns`, lists of the same length by their names, and `rows`, their length. A loop on it gives one record
+for each line. A column of numbers is a `Float64Array`, where a missing one is `NaN`. A missing text is `null`.
+
+The arguments of a method go in their order, or in one record at the end: `top(5, { each: 'dataset' })` and
+`top({ n: 5, each: 'dataset' })` are the same.
+
+- A score has the name `{partition}.{metric}`, as `test.rmse`. `cv_mean.rmse` is the mean of the folds.
+- `compare`, `summary`, `consensus`, `scores`, `folds`, `sample_errors` and `report` of `Models` are other tables.
+- `save('table.csv')` of `Models` or `Predictions` writes a table. The suffix is csv, parquet, md, tex, html or json.
+- `chart('measured_predicted', 'chart.svg')` of `Models`, `Model` or `Predictions` draws one.
+- `result.save('wheat.zip')` writes one file, and `result.save('wheat.html')` a page to read.
+- `predict` keeps the measured values of a dataset, so the scores are there. `with_measured` adds values that come later.
+- `run` with `keep_models: 'all'` keeps the models of the folds: `predict(rows, { predictor: 'average' })` uses them.
+
+A model file holds the model, its recipe and its scores, without the samples of the laboratory. The option `contents` of
+`export` chooses more or less: `'results'`, `'all'`, a list of parts, or a record such as `{ predictions: ['test'] }`.
+
+## Keep runs in a workspace
+
+```js
+import { create_workspace, operator, run } from 'nirs4all';
+
+const X = Array.from({ length: 20 }, (_, i) => [Math.sin(i), Math.cos(i), Math.sin(2 * i)]), y = X.map(([a, b]) => 2 * a - b);
+const recipe = [{ model: operator('n4m:models.regularized.ridge', { alpha: 0.1 }) }];
+const space = await create_workspace('harvest');
+await space.add(await run(recipe, { X, y }, { save_artifacts: false }), 'wheat');
+await space.save_recipe('ridge', recipe, { tags: ['first'] });
+
+const stored = await space.results({ project: 'wheat' });
+console.log(await stored.best.score(), await space.find_recipes({ tags: 'first' }));
+await space.export('harvest.n4a');
+```
 
 ## Select and edit rows
 
@@ -77,16 +154,17 @@ Each edit returns a dataset you can pass to `run` or `predict`. Append rows with
 `add_targets` and `add_metadata`, mark copies with `augment_samples`, or use `update_metadata`,
 `set_tag`, `remove_tag` and `set_folds`. With `declare` you can set `repetition`, `aggregate`, `groups`,
 `independent_unit_ids`, `identity`, `task_type`, `signal_type` and `header_unit`.
+When you list the folds of a repeated cross-validation, give each fold `metadata: { repetition: n }`, with n from 0.
 
-Use `{ by_repetition: true }` in `results` or `chart` to join the scans of each declared sample.
-To choose a metadata column and override the run's settings, pass for example
-`{ by_repetition: 'leaf', repetition_method: 'median', repetition_exclude_outliers: true }`.
-In `results(run, 'top', { aggregated: true })`, the ranking uses the stored sample scores.
+`average_scans()` of `Models`, `Model` or `Predictions` joins the scans of each declared sample before the scores.
+To choose a metadata column and override the run's settings, write for example
+`result.models.average_scans('leaf', { method: 'median', exclude_outliers: true })`.
+`score_on('sample')` counts the scores that the run has by sample, and `score_on('scan')` those of each scan.
 
 ## Compare variants and search parameters
 
 ```js
-import { operator, run, results, expand_recipe } from 'nirs4all';
+import { operator, run, expand_recipe } from 'nirs4all';
 
 const X = Array.from({ length: 40 }, (_, i) => Array.from({ length: 6 }, (_, j) => Math.sin(i * (j + 1) * 0.7) + 0.02 * i));
 const data = { X, y: X.map((row) => 2 * row[0] - row[2] + 0.1 * Math.sin(row[4] * 9)) };
@@ -95,13 +173,12 @@ const folds = { split: 'n4m:splitters.spxy_fold', params: { n_splits: 4 } };
 const variants = [folds, { _range_: [1, 4], param: 'n_components', model: operator('n4m:models.pls.pls_regression') }];
 console.log((await expand_recipe(variants)).total, 'variants');
 const compared = await run(variants, data, { save_artifacts: false });
-for (const row of await results(compared, 'top', { n: 2 })) console.log(row.params.n_components, 'components: RMSE', row.rank_score);
+for await (const model of compared.models.top(2)) console.log(model.params.n_components, 'components: RMSE', await model.score('cv.rmse'));
 
 const search = [folds, { model: operator('n4m:models.regularized.ridge', { alpha: 1 }),
   finetune_params: { n_trials: 10, model_params: { alpha: ['float', 0.01, 10] } } }];
 const found = await run(search, data, { random_state: 3, save_artifacts: false });
-const [first] = await results(found, 'top');
-console.log('alpha', first.params.alpha);
+console.log('alpha', found.best.params.alpha, 'after', (await found.searches).rows, 'trials');
 ```
 
 `await get_keyword_registry()` lists the words of the recipe language.
@@ -133,7 +210,7 @@ import { operator, run, predict } from 'nirs4all';
 const X = Array.from({ length: 20 }, (_, i) => [Math.sin(i), Math.cos(i)]), y = X.map(([a]) => 3 * a);
 const own = await run([{ split: 'n4m:splitters.spxy_fold', params: { n_splits: 4 } },
   { model: operator('./my-ridge.mjs#myRidge', { alpha: 0.1 }) }], { X, y }, { save_artifacts: false });
-console.log((await predict(own, X.slice(0, 2))).y_pred);
+console.log(await (await predict(own, X.slice(0, 2))).predicted);
 ```
 
 A function with arguments, exported as `change(x, params, info)`, transforms the rows without a fit.
@@ -176,8 +253,8 @@ const model = await run([{ model: operator('n4m:models.regularized.ridge', { alp
 
 const fresh = { X: X.map((row) => row.map((value) => value * 1.01)), y, sample_ids: X.map((_, i) => `new${i}`) };
 const calibration = await calibrate(model, fresh, { coverages: 0.8 });
-const { intervals: [interval] } = await predict_calibrated(calibration, await predict(model, X.slice(0, 3)));
-console.log(interval.lower, interval.upper);
+const { columns: { lower, upper } } = await (await predict_calibrated(calibration, await predict(model, X.slice(0, 3)))).intervals;
+console.log(lower, upper);
 
 const report = await robustness(model, fresh, { kind: 'spectral_offset', severity: 0.1 });
 console.log((await robustness_rows(report)).length, 'rows');
@@ -215,12 +292,13 @@ Only a model with a recipe can use `structural_refit`.
 | --- | --- |
 | train again on new rows, or keep the fitted steps | `retrain(model, data, { mode: 'transfer' })`, `trained_on` |
 | see the rows after the fitted steps, or the columns of another instrument | `transform`, `training_columns` |
-| cut new measured values into the classes of the training, for a score | `scoring_targets` |
-| keep runs, experiments, intervals and reports | `create_workspace`, `open_workspace`, `workspace`, `save_experiment`, `open_experiment`, `import_workspace` |
+| open, copy or read a workspace | `open_workspace`, `import_workspace`, `workspace(path, operation, fields)` |
+| keep intervals and reports in a workspace | `save_workspace_calibrated_result`, `save_workspace_robustness_report` |
 | put intervals in the `.n4a` file of a model | `calibrate(file, data, { archive: true })` answers the bytes of a new file, also in a page |
 | compare preprocessings | `await compare_preprocessings(raw, preprocessed, { neighbors: 5 })` |
 | preview the fold assignments before training | `(await chart('folds', { dataset: data, pipeline: recipe, random_state: 7 })).folds` |
-| draw a chart | `chart(name, { result, file: 'chart.svg' })` |
+| draw a chart of a dataset or of an explanation | `chart(name, { dataset, file: 'chart.svg' })`, `chart('spectral', { explanation })` |
+| show the rows that a run left out | `chart('exclusion_chart', { dataset, results })` |
 | call any command of Core | `command(name, options, record)`; `await command('help')` lists them |
 
 In `compare_preprocessings`, `raw` holds one matrix per dataset name and `preprocessed` holds one such
@@ -228,7 +306,7 @@ collection per preprocessing name. Keep the samples in the same order. Both `com
 default to 10. Each dataset needs more than twice as many rows as neighbours. The `summary` ranks
 the mean fraction of the raw distance removed. Choose `centroid_improvement` (default) or
 `spread_improvement` as `metric`. A zero raw distance has no ratio. Pass the answer to `chart`
-as `result` for `preprocessing_planes`, `preprocessing_measures` or `dataset_distances`.
+as `explanation` for `preprocessing_planes`, `preprocessing_measures` or `dataset_distances`.
 
 On Node.js a chart step or `chart()` takes `renderer: operator('./draw.js#bars')` or `renderer: 'javascript:./draw.js#bars'`, an exported function of one description returning SVG or HTML text or `{ format, content }`.
 
@@ -261,8 +339,7 @@ const result = await predict_onnx_neural(archive, {
 console.log(info.graph_sha256, result.target_names, result.shape, result.values);
 ```
 
-For a list of rows, use the same archive with `predict`. The two result fields
-`y_pred` and `raw_values` each hold one row per sample and one column per target.
+For a list of rows, use the same archive with `predict`. The `Predictions` have one column for each target.
 
 ```js
 import { predict } from 'nirs4all';
@@ -271,7 +348,7 @@ const rows = await predict(archive, {
   profile: 'onnx-neural-regression@1', X: [[1, 2, 3, 4, 5]], sample_ids: ['s9'],
   feature_names: ['a', 'b', 'c', 'd', 'e'], input_representation: 'raw',
 }, { ort });
-console.log(rows.y_pred, rows.container_sha256);
+console.log(await rows.predicted);
 ```
 
 Supply feature names in the physical column order of the input matrix. Core rejects
@@ -305,7 +382,7 @@ use_wasm();
 const X = Array.from({ length: 20 }, (_, i) => [Math.sin(i), Math.cos(i), Math.sin(2 * i)]), y = X.map(([a, b]) => 2 * a - b);
 const model = await run([{ model: operator('n4m:models.regularized.ridge', { alpha: 0.1 }) }], { X, y });
 const bytes = await save(model);
-const { y_pred: predicted } = await predict(bytes, X.slice(0, 2));
+const predicted = await (await predict(bytes, X.slice(0, 2))).predicted;
 use_wasm(false);
 ```
 
@@ -324,8 +401,10 @@ Give the same operators to the page that predicts with `await load_model(bytes)`
 The fitted state holds finite numbers, text, full lists and plain objects: a page refuses a `Map`, a typed array or a
 function, which JSON would change. A Node.js controller can save them with the serializer of Node.js, which only Node.js reads.
 
-Workspaces and paths of data files need Node.js. `chart(name, { result, format: 'svg' })` gives the
-text of a picture. A page refuses custom renderers. Pass the description from `await chart(name, { result })` to a function in the page.
+Workspaces and paths of data files need Node.js. A page has no folder, so `await result.save()` gives the bytes of each
+file by its name, which `open_results` reads, and `save('wheat.html')` those of a page to read. A page writes no zip file.
+`chart(name, { format: 'svg' })` of the results gives the text of a picture. A page refuses custom renderers. Pass the
+description from `await result.best.chart(name)` to a function in the page.
 [Pipelines in a web page](https://github.com/GBeurier/nirs4all/blob/main/core/docs/browser-native-pipeline.md)
 has more.
 
@@ -379,6 +458,6 @@ For example, given spectra `X`, targets `y`, sample names `ids` and a recipe, se
 ```js
 const data = await n4a.dataset(X, y, { sample_ids: ids });
 const selected = await n4a.rows(data, { partition: 'train' }, false);
-const run = await n4a.run(recipe, data, { random_state: 7 });
-console.log(run.run_id, selected.sample);
+const result = await n4a.run(recipe, data, { random_state: 7 });
+console.log(result.best.run, selected.sample);
 ```

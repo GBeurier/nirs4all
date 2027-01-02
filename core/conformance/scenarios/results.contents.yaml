@@ -1,0 +1,36 @@
+schema: nirs4all.test-scenario.v0
+id: results.contents
+title: "A model file holds the parts that the user chooses"
+families: [T10]
+origin:
+  kind: new
+  ref: "tools/derive_result_scenarios.py"
+route: calls
+data: data/results_16x2.json
+query: data/results_16x2.query.json
+operations: [run, export, load_model]
+recipe:
+  pipeline:
+    schema: dag-ml.pipeline-dsl.v1
+    dsl:
+      - model:
+          _or_:
+            - {class: "n4m:models.regularized.ridge", params: {alpha: 0.5, scale_x: false}}
+            - {class: "n4m:models.regularized.ridge", params: {alpha: 60.0, scale_x: false}}
+  steps:
+    - {from: results, chain: [{name: export, args: {path: {file: default.n4a}}}]}
+    - {call: load_model, args: {path: {file: default.n4a}}, keep: default}
+    - {from: default, chain: [{name: score, args: {score: test.rmse}}], answer: default_score}
+    - {from: default, chain: [{name: predictions, args: {partition: [test]}}, {name: table, args: {}}], refusal: true, answer: default_rows}
+    - {from: default, chain: [{name: predict, args: {data: {input: query}}}], answer: default_new}
+    - {from: results, chain: [{name: export, args: {path: {file: whole.n4a}, contents: results}}]}
+    - {call: load_model, args: {path: {file: whole.n4a}}, keep: whole}
+    - {from: whole, chain: [{name: predictions, args: {partition: [test]}}], answer: whole_rows}
+    - {from: whole, chain: [{name: score, args: {score: cv.rmse}}], answer: whole_cv}
+    - {from: results, chain: [{name: export, args: {path: {file: unknown.n4a}, contents: everything}}], refusal: true, answer: unknown_part}
+# The file without options holds the scores, and no value or name of a sample of the laboratory.
+expect:
+  outcome: run
+  anchor: anchors/results.contents.json
+  atol: 1.0e-9
+  cross_host: {numeric_atol: 1.0e-9}

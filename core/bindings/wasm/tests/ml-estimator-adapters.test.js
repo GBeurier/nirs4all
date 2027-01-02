@@ -263,12 +263,16 @@ test('page recipes reproduce the ml.js adapters on new samples after a saved mod
       const run = await n4a.run([{ split: 'kfold', params: { n_splits: 3 } }, step], { X, y: target, task_type }, { random_state: 42 });
       const saved = await n4a.load_model(structuredClone(await n4a.export(run)));
       const found = await n4a.predict(saved, future);
-      assert.deepEqual(found.raw_values.flat(), expected.predict(future), name);
-      if (estimator_name === 'RandomForestClassifier') assert.deepEqual(found.y_proba, expected.predict_proba(future, [0, 1]));
+      // Classes come back as their names.
+      assert.deepEqual(Array.from(await found.predicted, Number), expected.predict(future), name);
+      if (estimator_name === 'RandomForestClassifier') {
+        const probabilities = await found.probabilities;
+        assert.deepEqual(future.map((_, row) => ['0', '1'].map((label) => probabilities[label][row])), expected.predict_proba(future, [0, 1]));
+      }
     }
     const pca = create_ml_js_pca({ ml }).fit(X);
     const tree = create_ml_js_estimator({ ml, estimator_name: 'DecisionTreeRegressor' }).fit(pca.transform(X), y);
     const run = await n4a.run([n4a.operator('ml-pca#PCA'), { model: n4a.operator('ml-cart#DecisionTreeRegression') }], { X, y }, { random_state: 42 });
-    assert.deepEqual((await n4a.predict(await n4a.export(run), future)).y_pred, tree.predict(pca.transform(future)));
+    assert.deepEqual(Array.from(await (await n4a.predict(await n4a.export(run), future)).predicted), tree.predict(pca.transform(future)));
   } finally { n4a.use_wasm(false); }
 });

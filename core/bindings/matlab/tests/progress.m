@@ -8,7 +8,7 @@ model = struct('model', nirs4all.operator('n4m:models.regularized.ridge', 'alpha
 recipe = {struct('split', 'kfold', 'params', struct('n_splits', 3)), model};
 
 seen = {}; result = nirs4all.run(recipe, data, quiet{:}, 'progress', @keep);
-assert(strcmp(result.kind, 'run') && ~isempty(seen) && seen{end}.folds_total == 3);
+assert(strcmp(result.best.name, 'ridge') && ~isempty(seen) && seen{end}.folds_total == 3);
 refused(@() nirs4all.run(recipe, data, quiet{:}, 'progress', @(task) error('enough')), 'enough');
 
 seen = {}; space = containers.Map({'ridge.alpha'}, {struct('type', 'float', 'low', 0.01, 'high', 10, 'log', true)});

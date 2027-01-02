@@ -16,6 +16,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
+from tests._core_reads import lines, numbers
 
 RNG = np.random.default_rng(0)
 X = RNG.normal(size=(60, 8)).astype(np.float32)
@@ -138,7 +139,7 @@ def run(recipe, y, folder):
 @pytest.mark.parametrize("step", [RFE(Ridge(), n_features_to_select=3), make_pipeline(StandardScaler(), RFE(Ridge(), n_features_to_select=3))], ids=["RFE", "Pipeline"])
 def test_a_transformer_that_also_predicts_is_a_step_in_a_choice(tmp_path, step):
     with run([CV, {"_or_": [step, MinMaxScaler()]}, Ridge()], Y, tmp_path) as result:
-        scores = sorted(row["val_score"] for row in result.predictions.filter_predictions(partition="val", fold_id="avg"))
+        scores = sorted(row["score"] for row in lines(result, partition="cv", fold="folds"))
     expected = [rmse(make_pipeline(first, Ridge()), Y) for first in (step, MinMaxScaler())]
     np.testing.assert_allclose(scores, sorted(expected), rtol=1e-4)
 
@@ -150,7 +151,7 @@ def test_a_transformer_that_also_predicts_is_a_step_in_a_choice(tmp_path, step):
 ])
 def test_a_regressor_is_scored_as_a_regressor(tmp_path, model, y):
     with run([CV, model], y, tmp_path) as result:
-        assert result.cv_best_score == pytest.approx(rmse(model, y), rel=1e-4)
+        assert result.best.score() == pytest.approx(rmse(model, y), rel=1e-4)
 
 
 @pytest.mark.parametrize("recipe", [(CV, StandardScaler(), Ridge()), make_pipeline(StandardScaler(), Ridge())], ids=["tuple", "Pipeline"])
@@ -158,36 +159,36 @@ def test_a_recipe_can_be_a_tuple_or_a_pipeline(tmp_path, recipe):
     with run(recipe, Y, tmp_path) as result:
         archive = result.export(tmp_path / "model.n4a")
     expected = make_pipeline(StandardScaler(), Ridge()).fit(X, Y).predict(X)
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X).y_pred), expected, atol=1e-5)
+    np.testing.assert_allclose(np.ravel(numbers(nirs4all.predict(archive, X).predicted)), expected, atol=1e-5)
 
 
 def test_the_last_model_of_a_stack_can_have_an_attribute_steps(tmp_path):
     recipe = [CV, {"branch": [[Ridge()], [PLSRegression(3)]]}, {"merge": "predictions"}]
     with run([*recipe, IterativeRidge(3)], Y, tmp_path) as own, run([*recipe, Ridge(3)], Y, tmp_path) as plain:
-        assert own.cv_best_score == plain.cv_best_score
+        assert own.best.score() == plain.best.score()
 
 
 @pytest.mark.parametrize("model", [PLSDA(2), GridSearchCV(NearestMean(), {"shrink": [0.0, 0.2]}, cv=3)], ids=["PLSRegression first", "search around an own classifier"])
 def test_a_classifier_is_scored_as_a_classifier_and_returns_its_classes(tmp_path, model):
     with run([CV, model], TEXT, tmp_path) as result:
-        assert result.cv_best_score == pytest.approx(balanced_accuracy_score(TEXT, out_of_fold(model, TEXT)))
+        assert result.best.score() == pytest.approx(balanced_accuracy_score(TEXT, out_of_fold(model, TEXT)))
         archive = result.export(tmp_path / "model.n4a")
-    assert np.ravel(nirs4all.predict(archive, X).y_pred).tolist() == clone(model).fit(X, TEXT).predict(X).tolist()
+    assert np.ravel(numbers(nirs4all.predict(archive, X).predicted)).tolist() == clone(model).fit(X, TEXT).predict(X).tolist()
 
 
 def test_the_estimator_inside_an_own_class_does_not_give_the_task(tmp_path):
     """The targets give it, as for any class that declares no task."""
     classes = (Y > np.median(Y)).astype(int)
     with run([CV, Threshold(Ridge())], classes, tmp_path) as result:
-        assert result.cv_best_score == pytest.approx(balanced_accuracy_score(classes, out_of_fold(Threshold(Ridge()), classes)))
+        assert result.best.score() == pytest.approx(balanced_accuracy_score(classes, out_of_fold(Threshold(Ridge()), classes)))
     model = AboveMedian(LogisticRegression())
     with run([CV, model], Y, tmp_path) as result:
-        assert result.cv_best_score == pytest.approx(rmse(model, Y), rel=1e-4)
+        assert result.best.score() == pytest.approx(rmse(model, Y), rel=1e-4)
 
 
 def test_a_transformer_with_a_method_split_runs_in_a_branch(tmp_path):
     with run([CV, {"branch": [[SplitBands()], [StandardScaler()]]}, {"merge": "features"}, Ridge()], Y, tmp_path) as result:
-        score = result.cv_best_score
+        score = result.best.score()
     joined = np.empty(60)
     for train, held_out in CV.split(X):
         blocks = [clone(step).fit(X[train]) for step in (SplitBands(), StandardScaler())]

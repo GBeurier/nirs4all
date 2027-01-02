@@ -7,7 +7,7 @@ use dag_ml_results::store::{Partition, RunStore};
 
 const ATTEMPT: &str = "an earlier attempt computed";
 
-/// What a run computed, its model and its results, without its dates and the time that it took.
+/// What a run computed, its models and its results, without its dates and the time that it took.
 /// The notice of a run that goes on from its file is its only difference.
 fn computed(run: &Run) -> (Value, Vec<RunStore>) {
     fn timeless(value: &mut Value) {
@@ -24,8 +24,13 @@ fn computed(run: &Run) -> (Value, Vec<RunStore>) {
             _ => {}
         }
     }
-    let mut record = run.0.record.clone();
-    timeless(&mut record);
+    let models = run.0.runs.iter().flat_map(|run| &run.models);
+    let models = models.map(|model| {
+        let package = model.package().ok().map(|package| &**package);
+        json!([*model.config, model.outcome.as_deref(), package])
+    });
+    let mut models = models.collect::<Value>();
+    timeless(&mut models);
     let stores = run.0.stores.iter().map(|store| {
         let mut store = RunStore::clone(store);
         (store.run.started, store.run.completed) = (None, None);
@@ -39,7 +44,7 @@ fn computed(run: &Run) -> (Value, Vec<RunStore>) {
         }
         store
     });
-    (record, stores.collect())
+    (models, stores.collect())
 }
 
 /// Run with the hosts of `toy`; `stop_at` stops the run after this number of tasks. The

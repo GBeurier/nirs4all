@@ -17,8 +17,7 @@ pub mod diagnostics;
 mod durability;
 pub mod generation;
 mod package_training;
-pub use n4a_owner_portable::io_package_provider::DatasetPackageMethodsProvider;
-pub use nirs4all_io_dagml::DatasetPackage;
+pub use n4a_owner_portable::io_package_provider::RunProvider;
 pub mod n4a_owner_native;
 pub use n4a_owner_native::{
     predict_n4a_model, retrain_n4a_native, ModelPrediction, NativeActionError, NativeActionReceipt,
@@ -88,11 +87,11 @@ pub use pipeline_workflow::{
 pub mod given_results;
 pub mod open_model;
 pub mod open_results;
+pub mod request;
 pub mod run_folder;
 mod run_models;
 mod run_options;
 pub mod run_output;
-pub mod run_states;
 mod run_store;
 mod run_watch;
 #[cfg(not(target_arch = "wasm32"))]
@@ -102,6 +101,7 @@ pub mod runs;
 mod test_fixture;
 #[cfg(test)]
 mod test_results;
+pub mod trained;
 mod written_recipe;
 pub use crate::methods::{MethodsRuntime, MethodsRuntimeIdentity, MethodsRuntimeLinkage};
 pub use methods_library::{

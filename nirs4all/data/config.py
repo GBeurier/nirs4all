@@ -40,6 +40,13 @@ def _describe(config: Any, given: dict[str, Any]) -> dict[str, Any]:
     return described
 
 
+def _repetition(settings: Mapping[str, Any]) -> str | None:
+    """The column that names the samples with these settings."""
+    dataset = SpectroDataset()
+    dataset.declare({name: settings.get(name) for name in ("repetition", "aggregate")})
+    return dataset.repetition
+
+
 class DatasetConfigs:
     """Datasets described by files, by a configuration or by arrays. Each one is read when a run needs it."""
 
@@ -85,6 +92,7 @@ class DatasetConfigs:
         self.configs: list[tuple[dict[str, Any], str]] = [(one["input"], one["rows"]["name"]) for one in self._described]
         self.max_cache_bytes: int = 2 * 1024 ** 3
         self.cache: dict[int, Rows] = {}
+        self._made: dict[int, nio.Dataset] = {}
 
     @classmethod
     def from_io(cls, inp: Any, *, conventions: list[str] | None = None, base_dir: str | None = None, name: str | None = None, **settings: Any) -> DatasetConfigs:
@@ -127,9 +135,16 @@ class DatasetConfigs:
                 dataset.set_signal_type(signal, src=source)
         return dataset
 
-    def rows_at(self, index: int) -> Rows:
-        """What one dataset declares about its rows, with its settings, and the matrix of each source. Do not change them."""
-        return self.get_dataset_at(index).declared() if "_preloaded_dataset" in self._config(index) else self._read(index)
+    def declared_at(self, index: int) -> nio.Dataset:
+        """One dataset as a run reads it, with its settings."""
+        if (given := self._config(index).get("_preloaded_dataset")) is not None:
+            return given.declared() if not any(self._given[index].values()) else self.get_dataset_at(index).declared()
+        if index not in self._made:
+            made = nio.Dataset.of_rows(*self._read(index))
+            if index not in self.cache:
+                return made
+            self._made[index] = made
+        return self._made[index]
 
     def _config(self, index: int) -> dict[str, Any]:
         if index < 0 or index >= len(self.configs):
@@ -148,4 +163,4 @@ class DatasetConfigs:
     @property
     def repetitions(self) -> list[str | None]:
         """The repetition column that the settings of each dataset name."""
-        return [self.get_dataset_at(index).repetition if "_preloaded_dataset" in one["input"] else nio.sample_column(one["rows"]) for index, one in enumerate(self._described)]
+        return [self.get_dataset_at(index).repetition if "_preloaded_dataset" in one["input"] else _repetition(one["rows"]) for index, one in enumerate(self._described)]

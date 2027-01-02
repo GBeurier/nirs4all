@@ -100,8 +100,8 @@ result = nirs4all.run(
     verbose=0,
 )
 
-print(f"\nRefit model: {result.final['model_name']}")
-print(f"Held-out test RMSE: {result.best_rmse:.4f}")
+print(f"\nRefit model: {result.best.name}")
+print(f"Held-out test RMSE: {result.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Section 3: Basic SHAP Analysis

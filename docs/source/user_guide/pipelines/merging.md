@@ -240,8 +240,8 @@ pipeline = [
 When all the rows of a site are in one fold, the cross-validation cannot predict them,
 and a warning gives their number. A list of pipelines is then ranked on the rows that all
 of them predict, and `result.notices` gives their number. Each score that you read still counts
-every row that its pipeline predicts. In the rows of `result.top()`, `rank_score_common` is the score
-on the common rows, which gave the order. A pipeline that shares fewer than half of the rows with the
+every row that its pipeline predicts. After `sort` or `top`, the table of the models shows the score on the
+common rows, which gave the order. A pipeline that shares fewer than half of the rows with the
 others is not ranked, and a warning names it.
 
 ## Sources

@@ -32,9 +32,6 @@ mod native_pipeline_contract;
 mod public_generation;
 
 #[cfg(target_arch = "wasm32")]
-#[path = "../../rust/nirs4all/src/run_states.rs"]
-mod run_states;
-#[cfg(target_arch = "wasm32")]
 use public_generation::generation;
 
 // Preserve the original binding's refusal of unpaired UTF-16 surrogates.
@@ -58,40 +55,12 @@ pub fn n4m_host_controller_specs_json(manifest_json: &js_sys::JsString) -> Resul
     Ok(serde_json::to_string(&specs)?)
 }
 
-#[allow(dead_code, unused_imports)]
-#[cfg(target_arch = "wasm32")]
-#[path = "../../rust/nirs4all/src/results.rs"]
-mod results;
-
-/// Open an experiment from its files.
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen]
-pub fn read_native_results_json(
-    index: &[u8],
-    manifest: &[u8],
-    score_set: &[u8],
-    predictions: Vec<u8>,
-    model: Option<Vec<u8>>,
-) -> Result<String, JsError> {
-    let experiment = results::read_experiment(
-        std::path::Path::new(""),
-        index,
-        manifest,
-        score_set,
-        predictions,
-        model.as_deref(),
-    )
-    .map_err(|error| JsError::new(&error))?;
-    Ok(serde_json::to_string(&experiment.native)?)
-}
-
 /// Synchronous artifact hashing for native DAG controller callbacks.
 #[wasm_bindgen]
 pub fn sha256_bytes(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-#[cfg(target_arch = "wasm32")]
 #[cfg(target_arch = "wasm32")]
 #[allow(dead_code)]
 #[path = "../../rust/nirs4all/src/archive_codec.rs"]
@@ -728,6 +697,15 @@ extern crate self as n4m;
 mod bridge;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use bridge::*;
+/// `ask` has a folder of sources, which it finds only without a path of its own.
+#[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src"]
+mod with_folder {
+    #[allow(dead_code, unused_imports)] // The browser needs only part of it.
+    pub(crate) mod ask;
+}
+#[cfg(target_arch = "wasm32")]
+pub(crate) use with_folder::ask;
 #[cfg(target_arch = "wasm32")]
 #[allow(dead_code, unused_imports)] // The comparison of preprocessings has no command.
 #[path = "../../rust/nirs4all/src/charts.rs"]
@@ -741,8 +719,25 @@ mod conformal_rows;
 #[path = "../../rust/nirs4all/src/dataset_read.rs"]
 mod dataset_read;
 #[cfg(target_arch = "wasm32")]
+mod datasets;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/diagnostics.rs"]
 mod diagnostics;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/given_results.rs"]
+mod given_results;
+#[cfg(target_arch = "wasm32")]
+#[allow(dead_code)] // The browser needs only part of it.
+#[path = "../../rust/nirs4all/src/model_contents.rs"]
+mod model_contents;
+#[cfg(target_arch = "wasm32")]
+#[allow(dead_code)] // The browser needs only part of it.
+#[path = "../../rust/nirs4all/src/open_model.rs"]
+mod open_model;
+#[cfg(target_arch = "wasm32")]
+#[allow(dead_code)] // The browser needs only part of it.
+#[path = "../../rust/nirs4all/src/open_results.rs"]
+mod open_results;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/pipeline_definition.rs"]
 mod pipeline_definition;
@@ -755,21 +750,30 @@ mod pipeline_uncertainty;
 #[cfg(target_arch = "wasm32")]
 mod procedure_page;
 #[cfg(target_arch = "wasm32")]
-#[path = "../../rust/nirs4all/src/read_run.rs"]
-mod read_run;
+#[path = "../../rust/nirs4all/src/request.rs"]
+mod request;
 #[cfg(target_arch = "wasm32")]
-#[path = "../../rust/nirs4all/src/results_read.rs"]
-mod results_read;
+mod results;
 #[cfg(target_arch = "wasm32")]
 #[allow(dead_code)]
 #[path = "../../rust/nirs4all/src/archive_command/robustness_page.rs"]
 mod robustness_page;
 #[cfg(target_arch = "wasm32")]
+#[allow(dead_code)] // The browser needs only part of it.
+#[path = "../../rust/nirs4all/src/run_folder.rs"]
+mod run_folder;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/run_models.rs"]
+mod run_models;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/run_options.rs"]
 mod run_options;
 #[cfg(target_arch = "wasm32")]
-#[path = "../../rust/nirs4all/src/run_result.rs"]
-mod run_result;
+#[path = "../../rust/nirs4all/src/run_output.rs"]
+mod run_output;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/run_store.rs"]
+mod run_store;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/run_watch.rs"]
 mod run_watch;
@@ -777,24 +781,51 @@ mod run_watch;
 #[path = "../../rust/nirs4all/src/runs.rs"]
 mod runs;
 #[cfg(target_arch = "wasm32")]
+#[allow(dead_code)] // The browser needs only part of it.
+#[path = "../../rust/nirs4all/src/trained.rs"]
+mod trained;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/written_recipe.rs"]
 mod written_recipe;
 
-/// A page has no path to write. `commands` gives the content of a file.
+/// A page has no path to write: the page takes the bytes of the file with [`conformal::written`].
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod conformal {
     pub(crate) use super::conformal_rows::CALIBRATION_MEMBER;
-    use super::conformal_rows::{ConformalOptions, ConformalRows, PredictionCalibration};
-    use super::n4a::{N4aMemoryBudget, OwnedN4a};
+    use super::conformal_rows::{
+        calibrate_container, ConformalOptions, ConformalRows, PredictionCalibration,
+    };
+    use super::n4a::{write_n4a_update, N4aMemberInput, N4aMemoryBudget, OwnedN4a};
+    use js_sys::Uint8Array;
+    use std::cell::RefCell;
     use std::path::Path;
+    use wasm_bindgen::JsValue;
 
+    thread_local! {
+        static WRITTEN: RefCell<JsValue> = const { RefCell::new(JsValue::UNDEFINED) };
+    }
+
+    /// Calibrate the model of a file, and keep a copy of the file that holds both.
     pub(crate) fn write_calibrated(
-        _: &OwnedN4a,
-        _: &ConformalRows,
-        _: &ConformalOptions,
-        destination: &Path,
-        _: N4aMemoryBudget,
+        file: &OwnedN4a,
+        rows: &ConformalRows,
+        options: &ConformalOptions,
+        _: &Path,
+        budget: N4aMemoryBudget,
     ) -> Result<PredictionCalibration, String> {
-        Err(format!("a page cannot write {}", destination.display()))
+        let (calibration, manifest, bytes) = calibrate_container(file, rows, options)?;
+        let member = N4aMemberInput {
+            path: CALIBRATION_MEMBER,
+            bytes: &bytes,
+        };
+        let made = write_n4a_update(file, manifest, vec![member], budget);
+        let (_, made) = made.map_err(|error| error.to_string())?;
+        WRITTEN.set(Uint8Array::from(&made[..]).into());
+        Ok(calibration)
+    }
+
+    /// The bytes of the last file, or `undefined`.
+    pub(crate) fn written() -> JsValue {
+        WRITTEN.replace(JsValue::UNDEFINED)
     }
 }

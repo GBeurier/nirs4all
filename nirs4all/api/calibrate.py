@@ -8,15 +8,16 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
-import numpy as np
-from nirs4all_core._conformal import _apply, _labels, calibrate_pipeline
+from nirs4all_core._conformal import _apply, calibrate_pipeline
+from nirs4all_core._native import read_calibration
+from nirs4all_core._native_pipeline import plain
+from nirs4all_core._predictions import Predictions
 
 from nirs4all._workspace.records import read_record, save_record
 from nirs4all.hosts import PythonHost
 
-from ._model_rows import external_model, model_source, points, prediction_columns, rows_of_a_run
+from ._model_rows import predictor_of, rows_of_a_run
 from .core_run import methods_library
-from .results import PredictionInterval, PredictResult, row_names
 
 #: The profile of the calibrations in a workspace.
 PROFILE = "nirs4all.python.conformal-result.v1"
@@ -68,16 +69,15 @@ def calibrate(
         ``guarantee`` is ``"invalidated"`` when some of
         its samples trained or chose the model, and ``training_overlap`` says how this was checked.
     """
-    dataset, chosen, repetition = rows_of_a_run(data, selector)
+    dataset, chosen = rows_of_a_run(data, selector)
     options: dict[str, Any] = {
         "coverages": coverages, "unit": unit, "group_by": group_by, "multi_target_policy": multi_target_policy, "small_sample_policy": small_sample_policy,
-        "training_ids": training_ids, "training_unit_ids": training_unit_ids, "repetition": repetition,
+        "training_ids": training_ids, "training_unit_ids": training_unit_ids,
     }
-    model = external_model(model)
-    with model_source(model, load=archive is None) as source, warnings.catch_warnings(record=True) as caught:
-        if source is None and archive is not None:
-            raise ValueError("archive needs a .n4a file as model")
-        predictor = source if source is not None else lambda rows: points(model, rows)
+    predictor = model if archive is not None and isinstance(model, (str, Path)) else predictor_of(model)
+    if archive is not None and callable(predictor):
+        raise ValueError("archive needs a .n4a file as model")
+    with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         calibration = calibrate_pipeline(predictor, dataset, selector=chosen, host=PythonHost(), methods_library_path=methods_library(), archive=archive, **options)
     for entry in caught:
@@ -85,73 +85,63 @@ def calibrate(
     return cast(dict[str, Any], calibration)
 
 
-def predict_calibrated(
-    calibration: Mapping[str, Any] | str | Path, prediction: Any, sample_ids: Any = None, *, unit_ids: Any = None, groups: Mapping[str, Any] | None = None,
-) -> PredictResult:
-    """Prediction intervals of new samples.
+def predict_calibrated(calibration: Mapping[str, Any] | str | Path, prediction: Predictions) -> Predictions:
+    """Prediction intervals, or sets of classes, of new samples.
 
     Args:
         calibration: What :func:`calibrate` returned, or a ``.n4a`` file that holds its calibration.
-        prediction: Predictions of the calibrated model for new samples, or the result of :func:`nirs4all.predict`.
-        sample_ids: The names of these samples. They must not be calibration samples. Rows that nobody named are compared
-            with those of the calibration in the same dataset alone.
-        unit_ids: The unit of each row, when the calibration has a ``unit``.
-        groups: The columns of ``group_by``, when the calibration has some.
+        prediction: What :func:`nirs4all.predict` gave for new samples, or :func:`nirs4all.predictions` for another program. They must
+            not be calibration samples. Rows that nobody named are compared with those of the calibration in the same dataset
+            alone. Their ``metadata`` has the columns of ``unit`` and of ``group_by``, when the calibration has some.
 
     Returns:
-        The predictions, with ``interval(coverage)``. ``conformal_guarantee_status`` says if the coverage is still
-        promised.
+        The predictions with ``intervals``, or with ``class_sets``. The column ``guarantee`` of the intervals says if the coverage is
+        still promised.
+
+    Example:
+        >>> prediction = nirs4all.predict(model, {"X": X_new, "sample_ids": names})
+        >>> nirs4all.predict_calibrated(calibration, prediction).intervals
     """
-    if isinstance(prediction, PredictResult):
-        result = prediction
-    else:
-        labels = _labels(prediction)
-        result = PredictResult(y_pred=np.asarray(prediction), metadata={
-            "target_names": labels["prediction_names"], "counted_predictions": labels["counted_predictions"],
-        })
-    if result.y_pred.dtype.kind not in "iuf":
-        raise ValueError(f"prediction intervals need predictions that are numbers, not {result.y_pred.dtype}")
-    given = None if sample_ids is None else row_names(sample_ids, len(result))
-    applied = _apply(calibration, result.y_pred, result.sample_ids, view="intervals", given_ids=given,
-                     **prediction_columns(result),
-                     row_identity=result.metadata.get("row_identity"), unit_ids=unit_ids, groups=groups)
-    shape = result.y_pred.shape
-    applied_width = int(np.prod(shape[1:]))
-    limits: dict[float, tuple[np.ndarray, np.ndarray]] = {}
-    for band in applied.pop("intervals"):
-        coverage = band["coverage"]
-        if coverage not in limits:
-            limits[coverage] = (np.empty((len(result), applied_width)), np.empty((len(result), applied_width)))
-        lower, upper = limits[coverage]
-        lower[:, band["target"]] = band["lower"]
-        upper[:, band["target"]] = band["upper"]
-    intervals = {c: PredictionInterval(c, lo.reshape(shape), hi.reshape(shape)) for c, (lo, hi) in limits.items()}
-    return PredictResult(y_pred=result.y_pred, sample_ids=applied.pop("sample_ids"), model_name=result.model_name, intervals=intervals,
-                         metadata={**result.metadata, "calibration": json.loads(applied.pop("calibration_json")), **applied})
+    if not isinstance(prediction, Predictions):
+        raise TypeError("`predict_calibrated` reads the answer of `nirs4all.predict`. Give the values of another program with `nirs4all.predictions(values, sample_ids)`.")
+    text = read_calibration(Path(calibration).resolve()) if isinstance(calibration, (str, Path)) else json.dumps(calibration, default=plain)
+    made = prediction._calibrated(text)
+    for warning in made.warnings:
+        if warning not in prediction.warnings:
+            warnings.warn(warning, UserWarning, stacklevel=2)
+    return made
 
 
-def conformal_metrics(prediction: PredictResult, y_true: Any, *, sample_ids: Any = None, unit_ids: Any = None, groups: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
+def conformal_metrics(prediction: Predictions, measured: Any = None) -> list[dict[str, Any]]:
     """Coverage and width of the intervals of :func:`predict_calibrated` against measured values, with its units and groups.
 
     Args:
-        prediction: The result of :func:`predict_calibrated`.
-        y_true: The measured values. Named columns match by name. Arrays follow the prediction order.
-        sample_ids: The names of the measured samples. When given, they must match those of the predictions.
-        unit_ids: Units of the measured rows.
-        groups: Grouping columns of the measured rows.
+        prediction: The answer of :func:`predict_calibrated`.
+        measured: The measured values, as for ``Predictions.with_measured``. Without them, those that the predictions have.
 
     Returns:
         One result for each coverage, and for each target when they were calibrated alone: ``coverage``, ``columns``,
         ``unit_coverage``, ``row_metrics`` and ``groups``. A width that is infinite is ``None``.
+
+    Example:
+        >>> nirs4all.conformal_metrics(nirs4all.predict_calibrated(calibration, prediction), y_new)[0]["unit_coverage"]
     """
-    calibration = prediction.metadata.get("calibration")
-    if calibration is None or prediction.sample_ids is None:
-        raise ValueError("this prediction has no calibration or no sample_ids: use the result of nirs4all.predict_calibrated")
-    given = None if sample_ids is None else row_names(sample_ids, len(prediction))
-    applied = _apply(calibration, prediction.y_pred, prediction.sample_ids, view="metrics", given_ids=given, y_true=y_true,
-                     **prediction_columns(prediction),
-                     row_identity=prediction.metadata.get("row_identity"), calibration_columns=prediction.metadata["calibration_columns"],
-                     unit_ids=unit_ids, groups=groups)
+    made = prediction._calibration
+    if made is None:
+        raise ValueError("this prediction has no calibration: use the result of nirs4all.predict_calibrated")
+    if measured is not None:
+        prediction = prediction.with_measured(measured)
+    calibration = json.loads(made)
+    options, metadata = calibration["options"], prediction._starting("metadata")
+    columns = {"group": prediction.group, **metadata}
+    names, targets = prediction.sample_ids.tolist(), [target["name"] for target in prediction.targets]
+    applied = _apply(
+        calibration, prediction.predicted, names, view="metrics", y_true=prediction.measured, prediction_names=targets if len(targets) > 1 else [],
+        unit_ids=None if options.get("unit_is_sample") or options.get("unit") is None else columns[options["unit"]],
+        groups={name: columns[name] for name in options["group_by"]},
+        # `predict_calibrated` compared these names with those of the calibration already.
+        row_identity={"numbered_rows": sorted(set(names))},
+    )
     return cast(list[dict[str, Any]], applied["results"])
 
 

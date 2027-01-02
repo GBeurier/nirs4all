@@ -98,7 +98,7 @@ result_tagged = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nPredictions: {result_tagged.num_predictions}")
+print(f"\nModels: {len(result_tagged.models)}")
 
 # =============================================================================
 # Section 3: Multiple Tags
@@ -189,11 +189,11 @@ result_without = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nWith outliers (tag only):    RMSE = {result_with.best_rmse:.4f}")
-print(f"Without outliers (exclude):  RMSE = {result_without.best_rmse:.4f}")
+print(f"\nWith outliers (tag only):    RMSE = {result_with.best.score('test.rmse'):.4f}")
+print(f"Without outliers (exclude):  RMSE = {result_without.best.score('test.rmse'):.4f}")
 
-if result_without.best_rmse < result_with.best_rmse:
-    improvement = (result_with.best_rmse - result_without.best_rmse) / result_with.best_rmse * 100
+if result_without.best.score("test.rmse") < result_with.best.score("test.rmse"):
+    improvement = (result_with.best.score("test.rmse") - result_without.best.score("test.rmse")) / result_with.best.score("test.rmse") * 100
     print(f"Excluding outliers improved RMSE by {improvement:.1f}%")
 else:
     print("Excluding outliers did not improve performance")

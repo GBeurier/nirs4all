@@ -1,6 +1,8 @@
 //! Explanations of the fitted recipes. Methods checks its explainers; here a line whose
 //! slope is known, or two explainers that must agree, check what they are asked.
 use super::*;
+use crate::test_fixture::request;
+use crate::trained::Trained;
 
 const RIDGE_STEP: &str =
     r#"{"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": 0.5}}}"#;
@@ -9,9 +11,19 @@ fn step(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
-fn explain(record: &Value, data: &Value, options: Value) -> Result<Value, String> {
-    let request = json!({"model": record, "dataset": data, "options": options});
-    crate::pipeline_workflow::explain(&request, &library(), "explain")
+fn explain(model: &Trained, data: &Value, options: Value) -> Result<Value, String> {
+    let asked = request(json!({"dataset": data, "options": options}));
+    crate::pipeline_workflow::explain(model, &asked, &library(), "explain")
+}
+
+/// For the options that are refused before the model is read.
+fn no_model() -> Trained {
+    Trained {
+        config: Default::default(),
+        outcome: None,
+        fitted: None,
+        dataset_id: None,
+    }
 }
 
 type Table = Vec<Vec<f64>>;
@@ -231,7 +243,8 @@ fn the_values_explain_the_raw_spectra_through_the_complete_recipe() {
     let hybrids: Table = hybrids.collect();
     let ids = (0..hybrids.len()).map(|at| format!("h{at:04}"));
     let known = crate::pipeline_workflow::predict(
-        &json!({"model": record, "x": hybrids, "sample_ids": ids.collect::<Vec<_>>()}),
+        &record,
+        &request(json!({"x": hybrids, "sample_ids": ids.collect::<Vec<_>>()})),
         &library(),
         "hybrids",
     );
@@ -330,7 +343,8 @@ fn a_branch_by_metadata_explains_each_row_in_its_group() {
     let answer = explain(&record, &data, json!({"method": "exact"})).unwrap();
     attributions(&answer, 0);
     let replay = crate::pipeline_workflow::predict(
-        &json!({"model": record, "dataset": data}),
+        &record,
+        &request(json!({"dataset": data})),
         &library(),
         "replay",
     )
@@ -446,6 +460,7 @@ fn the_command_explains_an_archive() {
     let sealed = crate::n4a_owner_native::recipe_archive(&record, Default::default()).unwrap();
     std::fs::write(path("model.n4a"), sealed.archive_bytes()).unwrap();
     let request = json!({"dataset": data, "options": {"group_width": 3}});
+    let request = crate::test_fixture::written(request);
     std::fs::write(path("input.json"), request.to_string()).unwrap();
     let mut command: Vec<std::ffi::OsString> = vec!["explain".into()];
     for (name, value) in [
@@ -515,7 +530,8 @@ fn the_answer_names_the_model_and_ranks_the_columns() {
     assert!((shares.iter().sum::<f64>() - 1.).abs() < 1e-12);
     assert_eq!(summary["base_value"], answer["expected_value"][0][0]);
     let predicted = crate::pipeline_workflow::predict(
-        &json!({"model":model,"dataset":data}),
+        &model,
+        &request(json!({"dataset":data})),
         &library(),
         "predict",
     )
@@ -566,7 +582,7 @@ fn explanation_figures_are_checked_before_opening_the_model() {
             "disjoint",
         ),
     ] {
-        let error = explain(&Value::Null, &Value::Null, options).unwrap_err();
+        let error = explain(&no_model(), &Value::Null, options).unwrap_err();
         assert!(error.contains(reason), "{error}");
     }
 }
@@ -601,8 +617,8 @@ fn explanation_figures_share_layout_except_for_waterfall_bins() {
         .as_object_mut()
         .unwrap()
         .retain(|key, _| key.starts_with("bin_") || key == "max_display");
-    let request = json!({"chart":"waterfall","options":options,"result":explicit});
-    let description = crate::charts::chart_json(&request.to_string(), "description").unwrap();
+    let asked = request(json!({"chart":"waterfall","options":options,"result":explicit}));
+    let description = crate::charts::chart_json(&asked, "description").unwrap();
     assert_eq!(
         serde_json::from_slice::<Value>(&description).unwrap(),
         figures["waterfall"]
@@ -617,8 +633,9 @@ fn fitted_importance_has_one_value_per_band_and_no_row_effects() {
         &data,
     )
     .unwrap();
-    let query = json!({"model":model, "x":&rows(&data)[..2], "options":{"method":"vip"}, "sample_ids":["a","a"]});
-    let error = crate::pipeline_workflow::explain(&query, &library(), "ids").unwrap_err();
+    let query = json!({"x":&rows(&data)[..2], "options":{"method":"vip"}, "sample_ids":["a","a"]});
+    let error = crate::pipeline_workflow::explain(&model, &request(query), &library(), "ids");
+    let error = error.unwrap_err();
     assert!(error.contains("unique"), "{error}");
     for method in ["vip", "selectivity_ratio", "coefficients"] {
         let answer = explain(&model, &data, json!({"method": method})).unwrap();
@@ -675,7 +692,7 @@ fn fitted_importance_keeps_measured_and_model_columns_apart() {
 fn fitted_importance_refuses_row_figures_and_stacks() {
     for name in ["waterfall", "beeswarm", "summary", "force"] {
         let options = json!({"method":"vip","visualizations":[name]});
-        assert!(explain(&Value::Null, &Value::Null, options)
+        assert!(explain(&no_model(), &Value::Null, options)
             .unwrap_err()
             .contains("per sample"));
     }
@@ -693,15 +710,42 @@ fn fitted_importance_refuses_row_figures_and_stacks() {
 fn fitted_importance_preserves_an_infinite_ratio() {
     let model = run(json!([step(RIDGE_STEP)]), &data()).unwrap();
     let x = json!([[1, 0, 0, 0, 0, 0, 0], [-1, 0, 0, 0, 0, 0, 0]]);
-    let request =
-        json!({"model":model, "x":x, "options":{"method":"selectivity_ratio","group_width":2}});
-    let answer = crate::pipeline_workflow::explain(&request, &library(), "explain").unwrap();
+    let asked = json!({"x":x, "options":{"method":"selectivity_ratio","group_width":2}});
+    let answer = crate::pipeline_workflow::explain(&model, &request(asked), &library(), "explain");
+    let answer = answer.unwrap();
     assert_eq!(answer["values"], json!(["Infinity", 0., 0., 0.]));
     assert_eq!(answer["settings"]["non_finite_values"], 1);
     assert_eq!(answer["summary"]["order"][0], 0);
 }
 
-fn check_slopes(model: &Value, data: &Value) -> Vec<f64> {
+/// A matrix of a host, in a frame, gives the explanation of the same rows in JSON.
+#[test]
+fn a_matrix_is_explained_as_its_rows_in_json() {
+    use dag_ml_data_crate::frame::{Array, Frame, Order};
+    let data = data();
+    let model = run(json!([{"class": SCALE}, step(RIDGE_STEP)]), &data).unwrap();
+    let x = &rows(&data)[..3];
+    let options = json!({"method": "coefficients"});
+    let ask = |asked: &crate::request::Request| {
+        crate::pipeline_workflow::explain(&model, asked, &library(), "explain").unwrap()
+    };
+    let in_json = request(json!({"x": x, "options": options}));
+    let array = Array {
+        name: "x".into(),
+        shape: vec![3, 7],
+        order: Order::Row,
+        numbers: Some(x.concat().into()),
+    };
+    let frame = Frame {
+        arrays: vec![array],
+        ..Frame::default()
+    };
+    let fields = json!({"x": {"frame": 0}, "options": options});
+    let in_a_frame = crate::request::Request::of_frames(fields, vec![(frame, vec![])]);
+    assert_eq!(ask(&in_a_frame.unwrap().0), ask(&in_json));
+}
+
+fn check_slopes(model: &Trained, data: &Value) -> Vec<f64> {
     let coef = explain(model, data, json!({"method":"coefficients"})).unwrap();
     assert_eq!(coef["attribution_space"], "raw_input");
     let values: Vec<f64> = read(&coef["values"]);

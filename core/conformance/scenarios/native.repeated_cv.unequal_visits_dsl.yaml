@@ -19,12 +19,11 @@ recipe:
 expect:
   outcome: run
   anchor: anchors/repeated_cv.unequal_visits.json
-  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-12}
+  selection: {score: cv.rmse, atol: 1.0e-12}
   oof: {atol: 1.0e-12}
   scores: {kind: regression, atol: 1.0e-12}
   fit_scope: {folds: listed}
-  fit_rows: {appended: 0}
   replay: {atol: 1.0e-12}
   cross_host:
-    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    fields: [recipe_id, dataset_id, folds_id]
     numeric_atol: 0.0

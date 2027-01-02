@@ -24,19 +24,18 @@ def risk(rows, new):
 
 def test_a_survival_model_gives_its_risk_for_each_fold_and_predicts(tmp_path):
     folds = KFold(3)
-    runs = nirs4all.run([folds, roles.StandardScale(), roles.PLSCox()], (X, TIMES), prediction_names=["risk"], save_artifacts=False, verbose=0)
-    blocks = runs[0].blocks
-    assert [block.prediction_names for block in blocks] == [["risk"]] * 4
-    assert blocks[-1].fold_id == "final"
-    for block, (train, held) in zip(blocks, folds.split(X), strict=False):
-        order = np.argsort([int("".join(filter(str.isdigit, name))) for name in block.sample_ids])
-        np.testing.assert_allclose(np.ravel(block.values)[order], risk(train, X[held]), rtol=1e-9)
+    result = nirs4all.run([folds, roles.StandardScale(), roles.PLSCox()], (X, TIMES), prediction_names=["risk"], save_artifacts=False, verbose=0)
+    assert [target["name"] for target in result.best.targets] == ["risk"]
+    table = result.best.predictions("cv").table()
+    assert table["fold"].nunique() == 3
+    for (_, rows), (train, held) in zip(table.groupby("fold"), folds.split(X), strict=True):
+        np.testing.assert_allclose(rows.sort_values("positions")["predicted"], risk(train, X[held]), rtol=1e-9)
     everything = np.arange(40)
-    np.testing.assert_allclose(np.ravel(runs[0].predict(NEW)["y_pred"]), risk(everything, NEW), rtol=1e-12)
-    file = runs[0].export(tmp_path / "risk.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(file, NEW).y_pred), risk(everything, NEW), rtol=1e-12)
+    np.testing.assert_allclose(np.ravel(result.predict(NEW).predicted), risk(everything, NEW), rtol=1e-12)
+    file = result.export(tmp_path / "risk.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(file, NEW).predicted), risk(everything, NEW), rtol=1e-12)
     again = nirs4all.retrain(file, (X[:30], TIMES[:30]))
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(again, NEW).y_pred), risk(everything[:30], NEW), rtol=1e-12)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(again, NEW).predicted), risk(everything[:30], NEW), rtol=1e-12)
 
 
 @pytest.mark.parametrize("names, model", [(["a", "a"], Ridge()), ([], Ridge()), (["a", "b"], {"_or_": [Ridge(1.0), Ridge(2.0)]})])

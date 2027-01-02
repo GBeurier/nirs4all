@@ -616,6 +616,7 @@ name = "dag-ml-core"
 version = "0.13.1"
 dependencies = [
  "base64 0.23.1",
+ "dag-ml-data-core",
  "indexmap",
  "prost",
  "serde",
@@ -630,18 +631,14 @@ dependencies = [
 
 [[package]]
 name = "dag-ml-data"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "163c6e24b6105ddd1dde1c371b4537fea05be48e4b3e57c2fd65e5addbf1753a"
+version = "0.5.0"
 dependencies = [
  "dag-ml-data-core",
 ]
 
 [[package]]
 name = "dag-ml-data-core"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71bd3947814b938a02fe85af2942b88c80980207dfd76a3262945034bc599323"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -651,9 +648,7 @@ dependencies = [
 
 [[package]]
 name = "dag-ml-data-provider"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d781c10a549297555f65ac9f44f2bdc024879aa99ca869377ab677dab6d7ca4d"
+version = "0.5.0"
 dependencies = [
  "dag-ml-data-core",
  "serde",
@@ -671,7 +666,6 @@ dependencies = [
  "parquet",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "thiserror",
 ]
 
@@ -1304,6 +1298,7 @@ dependencies = [
  "dag-ml-data",
  "dag-ml-data-provider",
  "dag-ml-results",
+ "indexmap",
  "kuva",
  "libc",
  "libloading 0.8.9",
@@ -1328,7 +1323,9 @@ name = "nirs4all-core-python-native"
 version = "0.11.3"
 dependencies = [
  "dag-ml-core",
+ "dag-ml-data-core",
  "nirs4all",
+ "nirs4all-io-core",
  "pyo3",
  "pythonize",
  "serde",
@@ -1344,6 +1341,7 @@ dependencies = [
  "dag-ml-data",
  "dag-ml-data-provider",
  "dag-ml-results",
+ "indexmap",
  "js-sys",
  "kuva",
  "nirs4all",
@@ -1432,6 +1430,7 @@ name = "nirs4all-io-core"
 version = "0.9.0"
 dependencies = [
  "csv",
+ "dag-ml-data-core",
  "encoding_rs",
  "indexmap",
  "nirs4all-formats-core",

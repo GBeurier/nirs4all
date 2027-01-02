@@ -7,6 +7,7 @@ import json
 import os
 from dataclasses import fields
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -14,14 +15,15 @@ import pytest
 import nirs4all
 from nirs4all.api.run import RunOptions
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import interval
 
 ROOT = Path(os.environ.get("NIRS4ALL_CONFORMANCE", Path(__file__).resolve().parents[2] / "core" / "conformance"))
 if not (ROOT / "api.yaml").is_file():
     pytest.skip(f"no table of the functions in {ROOT}; NIRS4ALL_CONFORMANCE names core/conformance", allow_module_level=True)
-API = json.loads((ROOT / "api.yaml").read_text())["functions"]
+CONTRACT = json.loads((ROOT / "api.yaml").read_text())
+API, OBJECTS = CONTRACT["functions"], CONTRACT["objects"]
 LOCAL = {
-    "ExplainResult", "PredictResult", "PredictionInterval", "Predictions", "RunResult", "Session",
-    "SessionClosedError", "UnsupportedRecipe", "Workspace", "export_onnx_linear", "export_onnx_neural", "framework", "is_gpu_available", "is_tensorflow_available", "register_controller", "trained",
+    *OBJECTS, "ExplainResult", "Session", "SessionClosedError", "UnsupportedRecipe", "export_onnx_linear", "export_onnx_neural", "framework", "is_gpu_available", "is_tensorflow_available", "register_controller", "trained",
 }
 
 
@@ -54,9 +56,33 @@ def test_signature(name: str) -> None:
     assert shared <= keys
 
 
+@pytest.mark.parametrize(("owner", "name"), [(owner, name) for owner, spec in OBJECTS.items() for name in spec["methods"]])
+def test_method_of_an_object(owner: str, name: str) -> None:
+    """The arguments of the contract, in its order. Options and conditions are keywords here."""
+    actual = [
+        "options" if arg.kind == arg.VAR_KEYWORD else arg.name if arg.default is inspect.Parameter.empty else f"{arg.name}={json.dumps(arg.default)}"
+        for arg in list(inspect.signature(getattr(getattr(nirs4all, owner), name)).parameters.values())[1:]
+    ]
+    expected = []
+    for arg in OBJECTS[owner]["methods"][name]["arguments"]:
+        key, kind = arg.split(":")
+        kind, _, default = kind.partition("=")
+        expected.append("options" if kind == "Options" else f"{key}={json.dumps(json.loads(default))}" if default else key)
+    assert actual == expected
+
+
+@pytest.mark.parametrize("owner", OBJECTS)
+def test_an_object_has_the_names_of_the_contract_alone(owner: str, tmp_path: Path) -> None:
+    kind = getattr(nirs4all, owner)
+    public = {name for name in dir(kind) if not name.startswith("_")}
+    if owner == "Workspace":  # It reads its fields when it opens.
+        with nirs4all.create_workspace(tmp_path / "workspace") as opened:
+            public |= {name for name in vars(opened) if not name.startswith("_")}
+    assert public == OBJECTS[owner].get("properties", {}).keys() | OBJECTS[owner]["methods"].keys()
+
+
 def test_fields_and_options() -> None:
     assert set(RunOptions.__annotations__) == set(API["run"]["options"])
-    assert [field.name for field in fields(nirs4all.PredictResult)] == API["predict"]["python_fields"]
     assert [field.name for field in fields(nirs4all.ExplainResult)] == API["explain"]["python_fields"]
     data = nirs4all.dataset([[1, 2], [3, 4]])
     assert list(data.rows()) == API["rows"]["fields"]
@@ -120,24 +146,23 @@ def test_retrain_keeps_sample_scores() -> None:
                             metadata={"site": np.repeat(list("abcdefgh"), 2)}, repetition="site", aggregate="site")
     run = nirs4all.run([Ridge()], data, random_state=7, save_artifacts=False, verbose=0)
     again = nirs4all.retrain(run, data, random_state=7)
-    rows = nirs4all.results(run, "query")
-    assert any(row["fold_id"].endswith("_agg") for row in rows)
-    repeated = nirs4all.results(again, "query")
-    assert [(r["partition"], r["fold_id"], r["scores"]) for r in repeated] == [(r["partition"], r["fold_id"], r["scores"]) for r in rows]
-    for first, second in zip(rows, repeated, strict=True):
-        np.testing.assert_array_equal(first["y_pred"], second["y_pred"])
+    first, second = (result.models.scores() for result in (run, again))
+    assert set(first["unit"]) == {"scan", "sample"}
+    for name in ("partition", "basis", "unit", "metric", "value", "count"):
+        np.testing.assert_array_equal(first[name], second[name])
+    np.testing.assert_array_equal(run.best.predictions("train").predicted, again.best.predictions("train").predicted)
 
 
 def test_result_shapes_and_explanation_options() -> None:
     from sklearn.linear_model import Ridge
+    from sklearn.model_selection import KFold
 
     X = np.arange(24.).reshape(12, 2)
-    run = nirs4all.run([Ridge()], (X, X[:, 0]), save_artifacts=False, verbose=0)
-    for what in ("best", "validate", "notes"):
-        assert isinstance(nirs4all.results(run, what), dict)
-    assert nirs4all.results(run, "classes") == []
-    assert nirs4all.results(run, "top", group_by="dataset")[0]["y_pred"] is not None
-    assert nirs4all.results(run, "summary", by="model_name", metrics="rmse")
+    run = nirs4all.run([KFold(3), Ridge()], (X, X[:, 0]), save_artifacts=False, verbose=0)
+    assert run.validate()["valid"] is True and isinstance(run.warnings, list) and isinstance(run.notices, list)
+    assert run.best.classes is None
+    assert len(run.models.top(1, each="dataset")[0].predictions("cv")) == 12
+    assert list(run.models.summary(each="name", scores="rmse")["name"]) == ["Ridge"]
     explanation = nirs4all.explain(run, X, sample_indices=[1], background_indices=[0, 3], random_state=7, verbose=0)
     assert explanation.n_samples == 1
 
@@ -161,14 +186,14 @@ def test_core_only_exports_product_functions() -> None:
 
 
 def test_binding_functions_have_one_implementation() -> None:
-    from nirs4all_core import _charts, _generator, _native_workspace, _results, _robustness, _workspace
+    from nirs4all_core import _charts, _generator, _models, _native_workspace, _results, _robustness, _workspace
 
     assert nirs4all.compare_preprocessings is _charts.compare_preprocessings
     assert nirs4all.get_keyword_registry is _generator.get_keyword_registry
     assert nirs4all.workspace is _native_workspace.workspace
     assert nirs4all.robustness_rows is _robustness.robustness_rows
     assert nirs4all.import_workspace is _workspace.import_workspace
-    assert nirs4all.save_experiment is _results.save_experiment
+    assert (nirs4all.Results, nirs4all.Models, nirs4all.Model) == (_results.Results, _models.Models, _models.Model)
 
 
 def test_read_a_model_member(tmp_path: Path) -> None:
@@ -195,9 +220,10 @@ def test_target_tables() -> None:
     targets = pd.DataFrame(case["targets"])
     options = {"coverages": cal["coverage"], "training_ids": []}
     fitted = nirs4all.calibrate_predictions(pd.DataFrame(cal["truth"]), targets, case["sample_ids"], **options)
-    for prediction in (pd.DataFrame(cal["new"]), nirs4all.PredictResult(pd.DataFrame(cal["new"]).values, metadata={"target_names": list(cal["new"])})):
-        found = nirs4all.predict_calibrated(fitted, prediction, ["e", "f"])
-        np.testing.assert_equal(found.interval(cal["coverage"]).upper, cal["upper"])
+    new = pd.DataFrame(cal["new"])
+    for prediction in (nirs4all.predictions(new, ["e", "f"]), nirs4all.predictions(new.values, ["e", "f"], targets=list(new))):
+        found = nirs4all.predict_calibrated(fitted, prediction)
+        np.testing.assert_equal(interval(found, cal["coverage"]).upper, cal["upper"])
         assert all(m["unit_coverage"] == 1 for m in nirs4all.conformal_metrics(found, pd.DataFrame(cal["new"])[["ash", "oil"]]))
     with pytest.warns(UserWarning, match=position["warning"]) as seen:
         nirs4all.calibrate_predictions(position["values"], targets, case["sample_ids"], **options)
@@ -209,6 +235,20 @@ def test_target_tables() -> None:
     assert list(data.metadata()["site"]) == config["site"] * 2
 
 
+def _choices(result: nirs4all.Results) -> dict[str, Any]:
+    """What the final model chose, by name. A cell holds a list as `[1, 2]` or `[snv, detrend]`."""
+    table = result.choices
+    assert len(set(table["method"])) == 1
+
+    def read(text: str) -> Any:
+        try:
+            return json.loads(text)
+        except ValueError:
+            return text.strip("[]").split(", ")
+
+    return {entry: read(value) for entry, value in zip(table["entry"], table["value"], strict=True)}
+
+
 def test_final_choices(tmp_path: Path) -> None:
     from n4m import roles
 
@@ -216,16 +256,15 @@ def test_final_choices(tmp_path: Path) -> None:
     x, y = np.array(case["X"]), np.array(case["y"])
     model = roles.AOMPLS(**case["model"]["params"])
     result = nirs4all.run([model], (x, y), save_artifacts=False, verbose=0)
-    row, = nirs4all.results(result, "choices")
-    entries = row["entries"]
+    entries = _choices(result)
     direct = model.fit(x, y).fit_result_
     for name in ("operator_names", "selected_operator_index"):
         assert entries[name] == direct[name] == case[name]
     np.testing.assert_allclose(entries["operator_scores"], case["operator_scores"], rtol=1e-10)
     for name in ("operator_scores", "rmse_curves", "best_score", "selected_n_components"):
         np.testing.assert_allclose(entries[name], direct[name], rtol=1e-10)
-    path = nirs4all.export(result, tmp_path / "model.n4a")
-    assert nirs4all.results(nirs4all.load_model(path), "choices") == [row]
+    path = nirs4all.export(result, tmp_path / "model.n4a", contents="results")
+    assert _choices(nirs4all.open_results(path)) == entries
 
 
 def test_final_choices_keep_infinite_scores() -> None:
@@ -235,7 +274,6 @@ def test_final_choices_keep_infinite_scores() -> None:
     x, y = np.array(case["X"]), np.array(case["y"])
     model = roles.POPPLS(max_components=2)
     result = nirs4all.run([model], (x, y), save_artifacts=False, verbose=0)
-    row, = nirs4all.results(result, "choices")
     direct = model.fit(x, y).fit_result_["component_scores"]
     assert np.isinf(direct).any()
-    np.testing.assert_allclose(np.array(row["entries"]["component_scores"], dtype=float), direct, atol=1e-12)
+    np.testing.assert_allclose(np.array(_choices(result)["component_scores"], dtype=float), direct, atol=1e-12)

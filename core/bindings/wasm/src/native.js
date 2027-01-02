@@ -1,4 +1,4 @@
-let core = null;
+let core = null, loaded;
 
 /** Core compiled to WebAssembly, loaded once. */
 export function load_core_native() {
@@ -10,6 +10,9 @@ export function load_core_native() {
     } else {
       await module.default();
     }
-    return module;
+    return loaded = module;
   })();
 }
+
+/** The same after the first load. */
+export const loaded_core_native = () => loaded;

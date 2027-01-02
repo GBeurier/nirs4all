@@ -20,6 +20,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from tests._core_reads import lines
 from tests.fixtures.data_generators import TestDataManager
 
 
@@ -55,10 +56,10 @@ class TestMultisourceBranching:
 
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        best = min(result.predictions.filter_predictions(partition="train", fold_id="final"), key=lambda row: row["val_score"])
+        best = min(lines(result, partition="train", fold="refit"), key=lambda row: row["score"])
         again = nirs4all.predict(best, DatasetConfigs(dataset_folder))
-        shown = dict(zip(again.sample_ids, np.ravel(again.y_pred), strict=True))
-        np.testing.assert_allclose([shown[name] for name in best["sample_ids"]], np.ravel(best["y_pred"]), rtol=1e-6)
+        shown = dict(zip(again.sample_ids, np.ravel(again.predicted), strict=True))
+        np.testing.assert_allclose([shown[name] for name in best["sample_ids"]], np.ravel(best["predicted"]), rtol=1e-6)
 
 
 class TestMultisourceStacking:
@@ -101,16 +102,16 @@ class TestMultisourceStacking:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Get stacking model (train partition to get predictions with sample_indices)
-        stacking_preds = [p for p in result.predictions.filter_predictions()
-                         if 'Stacking' in p['model_name'] and p['partition'] == 'train' and p['fold_id'] == 'final']
+        stacking_preds = [p for p in lines(result)
+                         if 'Stacking' in p['name'] and p['partition'] == 'train' and p['fold'] == 'refit']
         stacking_pred = stacking_preds[0]
 
         # Get original predictions and their sample indices
-        sample_indices = np.array(stacking_pred['sample_indices'][:10]).astype(int)
-        original_preds = np.array(stacking_pred['y_pred'][:10]).flatten()
+        sample_indices = np.array(stacking_pred['positions'][:10]).astype(int)
+        original_preds = np.array(stacking_pred['predicted'][:10]).flatten()
 
         # Reload and predict
-        reloaded_preds = nirs4all.predict(stacking_pred, DatasetConfigs(dataset_folder)).y_pred
+        reloaded_preds = nirs4all.predict(stacking_pred, DatasetConfigs(dataset_folder)).predicted
 
         # Compare predictions for the SAME samples (reloaded is in sample order)
         reloaded_for_samples = reloaded_preds[sample_indices].flatten()
@@ -163,7 +164,7 @@ class TestMultisourceBranchingStacking:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Should have stacking predictions for each branch
-        all_preds = result.predictions.filter_predictions()
+        all_preds = lines(result)
         branch_names = {p.get('branch_name') for p in all_preds}
 
         assert "snv" in branch_names, f"Missing snv branch: {branch_names}"
@@ -172,7 +173,7 @@ class TestMultisourceBranchingStacking:
         # Each branch should have stacking model
         for branch in ["snv", "savgol"]:
             branch_preds = [p for p in all_preds if p.get('branch_name') == branch]
-            stacking_in_branch = [p for p in branch_preds if 'Stacking' in p['model_name']]
+            stacking_in_branch = [p for p in branch_preds if 'Stacking' in p['name']]
             assert len(stacking_in_branch) > 0, f"No stacking in {branch} branch"
 
     def test_in_branch_models_multisource(self, test_data_manager):
@@ -195,14 +196,14 @@ class TestMultisourceBranchingStacking:
 
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        branch_names = {row['branch_name'] for row in result.predictions.filter_predictions()}
+        branch_names = {row['branch'] for row in lines(result)}
         assert "snv_pls" in branch_names
         assert "savgol_pls" in branch_names
         assert "deriv_rf" in branch_names
 
         # Each branch should have predictions
         for branch in ["snv_pls", "savgol_pls", "deriv_rf"]:
-            branch_preds = result.predictions.filter_predictions(branch_name=branch)
+            branch_preds = lines(result, branch=branch)
             assert len(branch_preds) > 0, f"No predictions for {branch}"
 
 class TestMultisourceMetaModel:
@@ -240,7 +241,7 @@ class TestMultisourceMetaModel:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # MetaModel should work per branch
-        branch_names = {row['branch_name'] for row in result.predictions.filter_predictions()}
+        branch_names = {row['branch'] for row in lines(result)}
         assert len(branch_names) >= 2, f"Expected branches, got {branch_names}"
 
 if __name__ == "__main__":

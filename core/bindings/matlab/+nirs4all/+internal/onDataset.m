@@ -1,25 +1,13 @@
-function answer = onDataset(command, model, data, selector, pairs, destination)
-%ONDATASET Ask Core about the model of a run, or about its .n4a file, on a dataset with targets.
-stored = nirs4all.internal.isPath(model); known = '';
-if ~isempty(destination) && ~stored
-    error('nirs4all:Argument', 'Write the model to a .n4a file with nirs4all.export, and give this file as the model');
-end
-flags = nirs4all.internal.ask('audit'); flags.destination = nirs4all.internal.fullPath(destination);
-callback = ''; answers = {};
+function answer = onDataset(command, model, data, selector, pairs, destination, given)
+%ONDATASET Ask Core about a model, or about a function that predicts, on a dataset with targets. GIVEN has the files of
+%   the datasets that PAIRS name.
+callback = ''; answers = {}; flags = nirs4all.internal.flags('audit'); [text, given] = nirs4all.internal.sent(data, given);
 if isa(model, 'function_handle')
+    if ~isempty(destination), error('nirs4all:Argument', 'archive needs a model that nirs4all can write, and not a function'); end
     callback = '0';
-elseif stored
-    flags.archive = nirs4all.internal.fullPath(model);
-else
-    model = nirs4all.internal.asModel(model); known = model.native_json;
-    if strcmp(model.kind, 'fit')
-        [flags.archive, cleanup] = nirs4all.internal.temporary(model.archive); %#ok<ASGLU>
-    elseif ~any(strcmp(model.kind, {'run', 'runs'}))
-        error('nirs4all:Argument', 'This needs the model of a run');
-    end
-end
-pairs = [{'model', known, 'dataset', nirs4all.internal.datasetText(data), ...
-    'selector', nirs4all.internal.optional(selector, @nirs4all.internal.toJSON)} pairs];
+else, [flags, kept] = nirs4all.internal.modelFlags(model, 'audit'); end %#ok<ASGLU>
+flags.destination = nirs4all.internal.fullPath(destination); flags.data = given.data;
+pairs = [{'dataset', text, 'selector', nirs4all.internal.optional(selector, @nirs4all.internal.toJSON)} pairs];
 while true
     answer = nirs4all.internal.call(command, flags, nirs4all.internal.object(pairs{:}, 'callback', callback));
     if ~isfield(answer, 'predict'), break; end

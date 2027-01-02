@@ -11,6 +11,7 @@ from sklearn.tree import DecisionTreeRegressor
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models.residual import ResidualModel
+from tests._core_reads import lines
 
 
 @pytest.mark.parity
@@ -50,21 +51,21 @@ def test_residual_prediction_join_pls_capacity_refit_and_replay(tmp_path, monkey
     native = nirs4all.run(recipe, dataset(), refit=True,
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
     try:
-        assert np.isfinite(native.cv_best_score)
+        assert np.isfinite(native.best.score())
         folds = list(KFold(2, shuffle=True, random_state=1).split(features[:20]))
         for fold, (_, expected_indices) in enumerate(folds):
-            rows = native.predictions.filter_predictions(partition="val", fold_id=f"fold{fold}")
-            (validation,) = (row for row in rows if row["model_id"] == native.final["model_id"])
-            indices = validation["sample_indices"]
+            rows = lines(native, partition="cv", fold=f"fold{fold}")
+            (validation,) = (row for row in rows if row["id"] == native.best.id)
+            indices = validation["positions"]
             assert sorted(indices) == sorted(expected_indices)
-            observed = np.asarray(validation["y_pred"]).ravel()
-            truth = np.asarray(validation["y_true"]).ravel()
+            observed = np.asarray(validation["predicted"]).ravel()
+            truth = np.asarray(validation["measured"]).ravel()
             np.testing.assert_array_equal(truth, targets[indices])
             assert np.isfinite(observed).all()
-            assert np.sqrt(np.mean((truth - observed) ** 2)) == pytest.approx(validation["val_score"], abs=1e-5)
-        finals = native.predictions.filter_predictions(partition="test", fold_id="final")
-        (final,) = (row for row in finals if row["model_id"] == native.final["model_id"])
-        assert sorted(final["sample_indices"]) == list(range(20, len(targets)))
+            assert np.sqrt(np.mean((truth - observed) ** 2)) == pytest.approx(validation["score"], abs=1e-5)
+        finals = lines(native, partition="test", fold="refit")
+        (final,) = (row for row in finals if row["id"] == native.best.id)
+        assert sorted(final["positions"]) == list(range(20, len(targets)))
         archive = native.export(tmp_path / "capacity_20.n4a")
         def forbid_fit(*args, **kwargs):
             pytest.fail("Residual prediction-feature replay attempted fitting")
@@ -72,9 +73,9 @@ def test_residual_prediction_join_pls_capacity_refit_and_replay(tmp_path, monkey
         with monkeypatch.context() as no_fit:
             for model in (Ridge, DecisionTreeRegressor, PLSRegression):
                 no_fit.setattr(model, "fit", forbid_fit)
-            predicted = np.asarray(nirs4all.predict(archive, features[20:]).y_pred).ravel()
-        by_index = dict(zip(final["sample_indices"], np.ravel(final["y_pred"]), strict=True))
+            predicted = np.asarray(nirs4all.predict(archive, features[20:]).predicted).ravel()
+        by_index = dict(zip(final["positions"], np.ravel(final["predicted"]), strict=True))
         np.testing.assert_allclose(predicted, [by_index[index] for index in range(20, len(targets))], atol=1e-5)
-        assert np.sqrt(np.mean((targets[20:] - predicted) ** 2)) == pytest.approx(native.best_rmse, abs=1e-5)
+        assert np.sqrt(np.mean((targets[20:] - predicted) ** 2)) == pytest.approx(native.best.score("test.rmse"), abs=1e-5)
     finally:
         native.close()

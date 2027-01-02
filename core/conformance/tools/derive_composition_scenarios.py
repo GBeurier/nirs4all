@@ -146,10 +146,10 @@ def dense_record(held) -> dict:
     """The twelve rows, their fold labels and the two Test rows as a dataset of the native route."""
     ids, x = [*IDS, "t0", "t1"], np.vstack([X, TEST_X])
     return {
-        "schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids,
+        "schema": "nirs4all.dataset.v4", "schema_version": 4, "origin_ids": ids,
         "fold_ids": [*(f"fold{next(k for k, rows in enumerate(held) if i in rows)}" for i in range(ROWS)), None, None],
         "dataset": {
-            "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "composition-12x3", "sample_ids": ids,
+            "name": "composition-12x3", "sample_ids": ids,
             "sources": [{
                 "name": "spectra", "sample_ids": ids, "representation_id": "tabular_numeric", "axes": ["sample", "feature"],
                 "feature_names": None, "axis_units": {}, "axis_coordinates": {},
@@ -349,7 +349,7 @@ def topology_search(data: Path, anchors: Path) -> None:
     print("topology search", choices[best], sorted(ranks))
 
 
-# The proposals of the Methods optimiser, from runs of the Python SDK 1.11 with the settings of
+# The proposals of the Methods optimiser, from runs of the Python SDK with Methods 1.12 and the settings of
 # each scenario: the structure (0: ridge, 1: PLS, 2: scaler and ridge, 3: scaler and PLS) and the
 # value of its one parameter, then the pruned trials, and the score that Python gives to the winner:
 # the mean of the folds and the pooled rows. The scores and the predictions are computed here, in
@@ -369,8 +369,8 @@ PROPOSALS = {
         (1, 1), (0, 0.04695572807841643), (0, 0.01241938939150163), (0, 1.339111736424922), (3, 2), (1, 2),
         (2, 0.03129039481766088), (3, 1), (1, 1), (3, 1), (0, 0.9906098314145054), (2, 0.5664854760653474),
         (0, 0.351263096165505), (2, 1.8848529164997931), (2, 0.06376508858155266), (2, 0.08028269527883716),
-        (2, 0.033108847949917), (2, 0.022792942161694633), (2, 0.04352178477865353), (3, 1),
-    ], [10, 12, 19], (0.38003265843914236, 0.39834980024675093)),
+        (2, 0.033108847949917), (2, 0.022792942161694633), (0, 0.13181897846745544), (2, 0.12835668167847372),
+    ], [10, 12, 18], (0.38003265843914236, 0.39834980024675093)),
     # A grid needs no optimiser: each structure in turn, with the values of its parameter.
     "native.tune.grid": ([
         (structure, value) for structure in range(4) for value in ((1, 2) if structure % 2 else (0.125, 8.0))

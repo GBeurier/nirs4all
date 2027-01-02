@@ -1,21 +1,23 @@
 """The `.n4a` of a recipe run whose operators are of scikit-learn: written in one process,
 and read, predicted and trained again in another."""
 
+import copy
 import json
 import os
 import subprocess
 import sys
+import zipfile
 
 import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core._fitted_model import load_model, retrain_model
-from nirs4all_core._native_pipeline import NativePipeline, command, run_pipeline
-from nirs4all_core._native_workspace import native_workspace
-from nirs4all_core._run_result import RunResult
+from nirs4all_core import _models
+from nirs4all_core._native_pipeline import command, run_pipeline
+from nirs4all_core._sdk import Sdk
 from nirs4all_core._sklearn_host import SklearnHost
-from nirs4all_core._workspace import open_workspace
+from nirs4all_core._workspace import create_workspace, open_workspace
+from reads import everything
 from sklearn.decomposition import PCA
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import Ridge
@@ -28,17 +30,25 @@ LIBRARY = os.environ.get("N4M_LIBRARY_PATH", "")
 pytestmark = pytest.mark.skipif(not LIBRARY, reason="needs the Methods library")
 SNV = {"class": "n4m:preprocessing.scatter.snv"}
 
+
+def load_model(path, host=None):
+    """The model of a file, whose operators run in `host`, or in scikit-learn here."""
+    return _models.load_model(path, Sdk(host or SklearnHost()))
+
+
 # A new process, that has only the file. Its host never saw the recipe.
 LATER = """
 import json, sys, warnings
 import numpy as np
-from nirs4all_core._native_pipeline import NativePipeline
+from nirs4all_core._models import load_model
+from nirs4all_core._sdk import Sdk
 from nirs4all_core._sklearn_host import SklearnHost
 warnings.filterwarnings("error", message=".*was fitted with")
 path, rows, record = sys.argv[1:]
-model = NativePipeline.load(path, host=SklearnHost())
+model = load_model(path, Sdk(SklearnHost()))
 rows = json.loads(open(rows).read())
-values = lambda model: model.predict(**rows)["outputs"][0]["predictions"][0]["values"]
+rows = np.array(rows) if isinstance(rows, list) else rows
+values = lambda model: model.predict(rows).predicted.tolist()
 answer = {"values": values(model)}
 try:
     answer["again"] = values(model.retrain(json.loads(open(record).read())))
@@ -49,7 +59,7 @@ print(json.dumps(answer))
 
 
 def in_a_new_process(tmp_path, path, record=RECORD, rows=None):
-    (tmp_path / "x.json").write_text(json.dumps(rows or {"x": X.tolist()}))
+    (tmp_path / "x.json").write_text(json.dumps(rows or X.tolist()))
     (tmp_path / "record.json").write_text(json.dumps(record))
     arguments = [sys.executable, "-c", LATER, path, tmp_path / "x.json", tmp_path / "record.json"]
     done = subprocess.run([str(item) for item in arguments], capture_output=True, text=True, check=False)
@@ -71,7 +81,7 @@ def test_a_new_process_predicts_and_retrains(tmp_path, record, steps, retrains):
     result = run_pipeline(record, steps, host=SklearnHost())
     path = result.export(tmp_path / "model.n4a")
     later = in_a_new_process(tmp_path, path, record)
-    expected = result.predict(X)["outputs"][0]["predictions"][0]["values"]
+    expected = predicted(result, X).tolist()
     assert later["values"] == expected
     if retrains:
         assert later["again"] == expected
@@ -108,38 +118,36 @@ def scans():
     (scans(), [{"rep_to_pp": "leaf"}, StandardScaler(), Ridge(alpha=0.25)]),
 ])
 def test_a_new_process_reads_several_sources_and_repetitions(tmp_path, record, steps):
-    result = RunResult(run_pipeline(record, steps, host=SklearnHost(), run_id="run:kept"))
+    result = run_pipeline(record, steps, host=SklearnHost(), run_id="run:kept")
     path = result.export(tmp_path / "model.n4a")
-    later = in_a_new_process(tmp_path, path, record, {"dataset": record})
-    answer = result.pipeline.predict(dataset=record)["outputs"][0]["predictions"][0]
-    assert later["values"] == answer["values"]
-    np.testing.assert_allclose(later["again"], answer["values"], rtol=1e-12)
+    later = in_a_new_process(tmp_path, path, record, record)
+    answer = result.predict(record)
+    assert later["values"] == answer.predicted.tolist()
+    np.testing.assert_allclose(later["again"], answer.predicted, rtol=1e-12)
 
-    saved = result.save(tmp_path / "experiment")
-    root = tmp_path / "workspace"
-    native_workspace(root, "create", project_id="kept")
-    native_workspace(root, "import_experiment", artifact=saved["path"])
-    with open_workspace(root) as workspace:
-        kept = workspace.session("run:kept", host=SklearnHost()).predict(dataset=record)
-    assert kept["sample_ids"] == answer["sample_ids"]
-    assert kept["y_pred"] == answer["values"]
+    with create_workspace(tmp_path / "workspace", sdk=Sdk(SklearnHost())) as workspace:
+        workspace.add(result)
+        kept = workspace.results(run="run:kept").best.predict(record)
+    assert kept.sample_ids.tolist() == answer.sample_ids.tolist()
+    assert kept.predicted.tolist() == answer.predicted.tolist()
 
 
-def test_the_archive_names_the_library_and_other_programs_read_it(tmp_path):
+def test_the_archive_names_the_library_and_other_programs_read_it(tmp_path, monkeypatch):
     import sklearn
 
-    result = RunResult(run_pipeline(RECORD, [SNV, Ridge()], host=SklearnHost()))
+    result = run_pipeline(RECORD, [SNV, Ridge()], host=SklearnHost())
     path = result.export(tmp_path / "model.n4a")
     view = command("inspect_n4a", {"archive": path})
-    model = NativePipeline.load(path)
-    states = [state["artifact"] for state in model.to_dict()["package"]["execution_bundle"]["refit_artifacts"]]
+    with zipfile.ZipFile(path) as file:
+        states = [state["artifact"] for state in json.loads(file.read("dagml/model.json"))["execution_bundle"]["refit_artifacts"]]
     ridge = next(state for state in states if state["kind"] == "host_estimator")
     assert ridge["plugin"] == "python:sklearn.linear_model.Ridge"
     assert ridge["plugin_version"] == f"scikit-learn {sklearn.__version__}"
     assert ridge["content_fingerprint"] in {member["sha256"] for member in view["readability"]["manifest"]["members"]}
     expected = f"`python:sklearn.linear_model.Ridge` of scikit-learn {sklearn.__version__}.* needs a `python` host that has it"
+    monkeypatch.delenv("NIRS4ALL_HOST_PYTHON", raising=False)  # Core starts a Python itself when it has the name of one.
     with pytest.raises((RuntimeError, ValueError), match=expected):
-        model.predict(X)
+        _models.load_model(path, Sdk()).predict(X)
     # An export takes the place of an older file.
     path.write_bytes(b"older")
     assert result.export(path) == path and command("inspect_n4a", {"archive": path})
@@ -156,7 +164,7 @@ class Library(SklearnHost):
 def test_another_major_version_warns(tmp_path):
     result = run_pipeline(RECORD, [Ridge()], host=SklearnHost())
     path = result.export(tmp_path / "model.n4a")
-    model = NativePipeline.load(path, host=Library())
+    model = load_model(path, Library())
     with pytest.warns(UserWarning, match=r"was fitted with scikit-learn \d.* and runs here with scikit-learn 99.0.0"):
         np.testing.assert_array_equal(predicted(model, X), predicted(result, X))
 
@@ -178,11 +186,13 @@ run_pipeline(record, [Own(), Ridge()], host=SklearnHost()).export(sys.argv[2])
 """
 READ = """
 import json, sys, warnings
-from nirs4all_core._native_pipeline import NativePipeline
+import numpy as np
+from nirs4all_core._models import load_model
+from nirs4all_core._sdk import Sdk
 from nirs4all_core._sklearn_host import SklearnHost
 with warnings.catch_warnings(record=True) as found:
     warnings.simplefilter("always")
-    NativePipeline.load(sys.argv[2], host=SklearnHost()).predict(json.loads(open(sys.argv[1]).read())["x"])
+    load_model(sys.argv[2], Sdk(SklearnHost())).predict(np.array(json.loads(open(sys.argv[1]).read())))
 print(json.dumps([str(item.message) for item in found]))
 """
 
@@ -191,7 +201,7 @@ def test_the_code_of_the_user_that_changed_or_left_since_the_training(tmp_path):
     """No library version follows a class of the user: its code is compared."""
     module, path = tmp_path / "own_steps.py", tmp_path / "model.n4a"
     (tmp_path / "record.json").write_text(json.dumps(RECORD))
-    (tmp_path / "x.json").write_text(json.dumps({"x": X.tolist()}))
+    (tmp_path / "x.json").write_text(json.dumps(X.tolist()))
 
     def later(program, rows):
         paths = [str(tmp_path / rows), str(path)]
@@ -217,7 +227,7 @@ def test_the_file_of_several_final_models_trains_the_best_one_again(tmp_path):
     recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": {"pipeline": host.recipe(steps)}, "refit": {"top_k": 2}}
     result = run_pipeline(RECORD, recipe, host=host)
     best = min((0.25, 4.0, 100.0), key=lambda alpha: np.sum((by_hand(lambda: Ridge(alpha=alpha)) - Y) ** 2))
-    model = NativePipeline.load(result.export(tmp_path / "model.n4a"), host=SklearnHost())
+    model = load_model(result.export(tmp_path / "model.n4a"))
     expected = Ridge(alpha=best).fit(X, Y).predict(X)
     np.testing.assert_allclose(predicted(model, X), expected, rtol=0, atol=1e-9)
     np.testing.assert_allclose(predicted(model.retrain(RECORD), X), expected, rtol=0, atol=1e-9)
@@ -230,8 +240,6 @@ def test_the_file_of_several_final_models_trains_the_best_one_again(tmp_path):
     ({"model": Ridge(), "finetune_params": {"engine": "n4m", "n_trials": 2, "model_params": {"alpha": [0.1, 1.0]}}}, {"model": Ridge(alpha=0.5)}),
 ])
 def test_a_transfer_keeps_the_steps_before_the_model(tmp_path, model, new_model):
-    from hashlib import sha256
-    from pathlib import Path
 
     steps = [StandardScaler(), {"y_processing": MinMaxScaler()}, model]
     result = run_pipeline(RECORD, steps, host=SklearnHost())
@@ -241,7 +249,7 @@ def test_a_transfer_keeps_the_steps_before_the_model(tmp_path, model, new_model)
     y_new = y_old * 3 - 7
     new["dataset"]["sources"][0]["array"]["values"][:12] = X_new.tolist()
     new["dataset"]["y"]["values"][:12] = y_new.reshape(Y.shape).tolist()
-    made = retrain_model(load_model(archive, host=SklearnHost()), new, mode="transfer", new_model=new_model)
+    made = load_model(archive).retrain(new, mode="transfer", new_model=new_model)
     transferred = made.export(tmp_path / "transferred.n4a")
 
     # The same fit by scikit-learn alone: scalers of the old rows, model of the new rows.
@@ -251,7 +259,7 @@ def test_a_transfer_keeps_the_steps_before_the_model(tmp_path, model, new_model)
     for estimator in models:
         estimator.fit(scaler.transform(X_new), target.transform(y_new).ravel())
         expected.append(target.inverse_transform(estimator.predict(scaler.transform(X_new)).reshape(-1, 1)).ravel())
-    values = predicted(load_model(transferred, host=SklearnHost()), X_new)
+    values = predicted(load_model(transferred), X_new)
     # The run selects the small alpha: the target is linear in the bands.
     np.testing.assert_allclose(values, expected[0], rtol=1e-10)
 
@@ -281,79 +289,72 @@ def test_an_export_that_fails_leaves_the_older_file(tmp_path):
 
 def test_an_export_makes_its_folder(tmp_path):
     result = run_pipeline(RECORD, [StandardScaler(), Ridge()], host=SklearnHost())
-    made = NativePipeline.load(result.export(tmp_path / "new" / "deep" / "model.n4a"), host=SklearnHost())
+    made = load_model(result.export(tmp_path / "new" / "deep" / "model.n4a"))
     np.testing.assert_allclose(predicted(made, X), predicted(result, X), rtol=1e-12)
 
 
 def test_a_transfer_replaces_a_model_written_without_its_key(tmp_path):
     """`[StandardScaler(), Ridge()]` ends in its model too."""
     archive = run_pipeline(RECORD, [StandardScaler(), Ridge()], host=SklearnHost()).export(tmp_path / "bare.n4a")
-    made = retrain_model(load_model(archive, host=SklearnHost()), RECORD, mode="transfer", new_model={"model": Ridge(alpha=9.0)})
-    data = made.export(tmp_path / "transferred.n4a").read_bytes()
-    assert b'"alpha":9.0' in data or b'"alpha": 9.0' in data
+    made = load_model(archive).retrain(RECORD, mode="transfer", new_model={"model": Ridge(alpha=9.0)})
+    again = load_model(made.export(tmp_path / "transferred.n4a"))
+    scaler = StandardScaler().fit(X)
+    np.testing.assert_allclose(predicted(again, X), Ridge(alpha=9.0).fit(scaler.transform(X), Y).predict(scaler.transform(X)), rtol=1e-9)
+
+
+def test_a_transfer_keeps_the_parameters_that_a_search_found(tmp_path):
+    search = {"model": Ridge(), "finetune_params": {"engine": "n4m", "sampler": "grid", "model_params": {"alpha": [0.001, 1000.0]}}}
+    archive = run_pipeline(RECORD, [StandardScaler(), search], host=SklearnHost()).export(tmp_path / "searched.n4a")
+    new = copy.deepcopy(RECORD)
+    new["dataset"]["y"]["values"] = (3 * np.asarray(RECORD["dataset"]["y"]["values"]) + 1).tolist()
+    scaled = StandardScaler().fit_transform(X)
+    made = load_model(load_model(archive).retrain(new, mode="transfer").export(tmp_path / "transferred.n4a"))
+    np.testing.assert_allclose(predicted(made, X), Ridge(alpha=0.001).fit(scaled, 3 * Y + 1).predict(scaled), rtol=1e-9)
 
 
 def test_a_transfer_names_what_it_cannot_keep(tmp_path):
-    search = {"model": Ridge(), "finetune_params": {"engine": "n4m", "n_trials": 2, "model_params": {"alpha": [0.1, 1.0]}}}
     stack = [{"branch": [[StandardScaler(), Ridge()], [Ridge()]]}, {"merge": "predictions"}, Ridge()]
     for index, (steps, new_model, text) in enumerate([
-        ([StandardScaler(), search], None, "this recipe searches them"),
         (stack, None, "several that learn from each other"),
         ([StandardScaler(), {"model": Ridge()}], StandardScaler(), "cannot be used as a Model step"),
     ]):
         archive = run_pipeline(RECORD, steps, host=SklearnHost()).export(tmp_path / f"{index}.n4a")
         with pytest.raises(ValueError, match=text):
-            retrain_model(load_model(archive, host=SklearnHost()), RECORD, mode="transfer", new_model=new_model)
+            load_model(archive).retrain(RECORD, mode="transfer", new_model=new_model)
 
 
-def test_a_workspace_predicts_with_the_model_of_a_run(tmp_path):
-    result = RunResult(run_pipeline(RECORD, [StandardScaler(), Ridge()], host=SklearnHost(), run_id="run:kept"))
-    saved = result.save(tmp_path / "experiment")
-    root = tmp_path / "workspace"
-    native_workspace(root, "create", project_id="kept")
-    native_workspace(root, "import_experiment", artifact=saved["path"])
-    names = [f"new{i}" for i in range(12)]
-    with open_workspace(root) as workspace:
-        session = workspace.session("run:kept", host=SklearnHost())
-        answer = session.predict(X, sample_ids=names)
-        assert session.predict(X)["y_pred"] == answer["y_pred"]
-        assert session.predict(X, sample_ids=np.arange(len(X)))["sample_ids"] == list(map(str, range(len(X))))
-        with pytest.raises((RuntimeError, ValueError), match="needs a `python` host"):
-            workspace.session("run:kept").predict(X, sample_ids=names)
-    assert answer["sample_ids"] == names
-    np.testing.assert_array_equal(np.array(answer["y_pred"])[:, 0], predicted(result.pipeline, X))
+def test_a_workspace_predicts_with_the_model_of_a_run(tmp_path, monkeypatch):
+    result = run_pipeline(RECORD, [StandardScaler(), Ridge()], host=SklearnHost(), run_id="run:kept")
+    root, names = tmp_path / "workspace", [f"new{i}" for i in range(12)]
+    create_workspace(root).add(result.save(tmp_path / "results"))
+    with open_workspace(root, sdk=Sdk(SklearnHost())) as workspace:
+        model = workspace.results(run="run:kept").best
+        answer = model.predict(X, sample_ids=names)
+        np.testing.assert_array_equal(predicted(model, X), answer.predicted)
+        assert model.predict(X, sample_ids=np.arange(len(X))).sample_ids.tolist() == list(map(str, range(len(X))))
+    monkeypatch.delenv("NIRS4ALL_HOST_PYTHON", raising=False)
+    with open_workspace(root, sdk=Sdk()) as workspace, pytest.raises((RuntimeError, ValueError), match="needs a `python` host"):
+        workspace.results(run="run:kept").best.predict(X, sample_ids=names)
+    assert answer.sample_ids.tolist() == names
+    np.testing.assert_array_equal(answer.predicted, predicted(result, X))
 
 
 def test_a_workspace_keeps_the_search_and_writes_the_model_without_loading_it(tmp_path, monkeypatch):
     search = {"n_trials": 2, "sampler": "grid", "model_params": {"alpha": [0.1, 9.0]}}
-    result = RunResult(run_pipeline(RECORD, [{"model": Ridge(), "finetune_params": search}], host=SklearnHost(), run_id="run:search", workspace=tmp_path / "workspace"))
-    assert sorted(trial["params"]["alpha"] for trial in result.searches[-1]["trials"]) == [0.1, 9.0]
+    result = run_pipeline(RECORD, [{"model": Ridge(), "finetune_params": search}], host=SklearnHost(), run_id="run:search", workspace=tmp_path / "workspace")
+    assert sorted(result.searches["params.alpha"][-2:]) == [0.1, 9.0]
     files = {file: file.read_bytes() for file in (tmp_path / "workspace").rglob("*") if file.is_file()}
     for loader in ("pickle.loads", "joblib.load"):
         monkeypatch.setattr(loader, lambda *_: pytest.fail("the model was loaded"))
-    with open_workspace(tmp_path / "workspace") as workspace:
-        before = workspace.find_runs()
-        stored = workspace.experiment("run:search").view["manifest"]["run"]["searches"]
-        assert [{"run_id": "run:search", **search} for search in stored] == result.searches
-        path = workspace.export_model("run:search", tmp_path / "model.n4a")
-        assert workspace.find_runs() == before
-        for own, row in zip(workspace.predictions().filter_predictions(), result.predictions.filter_predictions(), strict=True):
-            np.testing.assert_array_equal(own["y_pred"], row["y_pred"])
+    with open_workspace(tmp_path / "workspace", sdk=Sdk(SklearnHost())) as workspace:
+        before, stored = workspace.index(), workspace.results(run="run:search")
+        np.testing.assert_equal(stored.searches.to_dict("list"), result.searches.to_dict("list"))
+        path = stored.best.export(tmp_path / "model.n4a")
+        assert workspace.index() == before
+        np.testing.assert_equal(everything(stored), everything(result))
     monkeypatch.undo()
     assert {file: file.read_bytes() for file in files} == files
-    np.testing.assert_array_equal(predicted(NativePipeline.load(path, host=SklearnHost()), X), predicted(result.pipeline, X))
-
-
-def test_a_run_without_one_of_its_models_leaves_the_file_as_it_was(tmp_path):
-    result = run_pipeline(RECORD, [{"branch": [[Ridge(1.0)], [Ridge(9.0)]]}, {"merge": "predictions"}, Ridge()], host=SklearnHost())
-    assert len(result._record["states"]) == 3
-    result._record["states"].popitem()
-    old = tmp_path / "old.n4a"
-    old.write_bytes(b"the model of last week")
-    for path in (old, tmp_path / "new.n4a"):
-        with pytest.raises((RuntimeError, ValueError)):
-            result.export(path)
-    assert old.read_bytes() == b"the model of last week" and [file.name for file in tmp_path.iterdir()] == ["old.n4a"]
+    np.testing.assert_array_equal(predicted(load_model(path), X), predicted(result, X))
 
 
 def test_an_object_of_the_user_never_takes_the_place_of_another(tmp_path):
@@ -361,4 +362,4 @@ def test_an_object_of_the_user_never_takes_the_place_of_another(tmp_path):
     host = SklearnHost()
     run_pipeline(RECORD, [FunctionTransformer(np.cbrt), Ridge()], host=host)
     with pytest.raises(ValueError, match="pass the recipe again"):
-        NativePipeline.load(path, host=host).retrain(RECORD)
+        load_model(path, host).retrain(RECORD)

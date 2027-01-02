@@ -3,17 +3,20 @@
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import zipfile
 
 import numpy as np
 import pytest
-from nirs4all_core._conformal import calibrate_pipeline
+from nirs4all_core._conformal import _on_dataset, calibrate_pipeline
+from nirs4all_core._models import load_model
 from nirs4all_core._native_pipeline import command
-from nirs4all_core._fitted_model import load_model
 from nirs4all_core._native_workspace import native_workspace
-from nirs4all_core._results import save_experiment
+from nirs4all_core._results import open_results
+from nirs4all_core._sdk import Sdk
 from nirs4all_core._workspace import create_workspace, import_workspace, open_workspace
+from reads import everything
 from test_native_pipeline import fixture, saved_run
 
 pytestmark = pytest.mark.skipif(
@@ -25,53 +28,61 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(scope="module")
 def trained(tmp_path_factory):
     directory = tmp_path_factory.mktemp("experiment")
-    results, model = saved_run(directory, "run:trial")
-    manifest = json.loads((results / "manifest.json").read_bytes())
-    return save_experiment(results, directory / "saved", run_id="run:trial",
-                           winner_variant_id=manifest["selected_variant_id"], model_archive=model)
+    return saved_run(directory, "run:trial")
+
+
+def project(root, *folders):
+    native_workspace(root, "create", project_id="trial", folders=[str(folder) for folder in folders])
+
+
+def model_name(folder):
+    (path,) = (folder / "models").iterdir()
+    return f"models/{path.name}"
+
+
+def without_model(folder, target):
+    """A copy of results without their model file."""
+    shutil.copytree(folder, target)
+    (target / model_name(folder)).unlink()
+    return target
 
 
 def test_closed_workspace_replays_without_sdk_or_refit(tmp_path, trained, monkeypatch):
+    folder, model = trained
     independent = fixture("new.")["dataset"]
     sample_ids = independent["sample_ids"][::-1]
-    matrix = independent["sources"][0]["array"]["values"][::-1]
-    original = load_model(trained.model_archive).predict(matrix, sample_ids=sample_ids)["outputs"][0]["predictions"][0]
+    matrix = np.array(independent["sources"][0]["array"]["values"][::-1])
+    original = load_model(model, Sdk()).predict(matrix, sample_ids)
+    run = everything(open_results(folder))
     root = tmp_path / "source"
-    native_workspace(root, "create", project_id="trial", experiments=[str(trained.path)])
+    project(root, folder)
     with open_workspace(root) as workspace:
-        run_id = workspace.runs()[0]["run_id"]
-        assert run_id == "run:trial"
-        assert workspace.query_predictions(run_id) == trained.predictions()
-        local_model = workspace.experiment(run_id).model_archive
-        assert local_model.read_bytes() == trained.model_archive.read_bytes()
-        session = workspace.session(run_id)
-        predicted = session.predict(np.asarray(matrix), sample_ids=sample_ids)
-        assert predicted["sample_ids"] == original["sample_ids"] == sample_ids
-        assert predicted["y_pred"] == original["values"]
-        assert predicted["metadata"]["target_names"] == original["target_names"]
-        assert predicted["metadata"]["archive_sha256"] == hashlib.sha256(local_model.read_bytes()).hexdigest()
-        assert "archive_path" not in predicted["metadata"]
-        assert predicted["shape"] == [12, 1]
-        assert predicted["intervals"] == []
+        results = workspace.results()
+        assert list(results.runs["run"]) == ["run:trial"]
+        np.testing.assert_equal(everything(results), run)
+        predicted = results.best.predict(matrix, sample_ids)
+        assert predicted.sample_ids.tolist() == original.sample_ids.tolist() == sample_ids
+        np.testing.assert_array_equal(predicted.predicted, original.predicted)
+        assert predicted.targets == original.targets
+        assert predicted.predicted.shape == (12,)
+        assert len(predicted.intervals) == 0
         assert native_workspace(workspace.path, "identity")["revision"] == workspace.revision == 1
         archive = workspace.export(tmp_path / "révision 1.n4w")
         with pytest.raises(FileExistsError):
             workspace.export(archive)
-    assert session.closed and not local_model.exists()
     with pytest.raises(RuntimeError, match="closed"):
-        session.predict(matrix, sample_ids=sample_ids)
-    with pytest.raises(RuntimeError, match="closed"):
-        workspace.query_predictions(run_id)
+        workspace.results()
 
     monkeypatch.delenv("N4M_LIBRARY_PATH", raising=False)
     monkeypatch.delenv("N4M_LIB_PATH", raising=False)
     with import_workspace(archive, tmp_path / "restored") as restored:
         assert (restored.workspace_id, restored.revision) == (workspace.workspace_id, workspace.revision)
-        assert restored.query_predictions(run_id) == trained.predictions()
+        again = restored.results(run="run:trial")
+        np.testing.assert_equal(everything(again), run)
         assert not (restored.path / "store.sqlite").exists()
         # No variable names the library: the installed package has one.
-        assert restored.session(run_id).predict(matrix, sample_ids=sample_ids)["y_pred"] == original["values"]
-        digest = restored.runs()[0]["members"]["model.n4a"]["sha256"]
+        np.testing.assert_array_equal(again.best.predict(matrix, sample_ids).predicted, original.predicted)
+        digest = restored.index()["runs"][0]["members"][model_name(folder)]
     (restored.path / "objects" / digest).write_bytes(b"corrupt")
     with pytest.raises(RuntimeError, match="object_integrity"):
         open_workspace(restored.path)
@@ -125,49 +136,48 @@ def test_handles_pin_identity_and_revision_before_writing_an_archive(tmp_path):
 
 def test_a_snapshot_handle_keeps_its_state_until_a_run_is_removed(tmp_path, trained):
     root = tmp_path / "project"
-    native_workspace(root, "create", project_id="trial", experiments=[str(trained.path)])
+    project(root, trained[0])
     with open_workspace(root, snapshot=True) as handle:
-        [run] = handle.runs()
-        index = handle.index
+        results, index = handle.results(), handle.index()
         added = native_workspace(root, "append_record", profile="note", record_id="one",
                                  fingerprint="v1", payload_json='{"name":"first"}')
-        assert handle.index == index
-        assert handle.runs() == [run]
-        assert handle.query_predictions(run["run_id"]) == trained.predictions()
-        assert handle.experiment(run["run_id"]).predictions() == trained.predictions()
+        assert handle.index() == index and len(index["runs"]) == 1
+        np.testing.assert_equal(everything(results), everything(open_results(trained[0])))
         assert handle.records("note") == []
         assert handle.record("note", "one") is None
+        np.testing.assert_equal(everything(handle.results()), everything(results))
         with pytest.raises(RuntimeError, match="revision_conflict"):
             handle.export(tmp_path / "stale.n4w")
         with pytest.raises(RuntimeError, match="revision_conflict"):
             native_workspace(root, "append_record", expected_revision=handle.revision, profile="note",
                              record_id="two", fingerprint="v1", payload_json="{}")
         native_workspace(root, "remove_run", expected_revision=added["revision"],
-                         workspace_id=handle.workspace_id, run_id=run["run_id"])
-        for read in (lambda: handle.index, handle.runs, lambda: handle.query_predictions(run["run_id"])):
+                         workspace_id=handle.workspace_id, run="run:trial")
+        for read in (handle.index, lambda: handle.records("note"), handle.results):
             with pytest.raises(RuntimeError, match="revision_conflict"):
                 read()
     with open_workspace(root) as latest:
-        assert latest.runs() == []
+        assert len(latest.results().runs) == 0
         assert len(latest.records("note")) == 1
 
 
-def test_group_publication_rejects_duplicate_complementary_and_incomplete_runs(tmp_path, trained):
-    results = save_experiment(trained.path / "results", tmp_path / "result",
-                              run_id="run:trial", winner_variant_id=trained.winner_variant_id)
-    destination = tmp_path / "work"
-    for other in (results, trained):
-        with pytest.raises(ValueError, match="Duplicate"):
-            native_workspace(destination, "create", project_id="trial", experiments=[str(trained.path), str(other.path)])
-        assert not destination.exists()
+def test_a_workspace_appears_with_all_its_folders_or_not_at_all(tmp_path, trained):
+    folder, _ = trained
+    reports = without_model(folder, tmp_path / "reports")
     with pytest.raises(RuntimeError):
-        native_workspace(destination, "create", project_id="trial", experiments=[str(trained.path), str(tmp_path / "absent")])
-    assert not destination.exists()
-    native_workspace(destination, "create", project_id="trial", experiments=[str(results.path)])
-    with open_workspace(destination) as handle:
-        assert handle.query_predictions("run:trial") == trained.predictions()
-        with pytest.raises(ValueError, match="model_not_retained"):
-            handle.session("run:trial")
+        project(tmp_path / "work", folder, tmp_path / "absent")
+    assert not (tmp_path / "work").exists()
+    # The same run twice is one run, with the model that one of the folders has.
+    for name, folders in (("same", (folder, folder)), ("model last", (reports, folder)), ("model first", (folder, reports))):
+        project(tmp_path / name, *folders)
+        (entry,) = native_workspace(tmp_path / name, "list")["result"]["runs"]
+        assert model_name(folder) in entry["members"]
+    project(tmp_path / "work", reports)
+    with open_workspace(tmp_path / "work") as handle:
+        results = handle.results(run="run:trial")
+        np.testing.assert_equal(everything(results), everything(open_results(folder)))
+        with pytest.raises(ValueError, match="cannot predict new samples"):
+            results.best.predict(np.array(fixture()["dataset"]["sources"][0]["array"]["values"]))
 
 
 def test_workspace_refuses_path_escape_and_extra_snapshot_members(tmp_path):
@@ -181,35 +191,24 @@ def test_workspace_refuses_path_escape_and_extra_snapshot_members(tmp_path):
     assert not (tmp_path / "escaped").exists()
 
 
-def test_snapshot_rechecks_rehashed_scores_against_the_model(tmp_path, trained):
+@pytest.mark.parametrize("change", [
+    lambda entry: entry["best"].update(value=entry["best"]["value"] / 2),
+    lambda entry: entry["best"].update(name="Another model"),
+    lambda entry: entry.update(n_models=3),
+    lambda entry: entry.update(dataset_id="0" * 64),
+], ids=["score", "model", "count", "dataset"])
+def test_an_import_compares_the_catalogue_with_the_files(tmp_path, trained, change):
     root = tmp_path / "project"
-    native_workspace(root, "create", project_id="trial", experiments=[str(trained.path)])
-    with open_workspace(root) as handle:
-        [entry] = handle.runs()
-    members = entry["members"]
-
-    def replace(name, change):
-        digest = members[name]["sha256"]
-        obj = json.loads((root / "objects" / digest).read_bytes())
-        change(obj)
-        encoded = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
-        digest = hashlib.sha256(encoded).hexdigest()
-        (root / "objects" / digest).write_bytes(encoded)
-        members[name]["sha256"] = digest
-        return digest
-
-    # Add a score outside the displayed metrics so the row links still agree.
-    # Even after rehashing, the report must agree with the trained model.
-    scores = replace("results/score_set.json", lambda obj: obj["reports"][0]["metrics"].update(bias=1234.5))
-    manifest = replace("results/manifest.json", lambda obj: obj.update(score_set_hash=scores))
-    entry["sha256"] = replace("experiment.json", lambda obj: obj["results"].update({
-        "score_set.json": scores, "manifest.json": manifest}))
+    project(root, trained[0])
+    (entry,) = native_workspace(root, "list")["result"]["runs"]
+    # The objects and their digests agree: only the catalogue says something else.
+    change(entry)
     with sqlite3.connect(root / "catalog.sqlite") as db:
         db.execute("UPDATE entries SET metadata=? WHERE kind='run'", (json.dumps(entry),))
-    archive = tmp_path / "changed.n4w"
-    native_workspace(root, "pack", destination=str(archive))
-    destination = tmp_path / "restored"
-    with pytest.raises(RuntimeError, match="does not close over experiment winner"):
+    db.close()
+    archive, destination = tmp_path / "changed.n4w", tmp_path / "restored"
+    native_workspace(root, "pack", path=str(archive))
+    with pytest.raises(RuntimeError, match="is not the one of its files"):
         import_workspace(archive, destination)
     assert not destination.exists()
 
@@ -231,9 +230,9 @@ def test_snapshot_rejects_foreign_catalog_structure(tmp_path, statement):
 
 def test_records_are_pinned_and_preserve_host_json_and_links(tmp_path, trained):
     root = tmp_path / "original"
-    native_workspace(root, "create", project_id="trial", experiments=[str(trained.path)])
+    project(root, trained[0])
     with open_workspace(root) as handle:
-        [run_entry] = handle.runs()
+        (run_entry,) = handle.index()["runs"]
         assert handle.record("note", "first") is None
         assert handle.records("note") == []
         link = {"kind": "run", "run_id": run_entry["run_id"], "sha256": run_entry["sha256"]}
@@ -254,23 +253,29 @@ def test_records_are_pinned_and_preserve_host_json_and_links(tmp_path, trained):
 
 
 def test_workspace_retains_the_calibration_with_the_model(tmp_path, trained):
-    archive = tmp_path / "calibrated.n4a"
+    folder, model = trained
+    archive, saved = tmp_path / "calibrated.n4a", tmp_path / "calibrated"
     with pytest.warns(UserWarning, match="intervals are infinite"):
-        calibrate_pipeline(trained.model_archive, fixture("cal."), coverages=[0.8, 0.999],
-                           small_sample_policy="unbounded", archive=archive)
-    saved = save_experiment(trained.path / "results", tmp_path / "calibrated", run_id="run:trial",
-                            winner_variant_id=trained.winner_variant_id, model_archive=archive)
-    root = tmp_path / "workspace"
-    native_workspace(root, "create", project_id="trial", experiments=[str(saved.path)])
-    with open_workspace(root) as handle:
-        model = handle.experiment("run:trial").model_archive
-        options = {"archive": model, "methods_library": os.environ["N4M_LIBRARY_PATH"], "run_id": "run:predict"}
-        prediction = command("calibrate", options, {"dataset": fixture("independent.")})
-        assert [block["coverage"] for block in prediction["results"]] == [0.8, 0.999]
-        for block, status in zip(prediction["results"], ("finite", "unbounded"), strict=True):
-            assert all(cell["status"] == status for row in block["cells"] for cell in row)
-        with pytest.raises(RuntimeError, match="used to calibrate"):
-            command("calibrate", options, {"dataset": fixture("cal.")})
+        calibration = calibrate_pipeline(model, fixture("cal."), coverages=[0.8, 0.999], small_sample_policy="unbounded", archive=archive)
+    shutil.copytree(folder, saved)
+    shutil.copy(archive, saved / model_name(folder))
+    # The run knows its model file by its digest, so another file in its place is noticed.
+    with pytest.raises(RuntimeError, match="is not the model file of this run"):
+        project(tmp_path / "refused", saved)
+    run = json.loads((saved / "run.json").read_bytes())
+    run["model_files"][model_name(folder)] = hashlib.sha256(archive.read_bytes()).hexdigest()
+    (saved / "run.json").write_text(json.dumps(run))
+    project(tmp_path / "workspace", saved)
+    native_workspace(tmp_path / "workspace", "export_run", run="run:trial", destination=str(tmp_path / "exported"))
+    options = {"archive": tmp_path / "exported" / model_name(folder), "methods_library": os.environ["N4M_LIBRARY_PATH"], "run_id": "run:predict"}
+    prediction = command("calibrate", options, {"dataset": fixture("independent.")})
+    assert [block["coverage"] for block in prediction["results"]] == [0.8, 0.999]
+    for block, status in zip(prediction["results"], ("finite", "unbounded"), strict=True):
+        assert all(cell["status"] == status for row in block["cells"] for cell in row)
+    # The file names no calibration sample, and says so. The calibration that the user has names them.
+    assert any("does not name its calibration samples" in told for told in prediction["warnings"])
+    with pytest.raises(ValueError, match="used to calibrate"):
+        _on_dataset(load_model(model, Sdk()), fixture("cal."), None, None, None, None, calibration=calibration)
 
 
 @pytest.mark.parametrize("snapshot", [False, True])

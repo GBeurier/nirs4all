@@ -3,7 +3,7 @@
 //!
 //! A worker thread or an earlier process may have computed the result, so the call only
 //! notes these facts, and the run records them when it takes the result.
-use super::shown_rows::ModelWidth;
+use super::shown_rows::{Exclusion, ModelWidth};
 use super::*;
 use crate::methods::host::{FewerComponents, ReceivedSeed};
 
@@ -16,6 +16,7 @@ pub(super) enum RunNote {
         fit: String,
     },
     Width(ModelWidth),
+    Exclusion(Exclusion),
     Components {
         model: FewerComponents,
         place: String,
@@ -70,6 +71,11 @@ impl SharedState {
                 RunNote::Width(width) => {
                     if let Some(shown) = self.shown.get() {
                         shown.notes().widths.push(width);
+                    }
+                }
+                RunNote::Exclusion(exclusion) => {
+                    if let Some(shown) = self.shown.get() {
+                        shown.notes().exclusions.push(exclusion);
                     }
                 }
                 RunNote::BorrowedFit { branch, fit } => {

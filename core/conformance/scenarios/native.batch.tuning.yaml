@@ -20,5 +20,5 @@ recipe:
 expect:
   outcome: run
   batch:
-    pipelines: [first, second, first, second]
+    runs: [first, second, first, second]
     trials: 2
