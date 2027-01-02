@@ -10,9 +10,8 @@ data: data/native_dense_14x3.no_folds.json
 folds: data/repeated_cv.overlap.folds.json
 operations: [fit]
 recipe:
-  steps:
-    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}
-  candidates:
-    - {}
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {model: {class: 'n4m:models.pls.pls_regression', params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}}
 expect:
   outcome: {refused: "has train/validation overlap at sample"}

@@ -75,7 +75,7 @@ fn fit(dsl: Value, data: &Value) -> Result<Value, String> {
 }
 
 fn ask(record: &Value, data: &Value) -> Result<Value, String> {
-    let stored = crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string());
+    let stored = crate::native_pipeline_contract::read_pipeline(&record.to_string());
     let request = json!({"model": stored?, "dataset": data});
     crate::pipeline_workflow::predict(&request, &library(), "repetition-replay")
 }

@@ -63,22 +63,6 @@ pub fn sdk(case: &Value, record: &Value, path: &std::path::Path) -> Output {
         path,
         "cold",
     )?;
-    let deployed = &replay["outputs"][0]["predictions"][0];
-    let bytes = nirs4all::pipeline_workflow::export_stack_affine(record, path)?;
-    let ctx = Context::new()?;
-    let x: Vec<Vec<f64>> = serde_json::from_value(source["sources"][0]["array"]["values"].clone())?;
-    let pred = n4m::Model::import_n4mm(&ctx, &bytes)?.predict(
-        &ctx,
-        MatrixRef::row_major(&x.concat(), x.len(), x[0].len())?,
-    )?;
-    for (i, p) in pred.data.iter().enumerate() {
-        let expected = deployed["values"][i][0]
-            .as_f64()
-            .ok_or("missing deployed value")?;
-        if !p.is_finite() || (p - expected).abs() > 1e-12 * (1. + expected.abs()) {
-            return Err("compressed stack prediction differs".into());
-        }
-    }
     project(record, &replay)
 }
 

@@ -10,9 +10,8 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import inspect_n4a_bytes, predict_n4a_native
 from nirs4all_core._fitted_model import load_model, retrain_model
-from nirs4all_core._native_pipeline import NativePipeline, run_pipeline
+from nirs4all_core._native_pipeline import NativePipeline, command, run_pipeline
 from nirs4all_core._native_workspace import native_workspace
 from nirs4all_core._run_result import RunResult
 from nirs4all_core._sklearn_host import SklearnHost
@@ -131,20 +130,19 @@ def test_the_archive_names_the_library_and_other_programs_read_it(tmp_path):
 
     result = RunResult(run_pipeline(RECORD, [SNV, Ridge()], host=SklearnHost()))
     path = result.export(tmp_path / "model.n4a")
-    view = inspect_n4a_bytes(path.read_bytes())
-    assert view["training"]["outcome"]["score_set"] == result.pipeline.outcome["score_set"]
+    view = command("inspect_n4a", {"archive": path})
     model = NativePipeline.load(path)
     states = [state["artifact"] for state in model.to_dict()["package"]["execution_bundle"]["refit_artifacts"]]
     ridge = next(state for state in states if state["kind"] == "host_estimator")
     assert ridge["plugin"] == "python:sklearn.linear_model.Ridge"
     assert ridge["plugin_version"] == f"scikit-learn {sklearn.__version__}"
-    assert ridge["content_fingerprint"] in {member["sha256"] for member in view["manifest"]["members"]}
+    assert ridge["content_fingerprint"] in {member["sha256"] for member in view["readability"]["manifest"]["members"]}
     expected = f"`python:sklearn.linear_model.Ridge` of scikit-learn {sklearn.__version__}.* needs a `python` host that has it"
     with pytest.raises((RuntimeError, ValueError), match=expected):
         model.predict(X)
     # An export takes the place of an older file.
     path.write_bytes(b"older")
-    assert result.export(path) == path and inspect_n4a_bytes(path.read_bytes())
+    assert result.export(path) == path and command("inspect_n4a", {"archive": path})
 
 
 class Library(SklearnHost):
@@ -225,27 +223,6 @@ def test_the_file_of_several_final_models_trains_the_best_one_again(tmp_path):
     np.testing.assert_allclose(predicted(model.retrain(RECORD), X), expected, rtol=0, atol=1e-9)
 
 
-def test_the_native_entries_take_a_host(tmp_path):
-    from hashlib import sha256
-    from pathlib import Path
-
-    runtime = {"methods_library_path": LIBRARY, "methods_library_sha256": sha256(Path(LIBRARY).read_bytes()).hexdigest()}
-    result = run_pipeline(RECORD, [StandardScaler(), Ridge()], host=SklearnHost())
-    archive = result.export(tmp_path / "model.n4a").read_bytes()
-    record = json.dumps(RECORD).encode()
-    asked = {"record": record, "entrypoint": "predict-external", "source_id": "spectra", "partition": "train",
-             "request_id": "request:host", "run_id": "run:host", **runtime}
-    answer = predict_n4a_native(archive, host=SklearnHost(), **asked)
-    block = answer["replay"]["outputs"][0]["predictions"][0]
-    values = dict(zip(block["sample_ids"], block["values"], strict=True))
-    np.testing.assert_array_equal([values[f"r{i}"][0] for i in range(12)], predicted(result, X))
-    with pytest.raises(ValueError, match="native n4a prediction refused: .*needs a `python` host"):
-        predict_n4a_native(archive, **asked)
-    again = result.retrain(RECORD)
-    answer = predict_n4a_native(again.export(tmp_path / "again.n4a").read_bytes(), host=SklearnHost(), **asked)
-    assert answer["replay"]["outputs"][0]["predictions"][0]["values"] == block["values"]
-
-
 @pytest.mark.parametrize("model, new_model", [
     ({"model": Ridge(alpha=0.25)}, None),
     ({"model": {"_or_": [Ridge(alpha=0.25), Ridge(alpha=4.0)]}}, None),
@@ -256,7 +233,6 @@ def test_a_transfer_keeps_the_steps_before_the_model(tmp_path, model, new_model)
     from hashlib import sha256
     from pathlib import Path
 
-    runtime = {"methods_library_path": LIBRARY, "methods_library_sha256": sha256(Path(LIBRARY).read_bytes()).hexdigest()}
     steps = [StandardScaler(), {"y_processing": MinMaxScaler()}, model]
     result = run_pipeline(RECORD, steps, host=SklearnHost())
     archive = result.export(tmp_path / "model.n4a")
@@ -266,9 +242,7 @@ def test_a_transfer_keeps_the_steps_before_the_model(tmp_path, model, new_model)
     new["dataset"]["sources"][0]["array"]["values"][:12] = X_new.tolist()
     new["dataset"]["y"]["values"][:12] = y_new.reshape(Y.shape).tolist()
     made = retrain_model(load_model(archive, host=SklearnHost()), new, mode="transfer", new_model=new_model)
-    transferred = made.export(tmp_path / "transferred.n4a").read_bytes()
-    with pytest.raises(ValueError, match="a model without folds has no training view"):
-        inspect_n4a_bytes(transferred)
+    transferred = made.export(tmp_path / "transferred.n4a")
 
     # The same fit by scikit-learn alone: scalers of the old rows, model of the new rows.
     scaler, target = StandardScaler().fit(X), MinMaxScaler().fit(y_old)
@@ -276,20 +250,13 @@ def test_a_transfer_keeps_the_steps_before_the_model(tmp_path, model, new_model)
     expected = []
     for estimator in models:
         estimator.fit(scaler.transform(X_new), target.transform(y_new).ravel())
-        expected.append(target.inverse_transform(estimator.predict(scaler.transform(X_new)).reshape(-1, 1)))
-    external = {"record": json.dumps(new).encode(), "entrypoint": "predict-external", "source_id": "spectra",
-                "partition": "train", "request_id": "request:host", "run_id": "run:host", **runtime}
-    answer = predict_n4a_native(transferred, host=SklearnHost(), **external)
-    block = answer["replay"]["outputs"][0]["prediction"]
-    values = dict(zip(block["sample_ids"], block["values"], strict=True))
-    values = np.array([values[f"r{i}"] for i in range(12)])
+        expected.append(target.inverse_transform(estimator.predict(scaler.transform(X_new)).reshape(-1, 1)).ravel())
+    values = predicted(load_model(transferred, host=SklearnHost()), X_new)
     # The run selects the small alpha: the target is linear in the bands.
     np.testing.assert_allclose(values, expected[0], rtol=1e-10)
 
     # A full retrain of a model without folds fits every step again.
-    full = made.retrain(new)
-    answer = predict_n4a_native(full.export(tmp_path / "full.n4a").read_bytes(), host=SklearnHost(), **external)
-    assert not np.allclose(answer["replay"]["outputs"][0]["prediction"]["values"], block["values"])
+    assert not np.allclose(predicted(made.retrain(new), X_new), values)
 
 
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="nothing is closed to this user")

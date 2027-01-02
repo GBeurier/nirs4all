@@ -1,11 +1,5 @@
-//! Native Archive V2 prediction, `.n4a` byte and file handles, and recipe execution and replay
-//! for the Python facade.
-//!
-//! ZIP parsing, schema dispatch, inventory validation, and raw-integrity checks
-//! remain in the aggregate Rust reader. DAG-ML owns package parsing and
-//! scheduling. Core binds invocation-local Methods controllers. The
-//! replay functions accept strict JSON and never accept Python callbacks or
-//! serialized host-model handles.
+//! The `.n4a` files, the commands of Core and the charts for the Python package.
+//! Core reads and checks the files.
 
 #![allow(clippy::useless_conversion)] // PyO3's exported-function wrapper converts PyErr to itself.
 
@@ -30,15 +24,8 @@ use nirs4all::n4a_file::{
     open_n4a_file as core_open_n4a_file, write_n4a_file as core_write_n4a_file, N4aFile,
     N4aMemberReader, N4aMemberSource, N4aStreamBase, N4aStreamInput, N4aStreamRequest,
 };
-use nirs4all::n4a_native_package::read_native_package_from_file;
-use nirs4all::n4a_owner_portable::{n4a_container_view, n4a_view_json};
-use nirs4all::predict_methods_archive_v2_matrix_json as core_predict_methods_archive_v2_matrix_json;
-use nirs4all::{
-    parse_native_recipe_json, predict_n4a_model,
-    produce_n4a_native_with_view as core_produce_n4a_native_with_view, read_n4a_training_view,
-    NativeActionRequest, NativeInput, NativeProduceRequest, NativeRuntime, NativeSchemaPolicy,
-    RetrainMode,
-};
+use nirs4all::n4a_owner_portable::n4a_container_view;
+use nirs4all::RetrainMode;
 use pyo3::{
     buffer::PyBuffer,
     exceptions::{PyKeyError, PyTypeError, PyValueError},
@@ -46,23 +33,15 @@ use pyo3::{
     types::{PyAny, PyBytes, PyDict, PyList, PySlice, PyString, PyTuple},
 };
 
-fn archive_error(error: impl std::fmt::Display) -> PyErr {
-    PyValueError::new_err(format!("Archive V2 validation refused: {error}"))
-}
-
-fn n4a_error(action: &str, detail: impl std::fmt::Display) -> PyErr {
-    PyValueError::new_err(format!("native n4a {action} refused: {detail}"))
-}
-
-fn replay_error(error: impl std::fmt::Display) -> PyErr {
-    PyValueError::new_err(format!("native Methods archive replay refused: {error}"))
-}
-
 /// The Core working-memory budget a call declares. `None` leaves only the
 /// allocator and real host limits; a number is the authorized working set for
 /// Core's own allocations, never a content-size cap.
 fn memory_budget(bytes: Option<u64>) -> N4aMemoryBudget {
     N4aMemoryBudget::new(bytes)
+}
+
+fn n4a_error(action: &str, detail: impl std::fmt::Display) -> PyErr {
+    PyValueError::new_err(format!("native n4a {action} refused: {detail}"))
 }
 
 fn core_error(error: N4aError) -> PyErr {
@@ -111,43 +90,6 @@ fn open_caller_bytes(bytes: &[u8], budget: N4aMemoryBudget) -> Result<OwnedN4a, 
     })?;
     copy.extend_from_slice(bytes);
     open_owned_n4a_bytes(copy.into_boxed_slice(), budget)
-}
-
-/// Exact bytes or a cloned real Core file handle, never a Python lookalike.
-enum NativeArchiveInput<'a> {
-    Bytes(&'a [u8]),
-    File(N4aFile),
-}
-
-impl NativeArchiveInput<'_> {
-    fn into_owned(self, budget: N4aMemoryBudget) -> Result<OwnedN4a, N4aError> {
-        match self {
-            Self::Bytes(bytes) => open_caller_bytes(bytes, budget),
-            Self::File(file) => file.into_owned(budget)?.with_memory_budget(budget),
-        }
-    }
-}
-
-fn native_archive_input<'a>(
-    archive: &'a Bound<'_, PyAny>,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<(NativeArchiveInput<'a>, N4aMemoryBudget)> {
-    if let Ok(file) = archive.cast::<N4aFileHandle>() {
-        let file = file.get().file()?;
-        let budget = memory_budget_bytes
-            .map(N4aMemoryBudget::bytes)
-            .unwrap_or_else(|| file.memory_budget());
-        return Ok((NativeArchiveInput::File(file), budget));
-    }
-    if let Ok(bytes) = archive.cast::<PyBytes>() {
-        return Ok((
-            NativeArchiveInput::Bytes(bytes.as_bytes()),
-            memory_budget(memory_budget_bytes),
-        ));
-    }
-    Err(PyTypeError::new_err(
-        "archive_bytes must be bytes or an N4aFile",
-    ))
 }
 
 fn member_reader(file: &N4aFile, path: &str) -> PyResult<N4aMemberReader> {
@@ -280,205 +222,10 @@ fn payload<'a>(item: &'a Bound<'_, PyAny>) -> PyResult<Payload<'a>> {
         .map_err(|_| PyTypeError::new_err("a member must be bytes or an os.PathLike"))
 }
 
-fn native_file_input(
-    py: Python<'_>,
-    path: &Bound<'_, PyAny>,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<(N4aFile, N4aMemoryBudget)> {
-    let file = if let Ok(handle) = path.cast::<N4aFileHandle>() {
-        handle.get().file()?
-    } else {
-        let path: PathBuf = path
-            .extract()
-            .map_err(|_| PyTypeError::new_err("path must be os.PathLike or an N4aFile"))?;
-        py.detach(move || core_open_n4a_file(&path, memory_budget(memory_budget_bytes)))
-            .map_err(archive_error)?
-    };
-    let budget = memory_budget_bytes
-        .map(N4aMemoryBudget::bytes)
-        .unwrap_or_else(|| file.memory_budget());
-    Ok((file, budget))
-}
-
-/// Execute Core's closed X-only Archive V2 matrix prediction surface.
-///
-/// Core owns request composition, target-order validation, libn4m SHA-256 and
-/// ABI attestation, the private library snapshot and replay outcome checks.
-#[pyfunction]
-#[pyo3(signature = (path, input_json, *, entrypoint=None, memory_budget_bytes=None))]
-fn predict_methods_archive_v2_matrix_json(
-    py: Python<'_>,
-    path: &Bound<'_, PyAny>,
-    input_json: &str,
-    entrypoint: Option<&str>,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<String> {
-    let (file, budget) = native_file_input(py, path, memory_budget_bytes)?;
-    py.detach(move || {
-        let archive = read_native_package_from_file(&file, entrypoint, "predict-external", budget)
-            .map_err(archive_error)?;
-        core_predict_methods_archive_v2_matrix_json(&archive, input_json).map_err(replay_error)
-    })
-}
-
-/// Train once through Core's native producer and return the sealed immutable
-/// n4a bytes together with the view of that same fit. The recipe is parsed by
-/// the owner's strict parser; nothing is trained, replayed or reopened again.
-/// `memory_budget_bytes=None` leaves only the allocator and host limits; a
-/// number is the authorized Core working set, never a content-size cap.
-#[pyfunction]
-#[pyo3(signature = (
-    record,
-    source_id,
-    recipe_json,
-    *,
-    methods_library_path,
-    methods_library_sha256,
-    run_id,
-    container_id,
-    embed_training_record = true,
-    memory_budget_bytes = None
-))]
-#[allow(clippy::too_many_arguments)]
-fn produce_n4a_native_with_view<'py>(
-    py: Python<'py>,
-    record: &[u8],
-    source_id: &str,
-    recipe_json: &str,
-    methods_library_path: &str,
-    methods_library_sha256: &str,
-    run_id: &str,
-    container_id: &str,
-    embed_training_record: bool,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<(Bound<'py, PyBytes>, String)> {
-    let budget = memory_budget(memory_budget_bytes);
-    let (archive, view) = py
-        .detach(move || -> Result<(Box<[u8]>, String), String> {
-            let recipe =
-                parse_native_recipe_json(recipe_json, budget).map_err(|e| e.to_string())?;
-            let produced = core_produce_n4a_native_with_view(NativeProduceRequest {
-                record,
-                source_id,
-                recipe: &recipe,
-                runtime: NativeRuntime {
-                    library: Path::new(methods_library_path),
-                    expected_sha256: methods_library_sha256,
-                },
-                run_id,
-                container_id,
-                embed_training_record,
-                memory_budget: budget,
-            })
-            .map_err(|e| e.to_string())?;
-            let view = n4a_view_json(&produced.container, &produced.training)?;
-            // Move the sealed allocation out; the only copy left is into PyBytes.
-            Ok((produced.container.into_archive_bytes(), view))
-        })
-        .map_err(|detail| n4a_error("production", detail))?;
-    Ok((
-        materialize(py, &archive, archive.len() as u64, budget)?,
-        view,
-    ))
-}
-
-/// Inspect bytes or an open Core N4aFile as a closed native-produced model.
-/// Files reuse validated metadata and verify the bytes actually materialized.
-#[pyfunction]
-#[pyo3(signature = (archive_bytes, *, memory_budget_bytes = None))]
-fn inspect_n4a_bytes(
-    py: Python<'_>,
-    archive_bytes: &Bound<'_, PyAny>,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<String> {
-    let (archive_input, budget) = native_archive_input(archive_bytes, memory_budget_bytes)?;
-    py.detach(move || -> Result<String, String> {
-        let container = archive_input
-            .into_owned(budget)
-            .map_err(|e| e.to_string())?;
-        let training = read_n4a_training_view(&container).map_err(|e| e.to_string())?;
-        n4a_view_json(&container, &training)
-    })
-    .map_err(|detail| n4a_error("inspection", detail))
-}
-
 /// Replay one n4a entrypoint through Core's owner admission. `record=None`
 /// selects the stored input; bytes select an external record. The training
 /// schema policy never ignores a present bad anchor. `sample_ids` are the
 /// selected partition's IDs in IO record order, outside the signed replay.
-#[pyfunction]
-#[pyo3(signature = (
-    archive_bytes,
-    *,
-    record,
-    entrypoint,
-    source_id,
-    partition,
-    request_id,
-    run_id,
-    methods_library_path,
-    methods_library_sha256,
-    require_training_schema = true,
-    memory_budget_bytes = None,
-    hosts = Vec::new()
-))]
-#[allow(clippy::too_many_arguments)]
-fn predict_n4a_native_json(
-    py: Python<'_>,
-    archive_bytes: &Bound<'_, PyAny>,
-    record: Option<&[u8]>,
-    entrypoint: &str,
-    source_id: &str,
-    partition: &str,
-    request_id: &str,
-    run_id: &str,
-    methods_library_path: &str,
-    methods_library_sha256: &str,
-    require_training_schema: bool,
-    memory_budget_bytes: Option<u64>,
-    hosts: Vec<Bound<'_, PyAny>>,
-) -> PyResult<String> {
-    let (archive_input, budget) = native_archive_input(archive_bytes, memory_budget_bytes)?;
-    host::attempt(py, hosts, move || -> Result<String, String> {
-        let container = archive_input
-            .into_owned(budget)
-            .map_err(|e| e.to_string())?;
-        let prediction = predict_n4a_model(
-            &container,
-            NativeActionRequest {
-                entrypoint,
-                input: match record {
-                    Some(bytes) => NativeInput::External(bytes),
-                    None => NativeInput::Stored,
-                },
-                source_id,
-                partition,
-                schema_policy: if require_training_schema {
-                    NativeSchemaPolicy::RequireTrainingSchema
-                } else {
-                    NativeSchemaPolicy::AllowUnavailable
-                },
-                request_id,
-                run_id,
-                memory_budget: budget,
-                runtime: NativeRuntime {
-                    library: Path::new(methods_library_path),
-                    expected_sha256: methods_library_sha256,
-                },
-            },
-        )
-        .map_err(|e| e.to_string())?;
-        let encoded = serde_json::json!({
-            "replay": prediction.replay_json().map_err(|e| e.to_string())?,
-            "receipt": serde_json::to_value(&prediction.receipt).map_err(|e| e.to_string())?,
-            "sample_ids": prediction.sample_ids,
-            "class_labels": prediction.class_labels,
-        });
-        serde_json::to_string(&encoded).map_err(|e| e.to_string())
-    })?
-    .map_err(|detail| n4a_error("prediction", detail))
-}
-
 mod experiment;
 
 /// The format and bytes of a chart description or picture.
@@ -962,17 +709,10 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     generation::register(module)?;
     fitted::register(module)?;
     module.add_class::<experiment::Experiment>()?;
-    module.add_function(wrap_pyfunction!(produce_n4a_native_with_view, module)?)?;
-    module.add_function(wrap_pyfunction!(inspect_n4a_bytes, module)?)?;
     module.add_class::<N4aFileHandle>()?;
     module.add_class::<N4aMemberStream>()?;
     module.add_function(wrap_pyfunction!(write_n4a_container, module)?)?;
     module.add_function(wrap_pyfunction!(open_n4a_file, module)?)?;
     module.add_function(wrap_pyfunction!(write_n4a_file, module)?)?;
-    module.add_function(wrap_pyfunction!(predict_n4a_native_json, module)?)?;
-    module.add_function(wrap_pyfunction!(
-        predict_methods_archive_v2_matrix_json,
-        module
-    )?)?;
     Ok(())
 }

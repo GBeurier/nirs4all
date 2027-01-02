@@ -17,7 +17,6 @@ for name = fieldnames(fields).'
     value = fields.(name{1}); key = name{1};
     if any(strcmp(key, {'destination', 'source', 'artifact', 'archive'})), value = jsonencode(nirs4all.internal.fullPath(value));
     elseif strcmp(key, 'pipeline'), value = nirs4all.internal.recipeText(value);
-    elseif strcmp(key, 'source_policies'), value = nirs4all.internal.scenarioList(value);
     else, value = nirs4all.internal.toJSON(value); end
     if any(strcmp(key, {'expected_revision', 'expected_workspace_id', 'at_revision'})), root = [root {key, value}]; %#ok<AGROW>
     else, pairs = [pairs {key, value}]; end %#ok<AGROW>

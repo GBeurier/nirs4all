@@ -49,7 +49,7 @@ fold loops for DAG-ML's seed, fold and lineage authority.
 
 | Area | JS/WASM package | nirs4all-web pipeline nodes | Remaining gap |
 | --- | --- | --- | --- |
-| Portable n4m | Methods-backed pipeline and serialized PLS replay, strict Python oracle gate | n4m preprocessing and 25 model nodes | Archive V2 replay remains the qualified single-predictor Methods subset |
+| Portable n4m | Methods-backed pipeline and serialized PLS replay, strict Python oracle gate | n4m preprocessing and 25 model nodes | None |
 | ml.js supervised | Random forest and CART regression/classification; KNN classification, all with synchronous DAG-ML controllers | Five nodes: two forests, two trees, KNN classifier | Other ml.js models need independent validation before binding |
 | ml.js transforms | PCA fit/transform/inverse_transform host adapter | No ml.js PCA pipeline node; the Explore PCA view is separate | Pipeline transformer controller and fitted-state replay |
 | scikitjs synchronous | Tree regression/classification DAG-ML controllers; StandardScaler host transformer | No scikitjs nodes | Browser dependency/bundle and artifact integration |

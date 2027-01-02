@@ -4,7 +4,7 @@ version = "0.11.3"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Native Archive V2 validation bridge for nirs4all-core WASM"
+description = "WebAssembly build of nirs4all Core"
 publish = false
 
 [lib]
@@ -18,8 +18,8 @@ dag-ml-results = { version = "0.13", default-features = false }
 js-sys = "0.3"
 serde = { version = "1", features = ["derive"] }
 dag-ml-core = { version = "0.13.1", default-features = false, features = ["onnx-linear"] }
-dag_ml_data_crate = { package = "dag-ml-data", version = "0.4" }
-dag_ml_data_provider_crate = { package = "dag-ml-data-provider", version = "0.4" }
+dag_ml_data_crate = { package = "dag-ml-data", version = "0.5" }
+dag_ml_data_provider_crate = { package = "dag-ml-data-provider", version = "0.5" }
 nirs4all-io-core = "0.9"
 nirs4all_io_crate = { package = "nirs4all-io", version = "0.9" }
 nirs4all_io_dagml = { package = "nirs4all-io-dagml", version = "0.9", default-features = false }

@@ -3,7 +3,7 @@
 use n4m::roles::{run_procedure, FitInputs, MethodResult, Params};
 use n4m::{Context, MatrixRef};
 
-use super::numbers::{principal_plane, principal_scores};
+use super::numbers::{principal_places, principal_scores};
 use super::*;
 
 type Rows = Vec<Vec<f64>>;
@@ -228,14 +228,14 @@ pub fn compare_preprocessings(sets: &PreprocessingSets) -> Result<PreprocessingC
             summary.push(summarize(&pairs[start..])?);
         }
         let count = datasets.iter().map(|(_, rows)| rows.len()).sum();
-        let (points, explained) = principal_plane(&all, count)?;
-        let mut points = points.into_iter();
+        let (points, explained) = principal_places(&all, count, 2)?;
+        let mut points = points.into_iter().map(|place| [place[0], place[1]]);
         let own = |(name, rows): &(String, Rows)| {
             (name.clone(), points.by_ref().take(rows.len()).collect())
         };
         planes.push(PreprocessingPlane {
             preprocessing: preprocessing.cloned(),
-            explained,
+            explained: [explained[0], explained[1]],
             datasets: datasets.into_iter().map(own).collect(),
         });
     }
@@ -345,7 +345,12 @@ pub(super) fn planes(comparison: &PreprocessingComparison) -> Result<Chart> {
         let own = plane.datasets.iter().map(|(name, points)| {
             let (x, y) = points.iter().map(|point| (point[0], point[1])).unzip();
             let names = (0..points.len()).map(|row| format!("{name}:{row}"));
-            series(Marks::Points { x, y }, name, names.collect())
+            let marks = Marks::Points {
+                x,
+                y,
+                crossed: false,
+            };
+            series(marks, name, names.collect())
         });
         Panel {
             title: view(&plane.preprocessing),

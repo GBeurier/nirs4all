@@ -3,10 +3,7 @@
 use super::*;
 use crate::conformal_rows::RowIdentity;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::n4a_native_package::read_native_package_for_operation;
-use crate::n4a_native_package::NATIVE_PACKAGE_FEATURE;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::native_methods_replay::{matrix_request, read_methods_library_identity, replay_matrix};
+use crate::methods_library::read_methods_library_identity;
 use crate::pipeline_workflow::class_names;
 use crate::pipeline_workflow::dsl_cut_target::{CUT_POINTS, CUT_TARGETS};
 use crate::pipeline_workflow::dsl_sources::{
@@ -106,7 +103,6 @@ pub fn retrain_model(
         },
         run_id,
         container_id: &format!("archive:{run_id}"),
-        embed_training_record: false,
         memory_budget: budget,
     };
     retrain_n4a_native(container, request)
@@ -147,9 +143,7 @@ pub fn retrain_request(
 
 /// A full training of a run keeps the recipe and its folds. A fit has no folds.
 pub(crate) fn retrains_run(archive: bool, input: &Value) -> bool {
-    !archive
-        && (input["mode"] != "transfer"
-            || input["model"]["schema"] == "nirs4all.native-multimodal.v1")
+    !archive && input["mode"] != "transfer"
 }
 
 /// The program and a page take the same fields for a model.
@@ -168,7 +162,76 @@ pub(crate) fn model_fields(command: &str, input: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Predict with a file, a run or the models of a multimodal recipe.
+/// Whether the bytes of a model are those of an `.onnx`, which starts with its version, and not of
+/// a `.n4a`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn is_external_model(bytes: &[u8]) -> bool {
+    bytes.first() == Some(&8)
+}
+
+/// Predict new rows with the bytes of an `.onnx` alone. The answer has the fields of
+/// [`predict_rows`]; a classifier answers its own classes.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn predict_external(model: Vec<u8>, rows: &Value) -> Result<Value, String> {
+    use crate::methods::file_host::ModelBytes;
+    use crate::pipeline_workflow::dsl_sources::read_matrix;
+    let (x, ids) = match rows.get("dataset") {
+        Some(record) => {
+            let dataset = &record["dataset"];
+            let sources = dataset["sources"].as_array().map(Vec::as_slice);
+            let Some([source]) = sources else {
+                return Err(
+                    "an external model reads one table: give a dataset of one source".into(),
+                );
+            };
+            (
+                read_matrix(&source["array"]["values"])?,
+                source["sample_ids"].clone(),
+            )
+        }
+        None => {
+            let x = read_matrix(&rows["x"])?;
+            let ids = names_of_new_rows(rows, x.rows);
+            (x, ids)
+        }
+    };
+    let found = ModelBytes::open(model)?.predict(&x)?;
+    let numbers = |matrix: &dag_ml_core::NumericMatrix| {
+        let rows = matrix.values.chunks(matrix.cols.max(1));
+        rows.map(|row| match row {
+            [value] => json!(value),
+            row => json!(row),
+        })
+        .collect::<Value>()
+    };
+    let best = || {
+        let (scores, names) = found.scores.as_ref().zip(found.classes.as_ref())?;
+        let rows = scores.values.chunks(scores.cols.max(1));
+        let best = |row: &[f64]| {
+            (0..row.len()).fold(0, |best, at| if row[at] > row[best] { at } else { best })
+        };
+        Some(rows.map(|row| names[best(row)].clone()).collect::<Vec<_>>())
+    };
+    let y_pred = match (&found.values, found.labels.clone().or_else(best)) {
+        (_, Some(labels)) => json!(labels),
+        (Some(values), None) => numbers(values),
+        _ => return Err("this model gives no predictions".into()),
+    };
+    let targets = found.values.as_ref().map_or(1, |values| values.cols);
+    let targets: Vec<_> = (0..targets).map(|at| at.to_string()).collect();
+    let mut answer = json!({
+        "sample_ids": ids, "y_pred": y_pred, "raw_values": y_pred, "warnings": [],
+        "target_names": targets, "unnamed_targets": true,
+    });
+    if let Some(scores) = &found.scores {
+        answer["y_proba"] = json!(scores.values.chunks(scores.cols.max(1)).collect::<Vec<_>>());
+        answer["class_names"] = json!(found.classes);
+    }
+    RowIdentity::of_new_rows(rows, x.rows).write_to(&mut answer);
+    Ok(answer)
+}
+
+/// Predict with a file or a run.
 pub fn predict_request(
     archive: Option<&OwnedN4a>,
     mut input: Value,
@@ -179,13 +242,7 @@ pub fn predict_request(
         (Some(file), None) => {
             predict_rows(file, &input, library, run_id).map_err(|e| e.to_string())
         }
-        (None, Some(model)) => {
-            if model["schema"] == "nirs4all.native-multimodal.v1" {
-                #[cfg(not(target_arch = "wasm32"))]
-                return crate::multimodal_workflow::predict_multimodal(&input, library, run_id);
-                #[cfg(target_arch = "wasm32")]
-                return Err("a page does not run native-multimodal-predict".into());
-            }
+        (None, Some(_)) => {
             crate::read_run::select_run(&mut input["model"])?;
             crate::pipeline_workflow::predict(&input, library, run_id)
         }
@@ -235,9 +292,6 @@ fn answer_rows(
             record["fold_ids"] = json!(vec![Value::Null; count]);
             record
         }
-        (false, true) if is_package(container.manifest()) => {
-            return predict_package(container, rows, library, run_id);
-        }
         (false, true) => matrix_dataset(container, rows)?,
         _ => {
             let text = "give `dataset`, with or without a `partition`, or `x` with `sample_ids` and `metadata`";
@@ -249,40 +303,6 @@ fn answer_rows(
     let record = serde_json::to_vec(&record).map_err(FacetRefusal::from)?;
     let answer = predict_model(container, &record, partition, library, run_id)?.answer_json();
     answer.map_err(|error| refused(&error))
-}
-
-/// Whether the archive is a package of Methods without the recipe and the schema of its rows.
-fn is_package(manifest: &N4aManifest) -> bool {
-    let entries = manifest.entrypoints.iter();
-    let mut features = entries.flat_map(|entry| &entry.required_features);
-    features.any(|feature| feature == NATIVE_PACKAGE_FEATURE)
-}
-
-/// A page reads the package of [`is_package`] in JavaScript.
-#[cfg(target_arch = "wasm32")]
-fn predict_package(_: &OwnedN4a, _: &Value, _: &Path, _: &str) -> ActionResult<Value> {
-    let text = "a page predicts with a native Methods package through `replay_methods_archive_v2`";
-    Err(NativeActionError::Record(text.into()))
-}
-
-/// [`predict_rows`] for a matrix and the package of [`is_package`].
-#[cfg(not(target_arch = "wasm32"))]
-fn predict_package(
-    container: &OwnedN4a,
-    rows: &Value,
-    library: &Path,
-    run_id: &str,
-) -> ActionResult<Value> {
-    let refused = |e: Box<dyn std::error::Error>| NativeActionError::Record(e.to_string());
-    let budget = container.memory_budget();
-    let package = read_native_package_for_operation(container, None, "predict-external", budget)
-        .map_err(NativeActionError::Container)?;
-    let x: Vec<Vec<f64>> = serde_json::from_value(rows["x"].clone()).map_err(FacetRefusal::from)?;
-    let ids = names_of_new_rows(rows, x.len());
-    let ids = serde_json::from_value(ids).map_err(FacetRefusal::from)?;
-    let request = matrix_request(&package, ids, x, library, None, run_id, BTreeMap::new());
-    let replay = replay_matrix(&package, request.map_err(refused)?);
-    Ok(json!(replay.map_err(refused)?))
 }
 
 /// The rows of [`predict_rows`] through the fitted steps of the model: see
@@ -315,8 +335,8 @@ pub fn model_steps(container: &OwnedN4a) -> ActionResult<Vec<Value>> {
     Ok(StoredSteps::of(stored.fit.plan()).describe())
 }
 
-/// The fitted object of the step `node`, as the host of its operator stored it. A step of Methods
-/// has no such object, and gives `None`. A step on the target is fitted with the model that it
+/// The fitted object of the step `node`, as the host of its operator stored it, or the N4ME state
+/// of a step of Methods. A step that learns nothing gives `None`. A step on the target is fitted with the model that it
 /// leads to.
 pub fn host_step(model: ModelSource<'_>, node: &str) -> ActionResult<Option<StateBytes>> {
     let (stored, package);
@@ -341,8 +361,34 @@ pub fn host_step(model: ModelSource<'_>, node: &str) -> ActionResult<Option<Stat
         own.node_id == *owner && crate::methods::target_state_index(&own.artifact) == place
     });
     let host = crate::methods::host::HOST_ESTIMATOR_ARTIFACT_KIND;
-    let state = state.filter(|(own, _)| own.artifact.kind == host);
+    let native = crate::methods::NATIVE_ESTIMATOR_ARTIFACT_KIND;
+    let state = state.filter(|(own, _)| [host, native].contains(&own.artifact.kind.as_str()));
     Ok(state.map(|(_, state)| state.clone()))
+}
+
+/// Give the session the states of the model. A fit uses those of the operators that were trained
+/// before the first run, which the new rows do not train either.
+pub(crate) fn keep_trained(
+    graph: &GraphSpec,
+    states: &[(&dag_ml_core::RefitArtifactRecord, &StateBytes)],
+) {
+    let Some(session) = crate::methods::host::host_session() else {
+        return;
+    };
+    for node in &graph.nodes {
+        let Some((owner, place)) = state_of(graph, node.id.as_str()) else {
+            continue;
+        };
+        let own = states.iter().find(|(record, _)| {
+            let index = crate::methods::target_state_index(&record.artifact);
+            record.node_id == *owner && record.fold_id.is_none() && index == place
+        });
+        if let Some((record, state)) = own {
+            if let Some(reference) = &record.artifact.plugin {
+                session.keep_trained(reference, &node.params, state);
+            }
+        }
+    }
 }
 
 /// The node that keeps the fitted state of a step, and the place of a step on the target.
@@ -439,10 +485,9 @@ pub fn predict_model(
     let stored = read_stored_training(container, container.memory_budget())?;
     let request = NativeActionRequest {
         entrypoint: "predict-external",
-        input: NativeInput::External(record),
+        record,
         source_id: &stored.source_id,
         partition,
-        schema_policy: NativeSchemaPolicy::AllowUnavailable,
         request_id: &format!("request:{run_id}"),
         run_id,
         memory_budget: container.memory_budget(),

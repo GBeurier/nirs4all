@@ -331,12 +331,12 @@ fn run_scores(folds: &[Value], pool: &Value, i: usize) {
                 .map(|r| dag::SampleId::new(format!("s{j}-{r}")).unwrap())
                 .collect(),
             target_names: (0..values[0].len()).map(|k| format!("y{k}")).collect(),
-            values,
+            values: values.into(),
         };
         let targets = dag::RegressionTargetBlock {
             level: dag::PredictionLevel::Sample,
             validity_masks: None,
-            values: matrix(&f["truth"]),
+            values: matrix(&f["truth"]).into(),
             unit_ids: block
                 .sample_ids
                 .iter()
@@ -355,7 +355,7 @@ fn run_scores(folds: &[Value], pool: &Value, i: usize) {
                 fold_id: block.fold_id.clone(),
                 sample_ids: block.sample_ids.clone(),
                 class_labels: codes(&f["class_labels"]),
-                values: probabilities(f),
+                values: probabilities(f).into(),
             };
             let report =
                 dag::score_prediction_with_class_probabilities(&block, &probs, &targets, &metrics)

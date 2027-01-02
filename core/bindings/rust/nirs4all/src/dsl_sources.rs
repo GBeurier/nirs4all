@@ -16,7 +16,7 @@ use serde_json::{json, Map, Value};
 
 use super::dsl_repetitions::{one_row_per_sample, sources_before};
 use super::dsl_series::tables;
-use crate::methods::{NativePipelineRecipe, SourceColumns};
+use crate::methods::SourceColumns;
 use crate::methods_contracts::N4mManifestMethod;
 
 /// The one source of the joined matrix.
@@ -460,12 +460,8 @@ fn zeros(schema: &Value, sample_ids: &Value) -> Option<Value> {
 /// Whether the source `given`, alone in its dataset, is the one that the model of `config` reads
 /// whatever its name. For a model of two instruments, a name says which one it is.
 fn is_any_name_read(config: &Value, given: &Value) -> bool {
-    let linear = || {
-        let recipe = NativePipelineRecipe::deserialize(&config["pipeline"]).ok();
-        recipe.is_some_and(|recipe| recipe.target_source() != Ok(None))
-    };
     let reference = &config[REFERENCE];
-    if reference.is_null() && !linear() {
+    if reference.is_null() {
         return true;
     }
     given["name"] == UNNAMED_SOURCE && given["name"] != *reference

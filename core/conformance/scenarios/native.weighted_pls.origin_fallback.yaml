@@ -11,12 +11,9 @@ query: data/weighted_pls_10x2.query.json
 operands: data/weighted_pls_10x2.operands.origin_fallback.json
 operations: [fit, export, load, predict]
 recipe:
-  steps:
-    - method_id: models.regularized.weighted_pls
-      role: regressor
-      params: {n_components: 1, center_x: true, center_y: true, scale_x: false, scale_y: false}
-      fit_inputs: {sample_weight: {metadata: reliability}}
-  candidates: [{}]
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {model: {class: 'n4m:models.regularized.weighted_pls', params: {n_components: 1, center_x: true, center_y: true, scale_x: false, scale_y: false, fit_inputs: {sample_weight: {metadata: reliability}}}}}
 # Intervention: q1 and q3 have no row weight; origin_pair supplies 9 for both.
 expect:
   outcome: run

@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { load_archive_v2_native } from '../src/archive-v2.js';
-import { N4aContainer, open_n4a_container, predict_n4a_native, retrain_n4a_native, write_n4a_container, write_n4a_stream } from '../src/n4a.js';
+import { load_core_native } from '../src/native.js';
+import { load_model, use_wasm } from '../src/index.js';
+import { N4aContainer, open_n4a_container, write_n4a_container, write_n4a_stream } from '../src/n4a.js';
 
 // Dedicated gate for generic `.n4a` storage exchange over the shared Core
 // fixture `n4a_host_opaque_v1` (raw members plus `members.json`, `manifest.json`,
@@ -290,146 +291,11 @@ test('close frees the handle deterministically and refuses further use', async (
   await refuses(write_n4a_container(fixture.manifest_text, [], { base: container }), /closed/);
 });
 
-test('readable is not executable: the native predict plan refuses the host entrypoint', async () => {
-  const fixture = loadFixture();
-  const { archive_bytes } = await writeBase(fixture);
-  const native = await load_archive_v2_native();
-  // Constructed directly: this loads no Methods or DAG-ML runtime.
-  let refused;
-  try {
-    const plan = new native.N4aPredictPlan(archive_bytes, fixture.expected.refusals.entrypoint_id, undefined, 'spectra', 'predict', true, 'request:storage-test');
-    plan.free();
-  } catch (error) {
-    refused = String(error?.message ?? error);
-  }
-  assert.ok(refused, 'predict must not accept a container outside the native model profile');
+test('readable is not executable: the container of another host is no model', async () => {
+  const { archive_bytes } = await writeBase(loadFixture());
+  use_wasm({});
+  try { await assert.rejects(load_model(archive_bytes)); } finally { use_wasm(false); }
   await withContainer(archive_bytes, (container) => assert.equal(container.view().executability, 'not_evaluated'));
-});
-
-// ---------------------------------------------------------------------------
-// Public predict/retrain refuse an opaque container before any runtime loads.
-// ---------------------------------------------------------------------------
-
-// Counts every touch of the Methods/DAG-ML side. A refusal must leave it empty.
-function stubRuntime() {
-  const calls = [];
-  return {
-    calls,
-    options: {
-      methods: { loadModule: async () => { calls.push('methods.loadModule'); } },
-      dag_ml: {
-        execute_training_json() { calls.push('dag.execute'); },
-        replay_training_package_json() { calls.push('dag.replay'); },
-      },
-    },
-  };
-}
-const RUNTIME_TEXT = /not installed|runtime is unavailable/;
-
-test('public predict_n4a_native refuses the opaque host container before loading Methods', async () => {
-  const fixture = loadFixture();
-  const { archive_bytes } = await writeBase(fixture);
-  const request = { entrypoint: fixture.expected.refusals.entrypoint_id, source_id: 'spectra' };
-  const stub = stubRuntime();
-  await assert.rejects(predict_n4a_native(archive_bytes, { ...request, ...stub.options }), (error) => {
-    assert.ok(error instanceof Error);
-    assert.doesNotMatch(error.message, RUNTIME_TEXT);
-    return true;
-  });
-  assert.deepEqual(stub.calls, [], 'no runtime object may be touched before Core refuses');
-  // Default runtime selection: the refusal is Core's, whether or not Methods is installed.
-  await assert.rejects(predict_n4a_native(archive_bytes, request), (error) => {
-    assert.doesNotMatch(String(error?.message ?? error), RUNTIME_TEXT);
-    return true;
-  });
-});
-
-test('public retrain_n4a_native refuses the opaque host container before loading Methods', async () => {
-  const fixture = loadFixture();
-  const { archive_bytes } = await writeBase(fixture);
-  const record = new Uint8Array([1]);
-  const stub = stubRuntime();
-  await assert.rejects(retrain_n4a_native(archive_bytes, record, stub.options), (error) => {
-    assert.ok(error instanceof Error);
-    assert.doesNotMatch(error.message, RUNTIME_TEXT);
-    return true;
-  });
-  assert.deepEqual(stub.calls, [], 'no runtime object may be touched before Core refuses');
-  await assert.rejects(retrain_n4a_native(archive_bytes, record), (error) => {
-    assert.doesNotMatch(String(error?.message ?? error), RUNTIME_TEXT);
-    return true;
-  });
-});
-
-// The fixture holds no native model, so a plan or facts object can never be built from it.
-// Cleanup and ordering are therefore checked on the real n4a.js source loaded over a fake
-// Core bridge (its two imports are replaced by data: modules; nothing else is changed).
-const dataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
-async function loadWithFakeBridge() {
-  const original = fs.readFileSync(new URL('../src/n4a.js', import.meta.url), 'utf8');
-  const bridge = "from './archive-v2.js'", index = "from './page.js'";
-  assert.ok(original.includes(bridge) && original.includes(index), 'n4a.js imports changed; update this harness');
-  const source = original
-    .replace(bridge, `from '${dataUrl('export const load_archive_v2_native = async () => globalThis.__n4aFake.native;')}'`)
-    .replace(index, `from '${dataUrl('export const methodsHost = () => globalThis.__n4aFake.methods.loadModule();')}'`);
-  return import(dataUrl(source));
-}
-
-function fakeCore(log, { refuse = false } = {}) {
-  const guard = (name) => { log.push(`${name}.new`); if (refuse) throw 'n4a refusal: fake owner refusal'; };
-  class Plan { constructor() { guard('plan'); } free() { log.push('plan.free'); } }
-  class TrainPlan { free() { log.push('trainplan.free'); } }
-  class Facts {
-    constructor() { guard('facts'); }
-    plan() { log.push('facts.plan'); return new TrainPlan(); }
-    free() { log.push('facts.free'); }
-  }
-  return { N4aPredictPlan: Plan, N4aTrainPlan: TrainPlan, N4aRetrainFacts: Facts, inspect_n4a_bytes() {}, sha256_bytes() {} };
-}
-
-async function withFakeBridge(setup, action) {
-  const log = [];
-  const previous = globalThis.__n4aFake;
-  const fake = { native: fakeCore(log, setup.core), dag: setup.dag ?? {}, methods: {
-    loadModule: async () => { log.push('methods.loadModule'); if (setup.loadFails) throw new Error('methods load failed'); },
-  } };
-  globalThis.__n4aFake = fake;
-  try {
-    const n4a = await loadWithFakeBridge();
-    return await action(n4a, log);
-  } finally {
-    if (previous === undefined) delete globalThis.__n4aFake; else globalThis.__n4aFake = previous;
-  }
-}
-
-const PREDICT = { entrypoint: 'e', source_id: 's' };
-const BYTES = new Uint8Array([1]);
-
-test('the predict plan is built before the runtime loads and is freed when the runtime rejects', async () => {
-  await withFakeBridge({ loadFails: true }, async (n4a, log) => {
-    await assert.rejects(n4a.predict_n4a_native(BYTES, PREDICT), /methods load failed/);
-    assert.deepEqual(log, ['plan.new', 'methods.loadModule', 'plan.free']);
-  });
-  // A Core refusal ends the call before any runtime object is touched, and surfaces as an Error.
-  await withFakeBridge({ core: { refuse: true } }, async (n4a, log) => {
-    await assert.rejects(n4a.predict_n4a_native(BYTES, PREDICT), (error) => {
-      assert.ok(error instanceof Error);
-      assert.match(error.message, /fake owner refusal/);
-      return true;
-    });
-    assert.deepEqual(log, ['plan.new']);
-  });
-});
-
-test('the retrain facts are read before the runtime loads and are freed when the runtime rejects', async () => {
-  await withFakeBridge({ loadFails: true }, async (n4a, log) => {
-    await assert.rejects(n4a.retrain_n4a_native(BYTES, BYTES), /methods load failed/);
-    assert.deepEqual(log, ['facts.new', 'methods.loadModule', 'facts.free']);
-  });
-  await withFakeBridge({ core: { refuse: true } }, async (n4a, log) => {
-    await assert.rejects(n4a.retrain_n4a_native(BYTES, BYTES), /fake owner refusal/);
-    assert.deepEqual(log, ['facts.new']);
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -469,7 +335,7 @@ const sinkOf = () => {
     write(chunk) { sink.chunks.push(chunk); }, close() { sink.closed = true; }, abort(error) { sink.aborted = error; } };
   return sink;
 };
-const chunkFor = async (budget) => BigInt((await load_archive_v2_native()).n4a_chunk_bytes(budget));
+const chunkFor = async (budget) => BigInt((await load_core_native()).n4a_chunk_bytes(budget));
 const BUDGET = 65536n; // an explicit budget; Core derives the streaming chunk from it
 
 // A larger member (300 kB) so a small budget forces many chunks.
@@ -634,7 +500,7 @@ test('Core admits against the budget before copies and reads', async () => {
   // not each array alone. Each member (400 bytes) is far below the budget, the cumulative total is not.
   const manifestSize = new TextEncoder().encode(fixture.manifest_text).length;
   const synthetic = fixture.members.map(({ path }, i) => ({ path, bytes: new Uint8Array(400).fill(i + 1) }));
-  const native = await load_archive_v2_native();
+  const native = await load_core_native();
   const original = native.N4aWriter.prototype.add_member;
   let added = 0;
   native.N4aWriter.prototype.add_member = function counted(...args) { added += 1; return original.apply(this, args); };

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 
@@ -44,6 +44,33 @@ class StepRows:
             own = [name if name is not None else place if place is not None else at for at, (name, place) in enumerate(zip(names, places, strict=True))]
             labels += own if len(self.sources) == 1 else [f"{source['name']}:{label}" for label in own]
         return pd.DataFrame(self.values, index=self.sample_ids, columns=labels)
+
+
+@dataclass(frozen=True)
+class RecipeRows(StepRows):
+    """What the last step of a recipe without a model gives: the rows from which the steps learned.
+
+    ``held_out`` has the other rows, as those of a test partition, or None. ``copies`` gives the original row of each
+    copy that an augmentation made.
+
+    For a run with ``prediction_names``, the predictions of a fold, ``fold_id``, or of the ``final`` model.
+    """
+
+    held_out: StepRows | None = None
+    copies: Mapping[str, str] = field(default_factory=dict)
+    fold_id: str | None = None
+    prediction_names: list[str] = field(default_factory=list)
+
+
+def recipe_rows(block: Mapping[str, Any]) -> RecipeRows:
+    """The rows of a run without a model, or without a score."""
+    import numpy as np
+
+    place = {"node": block["node"], "name": None, "branch": None, "sources": block.get("sources")}
+    held = block.get("held_out")
+    other = held and StepRows(sample_ids=held["sample_ids"], values=np.asarray(held["values"], dtype=float), **place)
+    return RecipeRows(sample_ids=block["sample_ids"], values=np.asarray(block["values"], dtype=float), held_out=other, copies=block.get("copies", {}),
+                      fold_id=block.get("fold_id"), prediction_names=block.get("prediction_names", []), **place)
 
 
 def step_rows(answer: Mapping[str, Any]) -> list[StepRows]:

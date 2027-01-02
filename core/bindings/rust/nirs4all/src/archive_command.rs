@@ -11,18 +11,12 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use crate::n4a::{parse_n4a_manifest, N4aMemoryBudget, OwnedN4a};
+use crate::n4a::{parse_n4a_manifest, N4aMemoryBudget};
 use crate::n4a_file::{
     open_n4a_file, write_n4a_stage, N4aFile, N4aStreamBase, N4aStreamInput, N4aStreamRequest,
 };
-use crate::n4a_owner_native::{
-    parse_native_recipe_json, predict_n4a_model, produce_n4a_native_with_view,
-    produce_unscored_n4a_native, retrain_n4a_native, NativeActionRequest, NativeInput,
-    NativeProduceRequest, NativeRetrainRequest, NativeRuntime, NativeSchemaPolicy, RetrainMode,
-};
 use crate::n4a_owner_portable::n4a_container_view;
 use crate::pipeline_robustness::{change_spectra, robustness, robustness_report};
-use crate::preflight_methods_archive_v2_library;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -62,27 +56,6 @@ fn options(
         "dataset-normalize" | "dataset-content" | "dataset-compatible-schemas" => {
             &["input", "output"]
         }
-        "resolve_r_runtime" => &["input", "output", "bundle"],
-        "prepare_r_runtime" => &[
-            "input",
-            "output",
-            "destination",
-            "bundle",
-            "restore-inventory-sha256",
-        ],
-        "restore_runtimes" => &["input", "output", "workspace", "destination"],
-        "resolve_python_runtime" => &["input", "output", "python", "uv", "wheelhouse"],
-        "prepare_python_runtime" => &[
-            "input",
-            "output",
-            "destination",
-            "python",
-            "uv",
-            "wheelhouse",
-            "restore-inventory-sha256",
-        ],
-        "bind_training_runtimes" => &["input", "output", "training-request"],
-        "runtime-inventory" => &["input", "output"],
         "workspace" => &["workspace", "input", "output", "methods-library"],
         "chart" => &[
             "input",
@@ -96,9 +69,8 @@ fn options(
         "results" => &["input", "output"],
         "save_experiment" => &["input", "destination", "archive", "output"],
         "publish-directory" => &["input", "destination", "output"],
-        "procedure-results-content-types" | "workspace-capabilities" => &["output"],
-        "stack-export-affine"
-        | "numerical-procedure-run"
+        "workspace-capabilities" => &["output"],
+        "numerical-procedure-run"
         | "role-fit"
         | "diagnostics"
         | "compare_preprocessings"
@@ -145,15 +117,7 @@ fn options(
             "output",
             "memory-budget-bytes",
         ],
-        "export" | "native-multimodal-export" => &["input", "output", "destination"],
-        "run_multimodal"
-        | "native-multimodal-load"
-        | "native-multimodal-predict"
-        | "native-multimodal-retrain" => &["input", "output", "methods-library", "run-id"],
-        "portable-pipeline-expand" | "portable-pipeline-plan" => {
-            &["input", "output", "definition-yaml"]
-        }
-        "portable-pipeline-run" => &["input", "output", "methods-library", "definition-yaml"],
+        "export" => &["input", "output", "destination"],
         "run" => &[
             "input",
             "output",
@@ -200,49 +164,6 @@ fn options(
             "member",
             "artifact",
             "directory",
-            "output",
-            "memory-budget-bytes",
-        ],
-        "n4a-produce" => &[
-            "input",
-            "recipe",
-            "source-id",
-            "methods-library",
-            "methods-library-sha256",
-            "run-id",
-            "container-id",
-            "archive",
-            "embed-training-record",
-            "prediction-names",
-            "output",
-            "memory-budget-bytes",
-        ],
-        "n4a-predict" => &[
-            "archive",
-            "expected-archive-sha256",
-            "entrypoint",
-            "input",
-            "source-id",
-            "partition",
-            "request-id",
-            "run-id",
-            "methods-library",
-            "methods-library-sha256",
-            "output",
-            "memory-budget-bytes",
-        ],
-        "n4a-retrain" => &[
-            "archive",
-            "expected-archive-sha256",
-            "input",
-            "run-id",
-            "container-id",
-            "destination",
-            "embed-training-record",
-            "methods-library",
-            "methods-library-sha256",
-            "mode",
-            "new-model",
             "output",
             "memory-budget-bytes",
         ],
@@ -322,9 +243,15 @@ fn follower(values: &BTreeMap<String, OsString>) -> Result<Option<crate::runs::R
 }
 
 fn required<'a>(values: &'a BTreeMap<String, OsString>, key: &str) -> Result<&'a OsString> {
-    values
-        .get(key)
-        .ok_or_else(|| format!("missing --{key}").into())
+    values.get(key).ok_or_else(|| {
+        let advice = match key {
+            "methods-library" => {
+                ", the path of the library of Methods: `python -c \"import n4m; print(n4m.library_path())\"` prints it"
+            }
+            _ => "",
+        };
+        format!("missing --{key}{advice}").into()
+    })
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -380,183 +307,31 @@ fn new_destination(path: &Path) -> Result<PathBuf> {
     Ok(parent.join(filename))
 }
 
-struct TrainingDestinations {
-    archive: PathBuf,
-    results: Option<PathBuf>,
-}
-
-fn training_destinations(values: &BTreeMap<String, OsString>) -> Result<TrainingDestinations> {
-    let archive = new_destination(Path::new(required(values, "archive")?))?;
-    let results = values
-        .get("results-directory")
-        .map(|path| new_destination(Path::new(path)))
-        .transpose()?;
-    let output = values
-        .get("output")
-        .map(|path| new_destination(Path::new(path)))
-        .transpose()?;
-    let paths = std::iter::once(&archive)
-        .chain(results.iter())
-        .chain(output.iter())
-        .collect::<Vec<_>>();
-    for (index, path) in paths.iter().enumerate() {
-        for other in paths.iter().skip(index + 1) {
-            if path.starts_with(other) || other.starts_with(path) {
-                return Err("training destinations overlap or refer to the same path".into());
-            }
+/// Read the `dataset` of a request that names files, or holds a configuration, in place of a
+/// record. New rows need nothing else. A run also takes the folds and the other fields that the
+/// files give, and what the request says itself replaces them.
+fn read_named_dataset(request: &mut Value, new_rows: bool) -> Result<()> {
+    let Some(fields) = request.as_object_mut() else {
+        return Ok(());
+    };
+    let named = |given: &Value| !given.is_null() && given.get("schema").is_none();
+    let Some(given) = fields.get_mut("dataset").filter(|given| named(given)) else {
+        return Ok(());
+    };
+    let (read, warnings) = crate::dataset_read::read_dataset(json!({"input": given.take()}))?;
+    for warning in warnings {
+        eprintln!("{warning}");
+    }
+    let Value::Object(mut read) = read else {
+        return Err("the dataset has no fields".into());
+    };
+    *given = read.remove("dataset").unwrap_or_default();
+    if !new_rows {
+        for (name, value) in read {
+            fields.entry(name).or_insert(value);
         }
     }
-    Ok(TrainingDestinations { archive, results })
-}
-
-struct PublishedPathIdentity {
-    #[cfg(unix)]
-    handle: File,
-}
-
-impl PublishedPathIdentity {
-    fn capture(path: &Path) -> Result<Self> {
-        #[cfg(unix)]
-        {
-            Ok(Self {
-                handle: File::open(path)?,
-            })
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = path;
-            Ok(Self {})
-        }
-    }
-
-    fn matches(&self, path: &Path) -> bool {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            let Ok(expected) = self.handle.metadata() else {
-                return false;
-            };
-            let Ok(current) = std::fs::symlink_metadata(path) else {
-                return false;
-            };
-            // Retaining the handle prevents reuse of a removed inode. Never
-            // follow a replacement symlink, even when it points to our bytes.
-            !current.file_type().is_symlink()
-                && expected.dev() == current.dev()
-                && expected.ino() == current.ino()
-        }
-        #[cfg(not(unix))]
-        {
-            // Stable std exposes no portable strong filesystem identity.
-            // Preserve outputs on rollback rather than guess with timestamps
-            // or delete another writer's replacement, including identical bytes.
-            let _ = path;
-            false
-        }
-    }
-}
-
-struct PublishedTrainingPath {
-    path: PathBuf,
-    directory: bool,
-    identity: PublishedPathIdentity,
-}
-
-impl PublishedTrainingPath {
-    fn staged(source: &Path, destination: &Path) -> Result<Self> {
-        let kind = std::fs::symlink_metadata(source)?.file_type();
-        if !kind.is_file() && !kind.is_dir() {
-            return Err("training stage must contain only regular files and directories".into());
-        }
-        let identity = PublishedPathIdentity::capture(source)?;
-        #[cfg(unix)]
-        if !identity.matches(source) {
-            return Err("training stage changed while recording publication identity".into());
-        }
-        Ok(Self {
-            path: destination.to_owned(),
-            directory: kind.is_dir(),
-            identity,
-        })
-    }
-}
-
-fn staged_training_inventory(
-    source: &Path,
-    destination: &Path,
-) -> Result<Vec<PublishedTrainingPath>> {
-    let root = PublishedTrainingPath::staged(source, destination)?;
-    let mut inventory = Vec::new();
-    if root.directory {
-        for entry in std::fs::read_dir(source)? {
-            let entry = entry?;
-            inventory.extend(staged_training_inventory(
-                &entry.path(),
-                &destination.join(entry.file_name()),
-            )?);
-        }
-    }
-    // Parent-first ordering lets rollback remove children before their empty
-    // directories, without enumerating or claiming any later foreign member.
-    inventory.insert(0, root);
-    Ok(inventory)
-}
-
-#[derive(Default)]
-struct PublishedTrainingOutputs {
-    owned: Vec<PublishedTrainingPath>,
-    committed: bool,
-}
-
-impl PublishedTrainingOutputs {
-    fn publish(
-        archive_stage: &Path,
-        results_stage: Option<&Path>,
-        destinations: &TrainingDestinations,
-    ) -> Result<Self> {
-        let mut published = Self::default();
-        let archive = PublishedTrainingPath::staged(archive_stage, &destinations.archive)?;
-        let results = match (results_stage, destinations.results.as_ref()) {
-            (Some(stage), Some(target)) => staged_training_inventory(stage, target)?,
-            _ => Vec::new(),
-        };
-        // The stage is in the destination parent: an exclusive name
-        // publishes complete bytes and never replaces another invocation.
-        crate::publication::publish_file_noreplace(archive_stage, &destinations.archive)?;
-        published.owned.push(archive);
-        if let (Some(stage), Some(target)) = (results_stage, destinations.results.as_ref()) {
-            crate::publish_directory_noreplace(stage, target)?;
-            published.owned.extend(results);
-        }
-        Ok(published)
-    }
-}
-
-impl Drop for PublishedTrainingOutputs {
-    fn drop(&mut self) {
-        if !self.committed {
-            for entry in self.owned.iter().rev() {
-                let parents_unchanged = self
-                    .owned
-                    .iter()
-                    .filter(|parent| {
-                        parent.directory
-                            && entry.path != parent.path
-                            && entry.path.starts_with(&parent.path)
-                    })
-                    .all(|parent| parent.identity.matches(&parent.path));
-                if !parents_unchanged || !entry.identity.matches(&entry.path) {
-                    continue;
-                }
-                if entry.directory {
-                    // A foreign member keeps this directory nonempty and safe.
-                    let _ = std::fs::remove_dir(&entry.path);
-                } else {
-                    let _ = std::fs::remove_file(&entry.path);
-                }
-            }
-        }
-    }
+    Ok(())
 }
 
 fn read_json_transport(path: &Path) -> Result<String> {
@@ -580,99 +355,6 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     if onnx_neural::supports(command) {
         return onnx_neural::execute(command, values);
     }
-    if command == "restore_runtimes" {
-        #[cfg(not(unix))]
-        return Err("unsupported_runtime_provider".into());
-        #[cfg(unix)]
-        {
-            let input = read_json_transport(Path::new(required(values, "input")?))?;
-            return emit_json(
-                values,
-                &crate::runtime_restore::restore(
-                    Path::new(required(values, "workspace")?),
-                    Path::new(required(values, "destination")?),
-                    &input,
-                )?,
-            );
-        }
-    }
-    if matches!(command, "prepare_r_runtime" | "resolve_r_runtime") {
-        #[cfg(not(target_os = "linux"))]
-        return Err("unsupported_runtime_provider".into());
-        #[cfg(target_os = "linux")]
-        {
-            let input = read_json_transport(Path::new(required(values, "input")?))?;
-            let bundle = Path::new(required(values, "bundle")?);
-            if command == "resolve_r_runtime" {
-                return emit_json(values, &crate::r_provider::resolve(&input, bundle)?);
-            }
-            return emit_json(
-                values,
-                &crate::r_provider::prepare(
-                    &input,
-                    Path::new(required(values, "destination")?),
-                    bundle,
-                    values
-                        .get("restore-inventory-sha256")
-                        .map(|v| v.to_str().ok_or("invalid_restore_digest"))
-                        .transpose()?,
-                )?,
-            );
-        }
-    }
-    if command == "resolve_python_runtime" {
-        #[cfg(not(unix))]
-        return Err("unsupported_runtime_provider".into());
-        #[cfg(unix)]
-        {
-            let input = read_json_transport(Path::new(required(values, "input")?))?;
-            return emit_json(
-                values,
-                &crate::python_provider::resolve(
-                    &input,
-                    Path::new(required(values, "python")?),
-                    Path::new(required(values, "uv")?),
-                    Path::new(required(values, "wheelhouse")?),
-                )?,
-            );
-        }
-    }
-    if command == "prepare_python_runtime" {
-        #[cfg(not(unix))]
-        return Err("unsupported_runtime_provider".into());
-        #[cfg(unix)]
-        {
-            let input = read_json_transport(Path::new(required(values, "input")?))?;
-            return emit_json(
-                values,
-                &crate::python_provider::prepare(
-                    &input,
-                    Path::new(required(values, "destination")?),
-                    Path::new(required(values, "python")?),
-                    Path::new(required(values, "uv")?),
-                    Path::new(required(values, "wheelhouse")?),
-                    values
-                        .get("restore-inventory-sha256")
-                        .map(|v| v.to_str().ok_or("invalid_restore_digest"))
-                        .transpose()?,
-                )?,
-            );
-        }
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if command == "bind_training_runtimes" {
-        let input = read_json_transport(Path::new(required(values, "input")?))?;
-        let request = read_json_transport(Path::new(required(values, "training-request")?))?;
-        return emit_json(
-            values,
-            &crate::native_workspace::bind_training(&request, &input)?,
-        );
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if command == "runtime-inventory" {
-        let input = read_json_transport(Path::new(required(values, "input")?))?;
-        return emit_json(values, &crate::native_workspace::runtime_inventory(&input)?);
-    }
     #[cfg(not(target_arch = "wasm32"))]
     if command == "workspace-capabilities" {
         return emit_json(values, &crate::native_workspace::describe());
@@ -687,45 +369,6 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         )?;
         return emit_json(values, &response);
     }
-    if matches!(
-        command,
-        "portable-pipeline-expand" | "portable-pipeline-plan" | "portable-pipeline-run"
-    ) {
-        let mut record: Value = {
-            let input = read_json_transport(Path::new(required(values, "input")?))?;
-            crate::portable_execution::check_json_keys(&input)?;
-            serde_json::from_str(&input)?
-        };
-        if let Some(path) = values.get("definition-yaml") {
-            let request = record
-                .as_object_mut()
-                .ok_or("expected a portable request object")?;
-            if request.contains_key("definition") {
-                return Err("cannot combine definition with --definition-yaml".into());
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let source = std::fs::read_to_string(path)
-                    .map_err(|error| format!("cannot read --definition-yaml as UTF-8: {error}"))?;
-                let definition = crate::portable_execution::decode_definition(&source)
-                    .map_err(|error| format!("invalid --definition-yaml: {error}"))?;
-                request.insert("definition".into(), definition);
-            }
-            #[cfg(target_arch = "wasm32")]
-            return Err(format!("--definition-yaml requires a native host: {path:?}").into());
-        }
-        let result = if command == "portable-pipeline-expand" {
-            crate::portable_execution::expand(&record)?
-        } else if command == "portable-pipeline-plan" {
-            crate::portable_execution::plan(&record)?
-        } else {
-            crate::portable_execution::run(
-                &record,
-                Path::new(required(values, "methods-library")?),
-            )?
-        };
-        return emit_json(values, &result);
-    }
     if command == "inspect_n4a" || command.starts_with("n4a-") {
         return n4a_command(command, values);
     }
@@ -736,15 +379,6 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         emit_json(values, &json!({"published": target}))?;
         crate::publish_directory_noreplace(source, target)?;
         return Ok(());
-    }
-    if command == "stack-export-affine" {
-        let model =
-            serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
-        let bytes = crate::pipeline_workflow::export_stack_affine(
-            &model,
-            Path::new(required(values, "methods-library")?),
-        )?;
-        return emit_json(values, &json!({"n4mm":bytes}));
     }
     if matches!(
         command,
@@ -779,18 +413,6 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     }
     if command == "procedure-charts-run" {
         return procedure_charts_run(values);
-    }
-    if command == "procedure-results-content-types" {
-        let members: serde_json::Map<String, Value> = dag_ml_core::PROCEDURE_RESULTS_CONTENT_TYPES
-            .iter()
-            .map(|declaration| {
-                (declaration.member.to_owned(), json!({
-                    "id": declaration.id, "version": declaration.version,
-                    "kind": declaration.kind, "fingerprint_profile": declaration.fingerprint_profile,
-                }))
-            })
-            .collect();
-        return emit_json(values, &Value::Object(members));
     }
     if command == "dataset-content" || command == "dataset-compatible-schemas" {
         let input: Value =
@@ -1008,11 +630,16 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             | "load_model"
             | "trained_on"
             | "explain"
-            | "run_multimodal"
-    ) || command.starts_with("native-multimodal-")
-    {
-        let mut record: Value =
-            serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
+    ) {
+        if command == "run" && !values.contains_key("run-id") {
+            return Err("missing --run-id, a name for this run, such as `--run-id first`".into());
+        }
+        let text = read_json_transport(Path::new(required(values, "input")?))?;
+        let mut record: Value = serde_json::from_str(&text)
+            .map_err(|error| format!("--input of `{command}` is a JSON file: {error}"))?;
+        if matches!(command, "run" | "retrain" | "pipeline_columns") {
+            read_named_dataset(&mut record, false)?;
+        }
         if matches!(command, "export" | "save_experiment") {
             crate::read_run::select_run(&mut record)?;
         } else if let Some(model) = record.get_mut("model") {
@@ -1024,25 +651,11 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             return models::fit(values, record);
         }
         let result = match command {
-            "retrain" | "native-multimodal-retrain" => crate::pipeline_workflow::retrain(
+            "retrain" => crate::pipeline_workflow::retrain(
                 record,
                 Path::new(required(values, "methods-library")?),
                 text_option(values, "run-id")?,
             )?,
-            "run_multimodal" => crate::multimodal_workflow::run_multimodal(
-                &record,
-                Path::new(required(values, "methods-library")?),
-                text_option(values, "run-id")?,
-            )?,
-            "native-multimodal-predict" => crate::multimodal_workflow::predict_multimodal(
-                &record,
-                Path::new(required(values, "methods-library")?),
-                text_option(values, "run-id")?,
-            )?,
-            "native-multimodal-load" => {
-                crate::multimodal_workflow::validate_multimodal(&record)?;
-                record
-            }
             "run" => {
                 let source = match values.contains_key("source-id") {
                     true => text_option(values, "source-id")?,
@@ -1069,10 +682,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                 let saved = crate::results::save_run(&record, destination)?;
                 json!({"path": saved.path, "run_id": saved.run_id})
             }
-            "export"
-                if record["schema"] != "nirs4all.native-multimodal.v1"
-                    && !is_json(Path::new(required(values, "destination")?)) =>
-            {
+            "export" if !is_json(Path::new(required(values, "destination")?)) => {
                 let path = model_file(Path::new(required(values, "destination")?))?;
                 let budget = N4aMemoryBudget::host_allocator();
                 let archive = crate::n4a_owner_native::recipe_archive(&record, budget)?;
@@ -1080,7 +690,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                 json!({"path": path, "archive_sha256": archive.receipt().container_sha256})
             }
             "load_model" => models::record(record)?,
-            "export" | "native-multimodal-export" => {
+            "export" => {
                 let record = models::record(record)?;
                 let path = Path::new(required(values, "destination")?);
                 let parent = path
@@ -1116,16 +726,10 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             }
             _ => unreachable!(),
         };
-        if matches!(
-            command,
-            "run" | "run_multimodal" | "retrain" | "native-multimodal-retrain"
-        ) {
+        if matches!(command, "run" | "retrain") {
             // The hosts show the error stream of a command that worked.
-            let targets = result["target_models"].as_array().into_iter().flatten();
             let runs = result["runs"].as_array().into_iter().flatten();
-            let warnings = targets
-                .map(|target| &target["model"])
-                .chain(runs)
+            let warnings = runs
                 .chain([&result])
                 .flat_map(|model| {
                     let results = &model["results"]["manifest"]["run"];
@@ -1199,7 +803,7 @@ fn procedure_charts_run(values: &BTreeMap<String, OsString>) -> Result<()> {
     let sha = required(values, "methods-library-sha256")?
         .to_str()
         .ok_or("Methods library SHA-256 must be UTF-8")?;
-    preflight_methods_archive_v2_library(library, sha)?;
+    crate::methods_library::configure_attested_methods_library(library, sha)?;
     let has_roles = request.targets.is_some()
         || !request.paired.is_empty()
         || !request.references.is_empty()
@@ -1319,9 +923,6 @@ fn n4a_command(command: &str, values: &BTreeMap<String, OsString>) -> Result<()>
         "inspect_n4a" => n4a_inspect(values, budget),
         "n4a-write" => n4a_write(values, budget),
         "n4a-read" => n4a_read(values, budget),
-        "n4a-produce" => n4a_produce(values, budget),
-        "n4a-predict" => n4a_predict(values, budget),
-        "n4a-retrain" => n4a_retrain(values, budget),
         _ => Err(format!("unknown archive command: {command}").into()),
     }
 }
@@ -1338,17 +939,8 @@ fn read_budgeted(path: &Path, budget: N4aMemoryBudget, what: &str) -> Result<Vec
     Ok(bytes)
 }
 
-fn bool_option(values: &BTreeMap<String, OsString>, key: &str) -> Result<bool> {
-    match values.get(key).map(|value| value.to_str()) {
-        None => Ok(false),
-        Some(Some("true")) => Ok(true),
-        Some(Some("false")) => Ok(false),
-        Some(_) => Err(format!("--{key} must be true or false").into()),
-    }
-}
-
 /// Open the canonical V1 container as a file handle: only metadata stays in
-/// memory. A legacy Archive V2/V3 is refused here by the container reader.
+/// memory.
 fn open_canonical_archive(
     values: &BTreeMap<String, OsString>,
     budget: N4aMemoryBudget,
@@ -1443,11 +1035,7 @@ fn n4a_write(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> Re
         },
         budget,
     )?;
-    let destinations = TrainingDestinations {
-        archive: destination.clone(),
-        results: None,
-    };
-    let mut published = PublishedTrainingOutputs::publish(&stage, None, &destinations)?;
+    crate::publication::publish_file_noreplace(&stage, &destination)?;
     emit_json(
         values,
         &json!({
@@ -1460,9 +1048,7 @@ fn n4a_write(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> Re
             "base_archive_sha256": base.as_ref().map(|base| base.receipt().container_sha256.clone()),
             "members": receipt.members,
         }),
-    )?;
-    published.committed = true;
-    Ok(())
+    )
 }
 
 /// Export exact bytes into a new directory using fixed numbered file names.
@@ -1524,12 +1110,7 @@ fn n4a_read(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> Res
             "byte_length": declaration.byte_length, "sha256": declaration.sha256,
         }));
     }
-    let owned = staged_training_inventory(stage_directory.path(), &directory)?;
     crate::publish_directory_noreplace(stage_directory.path(), &directory)?;
-    let mut published = PublishedTrainingOutputs {
-        owned,
-        committed: false,
-    };
     emit_json(
         values,
         &json!({
@@ -1542,325 +1123,6 @@ fn n4a_read(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> Res
             "manifest_file": "manifest.json",
             "selection": selection,
             "members": members,
-        }),
-    )?;
-    published.committed = true;
-    Ok(())
-}
-
-/// Write the owner's sealed bytes once, publish them without replacing an
-/// existing file, then emit the report. A failed emit rolls the archive back.
-fn publish_production(
-    operation: &str,
-    values: &BTreeMap<String, OsString>,
-    destinations: &TrainingDestinations,
-    container: &OwnedN4a,
-    context: Value,
-) -> Result<()> {
-    let receipt = container.receipt();
-    let stage_directory = tempfile::tempdir_in(
-        destinations
-            .archive
-            .parent()
-            .ok_or("missing archive parent")?,
-    )?;
-    let stage = stage_directory.path().join("model.n4a");
-    write_new(&stage, container.archive_bytes())?;
-    let mut published = PublishedTrainingOutputs::publish(&stage, None, destinations)?;
-    let mut report = json!({
-        "operation": operation,
-        "archive": destinations.archive,
-        "archive_sha256": receipt.container_sha256,
-        "byte_length": receipt.byte_length,
-        "container_id": container.manifest().container_id,
-        "entrypoints": container
-            .manifest()
-            .entrypoints
-            .iter()
-            .map(|entry| entry.id.as_str())
-            .collect::<Vec<_>>(),
-    });
-    if let (Some(report), Value::Object(context)) = (report.as_object_mut(), context) {
-        report.extend(context);
-    }
-    emit_json(values, &report)?;
-    published.committed = true;
-    Ok(())
-}
-
-fn n4a_produce(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> Result<()> {
-    let destinations = training_destinations(values)?;
-    let record = read_budgeted(Path::new(required(values, "input")?), budget, "record")?;
-    let recipe_text = String::from_utf8(read_budgeted(
-        Path::new(required(values, "recipe")?),
-        budget,
-        "recipe",
-    )?)
-    .map_err(|error| format!("recipe is not UTF-8: {error}"))?;
-    // The owner parses and validates the recipe; this transport only forwards it.
-    let recipe = parse_native_recipe_json(&recipe_text, budget)?;
-    let source_id = text_option(values, "source-id")?;
-    let run_id = text_option(values, "run-id")?;
-    let embed = bool_option(values, "embed-training-record")?;
-    let request = NativeProduceRequest {
-        record: &record,
-        source_id,
-        recipe: &recipe,
-        runtime: NativeRuntime {
-            library: Path::new(required(values, "methods-library")?),
-            expected_sha256: text_option(values, "methods-library-sha256")?,
-        },
-        run_id,
-        container_id: text_option(values, "container-id")?,
-        embed_training_record: embed,
-        memory_budget: budget,
-    };
-    // Declared outputs: a fixed model without score, so without training outcome.
-    let names: Option<Vec<String>> = values
-        .contains_key("prediction-names")
-        .then(|| serde_json::from_str(text_option(values, "prediction-names")?).map_err(Into::into))
-        .transpose()
-        .map_err(|error: Box<dyn Error>| format!("prediction-names: {error}"))?;
-    let (container, outcome) = match &names {
-        Some(names) => (produce_unscored_n4a_native(request, names)?, Value::Null),
-        None => {
-            let production = produce_n4a_native_with_view(request)?;
-            let outcome = serde_json::to_value(&production.training.outcome)?;
-            (production.container, outcome)
-        }
-    };
-    let mut context = json!({
-        "training_source_id": source_id, "training_outcome": outcome,
-        "run_id": run_id, "source_id": source_id, "embed_training_record": embed,
-    });
-    if let Some(names) = names {
-        context["prediction_names"] = json!(names);
-    }
-    publish_production("n4a-produce", values, &destinations, &container, context)
-}
-
-/// Reorder the replay rows into the physical record order exactly once.
-/// The physical IDs must be unique and the replay IDs must be the same set;
-/// any missing, extra or repeated ID is refused instead of guessed.
-fn align_rows_by_id(
-    physical: &[String],
-    replay_ids: &[String],
-    rows: &[Vec<f64>],
-) -> Result<Vec<Vec<f64>>> {
-    if replay_ids.len() != rows.len() {
-        return Err("prediction alignment refused: replay IDs and rows differ in count".into());
-    }
-    if physical.len() != replay_ids.len() {
-        return Err(format!(
-            "prediction alignment refused: {} physical samples but {} replay rows",
-            physical.len(),
-            replay_ids.len()
-        )
-        .into());
-    }
-    let mut position = BTreeMap::new();
-    for (index, id) in replay_ids.iter().enumerate() {
-        if position.insert(id.as_str(), index).is_some() {
-            return Err(format!("prediction alignment refused: replay repeats `{id}`").into());
-        }
-    }
-    let mut seen = std::collections::BTreeSet::new();
-    let mut aligned = Vec::with_capacity(physical.len());
-    for id in physical {
-        if !seen.insert(id.as_str()) {
-            return Err(
-                format!("prediction alignment refused: physical order repeats `{id}`").into(),
-            );
-        }
-        let index = position
-            .get(id.as_str())
-            .ok_or_else(|| format!("prediction alignment refused: replay has no row for `{id}`"))?;
-        aligned.push(rows[*index].clone());
-    }
-    Ok(aligned)
-}
-
-/// Extract the single output/block of a serialized replay and align it.
-/// Returns target names, target units (from the owner output binding) and the
-/// rows in physical sample order. The replay value itself is never modified.
-fn aligned_prediction(
-    replay: &Value,
-    physical: &[String],
-) -> Result<(Vec<String>, Value, Vec<Vec<f64>>)> {
-    let outputs = replay["outputs"]
-        .as_array()
-        .ok_or("prediction alignment refused: replay has no outputs")?;
-    let [output] = outputs.as_slice() else {
-        return Err(format!(
-            "prediction alignment refused: exactly one replay output is required, found {}",
-            outputs.len()
-        )
-        .into());
-    };
-    let ids_and_rows = |block: &Value| -> Result<(Vec<String>, Vec<Vec<f64>>)> {
-        Ok((
-            serde_json::from_value(block["sample_ids"].clone())?,
-            serde_json::from_value(block["values"].clone())?,
-        ))
-    };
-    // An unscored model: its outputs have names of their own and no target unit.
-    if let Some(block) = output.get("prediction") {
-        let names: Vec<String> = serde_json::from_value(block["target_names"].clone())?;
-        let (ids, rows) = ids_and_rows(block)?;
-        let units = json!(vec![Value::Null; names.len()]);
-        return Ok((names, units, align_rows_by_id(physical, &ids, &rows)?));
-    }
-    let blocks = output["predictions"]
-        .as_array()
-        .ok_or("prediction alignment refused: replay output has no prediction blocks")?;
-    let [block] = blocks.as_slice() else {
-        return Err(format!(
-            "prediction alignment refused: exactly one prediction block is required, found {}",
-            blocks.len()
-        )
-        .into());
-    };
-    let target_names: Vec<String> =
-        serde_json::from_value(output["binding"]["target_names"].clone())?;
-    let units = output["binding"]["target_units"].clone();
-    if units
-        .as_array()
-        .is_none_or(|units| units.len() != target_names.len())
-    {
-        return Err("prediction alignment refused: target units do not match target names".into());
-    }
-    let block_names: Vec<String> =
-        serde_json::from_value(block["target_names"].clone()).unwrap_or_default();
-    if !block_names.is_empty() && block_names != target_names {
-        return Err("prediction alignment refused: block and binding target names differ".into());
-    }
-    let (ids, rows) = ids_and_rows(block)?;
-    if rows.iter().any(|row| row.len() != target_names.len()) {
-        return Err("prediction alignment refused: row width differs from target names".into());
-    }
-    Ok((
-        target_names,
-        units,
-        align_rows_by_id(physical, &ids, &rows)?,
-    ))
-}
-
-fn n4a_predict(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> Result<()> {
-    let file = open_canonical_archive(values, budget)?;
-    require_expected_sha(
-        &file.receipt().container_sha256,
-        required(values, "expected-archive-sha256")?,
-    )?;
-    // Owner actions take memory: this one read verifies the bytes it returns.
-    let container = file.into_owned(budget)?;
-    let external = values
-        .get("input")
-        .map(|path| read_budgeted(Path::new(path), budget, "record"))
-        .transpose()?;
-    let entrypoint = text_option(values, "entrypoint")?;
-    let source_id = text_option(values, "source-id")?;
-    let partition = text_option(values, "partition")?;
-    let request = NativeActionRequest {
-        entrypoint,
-        input: match &external {
-            Some(bytes) => NativeInput::External(bytes),
-            None => NativeInput::Stored,
-        },
-        source_id,
-        partition,
-        schema_policy: NativeSchemaPolicy::RequireTrainingSchema,
-        request_id: text_option(values, "request-id")?,
-        run_id: text_option(values, "run-id")?,
-        memory_budget: budget,
-        runtime: NativeRuntime {
-            library: Path::new(required(values, "methods-library")?),
-            expected_sha256: text_option(values, "methods-library-sha256")?,
-        },
-    };
-    // Replay and receipt are serialized once and emitted unchanged.
-    let prediction = predict_n4a_model(&container, request)?;
-    let replay = prediction.replay_json()?;
-    let receipt = serde_json::to_value(&prediction.receipt)?;
-    let (target_names, target_units, aligned) =
-        aligned_prediction(&replay, &prediction.sample_ids)?;
-    let names = crate::pipeline_workflow::class_names(
-        &replay,
-        &prediction.sample_ids,
-        &prediction.class_labels,
-    )?;
-    let mut report = json!({
-            "operation": "n4a-predict",
-            "archive_sha256": container.receipt().container_sha256,
-            "entrypoint": entrypoint,
-            "input_mode": if external.is_some() { "external" } else { "stored" },
-            "source_id": source_id,
-            "partition": partition,
-            "row_order": "physical_record",
-            "sample_ids": prediction.sample_ids,
-            "target_names": target_names,
-            "target_units": target_units,
-            "values": aligned,
-            "replay": replay,
-            "receipt": receipt,
-    });
-    report.as_object_mut().unwrap().extend(names);
-    emit_json(values, &report)
-}
-
-/// Retraining is owned by Core/DAG: the owner obtains the source ID and the
-/// validated stored recipe from the source container and performs one
-/// production. This transport has no source-ID or recipe option and no
-/// training loop of its own.
-fn n4a_retrain(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> Result<()> {
-    // The new container goes to --destination; --archive is the source.
-    let mut publication = values.clone();
-    publication.insert("archive".into(), required(values, "destination")?.clone());
-    let destinations = training_destinations(&publication)?;
-    let file = open_canonical_archive(values, budget)?;
-    require_expected_sha(
-        &file.receipt().container_sha256,
-        required(values, "expected-archive-sha256")?,
-    )?;
-    let source = file.into_owned(budget)?;
-    let record = read_budgeted(Path::new(required(values, "input")?), budget, "record")?;
-    let run_id = text_option(values, "run-id")?;
-    let embed = bool_option(values, "embed-training-record")?;
-    let mode = match values.get("mode") {
-        Some(_) => text_option(values, "mode")?,
-        None => "full",
-    };
-    let new_model = values
-        .get("new-model")
-        .map(|path| read_budgeted(Path::new(path), budget, "new model"))
-        .transpose()?;
-    let new_model = new_model.map(String::from_utf8).transpose()?;
-    let retrained = retrain_n4a_native(
-        &source,
-        NativeRetrainRequest {
-            random_state: None,
-            mode: RetrainMode::parse(mode, new_model.as_deref(), budget)?,
-            record: &record,
-            runtime: NativeRuntime {
-                library: Path::new(required(values, "methods-library")?),
-                expected_sha256: text_option(values, "methods-library-sha256")?,
-            },
-            run_id,
-            container_id: text_option(values, "container-id")?,
-            embed_training_record: embed,
-            memory_budget: budget,
-        },
-    )?;
-    publish_production(
-        "n4a-retrain",
-        values,
-        &destinations,
-        &retrained.container,
-        json!({
-            "training_source_id": retrained.source_id,
-            "training_outcome": retrained.outcome,
-            "warnings": retrained.warnings,
-            "run_id": run_id, "embed_training_record": embed,
-            "source_archive_sha256": source.receipt().container_sha256,
         }),
     )
 }
@@ -1879,6 +1141,22 @@ pub fn execute_archive_command(args: impl IntoIterator<Item = OsString>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_can_name_the_file_of_its_dataset() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("wheat.csv");
+        std::fs::write(&path, "1100,1102\n0.1,0.2\n0.3,0.4\n").unwrap();
+        let mut run = json!({"pipeline": [], "dataset": path});
+        read_named_dataset(&mut run, false).unwrap();
+        let names = run["dataset"]["dataset"]["sample_ids"].as_array();
+        assert_eq!(names.unwrap().len(), 2);
+        let record = run.clone();
+        read_named_dataset(&mut run, false).unwrap();
+        assert_eq!(run, record);
+        let mut rows = json!({"dataset": folder.path().join("none.csv")});
+        assert!(read_named_dataset(&mut rows, true).is_err());
+    }
 
     #[test]
     fn public_commands_follow_the_table() {
@@ -1906,396 +1184,6 @@ mod tests {
         assert!(options(["pipeline-run".into()]).is_err());
     }
 
-    #[test]
-    fn portable_split_cannot_be_overwritten_by_a_duplicate_key() {
-        let dir = tempfile::tempdir().unwrap();
-        let input = dir.path().join("request.json");
-        let output = dir.path().join("plan.json");
-        let recipe = r#"{"pipeline":[{"class":"n4m.KennardStone","params":{"test_size":0,"test_\u0073ize":0.25}},{"model":{"class":"n4m.PLS"}}]}"#;
-        std::fs::write(
-            &input,
-            format!(r#"{{"schema_version":1,"definition":{recipe}}}"#),
-        )
-        .unwrap();
-        let error = execute_archive_command([
-            "portable-pipeline-plan".into(),
-            "--input".into(),
-            input.into_os_string(),
-            "--output".into(),
-            output.clone().into_os_string(),
-        ])
-        .unwrap_err();
-        assert!(error.to_string().contains("duplicate object key"));
-        assert!(!output.exists());
-        assert!(crate::portable_execution::decode_definition(recipe)
-            .unwrap_err()
-            .contains("duplicate object key"));
-    }
-
-    #[test]
-    fn portable_yaml_definition_is_explicit_and_exclusive() {
-        let directory = tempfile::tempdir().unwrap();
-        let input = directory.path().join("request.yaml");
-        let recipe = directory.path().join("recipe.json");
-        let output = directory.path().join("result");
-        let invoke = |command: &str| {
-            execute_archive_command([
-                command.into(),
-                "--input".into(),
-                input.clone().into_os_string(),
-                "--definition-yaml".into(),
-                recipe.clone().into_os_string(),
-                "--output".into(),
-                output.clone().into_os_string(),
-            ])
-        };
-        let definition = json!({"name":"protéine","pipeline":[{"model":{"class":"n4m.PLS"}}]});
-        let request = json!({"schema_version":1,"definition":definition});
-        std::fs::write(&input, r#"{"schema_version":1}"#).unwrap();
-        std::fs::write(
-            &recipe,
-            "name: protéine\npipeline:\n  - model: {class: n4m.PLS}",
-        )
-        .unwrap();
-        for (command, expected) in [
-            (
-                "portable-pipeline-plan",
-                crate::portable_execution::plan(&request),
-            ),
-            (
-                "portable-pipeline-expand",
-                crate::portable_execution::expand(&request),
-            ),
-        ] {
-            invoke(command).unwrap();
-            let actual: Value = serde_json::from_slice(&std::fs::read(&output).unwrap()).unwrap();
-            assert_eq!(actual, expected.unwrap());
-            std::fs::remove_file(&output).unwrap();
-        }
-        for value in [Value::Null, definition] {
-            std::fs::write(
-                &input,
-                json!({"schema_version":1,"definition":value}).to_string(),
-            )
-            .unwrap();
-            let error = invoke("portable-pipeline-run").unwrap_err().to_string();
-            assert!(error.contains("cannot combine definition"), "{error}");
-            assert!(!output.exists());
-        }
-        std::fs::write(&input, r#"{"schema_version":1}"#).unwrap();
-        for (bytes, reason) in [
-            (b"pipeline: [".as_slice(), "invalid --definition-yaml"),
-            (&[0xff], "UTF-8"),
-        ] {
-            std::fs::write(&recipe, bytes).unwrap();
-            let error = invoke("portable-pipeline-plan").unwrap_err().to_string();
-            assert!(error.contains(reason), "{error}");
-            assert!(!output.exists());
-        }
-    }
-
-    #[test]
-    fn portable_expand_command_is_pure_strict_and_preserves_core_json_key_order() {
-        let directory = tempfile::tempdir().unwrap();
-        let input = directory.path().join("expand.json");
-        let output = directory.path().join("expanded.json");
-        let request = r#"{"schema_version":1,"definition":{
-            "description":"ordered","name":"echo","random_state":7,"pipeline":[
-            {"_comment":{"z":1.0000000000000002,"a":[{},[]]}},
-            {"branch":{"z_msc":[{"params":{},"class":"n4m.MSC"}],"a_snv":[{"class":"n4m.SNV"}]}},
-            {"merge":"features"},
-            {"_or_":[{"name":"terminal","_range_":[1,2,1],"model":{"params":{"scale":false},"class":"n4m.PLS"},"_comment":{"z":1,"a":2},"param":"n_components"}]}
-        ]}}"#;
-        std::fs::write(&input, request).unwrap();
-        let args = vec![
-            OsString::from("portable-pipeline-expand"),
-            OsString::from("--input"),
-            input.clone().into_os_string(),
-            OsString::from("--output"),
-            output.clone().into_os_string(),
-        ];
-        execute_archive_command(args.clone()).unwrap();
-        let result: Value = serde_json::from_slice(&std::fs::read(&output).unwrap()).unwrap();
-        assert_eq!(result.as_object().unwrap().len(), 2);
-        assert_eq!(result["schema_version"], 1);
-        let definitions = result["definitions"].as_array().unwrap();
-        assert_eq!(definitions.len(), 2);
-        let original: Value = serde_json::from_str(request).unwrap();
-        for (index, definition) in definitions.iter().enumerate() {
-            assert_eq!(
-                definition
-                    .as_object()
-                    .unwrap()
-                    .keys()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>(),
-                ["description", "name", "random_state", "pipeline"]
-            );
-            assert_eq!(
-                definition["pipeline"][0],
-                original["definition"]["pipeline"][0]
-            );
-            assert_eq!(
-                definition["pipeline"][0]["_comment"]
-                    .as_object()
-                    .unwrap()
-                    .keys()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>(),
-                ["z", "a"]
-            );
-            assert_eq!(
-                definition["pipeline"][1]["branch"]
-                    .as_object()
-                    .unwrap()
-                    .keys()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>(),
-                ["z_msc", "a_snv"]
-            );
-            assert_eq!(
-                definition["pipeline"][1],
-                original["definition"]["pipeline"][1]
-            );
-            let terminal = &definition["pipeline"][3];
-            assert_eq!(
-                terminal
-                    .as_object()
-                    .unwrap()
-                    .keys()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>(),
-                ["name", "model", "_comment"]
-            );
-            assert_eq!(
-                terminal["model"]
-                    .as_object()
-                    .unwrap()
-                    .keys()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>(),
-                ["params", "class"]
-            );
-            assert_eq!(
-                terminal["model"]["params"]
-                    .as_object()
-                    .unwrap()
-                    .keys()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>(),
-                ["scale", "n_components"]
-            );
-            assert_eq!(terminal["model"]["params"]["scale"], false);
-            assert_eq!(terminal["model"]["params"]["n_components"], index + 1);
-        }
-        // Plan/run admission keeps its current explicit generator refusal.
-        let error = crate::portable_execution::plan(&original).unwrap_err();
-        assert!(error.contains("$.pipeline[3]"), "{error}");
-        let rejected = directory.path().join("rejected.json");
-        let mut rejected_args = args.clone();
-        rejected_args[4] = rejected.clone().into_os_string();
-        for (field, value, expected) in [
-            ("dataset", json!({"X":[[1]],"y":[1]}), "dataset"),
-            ("dataset", Value::Null, "dataset"),
-            (
-                "profile",
-                json!("portable_linear_regression.v1"),
-                "unknown field",
-            ),
-            ("source_id", json!("spectra"), "unknown field"),
-            (
-                "schema_version",
-                json!(2),
-                "unsupported portable expansion request schema",
-            ),
-        ] {
-            let mut invalid = original.clone();
-            invalid[field] = value;
-            std::fs::write(&input, serde_json::to_vec(&invalid).unwrap()).unwrap();
-            let error = execute_archive_command(rejected_args.clone())
-                .unwrap_err()
-                .to_string();
-            assert!(error.contains(expected), "{error}");
-            assert!(!rejected.exists());
-        }
-        let mut unknown_root = original.clone();
-        unknown_root["definition"]["unexpected"] = json!(true);
-        std::fs::write(&input, serde_json::to_vec(&unknown_root).unwrap()).unwrap();
-        let error = execute_archive_command(rejected_args)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("$.unexpected"), "{error}");
-        assert!(!rejected.exists());
-        assert!(options(
-            ["portable-pipeline-expand", "--methods-library", "missing"]
-                .into_iter()
-                .map(OsString::from)
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn training_destinations_refuse_collisions_before_any_fit() {
-        let directory = tempfile::tempdir().unwrap();
-        let archive = directory.path().join("model.n4a");
-        let mut args = BTreeMap::from([("archive".into(), archive.clone().into_os_string())]);
-        args.insert(
-            "output".into(),
-            directory.path().join("./model.n4a").into_os_string(),
-        );
-        assert!(training_destinations(&args).is_err());
-        args.remove("output");
-        args.insert("results-directory".into(), archive.clone().into_os_string());
-        assert!(training_destinations(&args).is_err());
-        args.insert(
-            "results-directory".into(),
-            directory.path().join("missing/results").into_os_string(),
-        );
-        assert!(training_destinations(&args).is_err());
-        args.remove("results-directory");
-        std::fs::write(&archive, b"existing").unwrap();
-        assert!(training_destinations(&args).is_err());
-        assert_eq!(std::fs::read(&archive).unwrap(), b"existing");
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn raced_results_publication_rolls_back_only_own_archive() {
-        let directory = tempfile::tempdir().unwrap();
-        let archive = directory.path().join("model.n4a");
-        let results = directory.path().join("results");
-        let args = BTreeMap::from([
-            ("archive".into(), archive.clone().into_os_string()),
-            ("results-directory".into(), results.clone().into_os_string()),
-        ]);
-        let destinations = training_destinations(&args).unwrap();
-        let stage = directory.path().join("stage.n4a");
-        std::fs::write(&stage, b"complete archive").unwrap();
-        let stage_results = directory.path().join("stage-results");
-        std::fs::create_dir(&stage_results).unwrap();
-        std::fs::write(stage_results.join("experiment.json"), b"verified").unwrap();
-        // Another invocation reserves its target after our preflight.
-        std::fs::create_dir(&results).unwrap();
-        std::fs::write(results.join("owned-by-other"), b"preserve").unwrap();
-        assert!(
-            PublishedTrainingOutputs::publish(&stage, Some(&stage_results), &destinations).is_err()
-        );
-        assert!(!archive.exists());
-        assert_eq!(
-            std::fs::read(results.join("owned-by-other")).unwrap(),
-            b"preserve"
-        );
-        assert!(stage_results.join("experiment.json").exists());
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn failed_emit_preserves_foreign_insertions_and_replacements_after_publication() {
-        for change in [
-            "insert",
-            "replace-member",
-            "replace-directory",
-            "replace-archive",
-        ] {
-            let directory = tempfile::tempdir().unwrap();
-            let archive = directory.path().join("model.n4a");
-            let results = directory.path().join("results");
-            let output = directory.path().join("output.json");
-            let args = BTreeMap::from([
-                ("archive".into(), archive.clone().into_os_string()),
-                ("results-directory".into(), results.clone().into_os_string()),
-                ("output".into(), output.clone().into_os_string()),
-            ]);
-            let destinations = training_destinations(&args).unwrap();
-            let stage = directory.path().join("stage.n4a");
-            let stage_results = directory.path().join("stage-results");
-            std::fs::write(&stage, b"complete archive").unwrap();
-            std::fs::create_dir(&stage_results).unwrap();
-            std::fs::write(stage_results.join("manifest.json"), b"verified").unwrap();
-            std::fs::create_dir(stage_results.join("nested")).unwrap();
-            std::fs::write(stage_results.join("nested/owned"), b"owned bytes").unwrap();
-            let published =
-                PublishedTrainingOutputs::publish(&stage, Some(&stage_results), &destinations)
-                    .unwrap();
-            match change {
-                "insert" => std::fs::write(results.join("foreign"), b"preserve").unwrap(),
-                "replace-member" => {
-                    std::fs::rename(
-                        results.join("manifest.json"),
-                        directory.path().join("original-manifest"),
-                    )
-                    .unwrap();
-                    // Identical bytes defeat a content/size-only ownership test.
-                    std::fs::write(results.join("manifest.json"), b"verified").unwrap();
-                }
-                "replace-directory" => {
-                    std::fs::rename(&results, directory.path().join("original-results")).unwrap();
-                    // Even a replacement empty directory belongs to its writer.
-                    std::fs::create_dir(&results).unwrap();
-                }
-                "replace-archive" => {
-                    std::fs::rename(&archive, directory.path().join("original-archive")).unwrap();
-                    std::fs::write(&archive, b"complete archive").unwrap();
-                }
-                _ => unreachable!(),
-            }
-            // Inject a failure after publication, exactly at the final emit.
-            std::fs::write(&output, b"foreign output").unwrap();
-            assert!(emit_json(&args, &json!({"published": true})).is_err());
-            drop(published);
-            assert_eq!(std::fs::read(&output).unwrap(), b"foreign output");
-            if change == "replace-archive" {
-                assert_eq!(std::fs::read(&archive).unwrap(), b"complete archive");
-                assert!(!results.exists());
-            } else {
-                assert!(!archive.exists());
-                match change {
-                    "insert" => {
-                        assert_eq!(std::fs::read(results.join("foreign")).unwrap(), b"preserve");
-                        assert!(!results.join("manifest.json").exists());
-                        assert!(!results.join("nested").exists());
-                    }
-                    "replace-member" => {
-                        assert_eq!(
-                            std::fs::read(results.join("manifest.json")).unwrap(),
-                            b"verified"
-                        );
-                        assert!(!results.join("nested").exists());
-                    }
-                    "replace-directory" => {
-                        assert!(results.is_dir());
-                        assert!(directory
-                            .path()
-                            .join("original-results/manifest.json")
-                            .exists());
-                    }
-                    _ => unreachable!(),
-                }
-            }
-            eprintln!("post-publication emit failure preserves foreign {change}");
-        }
-    }
-
-    #[test]
-    #[cfg(not(unix))]
-    fn failed_emit_conservatively_preserves_published_paths_without_strong_identity() {
-        let directory = tempfile::tempdir().unwrap();
-        let archive = directory.path().join("model.n4a");
-        let stage = directory.path().join("stage.n4a");
-        std::fs::write(&stage, b"complete archive").unwrap();
-        let published = PublishedTrainingOutputs::publish(
-            &stage,
-            None,
-            &TrainingDestinations {
-                archive: archive.clone(),
-                results: None,
-            },
-        )
-        .unwrap();
-        drop(published);
-        assert_eq!(std::fs::read(archive).unwrap(), b"complete archive");
-    }
-
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn native_workspace_capabilities_need_no_workspace_or_runtime() {
@@ -2311,31 +1199,6 @@ mod tests {
     }
 
     #[test]
-    fn procedure_results_content_types_are_the_dag_ml_declarations() {
-        let directory = tempfile::tempdir().unwrap();
-        let output = directory.path().join("types.json");
-        let mut args = BTreeMap::new();
-        args.insert("output".to_owned(), output.clone().into_os_string());
-        execute("procedure-results-content-types", &args).unwrap();
-        let types: Value = serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
-        let types = types.as_object().unwrap();
-        assert_eq!(
-            types.len(),
-            dag_ml_core::PROCEDURE_RESULTS_CONTENT_TYPES.len()
-        );
-        for declaration in dag_ml_core::PROCEDURE_RESULTS_CONTENT_TYPES {
-            assert_eq!(types[declaration.member]["id"], declaration.id);
-            assert_eq!(types[declaration.member]["version"], declaration.version);
-        }
-        assert!(options(
-            ["procedure-results-content-types", "--input", "x"]
-                .into_iter()
-                .map(OsString::from)
-        )
-        .is_err());
-    }
-
-    #[test]
     fn archive_identity_requires_exact_lowercase_raw_sha() {
         let sha = "a".repeat(64);
         assert!(require_expected_sha(&sha, &OsString::from("a".repeat(64))).is_ok());
@@ -2344,27 +1207,17 @@ mod tests {
         }
     }
 
-    fn strings(values: &[&str]) -> Vec<String> {
-        values.iter().map(|value| (*value).to_owned()).collect()
-    }
-
     #[test]
-    fn n4a_commands_use_strict_options_and_retrain_has_no_recipe() {
+    fn n4a_commands_use_strict_options() {
         for args in [
             vec!["train"],
             vec!["n4a-read", "--output"],
-            vec!["n4a-predict", "--phase", "REFIT"],
-            vec!["n4a-retrain", "--recipe", "recipe.json"],
-            vec!["n4a-retrain", "--source-id", "spectra"],
-            vec!["n4a-predict", "--phase", "FIT_CV"],
-            vec!["n4a-predict", "--adapter", "borrowed-controller"],
-            vec!["n4a-produce", "--dag-cli", "dag"],
             vec!["inspect_n4a", "--methods-library", "libn4m.so"],
             vec!["inspect_n4a", "--archive", "a", "--archive", "b"],
         ] {
             assert!(options(args.into_iter().map(OsString::from)).is_err());
         }
-        for command in ["inspect_n4a", "n4a-produce", "n4a-predict", "n4a-retrain"] {
+        for command in ["inspect_n4a", "n4a-read", "n4a-write"] {
             assert!(options([OsString::from(command)]).is_ok());
         }
         let source = |command| options([command, "--source-id", ""].map(OsString::from));
@@ -2374,14 +1227,7 @@ mod tests {
 
     #[test]
     fn memory_budget_flag_is_optional_decimal_u64_on_every_n4a_command() {
-        for command in [
-            "inspect_n4a",
-            "n4a-write",
-            "n4a-read",
-            "n4a-produce",
-            "n4a-predict",
-            "n4a-retrain",
-        ] {
+        for command in ["inspect_n4a", "n4a-write", "n4a-read"] {
             let args = [command, "--memory-budget-bytes", "18446744073709551615"];
             let (_, values) = options(args.into_iter().map(OsString::from)).unwrap();
             assert_eq!(
@@ -2405,22 +1251,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_model_of_1_10() {
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parity/fixtures/model_1_10.n4a");
-        let args = BTreeMap::from([("archive".to_owned(), path.into_os_string())]);
-        let error = execute("model-file", &args).unwrap_err().to_string();
-        assert!(
-            error.contains("model_1_10.n4a")
-                && error.contains("earlier version wrote it")
-                && error.contains("train again")
-                && error.contains("predict"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn n4a_inspect_refuses_a_non_container_without_output_or_legacy_loader() {
+    fn n4a_inspect_refuses_a_non_container_without_output() {
         let directory = tempfile::tempdir().unwrap();
         let archive = directory.path().join("invalid.n4a");
         std::fs::write(&archive, b"not a canonical container").unwrap();
@@ -2430,58 +1261,6 @@ mod tests {
             ("output".to_owned(), output.clone().into_os_string()),
         ]);
         assert!(execute("inspect_n4a", &args).is_err());
-        assert!(execute("n4a-predict", &args).is_err());
         assert!(!output.exists());
-    }
-
-    #[test]
-    fn prediction_rows_are_aligned_once_by_physical_sample_id() {
-        let physical = strings(&["c", "a", "b"]);
-        // The owner replay keeps its own sorted order.
-        let replay = strings(&["a", "b", "c"]);
-        let rows = vec![vec![1.0, 10.0], vec![2.0, 20.0], vec![3.0, 30.0]];
-        let aligned = align_rows_by_id(&physical, &replay, &rows).unwrap();
-        assert_eq!(
-            aligned,
-            vec![vec![3.0, 30.0], vec![1.0, 10.0], vec![2.0, 20.0]]
-        );
-    }
-
-    #[test]
-    fn prediction_alignment_refuses_missing_extra_and_repeated_ids() {
-        let rows = vec![vec![1.0], vec![2.0], vec![3.0]];
-        let replay = strings(&["a", "b", "c"]);
-        // Missing physical row, unknown physical ID, repeated physical ID.
-        assert!(align_rows_by_id(&strings(&["a", "b"]), &replay, &rows).is_err());
-        assert!(align_rows_by_id(&strings(&["a", "b", "x"]), &replay, &rows).is_err());
-        assert!(align_rows_by_id(&strings(&["a", "a", "b"]), &replay, &rows).is_err());
-        // Repeated replay ID and ragged ID/row counts.
-        assert!(align_rows_by_id(&replay, &strings(&["a", "a", "c"]), &rows).is_err());
-        assert!(align_rows_by_id(&replay, &replay, &rows[..2]).is_err());
-    }
-
-    #[test]
-    fn aligned_prediction_preserves_names_units_and_requires_one_block() {
-        let replay = json!({"outputs": [{
-            "binding": {"target_names": ["protein", "moisture"], "target_units": ["g", null]},
-            "predictions": [{
-                "sample_ids": ["s-1", "s-2"], "target_names": ["protein", "moisture"],
-                "values": [[1.0, 2.0], [3.0, 4.0]],
-            }],
-        }]});
-        let (names, units, rows) = aligned_prediction(&replay, &strings(&["s-2", "s-1"])).unwrap();
-        assert_eq!(names, strings(&["protein", "moisture"]));
-        assert_eq!(units, json!(["g", null]));
-        assert_eq!(rows, vec![vec![3.0, 4.0], vec![1.0, 2.0]]);
-        let mut renamed = replay.clone();
-        renamed["outputs"][0]["predictions"][0]["target_names"] = json!(["moisture", "protein"]);
-        assert!(aligned_prediction(&renamed, &strings(&["s-2", "s-1"])).is_err());
-        let mut two_blocks = replay.clone();
-        let block = two_blocks["outputs"][0]["predictions"][0].clone();
-        two_blocks["outputs"][0]["predictions"] = json!([block.clone(), block]);
-        assert!(aligned_prediction(&two_blocks, &strings(&["s-2", "s-1"])).is_err());
-        let mut narrow = replay;
-        narrow["outputs"][0]["predictions"][0]["values"] = json!([[1.0], [3.0]]);
-        assert!(aligned_prediction(&narrow, &strings(&["s-2", "s-1"])).is_err());
     }
 }

@@ -4,18 +4,6 @@ use dag_ml_core::ArtifactLoadMode;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Configure an actual owner runtime, preserving availability failures as a
-/// distinct typed refusal. This does not hydrate or inspect model state.
-pub fn configure_facet_methods_runtime(
-    path: impl AsRef<std::path::Path>,
-) -> FacetResult<crate::methods::MethodsRuntime> {
-    crate::methods::MethodsRuntime::configure(path).map_err(|source| {
-        FacetRefusal::RuntimeUnavailable {
-            source: Box::new(source),
-        }
-    })
-}
-
 mod facet_methods {
     use super::*;
     use dag_ml_core::runtime::{NumericView, RuntimeControllerRegistry};
@@ -98,7 +86,6 @@ mod facet_methods {
     #[derive(Debug)]
     pub enum FacetMethodsReplayOutcome {
         Predictor(Box<dag_ml_core::TrainingReplayOutcome>),
-        ChildRefit(Box<dag_ml_core::PortableRefitReplayOutcomeV3>),
         /// The outcome, and the class probabilities and warnings that it has no field for.
         InitialRefit(
             Box<dag_ml_core::InitialRefitReplayOutcome>,
@@ -125,9 +112,8 @@ mod facet_methods {
             .map_err(|source| FacetRefusal::RuntimeUnavailable {
                 source: Box::new(source),
             })?;
-        let native = crate::methods::methods_native_controller_ids();
         let (root, request, cohort, envelopes) = admitted.into_parts();
-        let plan = if let Some(package) = root.predictor_package() {
+        if let Some(package) = root.predictor_package() {
             if package
                 .artifact_bindings
                 .iter()
@@ -135,66 +121,32 @@ mod facet_methods {
             {
                 return Err(FacetRefusal::MissingTrust);
             }
-            // The replay checks the controllers of a predictor.
-            None
-        } else if let Some(package) = root.refit_package() {
-            Some(&package.outcome.effective_plan)
-        } else if root.initial_refit_package().is_some() {
-            // Checked below, once the controllers of the graph are registered.
-            None
-        } else {
+        } else if root.initial_refit_package().is_none() {
             return Err(unsupported_payload("native PREDICT root"));
-        };
-        for node in plan.into_iter().flat_map(|plan| plan.node_plans.values()) {
-            if !native.contains(&node.controller_id) {
-                return Err(unsupported_payload(format!(
-                    "native controller {}",
-                    node.controller_id
-                )));
-            }
         }
         match (
             root.predictor_package(),
-            root.refit_package(),
             root.initial_refit_package(),
             &request,
         ) {
-            (Some(package), _, _, FacetPredictRequest::Replay(request)) => {
-                Ok(FacetMethodsReplayOutcome::Predictor(Box::new(
-                    crate::methods::execute_loaded_methods_predictor_replay(
-                        crate::methods::MethodsPortablePredictorReplayInput {
-                            package,
-                            request,
-                            data_envelopes: &envelopes,
-                            methods_inputs: &cohort.datasets,
-                            runtime,
-                            outcome_id,
-                            run_id,
-                            warnings,
-                            diagnostics: BTreeMap::new(),
-                        },
-                    )?,
-                )))
+            (Some(package), _, FacetPredictRequest::Replay(request)) => {
+                let mut predictor =
+                    crate::methods::MethodsPredictor::open(package.clone(), runtime, &run_id)?;
+                let inputs = cohort.datasets.into_iter();
+                let rows = crate::methods::MethodsCohort {
+                    request: request.clone(),
+                    envelopes,
+                    inputs: inputs
+                        .map(|(key, rows)| (key, std::sync::Arc::new(rows)))
+                        .collect(),
+                    numbered_rows: false,
+                };
+                let outcome =
+                    predictor.replay(rows, run_id, outcome_id, warnings, BTreeMap::new())?;
+                predictor.close()?;
+                Ok(FacetMethodsReplayOutcome::Predictor(Box::new(outcome)))
             }
-            (_, Some(package), _, FacetPredictRequest::Replay(request)) => {
-                Ok(FacetMethodsReplayOutcome::ChildRefit(Box::new(
-                    crate::methods::execute_loaded_methods_portable_refit_replay_v3(
-                        crate::methods::MethodsPortableRefitReplayInputV3 {
-                            package,
-                            request,
-                            data_envelopes: &envelopes,
-                            methods_inputs: &cohort.datasets,
-                            runtime,
-                            outcome_id,
-                            run_id,
-                            supplemental_controllers: RuntimeControllerRegistry::new(),
-                            warnings,
-                            diagnostics: BTreeMap::new(),
-                        },
-                    )?,
-                )))
-            }
-            (_, _, Some(package), FacetPredictRequest::InitialRefit { output_ids }) => {
+            (_, Some(package), FacetPredictRequest::InitialRefit { output_ids }) => {
                 let datasets = cohort.datasets.into_iter();
                 let provider = crate::methods::MethodsPortableReplayProvider::new(
                     envelopes.clone(),
@@ -208,16 +160,17 @@ mod facet_methods {
                 let mut controllers = RuntimeControllerRegistry::new();
                 let plan = &package.effective_plan;
                 let signed = &plan.campaign.metadata;
-                let graph = signed.contains_key(dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY);
                 let sources = crate::methods::SourceColumns::signed(signed)?;
                 let labelled = crate::methods::reads_labels(&plan.graph_plan.graph)?;
                 let operands =
                     crate::methods::source_operands(&sources, &envelopes, labelled, false)?;
-                let features = crate::methods::register_methods_for_graph(
+                let features = crate::methods::register_host_feature_store(
                     &mut controllers,
                     runtime,
                     operands,
-                    graph.then_some(&plan.graph_plan.graph),
+                    None,
+                    None,
+                    Some(&plan.graph_plan.graph),
                 )?;
                 let rows = envelopes.values().filter_map(crate::methods::new_relations);
                 features.bind_rows(&rows.collect::<Vec<_>>())?;

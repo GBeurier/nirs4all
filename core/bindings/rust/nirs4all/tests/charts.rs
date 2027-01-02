@@ -44,7 +44,7 @@ fn experiment(rows: Vec<Value>) -> Value {
 fn points(chart: &Chart, panel: usize) -> Vec<(&str, Vec<f64>, Vec<f64>)> {
     let series = chart.panels[panel].series.iter();
     let points = series.filter_map(|series| match (&series.marks, &series.color) {
-        (Marks::Points { x, y }, Color::Category(name)) => {
+        (Marks::Points { x, y, .. }, Color::Category(name)) => {
             Some((name.as_str(), x.clone(), y.clone()))
         }
         _ => None,

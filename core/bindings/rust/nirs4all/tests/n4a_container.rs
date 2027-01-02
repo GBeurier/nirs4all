@@ -739,7 +739,7 @@ fn insert_gap(bytes: &[u8], at: usize) -> Vec<u8> {
     out
 }
 #[test]
-fn prefixes_internal_gaps_central_gaps_trailers_comments_and_legacy_bytes_refuse() {
+fn prefixes_internal_gaps_central_gaps_trailers_comments_and_other_bytes_refuse() {
     let bytes = sample();
     let entries = records(&bytes);
     for at in [0, entries[1].local, u32at(&bytes, bytes.len() - 6)] {
@@ -983,35 +983,6 @@ fn review_format_discriminator_precedes_strict_shape_and_timestamp_admission() {
 }
 
 #[test]
-fn review_real_historical_writers_are_unsupported_before_canonical_dates() {
-    // Required one-time captures from the actual old builders. Missing fixtures
-    // are a hard preparation dependency, never replaced with synthetic ZIP bytes.
-    let v2: &[u8] = include_bytes!("fixtures/historical_physical/v2.n4a");
-    let v3: &[u8] = include_bytes!("fixtures/historical_physical/v3.n4a");
-    let provenance: Value =
-        serde_json::from_str(include_str!("fixtures/historical_physical/PROVENANCE.json")).unwrap();
-    for (path, bytes) in [("v2.n4a", v2), ("v3.n4a", v3)] {
-        let capture = provenance["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|entry| entry["path"] == path)
-            .expect("captured fixture provenance");
-        assert_eq!(capture["sha256"].as_str().unwrap(), sha(bytes));
-        assert_eq!(capture["byte_length"].as_u64().unwrap(), bytes.len() as u64);
-        for entry in records(bytes) {
-            assert_eq!(u16at(bytes, entry.local + 6), 0);
-            assert_eq!(u16at(bytes, entry.local + 12), 0);
-            assert_eq!(u16at(bytes, entry.central + 14), 0);
-        }
-        assert!(matches!(
-            open_n4a_bytes(bytes, N4aMemoryBudget::default()),
-            Err(N4aError::UnsupportedFormat(_))
-        ));
-    }
-}
-
-#[test]
 fn review_tolerated_headers_and_member_order_retain_raw_container_identity() {
     let (_, bytes) = write(
         manifest("ascii"),
@@ -1076,48 +1047,6 @@ fn adversarial_unsigned_integer_lexemes_refuse_integral_float_manifest_fields() 
             }
         }
     }
-}
-
-#[test]
-fn adversarial_python_legacy_shaped_compression_and_json_error_categories() {
-    let directory = tempfile::tempdir().unwrap();
-    // These are actual Python zipfile productions mimicking a legacy shape,
-    // not an SDK exporter execution or scientific payload qualification.
-    let result = std::process::Command::new("python3").arg("-c").arg(r#"
-import pathlib, sys, zipfile
-root = pathlib.Path(sys.argv[1])
-legacy = b'{"bundle_format_version":"1.0","pipeline":[]}'
-(root / 'legacy.json').write_bytes(legacy)
-for name, method in [('stored', zipfile.ZIP_STORED), ('deflated', zipfile.ZIP_DEFLATED)]:
-    with zipfile.ZipFile(root / (name + '.zip'), 'w') as archive:
-        for path, payload in [('manifest.json', legacy), ('opaque.bin', b'opaque legacy-shaped bytes')]:
-            info = zipfile.ZipInfo(path, date_time=(1980,1,1,0,0,0))
-            info.compress_type = method
-            info.external_attr = 0o100644 << 16
-            archive.writestr(info, payload)
-print('Python ZIP_STORED and ZIP_DEFLATED legacy-shaped inputs generated; no SDK exporter invoked')
-"#).arg(directory.path()).output().expect("Python 3 is required for this interoperability qualification test");
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    println!("{}", String::from_utf8_lossy(&result.stdout));
-    let stored = std::fs::read(directory.path().join("stored.zip")).unwrap();
-    let deflated = std::fs::read(directory.path().join("deflated.zip")).unwrap();
-    let json = std::fs::read(directory.path().join("legacy.json")).unwrap();
-    assert!(matches!(
-        open_n4a_bytes(&stored, N4aMemoryBudget::default()),
-        Err(N4aError::UnsupportedFormat(_))
-    ));
-    assert!(matches!(
-        open_n4a_bytes(&deflated, N4aMemoryBudget::default()),
-        Err(N4aError::Physical(_))
-    ));
-    assert!(matches!(
-        open_n4a_bytes(&json, N4aMemoryBudget::default()),
-        Err(N4aError::Physical(_))
-    ));
 }
 
 #[test]

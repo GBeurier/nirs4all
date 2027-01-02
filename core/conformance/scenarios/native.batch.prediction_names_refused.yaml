@@ -12,8 +12,8 @@ recipe:
   datasets: 2
   run: {prediction_names: [yield, yield]}
   pipeline:
-    steps:
-      - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: false}}
-    candidates: [{}]
+    schema: dag-ml.pipeline-dsl.v1
+    dsl:
+      - {model: {class: 'n4m:models.regularized.ridge', params: {alpha: 1.0, scale_x: false}}}
 expect:
   outcome: {refused: "unscored predictions require unique output names and one fixed model"}

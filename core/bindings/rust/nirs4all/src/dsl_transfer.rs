@@ -17,6 +17,116 @@ use serde_json::{json, Value};
 use crate::methods::apply_steps;
 
 const STEP: &str = "auto_transfer_preproc";
+/// What to write in place of the options of nirs4all 1.6.
+const RENAMED: [(&str, &str); 23] = [
+    ("run_stage2", "write `depth: 2`"),
+    ("stage2_max_depth", "write `depth`"),
+    ("stage2_top_k", "write `keep`"),
+    (
+        "stage2_exhaustive",
+        "write `keep` with the number of candidates, or `preset: exhaustive`",
+    ),
+    ("run_stage3", "write `side_by_side: 2`"),
+    ("stage3_max_order", "write `side_by_side`"),
+    ("stage3_top_k", "write `keep`"),
+    (
+        "run_stage4",
+        "write `top_k` with 2 or more: the folds of the recipe compare the best chains",
+    ),
+    ("stage4_top_k", "write `top_k`"),
+    (
+        "stage4_cv_folds",
+        "the folds of the recipe compare the best chains: write its splitter",
+    ),
+    (
+        "stage4_models",
+        "the models of the recipe compare the best chains",
+    ),
+    ("metric_weights", "write `weights`"),
+    ("use_augmentation", "write `merge: true`"),
+    ("preprocessings", "write `preprocessing_spec`"),
+    (
+        "source_partition",
+        "the first instrument gives the training rows of the dataset",
+    ),
+    (
+        "target_partition",
+        "the second instrument gives the test rows of the dataset",
+    ),
+    (
+        "apply_recommendation",
+        "the command `transfer-choice` compares the candidates without a run",
+    ),
+    (
+        "applicability_checks",
+        "write the candidates that fit your spectra in `preprocessing_spec`",
+    ),
+    (
+        "use_generator",
+        "write the generator in `preprocessing_spec`",
+    ),
+    ("k_neighbors", "remove it"),
+    ("random_state", "remove it: the choice draws no number"),
+    ("n_jobs", "remove it"),
+    (
+        "verbose",
+        "remove it: the results have the rank of each chain",
+    ),
+];
+
+/// The candidates that a recipe can name with one word, with their method and its parameters.
+fn short_step(name: &str) -> Option<Value> {
+    let savgol = |window: usize, deriv: usize| {
+        let params =
+            json!({"window_length": window, "polyorder": 3, "deriv": deriv, "mode": "interp"});
+        ("derivatives.savitzky_golay", params)
+    };
+    let gaussian = |order: usize| ("smoothing.gaussian", json!({"order": order, "sigma": 2}));
+    let (method, params) = match name {
+        "snv" => ("scatter.snv", json!({})),
+        "rsnv" => ("scatter.robust_snv", json!({})),
+        "msc" => ("scatter.msc", json!({})),
+        "emsc" => ("scatter.emsc", json!({})),
+        "area_norm" => ("scatter.area_normalization", json!({})),
+        "detrend" => ("baselines.detrend", json!({})),
+        "d1" => ("derivatives.first_derivative", json!({})),
+        "d2" => ("derivatives.second_derivative", json!({})),
+        "savgol" => savgol(11, 0),
+        "savgol_15" => savgol(15, 0),
+        "savgol_d1" => savgol(11, 1),
+        "savgol_d2" => savgol(11, 2),
+        "savgol15_d1" => savgol(15, 1),
+        "gaussian" => gaussian(1),
+        "gaussian2" => gaussian(2),
+        "haar" => ("wavelets.haar", json!({})),
+        _ => return None,
+    };
+    let mut step = json!({"class": format!("n4m:preprocessing.{method}")});
+    if params != json!({}) {
+        step["params"] = params;
+    }
+    Some(step)
+}
+
+/// A candidate with its short names replaced: `snv`, `snv>d1` or `identity`.
+fn named(candidate: &Value) -> Result<Value, String> {
+    let words = match candidate {
+        Value::Array(steps) => return steps.iter().map(named).collect(),
+        Value::String(text) if !text.contains([':', '.']) => text.split('>'),
+        _ => return Ok(candidate.clone()),
+    };
+    let steps = words.filter(|word| *word != "identity").map(|word| {
+        short_step(word).ok_or_else(|| {
+            format!("`{STEP}`: unknown candidate `{word}`. Write a class, or one of `snv`, `rsnv`, `msc`, `emsc`, `area_norm`, `detrend`, `d1`, `d2`, `savgol`, `savgol_15`, `savgol_d1`, `savgol_d2`, `savgol15_d1`, `gaussian`, `gaussian2`, `haar` and `identity`")
+        })
+    });
+    let mut steps = steps.collect::<Result<Vec<_>, String>>()?;
+    Ok(match steps.len() {
+        1 => steps.remove(0),
+        _ => json!(steps),
+    })
+}
+
 /// Steps that read the same spectra, with their columns side by side.
 const TOGETHER: &str = "concat_transform";
 
@@ -35,39 +145,65 @@ struct Weights {
     evr: Option<f64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 struct Options {
+    /// The name of a set of values for the options that the recipe does not give.
+    preset: Option<Preset>,
     /// The candidates: steps, lists of steps, or a generator of them.
     preprocessing_spec: Option<Value>,
     /// Longest chain made of the best candidates.
     depth: Option<i64>,
     /// Number of the best candidates that make these chains.
     keep: Option<i64>,
+    /// Also compare up to this number of the `keep` best chains with their columns side by side.
+    side_by_side: Option<usize>,
     /// Largest number of chains given to the recipe. The measures of the spectra can prefer steps
     /// that remove the signal of the target; the folds see it, so they compare three by default.
-    top_k: usize,
+    top_k: Option<usize>,
     /// Give the `top_k` chains together, side by side, in place of comparing them.
     merge: bool,
     n_components: Option<i64>,
     weights: Weights,
 }
 
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            preprocessing_spec: None,
-            depth: None,
-            keep: None,
-            top_k: 3,
-            merge: false,
-            n_components: None,
-            weights: Weights::default(),
-        }
-    }
+/// From a few seconds to the longest search. The first three choose with the measures alone.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Preset {
+    /// Each candidate alone.
+    Fast,
+    /// And chains of two.
+    Balanced,
+    /// And pairs side by side.
+    Thorough,
+    /// More candidates, and the folds compare the ten best ones.
+    Full,
+    /// Chains of three and three side by side, of every candidate.
+    Exhaustive,
 }
 
 impl Options {
+    /// The options of the preset where the recipe gives none.
+    fn filled(mut self, candidates: usize) -> Self {
+        let (depth, keep, side_by_side, top_k) = match self.preset {
+            None => return self,
+            Some(Preset::Fast) => (1, 5, 1, 1),
+            Some(Preset::Balanced) => (2, 5, 1, 1),
+            Some(Preset::Thorough) => (2, 5, 2, 1),
+            Some(Preset::Full) => (2, 10, 2, 10),
+            Some(Preset::Exhaustive) => {
+                self.n_components.get_or_insert(30);
+                (3, i64::try_from(candidates).unwrap_or(i64::MAX), 3, 50)
+            }
+        };
+        self.depth.get_or_insert(depth);
+        self.keep.get_or_insert(keep);
+        self.side_by_side.get_or_insert(side_by_side);
+        self.top_k.get_or_insert(top_k);
+        self
+    }
+
     fn settings(&self) -> Result<TransferChoiceOptions, n4m::Error> {
         let mut settings = TransferChoiceOptions::new()?;
         for (given, setting) in [
@@ -174,6 +310,18 @@ fn beside(parts: &[NumericMatrix]) -> NumericMatrix {
     }
 }
 
+/// Every set of `size` chains, in their order.
+fn sets(chains: &[Value], size: usize) -> Vec<Vec<Value>> {
+    if size == 0 {
+        return vec![Vec::new()];
+    }
+    let first = (0..chains.len()).flat_map(|at| {
+        let others = sets(&chains[at + 1..], size - 1).into_iter();
+        others.map(move |others| [vec![chains[at].clone()], others].concat())
+    });
+    first.collect()
+}
+
 fn candidates(given: &Value) -> Result<Vec<Vec<Value>>, String> {
     let given = match given {
         Value::Array(items) => items.clone(),
@@ -186,12 +334,15 @@ fn candidates(given: &Value) -> Result<Vec<Vec<Value>>, String> {
         let page: Value = serde_json::from_str(&page).map_err(|error| error.to_string())?;
         let variants = page["variants"].as_array().into_iter().flatten();
         // `pick` chooses steps that read the same spectra, and `arrange` steps in their order.
-        chains.extend(variants.map(|variant| match variant["value"].as_array() {
-            Some(picked) if picked.len() > 1 && !item["pick"].is_null() => {
-                vec![json!({TOGETHER: picked})]
-            }
-            _ => chain(&variant["value"]),
-        }));
+        for variant in variants {
+            let steps = named(&variant["value"])?;
+            chains.push(match steps.as_array() {
+                Some(picked) if picked.len() > 1 && !item["pick"].is_null() => {
+                    vec![json!({TOGETHER: picked})]
+                }
+                _ => chain(&steps),
+            });
+        }
     }
     Ok(chains)
 }
@@ -248,10 +399,18 @@ pub(super) fn choose(
         Value::Null => json!({}),
         options => options.clone(),
     };
+    if let Some((name, advice)) = (RENAMED.iter()).find(|(name, _)| options.get(name).is_some()) {
+        return Err(format!("`{STEP}` has no option `{name}`: {advice}"));
+    }
+    if options["weights"].get("cka").is_some() {
+        return Err(format!(
+            "`{STEP}`: `weights` has no `cka`: write `covariance`"
+        ));
+    }
     let options: Options =
         serde_json::from_value(options).map_err(|error| format!("`{STEP}`: {error}"))?;
-    if options.top_k == 0 {
-        return Err(format!("`{STEP}`: `top_k` starts at 1"));
+    if options.top_k == Some(0) || options.side_by_side == Some(0) {
+        return Err(format!("`{STEP}`: `top_k` and `side_by_side` start at 1"));
     }
     let record = io::normalize_dataset(dataset)?;
     let sources = record["dataset"]["sources"].as_array();
@@ -305,6 +464,9 @@ pub(super) fn choose(
     let context = n4m::Context::new().map_err(refused)?;
     let given = options.preprocessing_spec.as_ref();
     let candidates = given.map_or_else(|| usual(&context), candidates)?;
+    let is_given = given.is_some();
+    let options = options.filled(candidates.len());
+    let top_k = options.top_k.unwrap_or(3);
     // Methods knows each step by its number in this list.
     let mut steps: Vec<Value> = Vec::new();
     let mut number = |step: &Value| {
@@ -329,19 +491,24 @@ pub(super) fn choose(
         rows: x.rows,
         cols: x.cols,
     };
-    let found = n4m::transfer::transfer_choice(
-        &context,
-        view(&train).map_err(refused)?,
-        view(&test).map_err(refused)?,
-        &candidates,
-        &options.settings().map_err(refused)?,
-        |chain| after(&written(chain)).map(|(x, y)| (owned(x), owned(y))),
-    )
-    .map_err(refused)?;
+    let mut settings = options.settings().map_err(refused)?;
+    let compare =
+        |candidates: &[Vec<usize>], settings: &_, written: &dyn Fn(&[usize]) -> Vec<Value>| {
+            n4m::transfer::transfer_choice(
+                &context,
+                view(&train).map_err(refused)?,
+                view(&test).map_err(refused)?,
+                candidates,
+                settings,
+                |chain| after(&written(chain)).map(|(x, y)| (owned(x), owned(y))),
+            )
+            .map_err(refused)
+        };
+    let found = compare(&candidates, &settings, &written)?;
     let mut warnings = Vec::new();
     for (chain, reason) in &found.left_out {
         let name = json!(written(chain));
-        if given.is_some() {
+        if is_given {
             return Err(format!(
                 "`{STEP}` cannot compare the candidate {name}: {reason}; change it or take it out of `preprocessing_spec`"
             ));
@@ -351,15 +518,41 @@ pub(super) fn choose(
         ));
     }
 
+    let ranked = |found: Vec<n4m::transfer::RankedChain>,
+                  written: &dyn Fn(&[usize]) -> Vec<Value>| {
+        let chains = found.into_iter();
+        Vec::from_iter(chains.map(|one| (written(&one.steps), one.score, one.measures)))
+    };
+    let mut chains = ranked(found.chains, &written);
+    if let Some(largest @ 2..) = options.side_by_side {
+        // A set has its own place in the same ranking: each score compares with the raw spectra.
+        let best = chains.iter().filter(|(steps, ..)| !steps.is_empty());
+        let keep = usize::try_from(settings.keep).unwrap_or_default();
+        let best = Vec::from_iter(best.take(keep).map(|(steps, ..)| json!(steps)));
+        let sets = Vec::from_iter((2..=largest).flat_map(|size| sets(&best, size)));
+        settings.depth = 1;
+        let numbers = Vec::from_iter((0..sets.len()).map(|at| vec![at]));
+        let written = |chain: &[usize]| {
+            let steps = chain.iter().map(|at| json!({TOGETHER: sets[*at]}));
+            steps.collect::<Vec<_>>()
+        };
+        if !sets.is_empty() {
+            let found = compare(&numbers, &settings, &written)?;
+            let sets = ranked(found.chains, &written).into_iter();
+            chains.extend(sets.filter(|(steps, ..)| !steps.is_empty()));
+            chains.sort_by(|a, b| b.1.total_cmp(&a.1));
+        }
+    }
+
     // The folds have rows of the first instrument alone and would prefer the raw spectra, which fit
     // it best. So they compare the chains with a better score than no step at all, or no step runs
     // alone.
-    let raw = found.chains.iter().find(|ranked| ranked.steps.is_empty());
-    let closer = found.chains.iter();
-    let closer = closer.take_while(|ranked| raw.is_none_or(|raw| ranked.score > raw.score));
+    let raw = chains.iter().find(|(steps, ..)| steps.is_empty());
+    let closer = chains.iter();
+    let closer = closer.take_while(|(_, score, _)| raw.is_none_or(|raw| *score > raw.1));
     let mut chosen = closer
-        .take(options.top_k)
-        .map(|ranked| written(&ranked.steps))
+        .take(top_k)
+        .map(|(steps, ..)| steps.clone())
         .collect::<Vec<_>>();
     if chosen.is_empty() {
         chosen.push(Vec::new());
@@ -377,9 +570,9 @@ pub(super) fn choose(
             .zip(*measures)
             .collect::<BTreeMap<_, _>>()
     };
-    let described = found.chains.iter().map(|ranked| {
-        json!({"steps": written(&ranked.steps), "score": ranked.score, "measures": named(&ranked.measures)})
-    });
+    let described = chains.iter().map(
+        |(steps, score, measures)| json!({"steps": steps, "score": score, "measures": named(measures)}),
+    );
     let record = json!({
         "n_train": train.rows, "n_test": test.rows, "raw": named(&found.raw),
         "chosen": chosen, "ranking": described.collect::<Vec<_>>(),

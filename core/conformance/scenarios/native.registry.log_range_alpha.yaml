@@ -11,15 +11,10 @@ data: data/native_spectra_40x28.json
 query: data/native_spectra_40x28.query.json
 operations: [fit, export, load, predict]
 recipe:
-  steps:
-    - {method_id: preprocessing.scatter.snv, role: transformer}
-    - {method_id: models.regularized.ridge, role: regressor, params: {scale_x: false}}
-  candidates:
-    - {alpha: 0.0001}
-    - {alpha: 0.001}
-    - {alpha: 0.01}
-    - {alpha: 0.1}
-    - {alpha: 1.0}
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: 'n4m:preprocessing.scatter.snv'}
+    - {model: {_or_: [{class: 'n4m:models.regularized.ridge', params: {scale_x: false, alpha: 0.0001}}, {class: 'n4m:models.regularized.ridge', params: {scale_x: false, alpha: 0.001}}, {class: 'n4m:models.regularized.ridge', params: {scale_x: false, alpha: 0.01}}, {class: 'n4m:models.regularized.ridge', params: {scale_x: false, alpha: 0.1}}, {class: 'n4m:models.regularized.ridge', params: {scale_x: false, alpha: 1.0}}]}}
 expect:
   outcome: run
   anchor: anchors/native.registry.log_range_alpha.json

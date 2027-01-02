@@ -212,10 +212,10 @@ pub(crate) fn scan_json_charged(bytes: &[u8], ledger: &mut Ledger) -> Result<(),
             false
         }
     };
-    let scanned = codec::scan_json_structure_charged(bytes, usize::MAX, &mut charge);
+    let scanned = codec::scan_json_structure_charged(bytes, &mut charge);
     match refused {
         Some(error) => Err(error),
-        None => scanned.map_err(Into::into),
+        None => scanned,
     }
 }
 

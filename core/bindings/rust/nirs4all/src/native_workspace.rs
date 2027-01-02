@@ -2,19 +2,14 @@
 //! executable paths. Only an explicit native prediction may load Methods.
 pub(crate) mod experiment;
 mod failed_runs;
-mod installation;
-pub use installation::bind_training;
 mod merge;
 mod predictions;
 mod recipes;
 mod records;
-pub(crate) mod resolution;
 mod run_list;
 mod snapshot;
 mod standalone;
-mod training;
 
-use crate::multimodal_workflow::{predict_multimodal, validate_multimodal};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -36,14 +31,13 @@ const ENTRIES_TABLE: &str = "CREATE TABLE entries(
 fn catalog_layout(db: &Connection) -> Result<()> {
     match db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? {
         2 => Ok(()),
-        1 => Err(old_workspace(db.path().unwrap_or(CATALOG))),
-        version => Err(later("unsupported_workspace_version", version)),
+        version => Err(unsupported("unsupported_workspace_version", version)),
     }
 }
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn later(code: &str, what: impl std::fmt::Display) -> Box<dyn std::error::Error> {
-    format!("{code}: {what} comes from a later version of nirs4all").into()
+fn unsupported(code: &str, what: impl std::fmt::Display) -> Box<dyn std::error::Error> {
+    format!("{code}: this version of nirs4all does not read {what}").into()
 }
 
 #[derive(Deserialize)]
@@ -182,29 +176,9 @@ workspace_operations! {
         companion: Option<records::Record>,
         unscored_prediction: Option<Box<standalone::Unscored>>,
     },
-    write "import_host_experiment" => ImportHostExperiment {
-        artifact: PathBuf,
-        workspace_id: Option<String>,
-        inventories: Option<Vec<installation::Inventory>>,
-        companion: Option<records::Record>,
-        unscored_prediction: Option<Box<standalone::Unscored>>,
-    },
     write "record_failed_run" => RecordFailedRun(failed_runs::FailedRun),
     write "merge" => Merge {
         source: PathBuf,
-    },
-    write "import_training" => ImportTraining(Box<training::Import>),
-    read "runtime_inventory" => RuntimeInventory {
-        installation: installation::Installation,
-    },
-    read "plan_installations" => PlanInstallations {
-        run_id: String,
-    },
-    read "verify_installations" => VerifyInstallations {
-        run_id: String,
-        installations: Vec<installation::Installation>,
-        #[serde(default)]
-        report_changes: bool,
     },
     read "export_run" => ExportRun {
         run_id: String,
@@ -216,19 +190,9 @@ workspace_operations! {
         row: Option<Value>,
         destination: PathBuf,
     },
-    read "export_training" => ExportTraining {
-        run_id: String,
-        destination: PathBuf,
-    },
     read "export_state" => ExportState {
         artifact_id: String,
         destination: PathBuf,
-    },
-    write "append" => Append {
-        run_id: String,
-        recipe_id: String,
-        dataset_id: Option<String>,
-        artifact: PathBuf,
     },
     read "identity" => Identity {},
     read "list" => List {
@@ -251,7 +215,6 @@ workspace_operations! {
     read "query_score_summaries" => QueryScoreSummaries {
         run_id: String,
     },
-    read "query_observations" => QueryObservations(Box<training::Observations>),
     read "query_predictions" => QueryPredictions(Box<predictions::Query>),
     write "append_prediction" => AppendPrediction(Box<standalone::Append>),
     read "read_prediction" => ReadPrediction {
@@ -270,11 +233,6 @@ workspace_operations! {
         #[serde(default)]
         offset: u64,
         limit: Option<u64>,
-    },
-    read "predict" => Predict {
-        artifact_id: String,
-        dataset: Value,
-        prediction_id: String,
     },
     read "predict_matrix" => PredictMatrix {
         run_id: String,
@@ -319,10 +277,6 @@ fn requirement_nodes(requirements: &[Requirement]) -> Result<std::collections::B
     Ok(nodes)
 }
 
-pub(crate) fn runtime_inventory(input: &str) -> Result<Value> {
-    serde_json::from_str::<installation::Installation>(input)?.inventory()
-}
-
 fn identifier(id: &str) -> Result<()> {
     if id.is_empty()
         || !id
@@ -349,33 +303,6 @@ fn parent_directory(path: &Path) -> &Path {
     path.parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
-}
-
-/// Version 1.10 and earlier ones kept their runs in `store.sqlite`. An empty file holds none.
-/// The first versions had `store.duckdb`, or a manifest in `runs/<run>/<pipeline>`.
-pub(crate) fn refuse_old_workspace(root: &Path) -> Result<()> {
-    if root.join(CATALOG).try_exists()? {
-        return Ok(());
-    }
-    let folders = |path: PathBuf| fs::read_dir(path).into_iter().flatten().flatten();
-    let store = |name| fs::metadata(root.join(name)).is_ok_and(|file| file.len() > 0);
-    let mut pipelines = folders(root.join("runs")).flat_map(|run| folders(run.path()));
-    let old = store("store.sqlite")
-        || store("store.duckdb")
-        || pipelines.any(|pipeline| pipeline.path().join("manifest.yaml").is_file());
-    if old {
-        return Err(old_workspace(root.display()));
-    }
-    Ok(())
-}
-
-fn old_workspace(path: impl std::fmt::Display) -> Box<dyn std::error::Error> {
-    format!(
-        "`{path}`: nirs4all 1.10 or an earlier version wrote it, and this version cannot read \
-             it. To read its scores or export its models to .n4a, use that version. For \
-             new runs, rename this folder or give another one"
-    )
-    .into()
 }
 
 fn create(root: &Path, project: &str, allow_existing_directory: bool) -> Result<()> {
@@ -420,25 +347,6 @@ fn create(root: &Path, project: &str, allow_existing_directory: bool) -> Result<
     crate::publication::publish_directory_noreplace(stage.path(), root)?;
     crate::durability::sync_directory(parent)?;
     Ok(())
-}
-
-/// Recipe equality up to number encoding: a saved recipe keeps the caller's
-/// tokens while models sign the Methods-typed recipe (`4` and `4.0` agree).
-fn same_numbers(left: &Value, right: &Value) -> bool {
-    match (left, right) {
-        (Value::Number(a), Value::Number(b)) if a.is_f64() || b.is_f64() => {
-            a.as_f64() == b.as_f64()
-        }
-        (Value::Array(a), Value::Array(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_numbers(a, b))
-        }
-        (Value::Object(a), Value::Object(b)) => {
-            a.len() == b.len()
-                && a.iter()
-                    .all(|(k, v)| b.get(k).is_some_and(|w| same_numbers(v, w)))
-        }
-        _ => left == right,
-    }
 }
 
 fn lookup(db: &Connection, id: &str, kind: &str) -> Result<Value> {
@@ -553,25 +461,15 @@ fn export_object(root: &Path, entry: &Value, destination: &Path) -> Result<()> {
 
 /// The stored results of one run. `summaries` adds the score summaries, from the same reading.
 fn query_run(root: &Path, entry: &Value, arrays: bool, summaries: bool) -> Result<Value> {
-    if is_experiment(entry)? {
-        experiment::query(root, entry, arrays, summaries)
-    } else if entry["profile"] == training::PROFILE {
-        let score_set = read_json_object(root, &entry["members"]["score_set"])?;
-        Ok(json!({"run_id":entry["run_id"], "score_set":score_set,
-            "outcome_fingerprint":entry["outcome_fingerprint"],
-            "selection_output_id":entry["selection_output_id"],
-            "selected_variant_id":entry["selected_variant_id"]}))
-    } else {
-        history(&read_json_object(root, entry)?)
-    }
+    known_run(entry)?;
+    experiment::query(root, entry, arrays, summaries)
 }
 
-fn is_experiment(run: &Value) -> Result<bool> {
-    match run["profile"].as_str() {
-        Some(experiment::PROFILE) => Ok(true),
-        Some("nirs4all.native-multimodal.v1" | training::PROFILE) => Ok(false),
-        _ => Err(later("unsupported_run_profile", &run["profile"])),
+fn known_run(run: &Value) -> Result<()> {
+    if run["profile"] != experiment::PROFILE {
+        return Err(unsupported("unsupported_run_profile", &run["profile"]));
     }
+    Ok(())
 }
 
 fn backup_catalog(db: Connection, path: &Path) -> Result<Connection> {
@@ -625,18 +523,16 @@ fn visit_objects(
         hashes.insert(reference(entry)?);
     }
     for run in view.runs.iter().chain(&view.experiment_variants) {
-        let Ok(experiment) = is_experiment(run) else {
+        if known_run(run).is_err() {
             continue; // Named in `unsupported`: its members are not known.
-        };
+        }
         hashes.insert(reference(run)?);
-        if experiment || run["profile"] == training::PROFILE {
-            for member in run["members"]
-                .as_object()
-                .ok_or("invalid_reference")?
-                .values()
-            {
-                hashes.insert(reference(member)?);
-            }
+        for member in run["members"]
+            .as_object()
+            .ok_or("invalid_reference")?
+            .values()
+        {
+            hashes.insert(reference(member)?);
         }
     }
     for external in &view.unavailable {
@@ -780,57 +676,6 @@ fn stage_dataset(
     Ok(entry)
 }
 
-fn append(
-    db: &mut Connection,
-    root: &Path,
-    run_id: &str,
-    recipe_id: &str,
-    dataset_id: Option<&str>,
-    path: &Path,
-    expected: Option<i64>,
-) -> Result<i64> {
-    identifier(run_id)?;
-    let recipe = lookup(db, recipe_id, "recipe")?;
-    let bytes = fs::read(path)?;
-    let model: Value = serde_json::from_slice(&bytes)?;
-    validate_multimodal(&model).map_err(|error| format!("invalid_artifact: {error}"))?;
-    let config = &model["config"];
-    if !same_numbers(&config["pipeline"], &recipe["pipeline"])
-        || config["source_policies"] != recipe["source_policies"]
-    {
-        return Err("recipe_mismatch".into());
-    }
-    let mut native_ids = Vec::new();
-    for (index, target) in model["target_models"]
-        .as_array()
-        .ok_or("missing_targets")?
-        .iter()
-        .enumerate()
-    {
-        let outcome = &target["model"]["training_outcome"];
-        if outcome["run_id"] != format!("{run_id}:target:{index}") {
-            return Err("run_identity_mismatch".into());
-        }
-        native_ids.push(&outcome["run_id"]);
-    }
-    let input = &model["training_projection_provenance"]["input_content_fingerprint"];
-    let hash = digest(&bytes);
-    let mut entry = json!({
-        "run_id":run_id, "recipe_id":recipe_id, "sha256":hash, "native_run_ids":native_ids,
-        "profile":model["schema"], "target_names":config["target_names"],
-        "input_content_fingerprint":input
-    });
-    if let Some(id) = dataset_id {
-        let dataset = lookup(db, id, "dataset")?;
-        if dataset["input_content_fingerprint"] != *input {
-            return Err("dataset_mismatch".into());
-        }
-        entry["dataset_id"] = json!(id);
-    }
-    publish(root, &bytes, &hash)?;
-    insert(db, root, run_id, "run", entry, expected)
-}
-
 fn read_json_object(root: &Path, entry: &Value) -> Result<Value> {
     Ok(serde_json::from_slice(&read_object(root, entry)?)?)
 }
@@ -842,28 +687,6 @@ fn read_object(root: &Path, entry: &Value) -> Result<Vec<u8>> {
         return Err("object_integrity".into());
     }
     Ok(bytes)
-}
-
-// Preserve the signed DAG observations verbatim. Dense NativePredictionRow
-// cannot represent per-target y_true.validity_masks on this profile.
-fn history(model: &Value) -> Result<Value> {
-    let targets = model["target_models"]
-        .as_array()
-        .ok_or("missing_targets")?
-        .iter()
-        .map(|target| {
-            let o = &target["model"]["training_outcome"];
-            json!({
-                "target_name":target["target_name"], "run_id":o["run_id"],
-                "outcome_fingerprint":o["outcome_fingerprint"],
-                "selected_variant_id":o["selected_variant_id"],
-                "data_identities":o["data_identities"], "fold_set":o["effective_plan"]["fold_set"],
-                "training_influence":o["training_influence"],
-                "score_set":o["score_set"], "oof_averages":o["oof_averages"]
-            })
-        })
-        .collect::<Vec<_>>();
-    Ok(json!({"projection":model["training_projection_provenance"], "targets":targets}))
 }
 
 #[derive(Serialize)]
@@ -892,8 +715,10 @@ impl Catalog {
     /// Refuse to verify or copy a project with objects that this version cannot find.
     fn complete(self) -> Result<Self> {
         match self.unsupported.first() {
-            Some(entry) if entry["kind"] == "run" => Err(later("unsupported_run_profile", entry)),
-            Some(entry) => Err(later("unsupported_entry", entry)),
+            Some(entry) if entry["kind"] == "run" => {
+                Err(unsupported("unsupported_run_profile", entry))
+            }
+            Some(entry) => Err(unsupported("unsupported_entry", entry)),
             None => Ok(self),
         }
     }
@@ -917,11 +742,8 @@ fn list(db: &Connection) -> Result<Catalog> {
         match row.get::<_, String>(0)?.as_str() {
             "dataset" => datasets.push(value),
             "recipe" => recipes.push(value),
-            "run" if value["profile"] == "nirs4all.experiment.v1" => {
-                return Err(old_workspace(db.path().unwrap_or(CATALOG)));
-            }
             "run" => {
-                if is_experiment(&value).is_err() {
+                if known_run(&value).is_err() {
                     let (id, profile) = (&value["run_id"], &value["profile"]);
                     unsupported.push(json!({"id":id, "kind":"run", "profile":profile}));
                 }
@@ -1016,14 +838,13 @@ fn retirement_receipt(
         "run_id":run_id, "profile":entry["profile"], "sha256":reference(&entry)?,
         "removed_revision":revision
     });
-    if is_experiment(&entry)? {
-        if let Some(other) = experiment::variant(tx, run_id)? {
-            receipt["variant_sha256"] = json!(reference(&other)?);
-            tx.execute(
-                "DELETE FROM entries WHERE kind='experiment_variant' AND id=?1",
-                [experiment::variant_key(run_id)],
-            )?;
-        }
+    known_run(&entry)?;
+    if let Some(other) = experiment::variant(tx, run_id)? {
+        receipt["variant_sha256"] = json!(reference(&other)?);
+        tx.execute(
+            "DELETE FROM entries WHERE kind='experiment_variant' AND id=?1",
+            [experiment::variant_key(run_id)],
+        )?;
     }
     Ok(receipt)
 }
@@ -1063,7 +884,6 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         Some(folder) if root.ends_with(CATALOG) && root.is_file() => folder,
         _ => root,
     };
-    refuse_old_workspace(root)?;
     match &request.operation {
         Create {
             project_id,
@@ -1076,7 +896,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
                 create(&stage, project_id, false)?;
                 let mut db = Connection::open(stage.join(CATALOG))?;
                 for path in paths {
-                    experiment::import(&mut db, &stage, path, None, None, None, None)?;
+                    experiment::import(&mut db, &stage, path, None, None, None)?;
                 }
                 if list(&db)?.runs.len() != paths.len() {
                     return Err("Duplicate native workspace run".into());
@@ -1272,47 +1092,10 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
                 &artifact,
                 companion,
                 unscored_prediction,
-                None,
                 expected,
             )?;
             revision = committed;
             receipt
-        }
-        ImportHostExperiment {
-            artifact,
-            workspace_id,
-            inventories,
-            companion,
-            unscored_prediction,
-        } => {
-            if identity(workspace_id)? != id {
-                return Err("workspace_identity_mismatch".into());
-            }
-            let (committed, receipt) = experiment::import(
-                &mut db,
-                root,
-                &artifact,
-                companion,
-                unscored_prediction,
-                Some(inventories),
-                expected,
-            )?;
-            revision = committed;
-            receipt
-        }
-        ImportTraining(input) => {
-            // The immutable workspace identity and the publication transaction
-            // use the same open catalog. Check before staging any object.
-            if input
-                .workspace_id
-                .as_ref()
-                .is_some_and(|expected| *expected != id)
-            {
-                return Err("workspace_identity_mismatch".into());
-            }
-            let (committed, entry) = training::import(&mut db, root, *input, expected)?;
-            revision = committed;
-            entry
         }
         ExportRun {
             run_id,
@@ -1321,11 +1104,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         } => {
             let entry = experiment::select_export(&db, &run_id, experiment_sha256.as_deref())?;
             drop(db);
-            if is_experiment(&entry)? {
-                experiment::export(root, &entry, &destination)?;
-            } else {
-                export_object(root, &entry, &destination)?;
-            }
+            experiment::export(root, &entry, &destination)?;
             entry
         }
         ExportModel {
@@ -1354,15 +1133,6 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
                 model.clone()
             }
         }
-        ExportTraining {
-            run_id,
-            destination,
-        } => {
-            let entry = lookup(&db, &run_id, "run")?;
-            drop(db);
-            training::export(root, &entry, &destination)?;
-            entry
-        }
         ExportState {
             artifact_id,
             destination,
@@ -1372,23 +1142,6 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             let state = entry.get("state").ok_or("missing_state")?;
             export_object(root, state, &destination)?;
             state.clone()
-        }
-        Append {
-            run_id,
-            recipe_id,
-            dataset_id,
-            artifact,
-        } => {
-            revision = append(
-                &mut db,
-                root,
-                &run_id,
-                &recipe_id,
-                dataset_id.as_deref(),
-                &artifact,
-                expected,
-            )?;
-            Value::Null
         }
         List { verify_objects } => {
             let view = list(&db)?;
@@ -1402,29 +1155,6 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             let view = list(&db)?;
             drop(db);
             run_list::find(root, &view, dataset.as_deref())?
-        }
-        RuntimeInventory { installation } => {
-            drop(db);
-            installation.inventory()?
-        }
-        PlanInstallations { run_id } => {
-            let entry = lookup(&db, &run_id, "run")?;
-            drop(db);
-            installation::plan(&entry)?
-        }
-        VerifyInstallations {
-            run_id,
-            installations,
-            report_changes,
-        } => {
-            let entry = lookup(&db, &run_id, "run")?;
-            drop(db);
-            installation::verify(&entry, installations, report_changes)?
-        }
-        QueryObservations(query) => {
-            let entry = lookup(&db, &query.run_id, "run")?;
-            drop(db);
-            query.read(root, &entry)?
         }
         QueryPredictions(query) => query.page(db, root, &id, revision)?,
         AppendRecord(record) => {
@@ -1480,9 +1210,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         QueryScoreSummaries { run_id } => {
             let entry = lookup(&db, &run_id, "run")?;
             drop(db);
-            if !is_experiment(&entry)? {
-                return Err("experiment_required".into());
-            }
+            known_run(&entry)?;
             let view = experiment::native_results(root, &entry)?;
             serde_json::to_value(view.linked_score_summaries()?)?
         }
@@ -1509,7 +1237,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
                 None => list(&db)?
                     .runs
                     .into_iter()
-                    .filter(|row| row["profile"] == experiment::PROFILE)
+                    .filter(|run| known_run(run).is_ok())
                     .collect(),
             };
             drop(db);
@@ -1554,39 +1282,6 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             identity.write_to(&mut answer);
             answer
         }
-        Predict {
-            artifact_id,
-            dataset,
-            prediction_id,
-        } => {
-            if db
-                .prepare("SELECT 1 FROM entries WHERE id=?1 AND kind='external'")?
-                .exists([&artifact_id])?
-            {
-                return Err("unavailable_controller".into());
-            }
-            let entry = lookup(&db, &artifact_id, "run")?;
-            if entry["profile"] == training::PROFILE {
-                return Err("unavailable_controller".into());
-            }
-            if is_experiment(&entry)? {
-                return Err(if entry["model_retained"] == true
-                    || experiment::variant(&db, &artifact_id)?.is_some()
-                {
-                    "export_experiment_for_replay"
-                } else {
-                    "model_not_retained"
-                }
-                .into());
-            }
-            drop(db);
-            let model = read_json_object(root, &entry)?;
-            predict_multimodal(
-                &json!({"model":model,"dataset":dataset}),
-                library.ok_or("methods_library_required")?,
-                &prediction_id,
-            )?
-        }
     };
     Ok(
         json!({"schema":SCHEMA,"workspace_id":id,"project_id":project,"revision":revision,"result":result}),
@@ -1596,25 +1291,6 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn saved_recipes_match_typed_models_up_to_number_encoding() {
-        let saved =
-            serde_json::json!({"steps":[{"params":{"alpha":4,"seed":9007199254740993_u64}}]});
-        let typed =
-            serde_json::json!({"steps":[{"params":{"alpha":4.0,"seed":9007199254740993_u64}}]});
-        assert!(same_numbers(&saved, &typed));
-        let other_int =
-            serde_json::json!({"steps":[{"params":{"alpha":4,"seed":9007199254740992_u64}}]});
-        assert!(!same_numbers(&saved, &other_int));
-        let other_value =
-            serde_json::json!({"steps":[{"params":{"alpha":4.5,"seed":9007199254740993_u64}}]});
-        assert!(!same_numbers(&saved, &other_value));
-        assert!(!same_numbers(
-            &serde_json::json!({"a":1}),
-            &serde_json::json!({"a":1,"b":2})
-        ));
-    }
 
     #[test]
     fn existing_directory_requires_explicit_creation_and_preserves_user_files() -> Result<()> {
@@ -1635,50 +1311,20 @@ mod tests {
     }
 
     #[test]
-    fn a_workspace_of_1_10_is_refused_and_stays_as_it_was() -> Result<()> {
+    fn a_folder_without_a_catalog_holds_no_workspace() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let root = directory.path();
-        let request = |operation: serde_json::Value| {
-            serde_json::json!({"schema": SCHEMA, "operation": operation}).to_string()
-        };
-        let create = request(serde_json::json!({
-            "name": "create", "project_id": "lab", "allow_existing_directory": true
-        }));
-        fs::write(root.join("store.sqlite"), "runs of 1.10")?;
-        for wanted in [&create, &request(serde_json::json!({"name": "identity"}))] {
-            let text = execute(root, wanted, None).unwrap_err().to_string();
-            assert!(
-                text.contains("nirs4all 1.10 or an earlier version wrote it"),
-                "{text}"
-            );
-        }
-        assert_eq!(fs::read_dir(root)?.count(), 1);
-        // The first versions had one manifest for each pipeline of a run.
-        let first = tempfile::tempdir()?;
-        let pipeline = first.path().join("runs/run-1/pipeline-1");
-        fs::create_dir_all(&pipeline)?;
-        fs::write(pipeline.join("manifest.yaml"), "run_id: run-1")?;
-        let refused = crate::run_workspace::ensure(first.path()).unwrap_err();
-        assert!(refused.contains("an earlier version wrote it"), "{refused}");
-        assert_eq!(fs::read_dir(first.path())?.count(), 1);
-        // Another folder with the name `runs` is no workspace.
-        fs::remove_file(pipeline.join("manifest.yaml"))?;
-        let list = request(serde_json::json!({"name": "list"}));
-        let none = execute(first.path(), &list, None).unwrap_err().to_string();
+        let request =
+            |operation: Value| json!({"schema": SCHEMA, "operation": operation}).to_string();
+        let list = request(json!({"name": "list"}));
+        let none = execute(root, &list, None).unwrap_err().to_string();
         assert!(none.ends_with("holds no workspace"), "{none}");
-        assert_eq!(fs::read_dir(first.path())?.count(), 1);
-        execute(first.path(), &create, None)?;
-        let by_folder = execute(first.path(), &list, None)?;
-        assert_eq!(
-            execute(&first.path().join(CATALOG), &list, None)?,
-            by_folder
-        );
-        // The `sqlite3` command leaves an empty file, which holds no run.
-        fs::write(root.join("store.sqlite"), "")?;
-        execute(root, &create, None)?;
-        Connection::open(root.join(CATALOG))?.execute_batch("PRAGMA user_version=1")?;
-        let refused = execute(root, &list, None).unwrap_err().to_string();
-        assert!(refused.contains("an earlier version wrote it"), "{refused}");
+        assert_eq!(fs::read_dir(root)?.count(), 0);
+        let create =
+            json!({"name": "create", "project_id": "lab", "allow_existing_directory": true});
+        execute(root, &request(create), None)?;
+        let by_folder = execute(root, &list, None)?;
+        assert_eq!(execute(&root.join(CATALOG), &list, None)?, by_folder);
         Ok(())
     }
 
@@ -1691,7 +1337,7 @@ mod tests {
         );
         assert_eq!(description["request_schema"], SCHEMA);
         let operations = &description["operations"];
-        assert_eq!(operations.as_object().unwrap().len(), 44);
+        assert_eq!(operations.as_object().unwrap().len(), 35);
         for (request, read_only) in [
             (json!({"name":"identity"}), true),
             (json!({"name":"experiment_entry","run_id":"run"}), true),
@@ -1710,10 +1356,6 @@ mod tests {
                 true,
             ),
             (json!({"name":"read_records","profile":"host.v1"}), true),
-            (
-                json!({"name":"import_host_experiment","artifact":"experiment","workspace_id":"id"}),
-                false,
-            ),
             (json!({"name":"create","project_id":"project"}), false),
             (
                 json!({"name":"register_dataset","dataset_id":"data","artifact":"file"}),
@@ -1737,11 +1379,6 @@ mod tests {
                     "record_id":"g","fingerprint":"f","payload_json":"{}"}),
                 false,
             ),
-            (
-                json!({"name":"export_training","run_id":"run","destination":"pair"}),
-                true,
-            ),
-            (json!({"name":"query_observations","run_id":"run"}), true),
             (json!({"name":"query_score_summaries","run_id":"run"}), true),
             (
                 json!({"name":"query_predictions","run_ids":["run"],"limit":1}),
@@ -2053,6 +1690,9 @@ mod tests {
             .execute_batch("PRAGMA user_version=9")
             .unwrap();
         let refusal = call(list, true).unwrap_err().to_string();
-        assert!(refusal.starts_with("unsupported_workspace_version: 9 comes from a later"));
+        assert_eq!(
+            refusal,
+            "unsupported_workspace_version: this version of nirs4all does not read 9"
+        );
     }
 }

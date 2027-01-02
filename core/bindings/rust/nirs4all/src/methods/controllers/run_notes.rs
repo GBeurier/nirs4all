@@ -1,5 +1,5 @@
 //! What a controller call says beside its result: the seed that an operator of a host
-//! received, a branch without rows of its own, the columns that a model reads.
+//! received, a branch without rows of its own, the columns that a model reads, a text of the host.
 //!
 //! A worker thread or an earlier process may have computed the result, so the call only
 //! notes these facts, and the run records them when it takes the result.
@@ -20,6 +20,7 @@ pub(super) enum RunNote {
         model: FewerComponents,
         place: String,
     },
+    Host(String),
 }
 
 /// The numbers of components asked in the fits that found fewer.
@@ -60,6 +61,11 @@ impl SharedState {
                     let fits = found.entry((model.model, model.found)).or_default();
                     fits.asked.insert(model.asked);
                     fits.places.insert(place);
+                }
+                RunNote::Host(note) => {
+                    let notes = self.host_notes.lock();
+                    let mut notes = notes.map_err(|_| lock_poisoned("notes of the host"))?;
+                    notes.insert(note);
                 }
                 RunNote::Width(width) => {
                     if let Some(shown) = self.shown.get() {

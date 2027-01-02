@@ -1,16 +1,5 @@
-import type { Recipe } from './index.js';
-
 /** Exact bytes only: text and objects are refused so identities stay byte-exact. */
 export type N4aBytes = Uint8Array | ArrayBuffer | ArrayBufferView;
-
-/** Runtime shared by every action. Core executes with the controllers of the native hosts. */
-export interface N4aRuntimeOptions {
-  /** A loaded `@nirs4all/methods` module. Default: the installed package. */
-  methods?: unknown;
-  /** `dag_ml` and `estimator_adapter` are not used: the inspector of nirs4all-ui still passes them. */
-  dag_ml?: unknown;
-  estimator_adapter?: unknown;
-}
 
 /** Optional working-memory budget shared by every `.n4a` operation. */
 export interface N4aMemoryOptions {
@@ -23,88 +12,6 @@ export interface N4aMemoryOptions {
    */
   memory_budget_bytes?: number | bigint | string;
 }
-
-export interface N4aTrainOptions extends N4aRuntimeOptions, N4aMemoryOptions {
-  /** Defaults to a random UUID run identifier. */
-  run_id?: string;
-  /** Defaults to a random UUID container identifier. */
-  container_id?: string;
-  /** Embed the exact IO record as the training anchor and stored prediction input (default true). */
-  embed_training_record?: boolean;
-}
-
-export interface ProduceN4aOptions extends N4aTrainOptions {
-  source_id: string;
-  /** Native pipeline recipe, or its exact JSON text. Core parses and either preserves or refuses it. */
-  recipe: Recipe | string;
-  /**
-   * Names of the outputs when the target columns are not what the model predicts: `['risk']` for a
-   * survival model, whose targets are time and event. The recipe is one fixed regressor, fitted on
-   * every training row and saved without a score: `view.training.outcome` is `null`.
-   */
-  prediction_names?: string[];
-}
-
-export interface RetrainN4aOptions extends N4aTrainOptions {
-  /**
-   * `full` (default) fits every step again. `transfer` keeps the fitted transformers and selectors
-   * and fits the model once on every training row: `view.training.outcome` is `null`.
-   */
-  mode?: 'full' | 'transfer';
-  /** Regressor or classifier step, or its JSON text, that replaces the model of a transfer. */
-  new_model?: Record<string, unknown> | string;
-}
-
-/**
- * Core's closed native-produced model view: `manifest`, `receipt`,
- * `training` (`outcome`, `source_id`) and `limits`. Parsed with `JSON.parse`,
- * so integers above 2^53 (for example seeds) are rounded in this object.
- */
-export interface N4aView {
-  manifest: Record<string, unknown>;
-  receipt: { container_sha256: string; manifest_sha256: string; byte_length: number };
-  training: { outcome: Record<string, any>; source_id: string };
-  limits: Record<string, number>;
-}
-
-export interface N4aProduction {
-  /** Sealed canonical V1 `.n4a` bytes. */
-  archive_bytes: Uint8Array;
-  /** View of the same fit; the archive is not reopened to build it. */
-  view: N4aView;
-  /** Declared `test` or `predict` rows that the training did not use. */
-  warnings: string[];
-}
-
-export interface PredictN4aOptions extends N4aRuntimeOptions, N4aMemoryOptions {
-  /** Exact external IO record bytes; omit for the stored input. */
-  record?: N4aBytes;
-  entrypoint: string;
-  source_id: string;
-  /** Selected partition (default `predict`; stored input uses the training partition). */
-  partition?: string;
-  request_id?: string;
-  run_id?: string;
-  /** `false` only allows an unavailable schema anchor; a present bad anchor is always refused. */
-  require_training_schema?: boolean;
-}
-
-export interface N4aPrediction {
-  /** The signed DAG-ML replay in the owner's own row order. */
-  replay: Record<string, any>;
-  receipt: Record<string, any>;
-  /** Selected partition's sample IDs in the record's physical order. */
-  sample_ids: string[];
-}
-
-/** Train once in WASM through Core/IO/DAG-ML/Methods and seal a canonical V1 `.n4a`. */
-export function produce_n4a_native(record: N4aBytes, options: ProduceN4aOptions): Promise<N4aProduction>;
-/** Retrain from the recipe stored in the archive; the caller supplies a training record and no recipe. */
-export function retrain_n4a_native(archive_bytes: N4aBytes, record: N4aBytes, options?: RetrainN4aOptions): Promise<N4aProduction>;
-/** Core-validated view of a closed native-produced model. Inspection is not executability. */
-export function inspect_n4a_bytes(archive_bytes: N4aBytes, options?: N4aMemoryOptions): Promise<N4aView>;
-/** Replay an `.n4a` entrypoint in WASM; unsupported profiles are refused explicitly. */
-export function predict_n4a_native(archive_bytes: N4aBytes, options: PredictN4aOptions): Promise<N4aPrediction>;
 
 export interface N4aMemberBytes {
   /** Archive path. It is a name inside the container, never an operating-system path. */

@@ -1,0 +1,33 @@
+schema: nirs4all.test-scenario.v0
+id: native.models.by_metadata.lists
+title: "Two models in the list of each site, the second one on two views"
+families: [T02, T07]
+origin:
+  kind: new
+  ref: "tools/derive_metadata_scenarios.py"
+route: native
+data: data/native_sites_40x28.json
+query: data/native_sites_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - branch:
+        by_metadata: site
+        steps:
+          - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
+          - concat_transform: [null, {class: "n4m:preprocessing.scaling.standard_scale"}]
+          - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
+expect:
+  outcome: run
+  anchor: anchors/native.models.by_metadata.lists.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  final: {atol: 1.0e-10}
+  fit_scope: {folds: declared}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

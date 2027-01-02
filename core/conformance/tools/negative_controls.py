@@ -14,7 +14,6 @@ the others from the Python one.
 
 from __future__ import annotations
 
-import copy
 import json
 import math
 import os
@@ -28,6 +27,15 @@ PACK = Path(__file__).resolve().parents[1]
 
 def outcome(fit):
     return fit.get("training_outcome", fit)
+
+
+def c_shown_row(observation):
+    observation["fit"]["runs"][0]["blocks"][0]["held_out"]["values"][0][0] += 1e-9
+
+
+def c_one_criterion(observation):
+    run = observation["fit"]["runs"][0]["results"]["manifest"]["run"]
+    run["refits"] = [run["refits"][0]] * 2
 
 
 def first_avg(fit):
@@ -71,7 +79,9 @@ def c_reverse_replay(o):
 
 
 def c_penalty(o):
-    outcome(o["fit"])["parameter_patches"][0]["value"] = 16.0
+    result = outcome(o["fit"])
+    variants = [variant["variant_id"] for variant in result["effective_plan"]["variants"]]
+    result["selected_variant_id"] = next(name for name in variants if name != result["selected_variant_id"])
 
 
 def c_trial(index, field, value):
@@ -100,39 +110,6 @@ def c_phase(o):
 
 def c_refusal(o):
     o.update(status="refused", message="injected refusal", fit=None, replay=None)
-
-
-def c_split_order(o):
-    ids = o["fit"]["identities"]["training_sample_ids"]
-    ids[0], ids[1] = ids[1], ids[0]
-
-
-def c_winner(o):
-    fit = o["fit"]
-    fit["selected"] = copy.deepcopy(fit["variants"][0])
-    fit["variants"][2]["predictions"][0] += 1e-6
-
-
-def c_rotate_ids(o):
-    ids = o["fit"]["identities"]["sample_ids"]
-    ids.append(ids.pop(0))
-
-
-def c_targets(o):
-    o["fit"]["targets"][0] += 1e-6
-
-
-def c_splitter(o):
-    o["fit"]["splitter"].pop("distance_prefix_length")
-
-
-def c_meta_oof(o):
-    block = next(
-        b["predictions"]
-        for b in outcome(o["fit"])["oof_averages"]
-        if b["predictions"]["fold_id"] == "avg" and b["predictions"]["producer_node"] == "model:ridge"
-    )
-    bump(block["values"], 0, 1e-9)
 
 
 def final_block(result):
@@ -204,11 +181,6 @@ def c_oof_truncated(o):
     block["values"] = block["values"][:1]
 
 
-def c_node_oof_emptied(o):
-    for block in outcome(o["fit"])["oof_averages"]:
-        block["predictions"]["values"] = []
-
-
 def c_final_emptied(o):
     final_block(outcome(o["fit"]))["values"] = []
 
@@ -222,11 +194,7 @@ def c_no_refit_record(o):
     influence["entries"] = [e for e in influence["entries"] if not e["scope_id"].startswith("refit:")]
 
 
-# ---- registry, structural and multimodal checks
-
-
-def target(o, index, key="fit"):
-    return o[key]["target_models"][index]["model"]["training_outcome"]
+# ---- registry and structural checks
 
 
 def average(result):
@@ -245,39 +213,8 @@ def model_fit(result):
     return next(e for e in result["lineage"] if "native_fit_rows" in e["metrics"])
 
 
-def c_unmask_label(o):
-    truth = average(target(o, 0))["y_true"]
-    truth["validity_masks"][truth["validity_masks"].index([False])] = [True]
-
-
 def c_foreign_label(o):
     average(outcome(o["fit"]))["y_true"]["values"][0][0] += 1e-9
-
-
-def c_target_order(o):
-    o["fit"]["target_models"].reverse()
-
-
-def c_target_replay(o):
-    o["replay"]["target_results"].reverse()
-
-
-def c_target_winner(o):
-    target(o, 1)["parameter_patches"][0]["value"] = 0.1
-
-
-def c_masked_rows_fitted(o):
-    metrics = model_fit(target(o, 0))["metrics"]
-    metrics["native_observed_target_rows"] = metrics["native_fit_rows"]
-
-
-def c_target_origin_split(o):
-    entries = target(o, 0)["training_influence"]["entries"]
-    entries[0]["group_ids"] = entries[0]["group_ids"][:-1]
-
-
-def c_retrained_target(o):
-    average(target(o, 1, "retrain"))["predictions"]["values"][0][0] += 1e-12
 
 
 def c_report_metric(name):
@@ -427,14 +364,6 @@ def c_second_target(o):
     average(outcome(o["fit"]))["predictions"]["values"][0][1] += 1e-6
 
 
-def c_accuracy(o):
-    o["fit"]["variants"][0]["accuracy"] -= 0.05
-
-
-def c_accuracy_rule(o):
-    o["fit"]["owner"]["decision"]["objective"] = "minimize"
-
-
 def c_empty_run(o):
     o.update(status="ok", message="", fit={}, replay=None)
 
@@ -545,14 +474,6 @@ def c_workspace_failed_run(o):
     o["replay"]["python"]["catalog"]["failed_runs"] = [{"run_id": "run:1", "error": "stopped"}]
 
 
-def c_components(o):
-    o["fit"]["variants"][0]["n_components"] += 1
-
-
-def c_evaluation(o):
-    o["fit"]["evaluation"]["independent_test"] = True
-
-
 def c_fold_dropped(o):
     o["fit"]["folds"].pop()
 
@@ -623,11 +544,6 @@ def c_other_pipeline(o):
     other = next(b for b in fit["variant_oof_averages"][0]["oof_averages"] if b["predictions"]["fold_id"] == "avg")
     mine = next(b for b in fit["oof_averages"] if b["predictions"]["fold_id"] == "avg")
     mine["predictions"]["values"] = other["predictions"]["values"]
-
-
-def c_rows_without_source_dropped(o):
-    block = o["replay"]["target_results"][0]["replay"]["outputs"][0]["predictions"][0]
-    block["values"] = [[v] for v in stored(o)["other_replays"]["rows_without_the_source_dropped"]]
 
 
 def c_average_missing(o):
@@ -735,19 +651,13 @@ CONTROLS = [
     ("native.ridge.candidates", "Ranked scores swapped", c_swap_ranked, ["selection.ranked_scores"]),
     ("native.ridge.candidates", "Replay phase FIT", c_phase, ["replay.phase_predict"]),
     ("native.ridge.candidates", "Unexpected refusal", c_refusal, ["outcome.run"]),
-    ("portable.pls.range_sweep", "Portable split order changed", c_split_order, ["split.train"]),
-    ("portable.pls.range_sweep", "Wrong winner, prediction + 1e-6", c_winner, ["selection.winner", "variants[2].values"]),
-    ("portable.ks.snv_ks_scaler_pls3", "Declared IDs rotated", c_rotate_ids, ["identities.sample_ids", "split.train"]),
-    ("portable.ks.snv_ks_scaler_pls3_validation_labels", "Validation target + 1e-6", c_targets, ["split.targets"]),
-    ("portable.ks.snv_ks_pls10", "Split geometry prefix dropped", c_splitter, ["portable.splitter"]),
-    ("native.stack.moment_ridge.oof", "Meta-model OOF + 1e-9", c_meta_oof, ["oof_by_node.model:ridge"]),
-    ("native.stack.retained_test_labels", "Final refit output + 1e-9", c_final, ["final.values_by_id"]),
+    ("native.weighted_pls.identity", "Final refit output + 1e-9", c_final, ["final.values_by_id"]),
     ("native.weighted_pls.origin_fallback", "Refit origin list truncated", c_group_ids, ["fit_scope.group_ids"]),
     ("native.tune.pls_r2", "One row in the other default fold", c_positional_folds, ["fit_scope.fold_population"]),
     ("native.tune.pls_r2", "Pooled R² reported as a trial score", c_trial(0, "score", 0.9486783985607619), ["search.scores"]),
     ("native.tune.pls_r2", "Selected scale flipped", c_scale_patch, ["search.proposals"]),
-    ("native.stack.retrain_excluded_rows", "Retrained OOF + 1e-12", c_retrain_oof, ["retrain.invariant.oof_averages"]),
-    ("native.stack.retrain_excluded_rows", "Retrained fit record drops a row", c_retrain_influence, ["retrain.invariant.training_influence"]),
+    ("native.sources.named", "Retrained OOF + 1e-12", c_retrain_oof, ["retrain.invariant.oof_averages"]),
+    ("native.sources.named", "Retrained fit record drops a row", c_retrain_influence, ["retrain.invariant.training_influence"]),
     ("native.weighted_pls.negative_weight", "Refusal for another reason", c_wrong_refusal, ["refusal.message"]),
     ("native.conformal.split_ordered", "Interval lower bound - 1e-9 shifted", c_band, ["conformal.band[0.6]"]),
     ("native.conformal.split_ordered", "Calibration radius + 1e-9", c_radius, ["conformal.quantile[0.8]"]),
@@ -756,17 +666,9 @@ CONTROLS = [
     ("native.conformal.small_sample_mixed", "Unbounded cell reported finite", c_unbounded_as_finite, ["conformal.band[0.999]"]),
     ("native.ridge.candidates", "OOF values emptied", c_oof_emptied, ["oof.values_by_id"]),
     ("native.ridge.candidates", "OOF values truncated to one", c_oof_truncated, ["oof.values_by_id"]),
-    ("native.stack.moment_ridge.oof", "Every node's OOF values emptied", c_node_oof_emptied, ["oof_by_node.model:ridge"]),
     ("native.weighted_pls.identity", "Final refit values emptied", c_final_emptied, ["final.values_by_id"]),
-    ("native.stack.retrain_excluded_rows", "Retrain returns the first fit", c_retrain_copy, ["retrain.reads_new_data"]),
+    ("native.sources.named", "Retrain returns the first fit", c_retrain_copy, ["retrain.reads_new_data"]),
     ("native.ridge.candidates", "Refit training rows not recorded", c_no_refit_record, ["fit_scope.refit_recorded"]),
-    ("native.multimodal.ragged", "Masked label reported as observed", c_unmask_label, ["protein/oof.declared_labels"]),
-    ("native.multimodal.ragged", "Targets returned in another order", c_target_order, ["targets.declared_order", "protein/oof.values_by_id"]),
-    ("native.multimodal.ragged", "Replayed targets swapped", c_target_replay, ["protein/replay.target", "moisture/replay.values"]),
-    ("native.multimodal.ragged", "Masked rows counted as observed", c_masked_rows_fitted, ["protein/fit_rows.model"]),
-    ("native.multimodal.target_refit", "Second target refitted with the first target's penalty", c_target_winner, ["moisture/selection.selected_patch.alpha"]),
-    ("native.multimodal.target_refit", "Specimen missing from a fit record", c_target_origin_split, ["protein/fit_scope.group_ids"]),
-    ("native.multimodal.retrain_test_rows", "Retrained OOF of one target + 1e-12", c_retrained_target, ["moisture/retrain.invariant.oof_averages"]),
     ("native.registry.snv_pls", "Scored label differs from the declared one", c_foreign_label, ["oof.declared_labels"]),
     ("native.registry.snv_pls", "Reported RMSE + 1e-6", c_report_metric("rmse"), ["scores.rmse"]),
     ("native.registry.snv_pls", "Selected score + 1e-6", c_selected_score, ["scores.selected"]),
@@ -789,18 +691,16 @@ CONTROLS = [
     ("native.groups.hidden_units_declared_folds", "Scores by row", c_unit_score_by_row, ["scores.rmse"]),
     ("native.groups.hidden_units_declared_folds", "Two rows of different units exchanged between folds", c_unit_separated, ["fit_scope.recorded_folds", "fit_scope.groups_not_split"]),
     ("native.splitter.spxy_group_fold", "Recorded fold membership swapped between two folds", c_fold_membership, ["fit_scope.recorded_folds", "fit_scope.groups_not_split"]),
-    ("native.splitter.kennard_stone", "Holdout refitted on every row", c_holdout_refit, ["fit_scope.refit_population"]),
+    ("native.validation_rows.holdout", "Holdout refitted on every row", c_holdout_refit, ["fit_scope.refit_population"]),
     ("native.registry.exclude_y", "Filter removal missing one row", c_filter_row, ["fit_rows.removed"]),
     ("native.registry.exclude_y", "Excluded row fitted anyway", c_filter_ignored, ["fit_rows.model"]),
-    ("native.registry.augment_append", "One generated row fewer", c_generated, ["fit_rows.generated"]),
+    ("native.augmentation.one", "One generated row fewer", c_generated, ["fit_rows.generated"]),
     ("native.augmentation.all_in_turn", "Copy of another original", c_other_origin, ["fit_rows.generated"]),
-    ("native.registry.augment_append", "No refit in the lineage", c_fit_missing, ["fit_rows.every_fit_recorded"]),
+    ("native.augmentation.one", "No refit in the lineage", c_fit_missing, ["fit_rows.every_fit_recorded"]),
     ("native.structural.tied_candidates", "One tied candidate listed twice", c_tie_repeated, ["selection.ranking_rule"]),
     ("native.structural.tied_candidates", "Second-ranked candidate selected", c_not_first, ["selection.first_ranked_wins"]),
     ("native.registry.grid_duplicates", "One duplicate dropped from the ranking", c_duplicate_dropped, ["selection.ranked_scores"]),
     ("native.structural.numeric_like_ids", "2^53 + 1 returned as 2^53", c_id_as_number, ["replay.ordered_ids"]),
-    ("portable.registry.sparse_pls_da", "Accuracy - 0.05", c_accuracy, ["variants[0].values"]),
-    ("portable.registry.sparse_pls_da", "Accuracy minimized", c_accuracy_rule, ["selection.rule"]),
     ("native.structural.duplicate_ids_refused", "Duplicate IDs accepted", c_empty_run, ["refusal.message"]),
     ("native.structural.repeated_visits", "Average of two visits + 1e-9", c_oof, ["oof.values_by_id"]),
     ("native.repeated_cv.two_repeats", "Last visit kept instead of the average", c_listed_last_visit, ["oof.values_by_id"]),
@@ -814,18 +714,16 @@ CONTROLS = [
     ("native.ridge.candidates", "Observation of another scenario", c_other_scenario, ["observation.scenario"]),
     ("native.ridge.candidates", "No fit record", c_no_entries, ["fit_scope.entries"]),
     ("native.ridge.candidates", "One averaged OOF row missing", c_oof_row_missing, ["oof.covers_training_population"]),
-    ("native.stack.moment_ridge.oof", "One final output row missing", c_final_row_missing, ["final.covers_its_partition"]),
+    ("native.weighted_pls.identity", "One final output row missing", c_final_row_missing, ["final.covers_its_partition"]),
     ("native.ridge.candidates", "Selection on another metric", c_selection_field("metric_name", "mae"), ["selection.metric"]),
     ("native.ridge.candidates", "Selection objective inverted", c_selection_field("objective", "maximize"), ["selection.objective"]),
     ("native.ridge.candidates", "Selection on another scope", c_selection_field("evaluation_scope", "refit"), ["selection.scope"]),
-    ("native.stack.retrain_excluded_rows", "Retrain refit failed", c_refit_failed, ["retrain.refit_completed"]),
-    ("native.stack.retrain_excluded_rows", "Retrained output names another target", c_retrain_output, ["retrain.invariant.outputs"]),
+    ("native.sources.named", "Retrain refit failed", c_refit_failed, ["retrain.refit_completed"]),
+    ("native.sources.named", "Retrained output names another target", c_retrain_output, ["retrain.invariant.outputs"]),
     ("native.conformal.split_ordered", "Calibrated rows sorted by sample ID", c_conformal_rows, ["conformal.prediction_ids"]),
     ("native.conformal.split_ordered", "Point prediction + 1e-6", c_conformal_point, ["conformal.points"]),
     ("native.conformal.split_ordered@node", "Declared order of the rows not kept", c_conformal_reversed, ["conformal.prediction_ids"]),
     ("native.conformal.split_ordered@node", "Point prediction of the sorted rows + 1e-6", c_conformal_point, ["conformal.points"]),
-    ("portable.pls.range_sweep", "Another component count reported", c_components, ["variants[0].n_components"]),
-    ("portable.ks.snv_ks_pls10", "Selection rows reported as an independent test", c_evaluation, ["portable.evaluation"]),
     ("repeated_cv.two_repeats", "Last fold of the second repeat missing", c_fold_dropped, ["folds.declared", "average.mean_of_visits"]),
     ("repeated_cv.two_repeats", "Training row reported as validated", c_fold_row, ["folds.validation_rows", "folds.values_by_id"]),
     ("repeated_cv.two_repeats", "One visit + 1e-9", c_fold_value, ["folds.values_by_id"]),
@@ -854,6 +752,8 @@ CONTROLS = [
     ("native.finetune.declared_folds", "One common search on the outer folds", c_one_common_search, ["fold_searches.winner", "fold_searches.score", "fold_searches.trials", "selection.ranked_scores"]),
     ("native.finetune.spxy_group_fold", "Search of the final model missing", c_search_missing, ["fold_searches.count", "fold_searches.winner[refit]"]),
     ("native.finetune.spxy_group_fold", "Inner score + 1e-9", c_inner_score, ["fold_searches.score", "fold_searches.trials"]),
+    ("native.transforms.alone", "Transformed test row + 1e-9", c_shown_row, ["batch.0.rows"]),
+    ("native.refit.criteria", "The second criterion not read", c_one_criterion, ["batch.0.refits"]),
     ("native.workspace.rows", "The winner answers for another row", c_workspace_winner, ["workspace.rows"]),
     ("native.workspace.shared@rust", "Stored score + 1e-9", c_workspace_score, ["workspace.python.scores"]),
     ("native.workspace.shared@rust", "Stored predictions in another order", c_workspace_prediction, ["workspace.python.predictions"]),
@@ -876,7 +776,6 @@ CONTROLS = [
     ("dataset.one_table", "Two targets exchanged", c_targets_exchanged, ["dataset.targets"]),
     ("dataset.one_table", "Names of the samples lost", c_names_lost, ["dataset.metadata"]),
     ("columns.sources", "A source with the columns of the other one", c_columns_of_the_other_source, ["columns.steps"]),
-    ("native.multimodal.absent_source", "Rows without the source dropped from the fit", c_rows_without_source_dropped, ["response/replay.values"]),
 ]
 
 # Declare gaps only in a temporary copy. A fixed SDK must still fail a stale declaration.

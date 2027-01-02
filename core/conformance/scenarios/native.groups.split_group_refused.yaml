@@ -9,11 +9,10 @@ route: native
 data: data/native_spectra_split_groups.json
 operations: [fit]
 recipe:
-  steps:
-    - {method_id: preprocessing.scatter.msc, role: transformer}
-    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: false}}
-  candidates:
-    - {}
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: 'n4m:preprocessing.scatter.msc'}
+    - {model: {class: 'n4m:models.regularized.ridge', params: {alpha: 1.0, scale_x: false}}}
 expect:
   outcome:
     refused: {default: "cannot cross partitions or folds"}

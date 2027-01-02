@@ -4,7 +4,6 @@ use std::borrow::Cow;
 
 use super::*;
 use crate::n4a::N4aMemberBytes;
-use crate::n4a_native_package::read_native_package;
 use crate::native_pipeline_contract::{validate_parts, validate_run, DSL_PIPELINE_SCHEMA};
 use crate::pipeline_workflow::dsl_pipeline::{fit_dsl_pipeline, DslFit};
 use crate::pipeline_workflow::dsl_repetitions::sources_before;
@@ -24,9 +23,7 @@ pub(crate) fn proofs(
     record: &Value,
 ) -> ActionResult<(ValidatedOwnerArtifact, ValidatedOwnerArtifact)> {
     if record["schema"] != DSL_PIPELINE_SCHEMA {
-        return Err(unsupported(
-            "only the run of a DAG-ML recipe has this archive; n4a-produce writes the one of `steps` with `candidates`",
-        ));
+        return Err(unsupported("only a run has this archive"));
     }
     crate::native_pipeline_contract::validate_envelope(record).map_err(untrained)?;
     let states = crate::run_states::read(record).map_err(untrained)?;
@@ -42,8 +39,26 @@ pub(crate) fn proofs(
     Ok((result, model))
 }
 
+/// The archive of a fit without folds.
+pub(crate) fn unscored_archive(
+    package: &dag_ml_core::InitialFullRefitPackage,
+    recipe: &Value,
+    id: &str,
+) -> ActionResult<OwnedN4a> {
+    compose(
+        build_initial_refit_artifact_facets(package)?,
+        id,
+        N4aMemoryBudget::host_allocator(),
+        attachments(recipe, None)?,
+    )
+}
+
 /// The archive of a run. It holds no row of the dataset beyond the predictions of the run.
 pub fn recipe_archive(record: &Value, budget: N4aMemoryBudget) -> ActionResult<OwnedN4a> {
+    let unscored = crate::pipeline_workflow::dsl_unscored::archive_of(record);
+    if let Some(bytes) = unscored.map_err(untrained)? {
+        return Ok(crate::n4a::open_owned_n4a_bytes(bytes.into(), budget)?);
+    }
     archive_from_proofs(record, proofs(record)?, budget)
 }
 
@@ -55,11 +70,9 @@ pub(crate) fn archive_from_proofs(
     let id = format!("archive:{}", outcome.training_outcome().unwrap().run_id);
     let facets = build_training_proofs(outcome, package)?;
     compose(
-        None,
         facets,
         &id,
         budget,
-        None,
         attachments(&record["config"]["pipeline"], record.get("other_refits"))?,
     )
 }
@@ -129,24 +142,16 @@ fn attachments(
 
 /// The record of the run that made this archive, without its result rows.
 pub fn recipe_record<C: N4aMemberBytes>(container: &C) -> ActionResult<Value> {
-    let archive = read_native_package(container, None)?;
-    let package = archive.predictor_package()?;
-    let campaign = &package.template.campaign;
-    let recipe = StoredRecipe::of(campaign)?;
-    let recipe = match recipe {
-        StoredRecipe::Dsl(_) => {
-            recipe.with_written(Some(&container.member_bytes(RECIPE_MEMBER)?))?
-        }
-        StoredRecipe::Linear(_) => recipe,
-    };
-    let (_, source_id) = recipe.bindings(campaign)?;
-    let outcome = archive.training_outcome()?;
-    let mut record = recipe.record(package, outcome, source_id);
+    let stored = read_stored_training(container, container.metadata().memory_budget())?;
+    let (outcome, package) = stored.fit.scored()?;
+    let (_, source_id) = stored.recipe.bindings(&package.template.campaign)?;
+    let mut record = stored.recipe.record(package, outcome, source_id);
     validate_parts(&record, outcome, package).map_err(untrained)?;
     if container.metadata().member_digest(REFITS_MEMBER).is_some() {
         let models: Vec<Value> =
             serde_json::from_slice(&container.member_bytes(REFITS_MEMBER)?).map_err(untrained)?;
-        for model in &models {
+        // A pipeline whose refit failed has its cross-validation only.
+        for model in models.iter().filter(|model| !model["package"].is_null()) {
             validate_run(model).map_err(untrained)?;
         }
         record["other_refits"] = Value::Array(models);
@@ -168,9 +173,11 @@ fn winning_recipe(
     let mut dsl = serde_json::to_value(&recipe.dsl).map_err(|e| e.to_string())?;
     if let Some(model) = new_model {
         // An operator alone is the model, as at the end of a recipe.
-        let model = match model.get("model") {
-            Some(_) => model.clone(),
-            None => json!({"model": model}),
+        let model = match model {
+            Value::Object(step) if step.contains_key("model") => model.clone(),
+            Value::Object(step) if step.contains_key("class") => json!({"model": model}),
+            Value::String(_) => json!({"model": model}),
+            _ => return Err(NEW_MODEL.into()),
         };
         let steps = match &mut dsl {
             Value::Object(fields) => ["pipeline", "steps"]
@@ -198,8 +205,14 @@ fn winning_recipe(
 /// the transformers and the steps on the target. The filters and the augmenters learn from
 /// the new rows.
 fn kept_states(stored: &StoredTraining, graph: &GraphSpec) -> Result<UnscoredRetrain, String> {
-    let models = graph.nodes.iter().filter(|n| n.kind == NodeKind::Model);
-    if models.count() > 1 {
+    let models = |graph: &GraphSpec| {
+        let nodes = graph.nodes.iter();
+        nodes.filter(|n| n.kind == NodeKind::Model).count()
+    };
+    if models(graph) > 1 {
+        if models(&stored.fit.plan().graph_plan.graph) == 1 {
+            return Err(NEW_MODEL.into());
+        }
         return Err("a transfer fits one model, and this recipe has several that learn from each other or share the rows: use mode full".into());
     }
     let nodes = &stored.fit.plan().graph_plan.graph.nodes;
@@ -278,11 +291,10 @@ fn trained_sources<'a>(
 }
 
 /// Fit the pipeline of the winner once on every new row, without folds and scores. `rows`
-/// are those of `value` with the sources of the model.
+/// have the sources of the model.
 fn refit(
     stored: &StoredTraining,
     recipe: &Value,
-    value: &Value,
     rows: &Value,
     request: &NativeRetrainRequest<'_>,
 ) -> ActionResult<NativeRetrained> {
@@ -297,8 +309,13 @@ fn refit(
         true => kept_states(stored, graph),
         false => Ok(UnscoredRetrain::default()),
     };
+    let mut record = json!({"dataset": rows, "pipeline": recipe});
+    let outputs = crate::pipeline_workflow::dsl_unscored::OUTPUTS;
+    if let Some(names) = stored.fit.plan().campaign.metadata.get(outputs) {
+        record["prediction_names"] = names.clone();
+    }
     let fit = fit_dsl_pipeline(
-        &json!({"dataset": rows, "pipeline": recipe}),
+        &record,
         &stored.source_id,
         request.runtime.library,
         request.run_id,
@@ -309,16 +326,7 @@ fn refit(
     };
     let recipe = serde_json::to_value(recipe).map_err(untrained)?;
     Ok(NativeRetrained {
-        container: compose(
-            None,
-            build_initial_refit_artifact_facets(&package)?,
-            request.container_id,
-            request.memory_budget,
-            request
-                .embed_training_record
-                .then_some((request.record, value)),
-            attachments(&recipe, None)?,
-        )?,
+        container: unscored_archive(&package, &recipe, request.container_id)?,
         source_id: stored.source_id.clone(),
         outcome: None,
         warnings,
@@ -342,19 +350,19 @@ pub(super) fn retrain(
     stored: &StoredTraining,
     request: NativeRetrainRequest<'_>,
 ) -> ActionResult<NativeRetrained> {
-    let StoredRecipe::Dsl(recipe) = &stored.recipe else {
-        unreachable!("the caller has the linear recipes")
-    };
+    let recipe = &stored.recipe.0;
     let value = decode_record(request.record, request.memory_budget)?;
     normalized_record(&value)?;
     let rows = trained_sources(stored, &value).map_err(NativeActionError::Record)?;
+    let graph = &stored.fit.plan().graph_plan.graph;
+    crate::n4a_owner_native::keep_trained(graph, &stored.fit.states());
     configure_attested_methods_runtime(request.runtime.library, request.runtime.expected_sha256)?;
     if !matches!(
         (&stored.fit, &request.mode),
-        (StoredFit::Scored(_), RetrainMode::Full)
+        (StoredFit::Scored { .. }, RetrainMode::Full)
     ) {
         let recipe = seeded(recipe, request.random_state).map_err(untrained)?;
-        return refit(stored, &recipe, &value, &rows, &request);
+        return refit(stored, &recipe, &rows, &request);
     }
     let recipe = &seeded(recipe, request.random_state).map_err(untrained)?;
     let written = DslTrainingRecipe::deserialize(recipe).map_err(untrained)?;
@@ -389,13 +397,9 @@ pub(super) fn retrain(
     let (outcome, package) = validate_run(&run).map_err(untrained)?;
     let facets = build_training_artifact_facets(&outcome, &package)?;
     let container = compose(
-        None,
         facets,
         request.container_id,
         request.memory_budget,
-        request
-            .embed_training_record
-            .then_some((request.record, &value)),
         attachments(recipe, run.get("other_refits"))?,
     )?;
     let mut warnings = outcome.warnings.clone();

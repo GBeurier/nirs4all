@@ -1,6 +1,6 @@
 schema: nirs4all.test-scenario.v0
 id: native.option.force_layout
-title: "`force_layout: 2d` names the table that every operator receives"
+title: "`force_layout: 2d` names the table that a transform receives"
 families: [T04]
 origin:
   kind: legacy

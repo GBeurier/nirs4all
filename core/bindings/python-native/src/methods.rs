@@ -85,8 +85,8 @@ fn fill_matrices(
 /// Reading a recipe for a run must leave the choice of the Methods library to the run.
 #[pyfunction]
 fn recipe_source<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
-    let source = nirs4all::portable_execution::decode_definition(text)
-        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    let source =
+        nirs4all::decode_definition(text).map_err(pyo3::exceptions::PyValueError::new_err)?;
     Ok(pythonize::pythonize(py, &source)?)
 }
 

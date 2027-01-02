@@ -6,7 +6,6 @@ use std::cell::RefCell;
 use dag_ml_core::{
     without_states, PortablePredictorPackage, StateBytes, StatesBeside, TrainingOutcome,
 };
-use serde::{Serialize, Serializer};
 use serde_json::{json, Map, Value};
 
 /// The version of a record with `states`.
@@ -24,6 +23,7 @@ thread_local! {
 
 /// Call `run` for a caller that carries the bytes of states beside its JSON. `given` are those
 /// of the records in its request. The answer has those of the records that `run` made.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn beside<T>(given: Vec<StateBytes>, run: impl FnOnce() -> T) -> (T, StatesBeside) {
     struct Restore(Option<Carried>);
     impl Drop for Restore {
@@ -95,25 +95,16 @@ pub(crate) fn complete(mut record: Value) -> Result<Value, String> {
         }
         record["states"] = Value::Object(texts);
     }
-    let complete_in = |list: &mut Value, model: &str| -> Result<(), String> {
-        for item in list.as_array_mut().into_iter().flatten() {
-            let inner = match model {
-                "" => &mut *item,
-                name => &mut item[name],
-            };
-            *inner = complete(inner.take())?;
-        }
-        Ok(())
-    };
-    for (list, model) in [("other_refits", ""), ("target_models", "model")] {
-        if let Some(list) = record.get_mut(list) {
-            complete_in(list, model)?;
+    if let Some(others) = record.get_mut("other_refits").and_then(Value::as_array_mut) {
+        for other in others {
+            *other = complete(other.take())?;
         }
     }
     Ok(record)
 }
 
 /// The outcome of a record, with its states.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn outcome(record: &Value) -> Result<TrainingOutcome, String> {
     TrainingOutcome::from_value_beside(&record["training_outcome"], &read(record)?)
         .map_err(|error| error.to_string())
@@ -149,21 +140,6 @@ pub(crate) fn trained_record(
     record
 }
 
-/// A part of a record whose states are in the field `states` of the record.
-pub(crate) fn serialize_part<T: Serialize, S: Serializer>(
-    part: &T,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    without_states(|| part.serialize(serializer))
-}
-
-pub(crate) fn serialize_states<S: Serializer>(
-    states: &StatesBeside,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    write(states.clone()).serialize(serializer)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,9 +168,8 @@ mod tests {
         let one = json!({"states": {(state.sha256()): null}});
         let record = json!({
             "states": one["states"], "other_refits": [one],
-            "target_models": [{"target_name": "y", "model": one}],
         });
         let (written, _) = beside(vec![state], || complete(record));
-        assert_eq!(written.unwrap().to_string().matches("Zml0dGVk").count(), 3);
+        assert_eq!(written.unwrap().to_string().matches("Zml0dGVk").count(), 2);
     }
 }

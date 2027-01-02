@@ -172,11 +172,49 @@ fn table(rows: StepRows, order: &[String]) -> Value {
     })
 }
 
+/// The rows that the last step of a recipe without a model gives: the training rows, which its
+/// steps learned from, and the others in `held_out`, in the order `given`.
+pub(crate) fn fitted_rows(
+    shown: &ShownSteps,
+    variant: &dag_ml_core::VariantId,
+    node: &dag_ml_core::NodeId,
+    given: &[String],
+) -> Result<Value, String> {
+    let rows = shown
+        .rows(Some(variant), node)
+        .ok_or("the last step gave no rows")?;
+    let (trained, columns) = (rows.trained, rows.columns);
+    let places = given.iter().enumerate().map(|(at, id)| (id.as_str(), at));
+    let places = places.collect::<BTreeMap<_, _>>();
+    let values = rows.x[trained * columns..].chunks(columns.max(1));
+    let mut held = Vec::from_iter(rows.ids[trained..].iter().zip(values));
+    held.sort_by_key(|(id, _)| places.get(id.as_str()));
+    let (held, values): (Vec<_>, Vec<_>) = held.into_iter().unzip();
+    let held = (!held.is_empty()).then(|| json!({"sample_ids": held, "values": values}));
+    let copies = shown.copies();
+    let mut fitted = rows.clone();
+    fitted.ids.truncate(trained);
+    fitted.x.truncate(trained * columns);
+    let order = fitted.ids.clone();
+    let origins = order
+        .iter()
+        .filter_map(|id| Some((id, copies.get(id)?.origin.as_str())));
+    let origins = origins.collect::<BTreeMap<_, _>>();
+    let mut block = table(fitted, &order);
+    if let [only] = rows.sources.as_slice() {
+        let axis = only.axis.as_deref();
+        block["unit"] = json!(axis.map(|axis| &axis.0));
+        block["coordinates"] = json!(axis.map(|axis| &axis.1));
+    }
+    block["node"] = json!(node);
+    block["held_out"] = json!(held);
+    // The copies of an augmentation, by the name of their original row.
+    block["copies"] = json!(origins);
+    Ok(block)
+}
+
 /// The graph and the signed metadata of the record of a run.
 fn stored(model: &Value) -> Result<(GraphSpec, BTreeMap<String, Value>), String> {
-    if model["schema"] == "nirs4all.native-multimodal.v1" {
-        return Err("a multimodal model has no steps to show".into());
-    }
     let template = &model["package"]["template"];
     let read = |error: serde_json::Error| format!("`model` is the record of a run: {error}");
     let graph = GraphSpec::deserialize(&template["graph"]).map_err(read)?;

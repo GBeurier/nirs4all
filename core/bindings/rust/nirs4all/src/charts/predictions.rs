@@ -25,22 +25,6 @@ pub(super) fn read(result: &Value) -> Result<Results> {
     // The answer of a run holds the table that its experiment stores, with the test rows.
     let table = &result["results"];
     let mut source = if table.is_object() { table } else { result }.clone();
-    if outcome.is_object() && !table.is_object() {
-        let parsed = crate::run_states::outcome(result)?;
-        let kind = &outcome["outputs"][0]["binding"]["prediction_kind"];
-        let class = kind.as_str().is_some_and(|kind| kind.starts_with("class"));
-        source["score_set"] = outcome["score_set"].clone();
-        source["predictions"] =
-            Value::Array(crate::result_projection::project_training_predictions(
-                &parsed,
-                result["config"]["source_id"].as_str().unwrap_or_default(),
-                if class {
-                    "classification"
-                } else {
-                    "regression"
-                },
-            )?);
-    }
     let mut predictions: Vec<Row> = serde_json::from_value(source["predictions"].take())
         .map_err(|_| "this chart needs the `result` of a run or of an experiment")?;
     predictions
@@ -424,17 +408,28 @@ impl Results {
                     Marks::Points {
                         y: rest.collect(),
                         x: x.clone(),
+                        crossed: false,
                     },
                     color,
                     names.clone(),
                 ));
                 all.push([x.clone(), y.clone()]);
-                observed.push(series(Marks::Points { x, y }, color, names));
+                let marks = Marks::Points {
+                    x,
+                    y,
+                    crossed: false,
+                };
+                observed.push(series(marks, color, names));
             }
             let mut panel = |label: &str, mut points: Vec<Series>, x: Vec<f64>, y: [f64; 2]| {
                 let y = vec![y.map(Some).to_vec()];
                 points.push(series(
-                    Marks::Lines { x, y, dashed: true },
+                    Marks::Lines {
+                        x,
+                        y,
+                        dashed: true,
+                        opacity: None,
+                    },
                     "ideal",
                     vec!["ideal".into()],
                 ));

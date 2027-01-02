@@ -12,14 +12,13 @@ query: data/native_dense_14x3.query.json
 retrain_data: data/native_dense_14x3.no_folds.json
 operations: [fit, export, load, predict, retrain]
 recipe:
-  steps:
-    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}
-  candidates:
-    - {}
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {model: {class: 'n4m:models.pls.pls_regression', params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}}
 expect:
   outcome: run
   anchor: anchors/repeated_cv.two_repeats.json
-  warnings: ["not predicted during training: 2 rows of the `test` partition"]
+  warnings: []
   selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-12}
   oof: {atol: 1.0e-12}
   scores: {kind: regression, atol: 1.0e-12}

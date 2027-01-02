@@ -20,7 +20,9 @@ pub(crate) const RUN_OPTIONS: [&str; 4] = ["n_jobs", "checkpoint", "workspace", 
 pub(crate) struct RunOptions {
     workers: usize,
     checkpoint: Option<RunCheckpoint>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))] // A page has no folder.
     workspace: Option<PathBuf>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     results_path: Option<PathBuf>,
     /// The hosts of the workers that ended, for the next training of the run.
     idle: Mutex<Vec<Hosts>>,

@@ -14,16 +14,11 @@ use std::ops::{Deref, Range};
 use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::archive_storage::ArchiveStoreError;
 use crate::n4a_physical::{host_len, scan_json_charged, Ledger};
 pub use crate::n4a_physical::{
     N4aMemberDigest, N4aMemberHasher, N4aMemoryBudget, N4aPlannedMember, N4aReadRequest,
     N4aScanned, N4aScanner, N4aWritePlan, N4aWriteStep, ValidatedIndex,
 };
-
-pub(crate) const EARLIER_MODEL: &str =
-    "nirs4all 1.10 or an earlier version wrote it, and this version cannot read it. \
-    To predict, use that version or train again";
 
 pub const N4A_SCHEMA: &str = "nirs4all.n4a.container.v1";
 pub const N4A_PHYSICAL_PROFILE: &str = "zip-stored.v1";
@@ -64,20 +59,6 @@ impl fmt::Display for N4aError {
     }
 }
 impl std::error::Error for N4aError {}
-impl From<ArchiveStoreError> for N4aError {
-    fn from(error: ArchiveStoreError) -> Self {
-        match error {
-            ArchiveStoreError::Format(s) => Self::Physical(
-                s.strip_prefix("archive V2 format refusal: ")
-                    .unwrap_or(&s)
-                    .into(),
-            ),
-            ArchiveStoreError::Integrity(s) => Self::Integrity(s),
-            ArchiveStoreError::Io(e) => Self::Physical(e.to_string()),
-            other => Self::Physical(other.to_string()),
-        }
-    }
-}
 /// Recovers the refusal a verifying reader wrapped in its I/O error.
 impl From<std::io::Error> for N4aError {
     fn from(error: std::io::Error) -> Self {
@@ -352,13 +333,12 @@ impl<'de> Deserialize<'de> for FormatHeader {
 
 fn unsupported_format() -> N4aError {
     N4aError::UnsupportedFormat(
-        "only nirs4all.n4a.container.v1 / zip-stored.v1 reader 1 is supported, no later".into(),
+        "this version of nirs4all reads nirs4all.n4a.container.v1, zip-stored.v1, reader 1".into(),
     )
 }
 
-/// Refuse duplicate keys, then discriminate only the container header, without
-/// legacy dispatch or owner payload interpretation. Unknown future fields cannot
-/// mask a refusal. The scan charge stands for the decoded manifest.
+/// Refuse duplicate keys, then read only the container header, so that an unknown field
+/// cannot hide another format. The scan charge stands for the decoded manifest.
 pub(crate) fn probe_manifest(bytes: &[u8], ledger: &mut Ledger) -> Result<(), N4aError> {
     scan_json_charged(bytes, ledger)?;
     let header: FormatHeader = serde_json::from_slice(bytes)
@@ -375,33 +355,6 @@ pub(crate) fn decode_manifest(bytes: &[u8]) -> Result<N4aManifest, N4aError> {
     let manifest: N4aManifest = serde_json::from_slice(bytes)
         .map_err(|e| invalid(&dag_ml_core::artifact_facets::name_later_version(e)))?;
     validate(&manifest)?;
-    // The 1.10 SDK used the outcome fingerprint or a native_n4a ID. Raw DAG
-    // packages can also carry a version 2 bundle, under their own container IDs.
-    let native = manifest
-        .container_id
-        .starts_with("container:nirs4all.native_n4a.")
-        || manifest
-            .container_id
-            .strip_prefix("archive:")
-            .is_some_and(|id| {
-                manifest
-                    .artifacts
-                    .iter()
-                    .any(|a| a.kind == ArtifactKind::Run && a.identity.fingerprint == id)
-            });
-    let old_bundle = |a: &N4aArtifact| {
-        a.owner == "dag-ml"
-            && a.content_type.id == dag_ml_core::artifact_facets::FACET_EXECUTION_BUNDLE
-            && a.content_type.version <= 2
-    };
-    if native && manifest.artifacts.iter().any(old_bundle)
-        || manifest
-            .required_features
-            .iter()
-            .any(|name| name == "nirs4all-python-host@1")
-    {
-        return Err(N4aError::UnsupportedFormat(EARLIER_MODEL.into()));
-    }
     Ok(manifest)
 }
 
@@ -636,15 +589,6 @@ pub fn write_n4a_bytes(
 #[cfg(test)]
 thread_local! {
     pub(crate) static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// The same writer, returning the handle directly: nothing reparses its output.
-pub fn write_n4a_owned(
-    request: N4aWriteRequest<'_>,
-    budget: N4aMemoryBudget,
-) -> Result<OwnedN4a, N4aError> {
-    let (manifest, parts) = request_parts(request);
-    write_owned_parts(manifest, parts, budget)
 }
 
 /// Owner members already have the SHA-256 used by the references in the graph.
@@ -1180,34 +1124,5 @@ pub struct AdmittedOperation {
 impl AdmittedOperation {
     pub fn binding(&self) -> &OperationBinding {
         &self.binding
-    }
-}
-
-#[test]
-fn refuses_earlier_native_models() {
-    let bytes = include_bytes!("../tests/parity/fixtures/n4a_v1/combined/manifest.json");
-    let mut manifest = decode_manifest(bytes).unwrap();
-    let bundle = manifest
-        .artifacts
-        .iter_mut()
-        .find(|a| a.id == "bundle")
-        .unwrap();
-    bundle.content_type.version = 2;
-    bundle.identity.schema_version = 2;
-    let run = manifest
-        .artifacts
-        .iter()
-        .find(|a| a.kind == ArtifactKind::Run)
-        .unwrap();
-    for id in [
-        format!("archive:{}", run.identity.fingerprint),
-        "container:nirs4all.native_n4a.example".into(),
-    ] {
-        manifest.container_id = id;
-        let bytes = serde_json::to_vec(&manifest).unwrap();
-        assert_eq!(
-            decode_manifest(&bytes),
-            Err(N4aError::UnsupportedFormat(EARLIER_MODEL.into()))
-        );
     }
 }

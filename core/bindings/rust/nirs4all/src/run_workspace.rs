@@ -8,7 +8,7 @@ use dag_ml_core::{HostHpoTerminalTrial, TrialNames};
 use serde_json::{json, Value};
 
 use crate::native_workspace::{self, CATALOG, SCHEMA};
-use crate::pipeline_workflow::dsl_pipeline::ScoredRun;
+use crate::pipeline_workflow::dsl_pipeline::{DslFit, ScoredRun};
 use crate::runs::RunError;
 
 fn call(root: &Path, operation: Value) -> Result<Value, String> {
@@ -101,12 +101,15 @@ pub(crate) fn kept(
     run_id: &str,
     name: &Value,
     dataset_name: &Value,
-    run: impl FnOnce() -> Result<ScoredRun, RunError>,
-) -> Result<ScoredRun, RunError> {
+    run: impl FnOnce() -> Result<DslFit, RunError>,
+) -> Result<DslFit, RunError> {
     let run = || {
-        let mut record = run()?;
-        save(run_id, &mut record);
-        Ok(record)
+        let mut fit = run()?;
+        // Steps without a model have no scores to keep.
+        if let DslFit::Scored(record) = &mut fit {
+            save(run_id, record);
+        }
+        Ok(fit)
     };
     let Some(root) = crate::run_options::workspace() else {
         return run();

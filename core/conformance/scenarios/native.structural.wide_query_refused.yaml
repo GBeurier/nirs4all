@@ -10,10 +10,9 @@ data: data/native_dense_14x3.json
 query: data/native_dense_14x3.wide_query.json
 operations: [fit, predict]
 recipe:
-  steps:
-    - {method_id: preprocessing.scaling.standard_scale, role: transformer}
-    - {method_id: models.regularized.ridge, role: regressor, params: {scale_x: false}}
-  candidates:
-    - {alpha: 1.0}
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: 'n4m:preprocessing.scaling.standard_scale'}
+    - {model: {class: 'n4m:models.regularized.ridge', params: {scale_x: false, alpha: 1.0}}}
 expect:
   outcome: {refused: {default: "X or output shape does not match the fitted estimator"}}

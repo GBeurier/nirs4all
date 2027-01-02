@@ -1,0 +1,24 @@
+schema: nirs4all.test-scenario.v0
+id: native.transforms.alone
+title: "Transformations alone run on spectra without targets, and learn from the training rows only"
+families: [T05]
+origin:
+  kind: new
+  ref: "a recipe without a model, as tools/derive_recipe_scenarios.py computes it"
+route: native
+data: data/native_dense_14x3.no_targets.json
+operations: [fit]
+recipe:
+  datasets: 1
+  run: {}
+  pipeline:
+    name: transforms
+    pipeline:
+      - {class: "n4m:preprocessing.scatter.snv"}
+      - {class: "n4m:preprocessing.scaling.standard_scale"}
+expect:
+  outcome: run
+  batch:
+    pipelines: [transforms]
+    rows: anchors/native.transforms.alone.json
+    atol: 1.0e-12

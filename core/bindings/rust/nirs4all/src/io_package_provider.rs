@@ -4,23 +4,21 @@
 //! DAG-ML remains the authority for folds, training, selection and replay.
 //! This adapter is compiled into the native crate and, through
 //! `n4a_owner_portable`, into `wasm-native`; each crate uses a subset of it.
-#![allow(dead_code)]
 
 use crate::methods::ShownSteps;
 use crate::methods_contracts::{
-    Domain, DomainMode, FeatureAxis, FitDeclarations, MethodsDatasetOperands, NativePipelineRecipe,
-    NotGiven, SourceColumns,
+    target_source, Domain, DomainMode, FeatureAxis, FitDeclarations, MethodStep,
+    MethodsDatasetOperands, NotGiven, SourceColumns,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use dag_ml_core::{
-    data_binding_requirement_key, ConformalCalibrationTruth, ControllerId, DataBinding,
-    DataMaterializationRequest, DataProviderViewSpec, DataViewRequest, EntityUnitLevel,
-    ExternalDataPlanEnvelope, FoldAssignment, FoldId, FoldPartitionMode, FoldSet, HandleKind,
-    HandleRef, NumericMatrix, NumericView, NumericViewData, NumericViewRequest, Phase,
-    RuntimeDataProvider, SampleId, SampleRelation, SampleRelationSet, TrainingDataIdentity,
-    TrainingReplayOutcome,
+    data_binding_requirement_key, ControllerId, DataBinding, DataMaterializationRequest,
+    DataProviderViewSpec, DataViewRequest, ExternalDataPlanEnvelope, FoldAssignment, FoldId,
+    FoldPartitionMode, FoldSet, HandleKind, HandleRef, NumericMatrix, NumericView, NumericViewData,
+    NumericViewRequest, Phase, RuntimeDataProvider, SampleId, SampleRelation, SampleRelationSet,
+    Shared, TrainingDataIdentity,
 };
 use dag_ml_data_crate::{
     CoordinatorDataMaterializationRequest, CoordinatorHandleKind, DataView, SampleId as IoSampleId,
@@ -68,12 +66,7 @@ impl ProviderHandles {
     }
 }
 
-/// Complete row-major IO buffers of one training cohort, aligned by the caller's
-/// sample identities. `y` holds one column per IO target, in target-name order.
-pub(crate) struct ProviderTrainingMatrices {
-    pub(crate) x: NumericMatrix,
-    pub(crate) y: NumericMatrix,
-}
+pub(crate) const NO_TARGET: &str = "the dataset has no target that is a number. Give the targets with the data, or name their column of the file in `target_column`";
 
 fn feature_matrix<'a>(
     package: &'a DatasetPackage,
@@ -130,10 +123,10 @@ pub(crate) fn bind_reference_source(
     package: &DatasetPackage,
     record: &serde_json::Value,
     source_id: &str,
-    recipe: &NativePipelineRecipe,
+    steps: &[MethodStep],
     operands: Option<MethodsDatasetOperands>,
 ) -> Result<Option<MethodsDatasetOperands>, String> {
-    let Some(position) = recipe.target_source()? else {
+    let Some(position) = target_source(steps)? else {
         return Ok(operands);
     };
     let names = record["dataset"]["sources"]
@@ -199,8 +192,8 @@ pub struct DatasetPackageMethodsProvider {
     pub(crate) provider: PackageProvider,
     pub(crate) operands: Arc<MethodsDatasetOperands>,
     external_envelope: ExternalDataPlanEnvelope,
-    pub(crate) relations: SampleRelationSet,
-    dataset_rows: SampleRelationSet,
+    pub(crate) relations: Shared<SampleRelationSet>,
+    dataset_rows: Shared<SampleRelationSet>,
     /// Declared rows and operands that training does not use, for the outcome.
     warnings: Vec<String>,
     source_id: String,
@@ -227,81 +220,11 @@ pub struct DatasetPackageMethodsProvider {
 }
 
 impl DatasetPackageMethodsProvider {
-    /// Select one source from a dense numeric package. Fusion, N-D tensors and
-    /// named processing stacks remain fail-closed in the IO owner.
-    pub fn new(package: &DatasetPackage, source_id: &str) -> Result<Self, String> {
-        let result = Self::from_package(package, source_id, false, false, None)?;
-        result.require_complete_targets()?;
-        Ok(result)
-    }
-
-    /// Only a recipe of the DSL trains with the copies that a dataset has.
-    pub(crate) fn refuse_copies(self) -> Result<Self, String> {
-        match self.operands.copies.len() {
-            0 => Ok(self),
-            count => Err(format!(
-                "{count} rows of the dataset are copies of others (`copy_of`), which only a \
-                 recipe of the DSL reads: write the recipe as a DSL, or leave the copies out"
-            )),
-        }
-    }
-
-    pub(crate) fn require_complete_targets(&self) -> Result<(), String> {
-        if self.partial_target_masks().is_some() {
-            return Err("Legacy complete-target workflow refuses partial target masks".into());
-        }
-        Ok(())
-    }
-
     /// Native target masks of a record with at least one unobserved target cell.
     fn partial_target_masks(&self) -> Option<&BTreeMap<String, Vec<bool>>> {
         self.target_masks
             .as_ref()
             .filter(|rows| rows.values().any(|row| row.contains(&false)))
-    }
-
-    pub(crate) fn for_product_pipeline(
-        package: &DatasetPackage,
-        source_id: &str,
-        classification: bool,
-    ) -> Result<Self, String> {
-        Self::from_package(package, source_id, classification, true, None)
-    }
-
-    /// Training rows of `recipe`, with the reference source that its steps
-    /// fit against. `record` is the IO record that `package` was made from.
-    pub(crate) fn for_recipe(
-        package: &DatasetPackage,
-        record: &serde_json::Value,
-        source_id: &str,
-        recipe: &NativePipelineRecipe,
-    ) -> Result<Self, String> {
-        let classification = recipe
-            .steps
-            .last()
-            .is_some_and(|step| step.role == "classifier");
-        let operands = bind_reference_source(package, record, source_id, recipe, None)?;
-        Self::from_package(package, source_id, classification, true, operands)
-    }
-
-    pub(crate) fn from_package(
-        package: &DatasetPackage,
-        source_id: &str,
-        classification: bool,
-        training_scope: bool,
-        supplied: Option<MethodsDatasetOperands>,
-    ) -> Result<Self, String> {
-        let provider = PackageProvider::from_package_source;
-        let classification = Some(classification);
-        Self::build(
-            package,
-            source_id,
-            classification,
-            training_scope,
-            supplied,
-            provider,
-        )?
-        .refuse_copies()
     }
 
     /// A package that this call has just made from its IO record. Data-only operations
@@ -313,28 +236,6 @@ impl DatasetPackageMethodsProvider {
         training_scope: bool,
         supplied: Option<MethodsDatasetOperands>,
     ) -> Result<Self, String> {
-        let provider = PackageProvider::from_built_source;
-        Self::build(
-            package,
-            source_id,
-            model_classification,
-            training_scope,
-            supplied,
-            provider,
-        )
-    }
-
-    fn build(
-        package: &DatasetPackage,
-        source_id: &str,
-        model_classification: Option<bool>,
-        training_scope: bool,
-        supplied: Option<MethodsDatasetOperands>,
-        provider: fn(
-            &DatasetPackage,
-            &str,
-        ) -> Result<PackageProvider, nirs4all_io_core::spec::SpecError>,
-    ) -> Result<Self, String> {
         let classification = model_classification.unwrap_or(package.task_type == "classification");
         if package.task_type
             != if classification {
@@ -344,23 +245,20 @@ impl DatasetPackageMethodsProvider {
             }
         {
             return Err(format!(
-                "Core native pipeline role/task_type disagree, got `{}`",
+                "the role of the model and the task_type `{}` of the dataset disagree",
                 package.task_type
             ));
         }
-        let provider = provider(package, source_id).map_err(|error| error.to_string())?;
+        let provider = PackageProvider::from_built_source(package, source_id)
+            .map_err(|error| error.to_string())?;
         if model_classification.is_some()
             && (provider.target_names().is_empty() || provider.target_ids().is_empty())
         {
-            return Err("the dataset has no target that is a number. Give the targets with the data, or name their column of the file in `target_column`".to_string());
+            return Err(NO_TARGET.to_string());
         }
-        let mut relations = convert_relations(
-            provider
-                .envelope()
-                .coordinator_relations
-                .as_ref()
-                .ok_or("Core Methods package training requires coordinator relations")?,
-        )?;
+        let declared = provider.envelope().coordinator_relations.clone();
+        let mut relations =
+            declared.ok_or("Core Methods package training requires coordinator relations")?;
         sort_by_input_rows(package, &mut relations)?;
         let mut content = provider.envelope().data_content_fingerprint.clone();
         if let Some(values) = &supplied {
@@ -428,6 +326,9 @@ impl DatasetPackageMethodsProvider {
                 return Err(format!(
                     "the training classes of `{target}` are not numbered first"
                 ));
+            }
+            if !names.is_empty() && operands.classes.contains_key(target) {
+                operands.class_names.insert(target.clone(), names.clone());
             }
         }
         let mut test_classes = Vec::new();
@@ -711,18 +612,6 @@ impl DatasetPackageMethodsProvider {
         absent.filter(|(_, rows)| !rows.is_empty()).collect()
     }
 
-    /// Report operands that no step reads. The run ignores them.
-    pub(crate) fn with_unused_operands(mut self, names: &[String]) -> Self {
-        if !names.is_empty() {
-            self.warnings.push(format!(
-                "not used by any pipeline step: operands {}",
-                names.join(", ")
-            ));
-            self.warnings.sort();
-        }
-        self
-    }
-
     /// Leave training rows out of the run, each with its reason. The folds that the dataset
     /// declares keep their other rows.
     pub(crate) fn without_rows(
@@ -733,13 +622,13 @@ impl DatasetPackageMethodsProvider {
         let reason = |row: &SampleRelation| reasons.get(row.sample_id.as_str());
         let rows = &mut self.relations.records;
         let declared = rows.len();
-        let named = rows.iter().map(|row| (&row.observation_id, &row.sample_id));
+        let named = rows.iter();
+        let named = named.map(|row| (row.observation_id.as_str(), &row.sample_id));
         let named = named.collect::<BTreeMap<_, _>>();
         let mut folds = Vec::new();
         for (index, fold) in package.fold_provenance.iter().enumerate() {
             let ids = |rows: &[String]| {
-                let row = |id: &String| named.iter().find(|(row, _)| row.as_str() == id);
-                let found = rows.iter().filter_map(row).map(|(_, sample)| *sample);
+                let found = rows.iter().filter_map(|id| named.get(id.as_str()).copied());
                 let kept = found.filter(|sample| !reasons.contains_key(sample.as_str()));
                 kept.cloned().collect::<Vec<_>>()
             };
@@ -902,15 +791,15 @@ impl DatasetPackageMethodsProvider {
         &self.external_envelope
     }
 
-    pub fn relations(&self) -> &SampleRelationSet {
+    pub fn relations(&self) -> &Shared<SampleRelationSet> {
         &self.relations
     }
 
     /// The relations of the training rows, and of the test rows that the run predicts.
     pub(crate) fn run_relations(&self) -> Vec<&SampleRelationSet> {
         let test = self.external_envelope.predict_cohort.as_ref();
-        let test = test.map(|cohort| &cohort.relations);
-        std::iter::once(&self.relations).chain(test).collect()
+        let test = test.map(|cohort| &*cohort.relations);
+        std::iter::once(&*self.relations).chain(test).collect()
     }
 
     pub fn source_id(&self) -> &str {
@@ -1024,14 +913,6 @@ impl DatasetPackageMethodsProvider {
         }
     }
 
-    /// The rows of each handle, in the order of their first use.
-    #[cfg(test)]
-    pub(crate) fn views(&self) -> Vec<(Phase, DataProviderViewSpec)> {
-        let handles = self.handles.lock().unwrap();
-        let slots = handles.views.iter();
-        slots.map(|slot| (slot.phase, slot.view.clone())).collect()
-    }
-
     fn validate_binding(&self, binding: &DataBinding) -> Result<(), String> {
         // The envelope is validated where it is built or changed, never here.
         binding
@@ -1089,6 +970,12 @@ impl DatasetPackageMethodsProvider {
         Some((view, ids))
     }
 
+    /// The names of the rows, in the order of the dataset.
+    pub(crate) fn given_order(&self) -> Vec<String> {
+        let rows = self.dataset_rows.records.iter();
+        rows.map(|row| row.sample_id.to_string()).collect()
+    }
+
     fn project_dataset(
         &self,
         request: &NumericViewRequest,
@@ -1096,7 +983,8 @@ impl DatasetPackageMethodsProvider {
         require_targets: bool,
     ) -> Result<NumericView, String> {
         let view_handle = self.view_handle(request, view)?;
-        self.project_view(view_handle, require_targets)
+        let has_targets = !self.provider.target_names().is_empty();
+        self.project_view(view_handle, require_targets && has_targets)
     }
 
     /// Project one IO view through the typed feature and target blocks.
@@ -1264,22 +1152,6 @@ impl DatasetPackageMethodsProvider {
         })
     }
 
-    /// Read every requested training row once, through the same typed IO view
-    /// projection scheduler-created views use, and return it in `sample_ids`
-    /// order. Temporary handles are released on every path. This reads buffers
-    /// only; it derives no identity and never touches a fold or a partition.
-    pub(crate) fn training_matrices(
-        &self,
-        run_id: &str,
-        sample_ids: &[String],
-    ) -> Result<ProviderTrainingMatrices, String> {
-        let rows = self.training_view(run_id, sample_ids, Phase::Refit)?;
-        Ok(ProviderTrainingMatrices {
-            x: rows.x,
-            y: rows.y.ok_or("Core training IO returned no target block")?,
-        })
-    }
-
     pub(crate) fn training_view(
         &self,
         run_id: &str,
@@ -1393,190 +1265,6 @@ impl DatasetPackageMethodsProvider {
                 .y_validity_masks
                 .map(|masks| order.iter().map(|&i| masks[i].clone()).collect()),
         })
-    }
-
-    /// Read complete regression truth from this package in replay row and
-    /// selected binding target order. Construct this adapter with `new` over
-    /// the same immutable package retained for the admitted replay.
-    ///
-    /// These IO handles belong only to this read. Admitted replay uses DAG's
-    /// private provider, so no scheduler-created Core PREDICT view is required.
-    pub(crate) fn conformal_truth_by_name(
-        &self,
-        replay: &TrainingReplayOutcome,
-        binding_id: &str,
-    ) -> Result<ConformalCalibrationTruth, String> {
-        replay.validate().map_err(|error| error.to_string())?;
-        if replay.phase != Phase::Predict {
-            return Err("Core named calibration truth requires a PREDICT replay".into());
-        }
-        let output = replay
-            .outputs
-            .iter()
-            .find(|output| output.binding.binding_id == binding_id)
-            .ok_or("Core calibration replay has no requested output binding")?;
-        if output.binding.prediction_kind != dag_ml_core::PredictionKind::RegressionPoint {
-            return Err("Core named calibration truth requires regression point output".into());
-        }
-        let [point] = output.predictions.as_slice() else {
-            return Err(
-                "Core calibration replay requires one terminal point-prediction block".into(),
-            );
-        };
-        let width = point
-            .validate_content()
-            .map_err(|error| error.to_string())?;
-        let selected_names = &output.binding.target_names;
-        if point.sample_ids.is_empty()
-            || selected_names.is_empty()
-            || point.target_names != *selected_names
-            || width != selected_names.len()
-            || selected_names.iter().collect::<BTreeSet<_>>().len() != selected_names.len()
-        {
-            return Err("Core calibration point identities or target schema are invalid".into());
-        }
-        if self
-            .target_masks
-            .as_ref()
-            .is_some_and(|rows| rows.values().any(|row| row.contains(&false)))
-        {
-            return Err("Core named calibration truth refuses partial target masks".into());
-        }
-
-        let package_names = self.provider.target_names();
-        if package_names.is_empty()
-            || package_names.iter().any(|name| name.trim().is_empty())
-            || package_names.iter().collect::<BTreeSet<_>>().len() != package_names.len()
-        {
-            return Err("Core calibration IO target names are empty or ambiguous".into());
-        }
-        let columns = selected_names
-            .iter()
-            .map(|name| {
-                package_names
-                    .iter()
-                    .position(|candidate| candidate == name)
-                    .ok_or_else(|| format!("Core calibration IO package has no target `{name}`"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        // IO emits homogeneous regression columns as one matrix-target table,
-        // or a scalar table for one column. Never zip sorted target IDs with
-        // column names or reproduce IO's target-ID sanitization here.
-        let [target_id] = self.provider.target_ids() else {
-            return Err(
-                "Core calibration requires one IO scalar or matrix regression target table".into(),
-            );
-        };
-        let sample_ids = point
-            .sample_ids
-            .iter()
-            .map(|id| IoSampleId::new(id.as_str()).map_err(|error| error.to_string()))
-            .collect::<Result<Vec<_>, _>>()?;
-        let requested = sample_ids.iter().cloned().collect::<BTreeSet<_>>();
-        let source_id = IoSourceId::new(&self.source_id).map_err(|error| error.to_string())?;
-        let envelope = self.provider.envelope();
-
-        // Keep temporary handles out of the replay cache, and release every
-        // handle even when view construction or target validation fails.
-        let mut handles = Vec::new();
-        let result = (|| {
-            let data = self
-                .provider
-                .materialize(&CoordinatorDataMaterializationRequest {
-                    run_id: replay.run_id.to_string(),
-                    node_id: output.binding.node_id.to_string(),
-                    input_name: "calibration_truth".into(),
-                    phase: Phase::Predict.as_str().into(),
-                    variant_id: None,
-                    fold_id: None,
-                    request_id: replay.replay_request_id.clone(),
-                    schema_fingerprint: envelope.schema_fingerprint.clone(),
-                    plan_fingerprint: envelope.plan_fingerprint.clone(),
-                    relation_fingerprint: envelope.relation_fingerprint.clone(),
-                    output_representation: envelope.plan.output_representation.clone(),
-                    source_ids: vec![source_id.clone()],
-                    require_relations: true,
-                    predict_cohort: None,
-                })
-                .map_err(|error| error.to_string())?;
-            handles.push(data.handle.handle);
-            if data.handle.kind != CoordinatorHandleKind::Data {
-                return Err("Core calibration IO returned a non-data handle".into());
-            }
-            let view = self
-                .provider
-                .make_view(
-                    data.handle.handle,
-                    &DataView {
-                        sample_ids: Some(sample_ids.clone()),
-                        source_ids: Some(vec![source_id]),
-                        include_augmented: false,
-                        include_excluded: false,
-                        ..Default::default()
-                    },
-                )
-                .map_err(|error| error.to_string())?;
-            handles.push(view.handle.handle);
-            if view.handle.kind != CoordinatorHandleKind::View
-                || view.parent_handle != data.handle
-                || view.sample_count != sample_ids.len()
-            {
-                return Err(
-                    "Core calibration IO view differs from replay sample identities".into(),
-                );
-            }
-            let block = self
-                .provider
-                .target_block(view.handle.handle, target_id)
-                .map_err(|error| error.to_string())?;
-            if block.target_id != *target_id
-                || block.sample_ids.len() != sample_ids.len()
-                || block.values.len() != sample_ids.len()
-            {
-                return Err("Core calibration IO target block is incomplete or mismatched".into());
-            }
-            let mut keyed = BTreeMap::new();
-            for (id, value) in block.sample_ids.into_iter().zip(block.values) {
-                let row = if package_names.len() == 1 {
-                    vec![finite_number(&value, "calibration target cell")?]
-                } else {
-                    let cells = value
-                        .as_array()
-                        .filter(|cells| cells.len() == package_names.len())
-                        .ok_or("Core calibration IO target row differs from named columns")?;
-                    cells
-                        .iter()
-                        .map(|cell| finite_number(cell, "calibration target cell"))
-                        .collect::<Result<Vec<_>, _>>()?
-                };
-                if !requested.contains(&id) || keyed.insert(id, row).is_some() {
-                    return Err(
-                        "Core calibration IO target samples are unexpected or duplicated".into(),
-                    );
-                }
-            }
-            let values = sample_ids
-                .iter()
-                .map(|id| {
-                    let row = keyed
-                        .get(id)
-                        .ok_or("Core calibration IO target sample is missing")?;
-                    Ok(columns.iter().map(|column| row[*column]).collect())
-                })
-                .collect::<Result<Vec<Vec<f64>>, String>>()?;
-            Ok(ConformalCalibrationTruth {
-                sample_ids: point.sample_ids.clone(),
-                values,
-            })
-        })();
-        let mut released = true;
-        for handle in handles.into_iter().rev() {
-            released &= self.provider.release(handle);
-        }
-        if !released {
-            return Err("Core calibration IO failed to release temporary truth handles".into());
-        }
-        result
     }
 }
 
@@ -1784,7 +1472,7 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
     fn coordinator_relations(
         &self,
         binding: &DataBinding,
-    ) -> dag_ml_core::Result<Option<SampleRelationSet>> {
+    ) -> dag_ml_core::Result<Option<Shared<SampleRelationSet>>> {
         self.validate_binding(binding)
             .map_err(dag_ml_core::DagMlError::RuntimeValidation)?;
         Ok(Some(self.relations.clone()))
@@ -1848,56 +1536,6 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
     }
 }
 
-pub(crate) fn convert_relations(
-    relations: &dag_ml_data_crate::CoordinatorRelationSet,
-) -> Result<SampleRelationSet, String> {
-    let records = relations
-        .records
-        .iter()
-        .map(|record| {
-            Ok(SampleRelation {
-                unit_level: EntityUnitLevel::Observation,
-                unit_id: None,
-                observation_id: dag_ml_core::ObservationId::new(record.observation_id.as_str())
-                    .map_err(|error| error.to_string())?,
-                sample_id: dag_ml_core::SampleId::new(record.sample_id.as_str())
-                    .map_err(|error| error.to_string())?,
-                source_id: record.source_id.as_ref().map(ToString::to_string),
-                rep_id: None,
-                target_id: record
-                    .target_id
-                    .as_ref()
-                    .map(|id| dag_ml_core::TargetId::new(id.as_str()))
-                    .transpose()
-                    .map_err(|error| error.to_string())?,
-                group_id: record
-                    .group_id
-                    .as_ref()
-                    .map(|id| dag_ml_core::GroupId::new(id.as_str()))
-                    .transpose()
-                    .map_err(|error| error.to_string())?,
-                origin_sample_id: record
-                    .origin_sample_id
-                    .as_ref()
-                    .map(|id| dag_ml_core::SampleId::new(id.as_str()))
-                    .transpose()
-                    .map_err(|error| error.to_string())?,
-                derived_unit_id: None,
-                component_observation_ids: Vec::new(),
-                sample_influence_weight: None,
-                quality_flag: None,
-                is_augmented: record.is_augmented,
-                excluded: record.excluded,
-                metadata: record.metadata.clone(),
-                tags: record.tags.clone(),
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    let converted = SampleRelationSet { records };
-    converted.validate().map_err(|error| error.to_string())?;
-    Ok(converted)
-}
-
 fn validate_target_samples(expected: &[IoSampleId], actual: &[IoSampleId]) -> Result<(), String> {
     if expected != actual {
         return Err(
@@ -1915,45 +1553,4 @@ fn finite_number(value: &serde_json::Value, label: &str) -> Result<f64, String> 
         return Err(format!("Core IO provider {label} is non-finite"));
     }
     Ok(number)
-}
-
-pub(crate) fn validate_disjoint_calibration_relations(
-    training: &SampleRelationSet,
-    calibration: &SampleRelationSet,
-) -> Result<(), String> {
-    let training_ids = training
-        .records
-        .iter()
-        .flat_map(|record| {
-            std::iter::once(&record.sample_id).chain(record.origin_sample_id.as_ref())
-        })
-        .collect::<BTreeSet<_>>();
-    if let Some(overlap) = calibration
-        .records
-        .iter()
-        .flat_map(|record| {
-            std::iter::once(&record.sample_id).chain(record.origin_sample_id.as_ref())
-        })
-        .find(|sample_id| training_ids.contains(sample_id))
-    {
-        return Err(format!(
-            "Core conformal calibration identity `{overlap}` overlaps training"
-        ));
-    }
-    let training_observations = training
-        .records
-        .iter()
-        .map(|record| &record.observation_id)
-        .collect::<BTreeSet<_>>();
-    if let Some(overlap) = calibration
-        .records
-        .iter()
-        .map(|record| &record.observation_id)
-        .find(|observation_id| training_observations.contains(observation_id))
-    {
-        return Err(format!(
-            "Core conformal calibration observation `{overlap}` overlaps training"
-        ));
-    }
-    Ok(())
 }

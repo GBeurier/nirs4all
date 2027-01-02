@@ -50,7 +50,7 @@ Use `dataset(file)` for a JCAMP-DX spectrum. Parquet needs Node.js.
 | `open_workspace` and `workspace` | `open_experiment(files)` with the files of one experiment |
 | `calibrate(..., { archive })`, which writes a file | `calibrate` without `archive`; the answer holds the calibration, and `native_json` its text. A page reads a file that holds one |
 | `chart(..., { file })` | `chart(..., { format: 'svg' })`, which gives the text of the picture. A page draws no PNG |
-| `run_multimodal`, several workers | no replacement yet |
+| several workers | no replacement yet |
 
 ## Search and explain
 

@@ -8,6 +8,8 @@ pub(crate) use controllers::{
 };
 pub mod facets;
 pub use facets::*;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod file_host;
 pub mod host;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host_process;
@@ -15,10 +17,10 @@ pub mod host_process;
 #[cfg(feature = "methods-linked")]
 mod linkage;
 pub mod replay;
-pub use replay::*;
+pub(crate) use replay::*;
 mod runtime_config;
 pub use runtime_config::{MethodsRuntime, MethodsRuntimeIdentity, MethodsRuntimeLinkage};
 #[cfg(test)]
 #[path = "../../tests/support/methods.rs"]
 pub(crate) mod test_runtime;
-pub use crate::native_methods_replay::configure_methods_runtime_for_source;
+pub use crate::methods_library::configure_methods_runtime_for_source;

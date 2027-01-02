@@ -15,9 +15,9 @@ use crate::conformal::load_n4a_calibration;
 use crate::conformal_rows::{
     calibrate_predictions, label, ConformalOptions, PredictionCalibration, RowIdentity,
 };
+use crate::methods_library::configure_methods_runtime_for_source;
 use crate::n4a::N4aMemoryBudget;
 use crate::n4m_roles::{recipe_step, uses_axis};
-use crate::native_methods_replay::configure_methods_runtime_for_source;
 use crate::pipeline_uncertainty::{
     know_units, known_samples, names, selected, unit_of_scans, Model, Observed, Points,
 };
@@ -26,10 +26,10 @@ use crate::pipeline_workflow::dsl_sources::with_training_bands;
 use crate::pipeline_workflow::{parent_of_plan, retrain, samples_of_plan, unnamed_of_plan};
 
 const KINDS: &str =
-    "spectral_noise, spectral_offset, spectral_slope, spectral_scale or spectral_shift";
+    "spectral_noise, spectral_offset, spectral_slope, spectral_scale, spectral_shift, prediction_noise or prediction_bias";
 
-/// One change of the spectra: a `kind` with its `severity`, or an augmentation operator of
-/// Methods written like a recipe step.
+/// One change of the spectra or of the predictions: a `kind` with its `severity`, or an
+/// augmentation operator of Methods for the spectra, written like a recipe step.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Scenario {
@@ -73,8 +73,10 @@ impl Scenario {
             }
         };
         let (method, params) = match kind {
-            "spectral_noise" => ("noise.gaussian_noise", json!({"sigma": size})),
-            "spectral_offset" => (
+            "spectral_noise" | "prediction_noise" => {
+                ("noise.gaussian_noise", json!({"sigma": size}))
+            }
+            "spectral_offset" | "prediction_bias" => (
                 "drift.linear_drift",
                 json!({"offset_min": size, "offset_max": size, "slope_min": 0., "slope_max": 0.}),
             ),
@@ -108,6 +110,32 @@ impl Scenario {
             }
         };
         Ok(json!({"class": format!("n4m:augmentation.{method}"), "params": params}))
+    }
+
+    /// Whether the scenario changes the predictions and leaves the spectra as they are.
+    fn on_predictions(&self) -> bool {
+        let kind = self.kind.as_deref();
+        kind.is_some_and(|kind| kind.starts_with("prediction_"))
+    }
+
+    /// Change the predictions of each target together, as the values of one spectrum.
+    fn disturb(&self, points: &mut Points) -> Result<(), String> {
+        if self.on_predictions() {
+            if !points.classes.is_empty() {
+                let id = &self.id;
+                return Err(format!(
+                    "scenario {id} changes numbers, and the model predicts classes"
+                ));
+            }
+            let across = |rows: &[Vec<f64>]| {
+                let column = |at| rows.iter().map(|row| row[at]).collect::<Vec<_>>();
+                (0..rows.first().map_or(0, Vec::len))
+                    .map(column)
+                    .collect::<Vec<_>>()
+            };
+            points.values = across(&self.change(&across(&points.values), None)?);
+        }
+        Ok(())
     }
 
     fn change(&self, x: &[Vec<f64>], axis: Option<&[f64]>) -> Result<Vec<Vec<f64>>, String> {
@@ -153,6 +181,9 @@ impl Scenario {
             .iter()
             .map(|dataset| io::normalize_dataset(dataset));
         let mut records = records.collect::<Result<Vec<_>, _>>()?;
+        if self.on_predictions() {
+            return Ok(records);
+        }
         let first = &records.first().ok_or("give a dataset")?["dataset"]["sources"];
         let first = first.as_array().ok_or("the dataset has no source")?;
         let name = |source: &Value| source["name"].as_str().unwrap_or_default().to_owned();
@@ -261,6 +292,13 @@ impl Audit {
             return Err(format!(
                 "two scenarios are named {}; give each an `id`",
                 twice.id
+            ));
+        }
+        let on_predictions = scenarios.iter().find(|scenario| scenario.on_predictions());
+        if let Some(scenario) = on_predictions.filter(|_| self.mode != Mode::CleanFrozen) {
+            let id = &scenario.id;
+            return Err(format!(
+                "scenario {id} changes the predictions alone: use the mode clean_frozen"
             ));
         }
         match (self.mode, &self.calibration, &self.calibrated) {
@@ -614,7 +652,8 @@ pub fn robustness(
             }
             None => None,
         };
-        let rows = predict(opened, (0, &changed[0]), &format!("scenario:{at}"))?;
+        let mut rows = predict(opened, (0, &changed[0]), &format!("scenario:{at}"))?;
+        scenario.disturb(&mut rows.0)?;
         let shifted = own.is_none();
         let trained = known(opened, &rows, learned);
         let (mut result, _) = audit.read(
@@ -790,7 +829,8 @@ fn report_on_points(
             true => None,
             false => calibrate(case.calibration)?,
         };
-        let rows = evaluated(case.points);
+        let mut rows = evaluated(case.points);
+        scenario.disturb(&mut rows.0)?;
         let used = own.as_ref().or(calibration.as_ref());
         let (mut result, notes) = audit.read(&rows, used, known, shifted)?;
         for note in notes {
@@ -912,8 +952,8 @@ mod tests {
                 "needs an augmentation operator",
             ),
             (
-                json!({"kind":"prediction_bias","severity":1.0}),
-                "unknown scenario kind prediction_bias; use spectral_noise",
+                json!({"kind":"spectral_bias","severity":1.0}),
+                "unknown scenario kind spectral_bias; use spectral_noise",
             ),
         ] {
             assert!(apply(scenario).unwrap_err().contains(message));

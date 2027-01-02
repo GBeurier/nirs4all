@@ -4,11 +4,9 @@ NIRS4ALL_METHODS_ROOT ?= $(if $(wildcard nirs4all-methods),$(abspath nirs4all-me
 NIRS4ALL_METHODS_LIB_DIR ?= $(NIRS4ALL_METHODS_ROOT)/build/dev-release/cpp/src
 NIRS4ALL_METHODS_JS_DIST ?= $(abspath $(NIRS4ALL_METHODS_ROOT)/bindings/js/dist)
 
-.PHONY: test test-workflow-parity test-v1-surfaces test-cross-language-e2e test-e2e-entrypoints test-rust test-rust-parity test-python test-python-v1-surfaces test-python-parity check-wasm-methods-artifact test-wasm test-wasm-parity-strict test-wasm-v1-surfaces test-wasm-v1-surfaces-if-available test-matlab-parity test-matlab-parity-if-available build build-python build-npm build-matlab package-rust clean
+.PHONY: test test-workflow-parity test-cross-language-e2e test-e2e-entrypoints test-rust test-python check-wasm-methods-artifact test-wasm test-wasm-strict test-matlab test-matlab-if-available build build-python build-npm build-matlab package-rust clean
 
-test: test-rust test-python test-wasm
-
-test-v1-surfaces: test-rust test-python-v1-surfaces test-wasm-v1-surfaces test-matlab-parity-if-available
+test: test-rust test-python test-wasm test-matlab-if-available
 
 test-e2e-entrypoints:
 	$(PYTHON) -m py_compile scripts/e2e/*.py
@@ -25,20 +23,8 @@ test-rust:
 	cargo clippy --workspace --all-targets -- -D warnings
 	cargo test --workspace
 
-test-rust-parity:
-	NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1 cargo test -p nirs4all rust_binding_execution_matches_full_python_nirs4all_oracle -- --nocapture
-
 test-python:
 	PYTHONPATH=bindings/python/src $(PYTHON) -m unittest discover -s bindings/python/tests
-
-test-python-v1-surfaces:
-	PYTHONPATH=bindings/python/src $(PYTHON) -m unittest -v \
-		bindings/python/tests/test_release_topology.py \
-		bindings/python/tests/test_cross_language_surface.py \
-		bindings/python/tests/test_capability_matrix.py
-
-test-python-parity:
-	PYTHONPATH=bindings/python/src$(if $(NIRS4ALL_METHODS_PYTHONPATH),:$(NIRS4ALL_METHODS_PYTHONPATH)) NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1 $(PYTHON) -m unittest bindings/python/tests/test_execution_parity.py -v
 
 check-wasm-methods-artifact:
 	@missing=""; \
@@ -62,32 +48,21 @@ test-wasm:
 	npm ci --prefix bindings/wasm
 	npm test --prefix bindings/wasm
 
-test-wasm-parity-strict: check-wasm-methods-artifact
+test-wasm-strict: check-wasm-methods-artifact
 	npm ci --prefix bindings/wasm
 	NIRS4ALL_METHODS_JS_DIST="$(NIRS4ALL_METHODS_JS_DIST)" NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1 npm test --prefix bindings/wasm
 
-test-wasm-v1-surfaces:
-	npm ci --prefix bindings/wasm
-	npm run test:v1-surface --prefix bindings/wasm
-
-test-wasm-v1-surfaces-if-available:
-	@if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then \
-		$(MAKE) test-wasm-v1-surfaces; \
-	else \
-		printf '%s\n' "SKIP/RISK: WASM V1 public surface not checked: node/npm is not installed"; \
-	fi
-
-test-matlab-parity:
+test-matlab:
 	cargo build -p nirs4all --bin nirs4all-core-archive
 	NIRS4ALL_CORE_CLI=$(abspath target/debug/nirs4all-core-archive) \
 	N4M_LIBRARY_PATH=$(NIRS4ALL_METHODS_LIB_DIR)/libn4m.so \
 	octave --quiet --eval "addpath('bindings/matlab/tests'); values; controllers; functions; progress; workspaces"
 
-test-matlab-parity-if-available:
+test-matlab-if-available:
 	@if command -v octave >/dev/null 2>&1; then \
-		$(MAKE) test-matlab-parity; \
+		$(MAKE) test-matlab; \
 	else \
-		printf '%s\n' "SKIP/RISK: MATLAB/Octave execution parity not checked: octave is not installed"; \
+		printf '%s\n' "SKIP/RISK: the MATLAB/Octave package was not checked: octave is not installed"; \
 	fi
 
 build: build-python build-npm build-matlab package-rust

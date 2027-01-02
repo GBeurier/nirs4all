@@ -4,11 +4,19 @@
 use nirs4all::n4a::*;
 use nirs4all::n4a_owner_native::*;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
-#[path = "fixtures/n4a_native_actions_v1/support.rs"]
-#[allow(unused_imports)]
-mod support;
-use support::{library, members};
+fn library() -> std::path::PathBuf {
+    std::env::var_os("N4M_LIBRARY_PATH")
+        .expect("exact Methods library")
+        .into()
+}
+
+fn members(container: &OwnedN4a) -> BTreeMap<String, Vec<u8>> {
+    let members = container.manifest().members.iter();
+    let bytes = |path: &str| container.member(path).unwrap().bytes.to_vec();
+    members.map(|m| (m.path.clone(), bytes(&m.path))).collect()
+}
 
 macro_rules! scenario {
     ($path:literal) => {
@@ -69,23 +77,15 @@ fn new() -> Value {
     record(&scenario!("data/composition_transfer_8x3.json"), "train")
 }
 
-fn step(method: &str, role: &str, params: Value) -> Value {
-    json!({"method_id": method, "role": role, "params": params})
-}
 fn scale() -> Value {
-    step(
-        "preprocessing.scaling.standard_scale",
-        "transformer",
-        json!({}),
-    )
+    json!({"class": "n4m:preprocessing.scaling.standard_scale"})
 }
 fn ridge(alpha: f64) -> Value {
     let params = json!({"alpha": alpha, "scale_x": false});
-    step("models.regularized.ridge", "regressor", params)
+    json!({"model": {"class": "n4m:models.regularized.ridge", "params": params}})
 }
 fn logistic() -> Value {
-    let params = json!({"n_components": 1});
-    step("models.classification.pls_logistic", "classifier", params)
+    json!({"model": {"class": "n4m:models.classification.pls_logistic", "params": {"n_components": 1}}})
 }
 
 fn runtime<T>(run: impl FnOnce(NativeRuntime<'_>) -> T) -> T {
@@ -99,26 +99,24 @@ fn runtime<T>(run: impl FnOnce(NativeRuntime<'_>) -> T) -> T {
     })
 }
 
-fn train(steps: Value, candidates: Value, record: &Value) -> NativeProduction {
-    let recipe = serde_json::from_value(json!({"steps": steps, "candidates": candidates}));
-    runtime(|runtime| {
-        produce_n4a_native_with_view(NativeProduceRequest {
-            record: &serde_json::to_vec(record).unwrap(),
-            source_id: "spectra",
-            recipe: &recipe.unwrap(),
-            runtime,
-            run_id: "run:first",
-            container_id: "first",
-            embed_training_record: false,
-            memory_budget: N4aMemoryBudget::default(),
-        })
-    })
-    .unwrap()
+struct Trained {
+    container: OwnedN4a,
+    outcome: Value,
+}
+
+fn train(steps: Value, record: &Value) -> Trained {
+    let request = json!({"dataset": record, "pipeline": steps});
+    let run = nirs4all::pipeline_workflow::run(&request, "spectra", &library(), "run:first");
+    let mut run = run.unwrap();
+    Trained {
+        container: recipe_archive(&run, N4aMemoryBudget::default()).unwrap(),
+        outcome: run["training_outcome"].take(),
+    }
 }
 
 /// The first model of the scenarios: a scaler and a ridge on 12 rows.
 fn first() -> OwnedN4a {
-    train(json!([scale(), ridge(1.0)]), json!([{}]), &old()).container
+    train(json!([scale(), ridge(1.0)]), &old()).container
 }
 
 fn retrain(
@@ -138,7 +136,6 @@ fn retrain(
             runtime,
             run_id: "run:again",
             container_id: "again",
-            embed_training_record: false,
             memory_budget: budget,
         };
         retrain_n4a_native(source, request).map_err(|e| e.to_string())
@@ -162,10 +159,9 @@ fn predict(container: &OwnedN4a, dtype: &str) -> Value {
     runtime(|runtime| {
         let action = NativeActionRequest {
             entrypoint: "predict-external",
-            input: NativeInput::External(&bytes),
+            record: &bytes,
             source_id: "spectra",
             partition: "predict",
-            schema_policy: NativeSchemaPolicy::RequireTrainingSchema,
             request_id: "request:transfer",
             run_id: "run:predict",
             memory_budget: N4aMemoryBudget::default(),
@@ -216,16 +212,16 @@ fn a_transfer_keeps_the_scaler_and_fits_the_ridge() {
         &expected["replay"],
         &expected["other_replays"]["scaler_fitted_again"],
     );
-    let source = train(json!([scale(), ridge(1.0)]), json!([{}]), &old());
-    let states = &source
-        .training
-        .outcome
-        .execution_bundle
-        .raw_artifact_payloads;
+    let source = train(json!([scale(), ridge(1.0)]), &old());
+    let states = |container: &OwnedN4a| {
+        let members = members(container).into_iter();
+        let states = members.filter(|(path, _)| path.ends_with(".bin"));
+        states.map(|(_, bytes)| bytes).collect::<Vec<_>>()
+    };
+    let given = states(&source.container);
     let holds = |container: &OwnedN4a| {
-        let members = members(container);
-        let held = |state| members.values().any(|bytes| bytes == state);
-        states.values().filter(|state| held(*state)).count()
+        let held = states(container);
+        given.iter().filter(|state| held.contains(state)).count()
     };
     let source_bytes = copy_n4a_bytes(&source.container);
     assert_eq!(holds(&source.container), 2);
@@ -237,8 +233,6 @@ fn a_transfer_keeps_the_scaler_and_fits_the_ridge() {
     assert_eq!(copy_n4a_bytes(&source.container), source_bytes);
     // One fit without folds: no score, nothing to calibrate from.
     assert!(moved.outcome.is_none() && moved.warnings.is_empty());
-    let view: Value = serde_json::from_str(&moved.view_json().unwrap()).unwrap();
-    assert!(view["training"]["outcome"].is_null(), "{view}");
     let entrypoints = &moved.container.manifest().entrypoints;
     assert_eq!(entrypoints.len(), 1);
     assert_eq!(entrypoints[0].id, "predict-external");
@@ -269,12 +263,12 @@ fn a_new_model_replaces_the_stored_one() {
 #[test]
 fn a_transfer_fits_the_selected_configuration_on_the_training_rows() {
     let expected = anchor(&scenario!("anchors/host.transfer.frozen.json")["replay"]);
-    let candidates = json!([{"alpha": 900.0}, {"alpha": 1.0}, {"alpha": 50.0}]);
-    let source = train(json!([scale(), ridge(7.0)]), candidates, &old());
-    let selected = &source.training.outcome.selected_variant_id;
+    let mut choice = ridge(7.0);
+    choice["model"]["params"]["alpha"] = json!({"_or_": [900.0, 1.0, 50.0]});
+    let source = train(json!([scale(), choice]), &old());
     assert_ne!(
-        selected,
-        &source.training.outcome.effective_plan.variants[0].variant_id
+        source.outcome["selected_variant_id"],
+        source.outcome["effective_plan"]["variants"][0]["variant_id"]
     );
     let moved = transfer(&source.container, &new());
     assert_close(&values(&moved.container), &expected);
@@ -298,63 +292,43 @@ fn a_transfer_fits_the_selected_configuration_on_the_training_rows() {
     let partial = transfer(&first(), &with_test);
     let only = transfer(&first(), &record(&first_rows(&data, 5), "train"));
     assert_eq!(values(&partial.container), values(&only.container));
-    assert_eq!(
-        partial.warnings,
-        ["not predicted during training: 3 rows of the `test` partition"]
-    );
+    assert!(partial.warnings.is_empty(), "{:?}", partial.warnings);
     assert!(only.warnings.is_empty());
 
-    // One row: a ridge with an intercept predicts its target.
-    let one = transfer(&first(), &record(&first_rows(&data, 1), "train"));
-    let target = numbers(&data["y"])[0];
-    assert_close(&values(&one.container), &[target; 3]);
+    let one = refusal(&first(), &record(&first_rows(&data, 1), "train"), None);
+    assert!(one.contains("training needs two samples"), "{one}");
 }
 
-/// The final model of a run with one fold learns from the training rows of this fold, and so
-/// does a transfer.
+/// The splitter of a recipe cuts folds for the scores. The final model of the run and a
+/// transfer learn from every training row.
 #[test]
 fn a_transfer_learns_from_the_rows_of_the_final_model() {
     let mut data = old();
     data["fold_ids"] = json!(vec![Value::Null; 12]);
-    let split = step(
-        "splitters.kennard_stone",
-        "splitter",
-        json!({"test_size": 0.25}),
-    );
-    let source = train(json!([split, scale(), ridge(1.0)]), json!([{}]), &data).container;
+    let split =
+        json!({"split": {"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.25}}});
+    let source = train(json!([split, scale(), ridge(1.0)]), &data).container;
     let made = transfer(&source, &data);
     assert_close(&values(&made.container), &values(&source));
-    let said = made.warnings.join(" ");
-    assert!(said.contains("learns from 9 of 12 training rows"), "{said}");
-    // One row has no split, and it is enough for this model.
-    let one = record(
-        &first_rows(&scenario!("data/composition_plain_12x3.json"), 1),
-        "train",
-    );
-    let said = transfer(&source, &one).warnings.join(" ");
-    assert!(
-        said.contains("learns from all training rows, because"),
-        "{said}"
-    );
+    let plain = train(json!([scale(), ridge(1.0)]), &old()).container;
+    assert_close(&values(&made.container), &values(&plain));
+    assert!(made.warnings.is_empty(), "{:?}", made.warnings);
 }
 
 /// On the rows of the training, a transfer must give the first model again: the
 /// filters and the augmenters run as they did, on the rows they are given.
 #[test]
 fn filters_augmenters_and_selectors_give_the_same_model_on_the_same_rows() {
-    let policy = json!({"sample_scope": "train_only", "feature_scope": "none",
-        "require_origin_id": true, "inherit_group": true, "inherit_target": true});
-    let params = json!({"sigma": 0.1, "seed": 3});
-    let mut noise = step("augmentation.noise.gaussian_noise", "augmenter", params);
-    noise["augmentation_policy"] = policy;
+    let noise = json!({"class": "n4m:augmentation.noise.gaussian_noise", "params": {"sigma": 0.1}});
+    let noise = json!({"sample_augmentation": {"transformers": [noise], "random_state": 3}});
     let params = json!({"method": "zscore", "threshold": 2.0});
-    let outlier = step("filters.y_outlier", "sample_filter", params);
+    let outlier = json!({"exclude": {"class": "n4m:filters.y_outlier", "params": params}});
     let params = json!({"top_k": 2, "n_components": 2});
-    let select = step("selection.variable_select", "selector", params);
+    let select = json!({"class": "n4m:selection.variable_select", "params": params});
 
     let mut rows = old();
     rows["dataset"]["y"]["values"][4][0] = json!(400.0);
-    let plain = train(json!([scale(), ridge(1.0)]), json!([{}]), &rows);
+    let plain = train(json!([scale(), ridge(1.0)]), &rows);
     let plain = values(&plain.container);
     for steps in [
         json!([outlier, scale(), ridge(1.0)]),
@@ -362,7 +336,7 @@ fn filters_augmenters_and_selectors_give_the_same_model_on_the_same_rows() {
         json!([noise, scale(), ridge(1.0)]),
         json!([scale(), noise, select, ridge(1.0)]),
     ] {
-        let source = train(steps, json!([{}]), &rows).container;
+        let source = train(steps, &rows).container;
         let expected = values(&source);
         assert_ne!(expected, plain);
         assert_close(&values(&transfer(&source, &rows).container), &expected);
@@ -375,7 +349,6 @@ fn filters_augmenters_and_selectors_give_the_same_model_on_the_same_rows() {
 fn a_classifier_keeps_its_probabilities() {
     let source = train(
         json!([scale(), logistic()]),
-        json!([{}]),
         &labels(old(), &[0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1]),
     );
     let probabilities = |container: &OwnedN4a| {
@@ -416,10 +389,9 @@ fn a_model_of_text_classes_gives_the_names_back() {
         let predicted = runtime(|runtime| {
             let action = NativeActionRequest {
                 entrypoint: "predict-external",
-                input: NativeInput::External(&bytes),
+                record: &bytes,
                 source_id: "spectra",
                 partition: "predict",
-                schema_policy: NativeSchemaPolicy::RequireTrainingSchema,
                 request_id: "request:text",
                 run_id: "run:predict",
                 memory_budget: N4aMemoryBudget::default(),
@@ -435,14 +407,10 @@ fn a_model_of_text_classes_gives_the_names_back() {
     let steps = || json!([scale(), logistic()]);
     let codes = [0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1];
     let names = ["Avoine", "bl\u{e9}"];
-    let numbers = train(
-        steps(),
-        json!([{}]),
-        &labels(old(), &codes.map(|code| code as i64)),
-    );
+    let numbers = train(steps(), &labels(old(), &codes.map(|code| code as i64)));
     let (none, expected) = answer(&numbers.container);
     assert!(none.concat().is_empty());
-    let source = train(steps(), json!([{}]), &text(old(), &codes, &names));
+    let source = train(steps(), &text(old(), &codes, &names));
     let (found, replay) = answer(&source.container);
     assert_eq!(found, [names]);
     assert_eq!(values_of(&replay), values_of(&expected));
@@ -476,37 +444,6 @@ fn a_model_of_text_classes_gives_the_names_back() {
     assert!(answer(&made.container).0.concat().is_empty());
 }
 
-/// A model saved without folds, whose output has a name of its own.
-#[test]
-fn a_model_without_folds_is_fitted_again_without_folds() {
-    let expected = scenario!("anchors/host.transfer.frozen.json");
-    let mut record = old();
-    record["fold_ids"] = json!(vec![Value::Null; 12]);
-    let recipe = json!({"steps": [scale(), ridge(1.0)], "candidates": [{}]});
-    let source = runtime(|runtime| {
-        let request = NativeProduceRequest {
-            record: &serde_json::to_vec(&record).unwrap(),
-            source_id: "spectra",
-            recipe: &serde_json::from_value(recipe).unwrap(),
-            runtime,
-            run_id: "run:risk",
-            container_id: "risk",
-            embed_training_record: false,
-            memory_budget: N4aMemoryBudget::default(),
-        };
-        produce_unscored_n4a_native(request, &["risk".into()]).unwrap()
-    });
-    let again = &expected["other_replays"]["scaler_fitted_again"];
-    for (mode, expected) in [("transfer", &expected["replay"]), ("full", again)] {
-        let made = retrain(&source, &new(), mode, None).unwrap();
-        assert!(made.outcome.is_none());
-        assert_close(&values(&made.container), &anchor(expected));
-        let names =
-            &predict(&made.container, "float64")["outputs"][0]["prediction"]["target_names"];
-        assert_eq!(names, &json!(["risk"]));
-    }
-}
-
 #[test]
 fn what_a_transfer_cannot_do_is_refused() {
     let source = first();
@@ -519,7 +456,7 @@ fn what_a_transfer_cannot_do_is_refused() {
         record
     };
     let steps = json!([scale(), ridge(1.0)]);
-    let named = train(steps, json!([{}]), &bands(old(), [1100.0, 1200.0, 1300.0])).container;
+    let named = train(steps, &bands(old(), [1100.0, 1200.0, 1300.0])).container;
     transfer(&named, &bands(new(), [1100.0, 1200.0, 1300.0]));
     let other = refusal(&named, &bands(new(), [1500.0, 1600.0, 1700.0]), None);
     assert!(
@@ -529,14 +466,22 @@ fn what_a_transfer_cannot_do_is_refused() {
     );
 
     let classes = labels(new(), &[0, 1, 0, 1, 0, 1, 1, 0]);
-    assert!(refusal(&source, &classes, None).contains("role/task_type disagree"));
-    const STEP: &str = "new_model must be one regressor or classifier step with fixed parameters";
-    for step in [
-        scale(),
-        json!([ridge(1.0)]),
-        json!({"_or_": [ridge(1.0), ridge(9.0)]}),
+    let found = refusal(&source, &classes, None);
+    assert!(
+        found.contains("learns numbers, and the dataset declares a classification"),
+        "{found}"
+    );
+    const STEP: &str = "new_model must be one model with fixed parameters";
+    let mut choice = ridge(1.0);
+    choice["model"]["params"]["alpha"] = json!({"_or_": [1.0, 9.0]});
+    for (step, reason) in [
+        (scale(), "cannot be used as a Model step"),
+        (json!([ridge(1.0)]), STEP),
+        (json!({"_or_": [ridge(1.0), ridge(9.0)]}), STEP),
+        (choice, STEP),
     ] {
-        assert!(refusal(&source, &new(), Some(step)).contains(STEP));
+        let found = refusal(&source, &new(), Some(step));
+        assert!(found.contains(reason), "{found}");
     }
     for (mode, step, reason) in [
         ("finetune", None, "mode must be full or transfer"),

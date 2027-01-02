@@ -5,12 +5,11 @@ The public documentation starts at [index.md](index.md).
 | Topic | Maintained reference |
 | --- | --- |
 | Installation and first pipeline | [Installation](installation.md), [Getting started](getting_started.md) |
-| Ownership and host contracts | [Architecture](ARCHITECTURE.md), [Bindings](BINDINGS.md), [Capabilities](CAPABILITIES.md) |
+| Ownership and host contracts | [Architecture](ARCHITECTURE.md), [Bindings](BINDINGS.md) |
 | What each SDK can do, and where the SDKs differ | [Functions by language](SDK_API_PARITY.md), [Comparison](SDK_COMPARISON.md) |
-| Native execution profile definitions | [Execution profiles](EXECUTION_PROFILES.md) |
 | Names and supported operators | [Naming](NAMING.md), [Operators](OPERATORS.md) |
 | Dependency compatibility and parity | [Compatibility](COMPATIBILITY.md), [Parity](PARITY.md) |
-| n4a exchange, versioning and archive boundaries | [n4a compatibility](N4A_COMPATIBILITY.md) |
+| `.n4a` files | [Models](n4a_native_actions.md), [Versions](N4A_COMPATIBILITY.md) |
 | Rust Methods runtime (linked or dynamic) | [Methods runtime](METHODS_RUNTIME.md) |
 | Release process | [Release](RELEASE.md), [Publishing](PUBLISHING.md) |
 

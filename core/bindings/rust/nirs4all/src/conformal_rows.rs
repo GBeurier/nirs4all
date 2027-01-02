@@ -910,6 +910,7 @@ impl ConformalRequest {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn conformal_request(request: &str) -> Result<Value, String> {
     serde_json::from_str::<ConformalRequest>(request)
         .map_err(text)?
@@ -917,6 +918,7 @@ pub fn conformal_request(request: &str) -> Result<Value, String> {
 }
 
 /// Apply a stored calibration to the supplied predictions.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn apply_calibration(
     calibration: &PredictionCalibration,
     rows: &ConformalRows,

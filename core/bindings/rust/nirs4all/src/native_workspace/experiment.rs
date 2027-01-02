@@ -1,23 +1,20 @@
 //! Keep the owner's closed experiment as a set of immutable members.
 //! Queries read the owner's result files. No member repeats them.
 use super::{
-    digest, identifier, insert_entry, is_digest, outside_workspace, parent_directory, publish_file,
-    reference, Result,
+    digest, identifier, insert_entry, outside_workspace, parent_directory, publish_file, reference,
+    Result,
 };
 use crate::n4a_owner_portable::StoredRecipe;
 use crate::results::{open_experiment_results, regular_file, RESULT_FILES, SCHEMA};
 use crate::results_read::without_arrays;
 use rusqlite::Connection;
-use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
 pub(super) const PROFILE: &str = SCHEMA;
 const INDEX: &str = "experiment.json";
 pub(super) const MODEL: &str = "model.n4a";
-const HOST_STATE: &str = "host_state";
 const VARIANT: &str = "experiment_variant";
 
 pub(super) fn variant_key(run_id: &str) -> String {
@@ -30,13 +27,7 @@ pub(super) fn variant(db: &Connection, run_id: &str) -> Result<Option<Value>> {
 
 pub(super) fn select_export(db: &Connection, run_id: &str, hash: Option<&str>) -> Result<Value> {
     let first = super::lookup(db, run_id, "run")?;
-    if !super::is_experiment(&first)? {
-        return if hash.is_none() {
-            Ok(first)
-        } else {
-            Err("unexpected_experiment_digest".into())
-        };
-    }
+    super::known_run(&first)?;
     let other = variant(db, run_id)?;
     match hash {
         None if other.is_some() => Err("experiment_choice_required".into()),
@@ -52,7 +43,8 @@ pub(super) fn select_export(db: &Connection, run_id: &str, hash: Option<&str>) -
 /// retaining a model. Only the latter is eligible for prediction.
 pub(super) fn select_for_prediction(db: &Connection, run_id: &str) -> Result<Value> {
     let entry = super::lookup(db, run_id, "run")?;
-    if entry["model_retained"] == false && super::is_experiment(&entry)? {
+    super::known_run(&entry)?;
+    if entry["model_retained"] == false {
         if let Some(other) = variant(db, run_id)? {
             return Ok(other);
         }
@@ -73,158 +65,6 @@ fn members(with_model: bool) -> impl Iterator<Item = String> {
         .chain(RESULT_FILES.map(|name| format!("results/{name}")))
 }
 
-/// The host interprets one opaque state. A named set can retain distinct
-/// fitted variants of a producer without duplicating the archive.
-#[derive(Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-enum HostDeclaration {
-    Single {
-        codec: String,
-        sha256: String,
-        controller_id: String,
-        controller_version: String,
-        requirement: super::Requirement,
-    },
-    Named {
-        codec: String,
-        sha256: String,
-        outputs: Vec<HostOutput>,
-    },
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HostOutput {
-    output_binding_id: String,
-    artifact_id: String,
-    variant_id: String,
-    producer_port: String,
-    controller_id: String,
-    controller_version: String,
-    requirement: super::Requirement,
-}
-
-struct HostRefit {
-    sha256: String,
-    controllers: BTreeMap<String, Value>,
-    requirements: BTreeMap<String, super::Requirement>,
-    inventories: Option<Value>,
-}
-
-impl HostRefit {
-    /// Keep the measured installations, so that a later reader can name what changed.
-    fn measured(
-        mut self,
-        inventories: Option<Vec<super::installation::Inventory>>,
-    ) -> Result<Self> {
-        self.inventories = inventories
-            .map(|items| super::installation::retain(self.requirements.values(), items))
-            .transpose()?;
-        Ok(self)
-    }
-
-    fn add_controller(
-        &mut self,
-        id: String,
-        version: String,
-        requirement: super::Requirement,
-    ) -> Result<()> {
-        identifier(&id)?;
-        identifier(&version)?;
-        super::requirement_nodes(std::slice::from_ref(&requirement))?;
-        let controller = json!({"controller_id": id, "controller_version": version});
-        let node = &requirement.node;
-        if let Some(previous) = self.controllers.get(node) {
-            if *previous != controller || self.requirements[node] != requirement {
-                return Err("host_refit_controller_mismatch".into());
-            }
-        } else {
-            self.controllers.insert(node.clone(), controller);
-            self.requirements.insert(node.clone(), requirement);
-        }
-        Ok(())
-    }
-
-    fn read(verified: &crate::results::ExperimentResults) -> Result<Self> {
-        if verified.model_archive.is_some() {
-            return Err("ambiguous_experiment_model".into());
-        }
-        let native = &verified.native;
-        let declaration = HostDeclaration::deserialize(&native.manifest["host_refit"])?;
-        let (codec, sha256) = match &declaration {
-            HostDeclaration::Single { codec, sha256, .. }
-            | HostDeclaration::Named { codec, sha256, .. } => (codec, sha256),
-        };
-        identifier(codec)?;
-        if !is_digest(sha256) {
-            return Err("invalid_reference".into());
-        }
-        let mut state = Self {
-            sha256: sha256.clone(),
-            controllers: BTreeMap::new(),
-            requirements: BTreeMap::new(),
-            inventories: None,
-        };
-        let unmeasured = native.manifest.get("refit_lineage").is_some();
-        let winner = &verified.winner_variant_id;
-        match declaration {
-            HostDeclaration::Single {
-                controller_id,
-                controller_version,
-                requirement,
-                ..
-            } => {
-                let producer = &requirement.node;
-                if unmeasured {
-                    if native.refit_lineage_controller(producer, winner)
-                        != Some((&controller_id, &controller_version))
-                    {
-                        return Err("host_refit_lineage_mismatch".into());
-                    }
-                } else if !native.has_refit_output(producer, winner) {
-                    return Err("host_refit_producer_mismatch".into());
-                }
-                state.add_controller(controller_id, controller_version, requirement)?;
-            }
-            HostDeclaration::Named { outputs, .. } => {
-                if unmeasured
-                    || outputs.len() < 2
-                    || !outputs.iter().any(|o| &o.variant_id == winner)
-                {
-                    return Err("invalid_host_refit_outputs".into());
-                }
-                let mut measured: BTreeSet<_> = native.linked_refit_outputs().collect();
-                let mut bindings = BTreeSet::new();
-                let mut artifacts = BTreeSet::new();
-                for output in &outputs {
-                    identifier(&output.output_binding_id)?;
-                    identifier(&output.artifact_id)?;
-                    identifier(&output.variant_id)?;
-                    identifier(&output.producer_port)?;
-                    if !bindings.insert(&output.output_binding_id)
-                        || !artifacts.insert(&output.artifact_id)
-                        || !measured.remove(&(
-                            output.requirement.node.as_str(),
-                            Some(output.producer_port.as_str()),
-                            output.variant_id.as_str(),
-                        ))
-                    {
-                        return Err("invalid_host_refit_outputs".into());
-                    }
-                }
-                for output in outputs {
-                    state.add_controller(
-                        output.controller_id,
-                        output.controller_version,
-                        output.requirement,
-                    )?;
-                }
-            }
-        }
-        Ok(state)
-    }
-}
-
 /// Publish one verified experiment, with an optional SDK companion record and
 /// an optional supplemental prediction for its unlabelled rows. Objects are
 /// staged first; one transaction then inserts every catalog row or none.
@@ -235,7 +75,6 @@ pub(super) fn import(
     source: &Path,
     companion: Option<super::records::Record>,
     unscored: Option<Box<super::standalone::Unscored>>,
-    host: Option<Option<Vec<super::installation::Inventory>>>,
     expected: Option<i64>,
 ) -> Result<(i64, Value)> {
     let objects = root.join("objects");
@@ -267,24 +106,11 @@ pub(super) fn import(
     )?;
     identifier(&verified.run_id)?;
     let index_hash = digest(&index);
-    if host.is_some() != verified.native.manifest.get("host_refit").is_some() {
-        return Err("host_refit_profile_mismatch".into());
-    }
     // A refused link must leave no orphaned data, model or companion blobs.
     let prediction = unscored
         .map(|input| input.admit(&verified, &index_hash))
         .transpose()?;
     let mut inventory = json!({});
-    let refit = if let Some(inventories) = host {
-        let state = HostRefit::read(&verified)?.measured(inventories)?;
-        let file = source.join(HOST_STATE);
-        regular_file(&file)?;
-        super::copy_verified(&file, &objects.join(&state.sha256), &state.sha256, true)?;
-        inventory[HOST_STATE] = json!({"sha256": state.sha256});
-        Some(state)
-    } else {
-        None
-    };
     for (name, file) in files {
         let hash = member_hash(&verified.index, &index_hash, &name)?;
         publish_file(file, &objects.join(hash), hash, true)?;
@@ -297,13 +123,7 @@ pub(super) fn import(
     let (tx, next) = super::publication(db, root, expected)?;
     // Both indexes have passed the owner reader. Admit exactly one complementary
     // retention choice, only for the same byte-identical result triple.
-    let entry = catalog_entry(
-        &verified.index,
-        &index_hash,
-        inventory,
-        refit,
-        &verified.native.manifest,
-    );
+    let entry = catalog_entry(&verified.index, &index_hash, inventory);
     let (revision, complementary) = insert_run(&tx, next, &verified.run_id, entry)?;
     let supplemental = prediction
         .map(|staged| staged.insert(&tx, next, None, !complementary && revision == next))
@@ -335,7 +155,6 @@ pub(crate) fn save<'a>(
     index: &Value,
     mut files: impl Iterator<Item = (String, &'a [u8])>,
 ) -> Result<()> {
-    super::refuse_old_workspace(root)?;
     let mut db = Connection::open_with_flags(
         root.join(super::CATALOG),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
@@ -352,7 +171,7 @@ pub(crate) fn save<'a>(
         super::publish(root, bytes, sha)?;
         inventory[name] = json!({"sha256":sha});
     }
-    let entry = catalog_entry(index, &hash, inventory, None, &Value::Null);
+    let entry = catalog_entry(index, &hash, inventory);
     let (tx, next) = super::publication(&mut db, root, None)?;
     insert_run(&tx, next, id, entry)?;
     tx.commit()?;
@@ -378,8 +197,6 @@ fn insert_run(
 fn complementary(first: &Value, other: &Value) -> bool {
     first["profile"] == PROFILE
         && other["profile"] == PROFILE
-        && first.get("host_refit").is_none()
-        && other.get("host_refit").is_none()
         && first["run_id"] == other["run_id"]
         && first["winner_variant_id"] == other["winner_variant_id"]
         && first["model_retained"] != other["model_retained"]
@@ -388,15 +205,9 @@ fn complementary(first: &Value, other: &Value) -> bool {
             .all(|name| first["members"][&name] == other["members"][&name])
 }
 
-fn catalog_entry(
-    index: &Value,
-    index_hash: &str,
-    inventory: Value,
-    refit: Option<HostRefit>,
-    manifest: &Value,
-) -> Value {
-    let with_model = !index["model_archive"].is_null() || refit.is_some();
-    let mut entry = json!({
+fn catalog_entry(index: &Value, index_hash: &str, inventory: Value) -> Value {
+    let with_model = !index["model_archive"].is_null();
+    json!({
         "run_id": index["run_id"], "profile": PROFILE, "sha256": index_hash,
         "winner_variant_id": index["winner_variant_id"], "members": inventory,
         "model_retained": with_model,
@@ -404,21 +215,7 @@ fn catalog_entry(
             "native_results_and_model_prediction_closure"
         } else { "native_results" },
         "unattested_display_fields": ["dataset", "task_type"]
-    });
-    if let Some(state) = refit {
-        entry["host_refit"] = manifest["host_refit"].clone();
-        entry["controllers"] = json!(state.controllers);
-        entry["requirements"] = json!(state.requirements.into_values().collect::<Vec<_>>());
-        if let Some(items) = state.inventories {
-            entry["inventories"] = items;
-        }
-        entry["validation_level"] = if manifest.get("refit_lineage").is_some() {
-            json!("native_results_and_unmeasured_host_refit")
-        } else {
-            json!("native_results_and_opaque_host_bytes")
-        };
-    }
-    entry
+    })
 }
 
 /// Re-admit an experiment at the snapshot boundary. Use owner readers on
@@ -445,30 +242,14 @@ pub(super) fn admit_snapshot(
     fs::create_dir(stage.path().join("results"))?;
     let objects = root.join("objects");
     let mut inventory = json!({});
-    let host = entry.get("host_refit").is_some();
-    for name in members(!host && entry["model_retained"] == true) {
+    for name in members(entry["model_retained"] == true) {
         let hash = reference(&entry["members"][&name])?;
         link_or_copy(&objects.join(hash), &stage.path().join(&name))?;
         inventory[name] = json!({"sha256":hash});
     }
     let verified = open_experiment_results(stage.path())?;
-    let refit = if verified.native.manifest.get("host_refit").is_some() {
-        let retained = serde_json::from_value(entry["inventories"].clone())?;
-        let state = HostRefit::read(&verified)?.measured(retained)?;
-        inventory[HOST_STATE] = json!({"sha256":state.sha256});
-        Some(state)
-    } else {
-        None
-    };
     let hash = reference(&entry["members"][INDEX])?;
-    if &catalog_entry(
-        &verified.index,
-        hash,
-        inventory,
-        refit,
-        &verified.native.manifest,
-    ) != entry
-    {
+    if &catalog_entry(&verified.index, hash, inventory) != entry {
         return Err("experiment_inventory_mismatch".into());
     }
     Ok(())
@@ -503,12 +284,7 @@ pub(super) enum Rows {
 }
 
 pub(super) fn require_model(entry: &Value) -> Result<()> {
-    if !super::is_experiment(entry)? {
-        return Err("experiment_required".into());
-    }
-    if entry.get("host_refit").is_some() {
-        return Err("host_runtime_required".into());
-    }
+    super::known_run(entry)?;
     if entry["model_retained"] != true {
         return Err("model_not_retained".into());
     }
@@ -535,52 +311,33 @@ pub(super) fn predict_matrix(
     }
     let path = root.join("objects").join(hash);
     regular_file(&path)?;
-    let archive = crate::n4a_native_package::open_native_package(
-        &path,
-        None,
-        crate::n4a::N4aMemoryBudget::host_allocator(),
-    )?;
-    if archive.reference().archive_sha256() != hash {
+    let budget = crate::n4a::N4aMemoryBudget::host_allocator();
+    let archive = crate::n4a_file::open_n4a_file(&path, budget)?;
+    if archive.metadata().receipt().container_sha256 != hash {
         return Err("object_integrity".into());
     }
-    let package = archive.predictor_package()?;
+    let stored = crate::n4a_owner_portable::read_stored_training(&archive, budget)?;
+    let (_, package) = stored.fit.scored()?;
     let library = library.ok_or("methods_library_required")?;
     let run_id = format!("predict:{hash}");
     let campaign = &package.template.campaign;
-    let of_dag = dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY;
-    // A package without a recipe reads a matrix.
-    let outcome = if campaign.metadata.contains_key(of_dag) {
-        use crate::pipeline_workflow::dsl_sources::{matrix_rows, new_rows, with_unread};
-        let recipe = StoredRecipe::of(campaign)?;
-        let config = recipe.config(campaign, recipe.bindings(campaign)?.1);
-        let config = with_unread(config, &package.template.graph);
-        let signed = campaign.metadata.get("raw_source_schema");
-        let signed = signed.unwrap_or(&Value::Null);
-        let rows = match rows {
-            Rows::Dataset(dataset) => new_rows(&config, signed, &dataset)?,
-            Rows::Matrix(x, ids, metadata) => {
-                let x = crate::native_methods_replay::matrix_from_rows(x, "prediction X");
-                let x = x.map_err(|e| e.to_string())?;
-                matrix_rows(&config, signed, ids, x, metadata.unwrap_or_default())?
-            }
-        };
-        crate::pipeline_workflow::FittedPipeline::of_package(package.clone(), library, &run_id)?
-            .replay(rows, &run_id)?
-    } else {
-        let Rows::Matrix(x, sample_ids, None) = rows else {
-            return Err("only a DAG-ML recipe reads `metadata` or a `dataset`".into());
-        };
-        let request = crate::native_methods_replay::matrix_request(
-            &archive,
-            sample_ids,
-            x,
-            library,
-            None,
-            &run_id,
-            Default::default(),
-        )?;
-        crate::native_methods_replay::replay_matrix(&archive, request)?
+    use crate::pipeline_workflow::dsl_sources::{matrix_rows, new_rows, with_unread};
+    let recipe = StoredRecipe::of(campaign)?;
+    let config = recipe.config(campaign, recipe.bindings(campaign)?.1);
+    let config = with_unread(config, &package.template.graph);
+    let signed = campaign.metadata.get("raw_source_schema");
+    let signed = signed.unwrap_or(&Value::Null);
+    let rows = match rows {
+        Rows::Dataset(dataset) => new_rows(&config, signed, &dataset)?,
+        Rows::Matrix(x, ids, metadata) => {
+            let x = crate::methods_library::matrix_from_rows(x, "prediction X");
+            let x = x.map_err(|e| e.to_string())?;
+            matrix_rows(&config, signed, ids, x, metadata.unwrap_or_default())?
+        }
     };
+    let outcome =
+        crate::pipeline_workflow::FittedPipeline::of_package(package.clone(), library, &run_id)?
+            .replay(rows, &run_id)?;
     // The closed replay checks exactly one block, its partition, row order
     // and target order against the input and the model's output binding.
     let point = &outcome.outputs[0].predictions[0];
@@ -652,23 +409,11 @@ pub(super) fn export(root: &Path, entry: &Value, destination: &Path) -> Result<(
     let parent = parent_directory(destination);
     let stage = tempfile::tempdir_in(parent)?;
     fs::create_dir(stage.path().join("results"))?;
-    for name in members(entry["model_retained"] == true && entry.get("host_refit").is_none()) {
+    for name in members(entry["model_retained"] == true) {
         let hash = reference(&entry["members"][&name])?;
         super::copy_verified(
             &root.join("objects").join(hash),
             &stage.path().join(name),
-            hash,
-            false,
-        )?;
-    }
-    if let Some(state) = entry.get("host_refit") {
-        let hash = reference(state)?;
-        if hash != reference(&entry["members"][HOST_STATE])? {
-            return Err("experiment_inventory_mismatch".into());
-        }
-        super::copy_verified(
-            &root.join("objects").join(hash),
-            &stage.path().join(HOST_STATE),
             hash,
             false,
         )?;

@@ -9,7 +9,6 @@ use dag_ml_results::{AggregationUnits, NativePredictionRow, NativeResultsView, R
 use nirs4all_io_core::public_dataset::metadata_text;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 
 use crate::pipeline_workflow::dsl_aggregation::alone;
 use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
@@ -37,11 +36,12 @@ const ARRAYS: [&str; 7] = [
     "independent_units",
 ];
 /// A row of a view that is read without arrays.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn without_arrays(mut row: NativePredictionRow) -> serde_json::Result<Value> {
     // Every row lists its samples in the order of the dataset.
     let rows = serde_json::to_vec(&(&row.sample_ids, &row.y_true, &row.y_true_mask))?;
     let named = row.sample_ids.as_ref().is_some_and(|ids| !ids.is_empty());
-    row.scored_rows = named.then(|| format!("{:x}", Sha256::digest(rows)));
+    row.scored_rows = named.then(|| crate::archive_codec::sha256(&rows));
     let mut row = serde_json::to_value(row)?;
     drop_arrays(&mut row);
     Ok(row)
@@ -382,6 +382,7 @@ impl ResultsReader {
     }
 
     /// The results of several runs, from the JSON text of their list.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn from_json(results: &str) -> Result<Self, String> {
         let views: Vec<View> =
             serde_json::from_str(results).map_err(|e| format!("results: {e}"))?;

@@ -112,6 +112,8 @@ class SklearnHost:
     def _operator(self, value: Any, role: str | None = None) -> dict[str, Any]:
         """An object as its class and the parameters that differ from the defaults, or a TypeError."""
         cls, estimator = type(value), hasattr(value, "get_params")
+        if _keeps_its_fit(value):
+            raise TypeError(f"{cls.__qualname__} holds a trained object")
         defaults, params = _defaults(cls), _params(value) if estimator else getattr(value, "__dict__", {})
         if self._find(self._name(cls)) is not cls or not defaults.keys() <= params.keys():
             raise TypeError(f"{cls.__qualname__} has no text")
@@ -177,7 +179,8 @@ class SklearnHost:
         if action == "describe":
             made = None
             if call["task"]["role"] is not None:  # The operator of a step, before any fit.
-                made = self._make(name, call["params"])
+                # Core keeps the trained operator of another session.
+                made = None if self._is_gone(name) and hasattr(self._class_of(name), "for_rows") else self._make(name, call["params"])
                 if hasattr(made, "_parameter_constraints"):
                     made._validate_params()
             described = self._describe(name, made)
@@ -199,11 +202,16 @@ class SklearnHost:
         y = None if y is None else np.frombuffer(y, dtype="=f8").reshape(rows["y"])
         y = y[:, 0] if y is not None and y.shape[1] == 1 else y
         seed, seeded, block = call["task"]["seed"], [], None
+        views = {"views": rows["views"]} if rows.get("views") else {}  # For an operator with `reads_views`.
         with _global_generators(seed, seeded):
             if action == "split":
                 groups = [] if rows["groups"] is None else [rows["groups"]]
                 splits = _seeded(self._make(name, call["params"]), seed, seeded).split(x, y, *groups)
                 folds = [{"train": np.asarray(train).tolist(), "validation": np.asarray(test).tolist()} for train, test in splits]
+            elif action == "fit" and hasattr(found := self._find(name) if state is None else pickle.loads(state), "for_rows"):
+                # It was trained before the run. `found` is its class when the recipe names its file.
+                fitted = self._make(name, call["params"]) if state is None else found
+                return json.dumps(self._keep(fitted.for_rows(x, y.astype(int) if classifies else None, rows.get("class_names"), **views), [], classifies)), None
             elif action == "fit":
                 fitted = _seeded(self._make(name, call["params"]), seed, seeded)
                 fitted = fitted if state is None else self._continued(fitted, state)
@@ -218,7 +226,7 @@ class SklearnHost:
                 # Core sends the rows that watch a training to an operator with `watched_training`.
                 watch = {} if rows.get("watch") is None else {"watch": np.asarray(rows["watch"], dtype=int)}
                 own = call["task"]["role"] == "transformer" and _has_own_fit_transform(fitted)
-                made = self.call_rows(fitted, "fit_transform" if own else "fit", [x] if y is None else [x, y], rows, **known, **masks, **watch)
+                made = self.call_rows(fitted, "fit_transform" if own else "fit", [x] if y is None else [x, y], rows, **known, **masks, **watch, **views)
                 if own:
                     block = made[0] if isinstance(made, tuple) else made  # A PLS adds the scores of the target.
             elif action == "mask":
@@ -314,7 +322,7 @@ class SklearnHost:
         several = known is None or any(np.ndim(label) for label in known)
         classes = None if several else [int(label) for label in known]
         points = [[float(point) for point in edges[1:-1]] for edges in getattr(fitted, "bin_edges_", ())]
-        return {"handle": handle, "classes": classes, "seeded": seeded, "result": points or None, "components": _fewer_components(fitted)}
+        return {"handle": handle, "classes": classes, "seeded": seeded, "result": points or None, "components": _fewer_components(fitted), **({"note": note} if (note := getattr(fitted, "_run_note", None)) else {})}
 
     def _find(self, name: str, *, renderer: bool = False) -> Any:
         """The object or the class of a reference, or None. A module that exists and does not load raises its own error."""
@@ -333,12 +341,19 @@ class SklearnHost:
             return None
         return found if renderer or isinstance(found, type) else None
 
+    def _is_gone(self, name: str) -> bool:
+        """Whether the name is that of an object of another session."""
+        return _bare(name).startswith("object.") and _bare(name) not in self._objects
+
+    def _class_of(self, name: str) -> Any:
+        """The operator of a name. An object of another session is known by its class, which is enough to load its fitted state."""
+        return self._find(_bare(name).split(".", 2)[2] if self._is_gone(name) else name)
+
     def _describe(self, name: str, made: Any = None) -> dict[str, Any] | None:
-        # An object of another session is known by its class, which is enough to load its fitted state.
-        gone = _bare(name).startswith("object.") and _bare(name) not in self._objects
-        found = self._find(_bare(name).split(".", 2)[2] if gone else name)
-        said = next((role for role in _ROLES if f"as_{role}." in name), None)
-        role = said or _role(found)
+        found = self._class_of(name)
+        said = next((role for role in (*_ROLES, "sample_filter", "model") if f"as_{role}." in name), None)
+        # The class of trained operators does not say what the one in a file does: the step says it.
+        role = said or ("any" if isinstance(found, type) and hasattr(found, "for_rows") else _role(found))
         if found is None or role is None:
             return None
         cls = found if isinstance(found, type) else type(found)
@@ -353,6 +368,7 @@ class SklearnHost:
         capabilities += [name for name in ("inverse_transform", "predict_proba") if hasattr(found, name)]
         # An explanation reads the coefficients of these steps, and checks them on its rows.
         capabilities += ["affine_transform"] if bases & _AFFINE_TRANSFORMS else []
+        capabilities += ["trained", "stateless", "reads_views"] if hasattr(cls, "for_rows") else []
         capabilities += ["stateless"] if role == "transformer" and _is_stateless(found) else []
         # The class of a `Pipeline` or of a search does not say what the operators inside it read.
         labels = any(_names(found, call, name) for call in _ROW_CALLS[1:] for name in ("groups", "metadata", "sample_ids"))
@@ -384,12 +400,12 @@ class SklearnHost:
             params.update(found.get_params())
         params = [{"name": key, "type": "any", "default": item if _is_json(item) else None} for key, item in params.items()]
         # The recipe says if a transformer changes the rows or makes copies of them.
-        roles = {"transformer": [role, "augmenter"], "model": ["regressor", "classifier"]}.get(role, [role])
+        roles = {"transformer": [role, "augmenter"], "model": ["regressor", "classifier"], "any": ["transformer", "regressor", "classifier"]}.get(role, [role])
         return {"roles": roles, "capabilities": capabilities, "inputs": inputs, "params": params, "library": _library_of(cls), "code": _code_of(found)}
 
     def _make(self, name: str, params: Mapping[str, Any]) -> Any:
         """A new unfitted operator. A number keeps its type: ``max_samples=1.0`` is all rows, and 1 is one row."""
-        if _bare(name).startswith("object.") and _bare(name) not in self._objects:
+        if self._is_gone(name):
             raise RuntimeError(f"`{name}` was made in another session and its recipe has no text for it: pass the recipe again to `nirs4all.run`")
         found = self._find(name)
         own = _defaults(found) if isinstance(found, type) else _params(found) if hasattr(found, "get_params") else {}
@@ -749,6 +765,14 @@ def _params(estimator: Any) -> dict[str, Any]:
         raise ValueError(f"{cls} does not keep its argument {name!r}, so a run cannot copy it. Write self.{name} = {name}") from error
 
 
+def _keeps_its_fit(value: Any) -> bool:
+    """Whether a copy of this object is trained too, as that of a `FrozenEstimator`: its parameters do not make it again."""
+    from sklearn.base import BaseEstimator
+
+    own = getattr(type(value), "__sklearn_clone__", None)
+    return own is not None and own is not BaseEstimator.__sklearn_clone__ and getattr(value, "file", None) is None
+
+
 def _lost(made: Any, held: Any) -> dict[str, Any]:
     """The settings of `held` that `made` does not have. A name that ends in ``_`` comes from a fit."""
     settings = {key: item for key, item in getattr(held, "__dict__", {}).items() if not key.startswith("_") and not key.endswith("_")}
@@ -799,6 +823,8 @@ def _seeded(operator: Any, seed: int, seeded: list[str]) -> Any:
     fits = hasattr(operator, "get_params")
     params = operator.get_params() if fits else vars(operator)
     empty = {key: seed for key, item in params.items() if item is None and key.rpartition("__")[2] in ("random_state", "seed")}
+    trained = [f"{key}__" for key, item in params.items() if _keeps_its_fit(item)]
+    empty = {key: seed for key in empty if not key.startswith(tuple(trained))}
     if empty and (fits or getattr(operator, "shuffle", True)):
         operator.set_params(**empty) if fits else vars(operator).update(empty)
         seeded += empty

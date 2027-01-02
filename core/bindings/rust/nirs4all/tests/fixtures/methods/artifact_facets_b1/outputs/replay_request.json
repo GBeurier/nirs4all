@@ -1,1 +1,0 @@
-{"schema_version":1,"request_id":"predict:b1.calibration.fixture","source_outcome_fingerprint":"d7b97489379c425fc9a8840324e27d574a3a23abc23289e623b0610ea7dc0583","phase":"PREDICT","data_envelope_keys":["model:pls.x"],"output_binding_ids":["output:prediction"],"request_fingerprint":"477c2523664a4a965ebd8eb95eb03e541bd56fc11b72147b57e3308d93a253eb"}

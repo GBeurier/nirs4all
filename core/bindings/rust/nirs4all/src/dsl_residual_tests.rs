@@ -51,8 +51,7 @@ pub(super) fn full_table() -> Value {
 pub(super) fn predict_rows(record: &Value, rows: &[usize]) -> BTreeMap<usize, f64> {
     let ids = rows.iter().copied().map(name).collect::<Vec<_>>();
     let x = rows.iter().copied().map(spectrum).collect::<Vec<_>>();
-    let stored =
-        crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string()).unwrap();
+    let stored = crate::native_pipeline_contract::read_pipeline(&record.to_string()).unwrap();
     let request = json!({"model": stored, "sample_ids": ids, "x": x});
     let replay =
         crate::pipeline_workflow::predict(&request, &library(), "residual-replay").unwrap();

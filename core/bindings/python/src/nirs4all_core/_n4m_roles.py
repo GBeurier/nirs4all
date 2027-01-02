@@ -33,6 +33,7 @@ def _arrays(value: Any) -> Any:
 
 def _inputs(X: Any, ids: Sequence[str] | None, inputs: Mapping[str, Any], *, fit: bool = True) -> dict[str, Any]:
     from numpy import asarray
+
     from . import _native
 
     array = asarray(X)

@@ -3,7 +3,7 @@
 //! module reads the units and gives the weights to the steps that learn. A method without weights
 //! learns when every unit has the same number of rows.
 use super::*;
-use crate::methods_contracts::{N4mManifestMethod, NativePipelineStep};
+use crate::methods_contracts::{MethodStep, N4mManifestMethod};
 use dag_ml_core::{ControllerCapability, NodeKind, SampleRelationSet, INDEPENDENT_UNIT_KEY};
 use serde_json::json;
 
@@ -22,10 +22,7 @@ pub(super) fn weigh_fits(provider: &DatasetPackageMethodsProvider) -> bool {
 }
 
 /// Give the weights of the units to a step that learns from the training rows.
-pub(super) fn weigh_step(
-    method: &N4mManifestMethod,
-    step: &mut NativePipelineStep,
-) -> Result<(), String> {
+pub(super) fn weigh_step(method: &N4mManifestMethod, step: &mut MethodStep) -> Result<(), String> {
     let id = &method.method_id;
     if step.role == "splitter" || !method.learns_rows() {
         return Ok(());
@@ -43,28 +40,6 @@ pub(super) fn weigh_step(
             "`{id}` has a `sample_weight`, and the independent units of the dataset give the weights \
              of its fit: remove `sample_weight`, or `independent_unit_ids`"
         ));
-    }
-    Ok(())
-}
-
-/// Give the weights of the units to a list of steps. The stored recipe names them.
-pub(super) fn weigh_recipe(
-    library: &Path,
-    provider: &DatasetPackageMethodsProvider,
-    steps: &mut [NativePipelineStep],
-) -> Result<(), String> {
-    if !weigh_fits(provider) {
-        return Ok(());
-    }
-    let _runtime =
-        crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
-    let json = n4m::roles::manifest_json().map_err(|e| e.to_string())?;
-    let manifest = crate::methods::N4mManifest::from_json(&json).map_err(|e| e.to_string())?;
-    for step in steps {
-        let mut methods = manifest.methods.iter();
-        if let Some(method) = methods.find(|method| method.method_id == step.method_id) {
-            weigh_step(method, step)?;
-        }
     }
     Ok(())
 }

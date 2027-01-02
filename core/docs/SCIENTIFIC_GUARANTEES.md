@@ -5,9 +5,7 @@ how the scores are computed, how the best model is chosen, what the test rows ar
 used for, and what a saved archive contains.
 
 It applies to the runs that DAG-ML executes. Examples are `nirs4all.run` in Python,
-`nirs4all_run` in R, and `run` in JavaScript and MATLAB/Octave. The
-portable runner (`portable-pipeline-run`) works in a simpler way, described
-[at the end](#the-portable-runner).
+`nirs4all_run` in R, and `run` in JavaScript and MATLAB/Octave.
 
 <!-- Evidence is cited in comments after each statement. Paths starting with
 dag-ml/ are relative to https://github.com/GBeurier/dag-ml, paths starting with
@@ -152,8 +150,8 @@ rows only, and the holdout rows stay out.
 
 After a splitter that makes one single split, such as Kennard-Stone, the refit of a DSL
 recipe uses all training rows. `refit_scope: holdout_train` keeps the reserved rows out of
-the refit. A list of `steps`, the older form of `run`, always keeps them out.
-<!-- probe, 40 rows, test_size 0.25: nirs4all.run with ShuffleSplit(1) or Kennard-Stone fits 30 then 40 rows; the native pipeline with splitters.kennard_stone fits 30 then 30 -->
+the refit.
+<!-- probe, 40 rows, test_size 0.25: nirs4all.run with ShuffleSplit(1) or Kennard-Stone fits 30 then 40 rows -->
 <!-- SRC/runtime/tests/nested_stacking.rs holdout_refit_readers_keep_holdout_rows_out_of_every_refit_fit; nirs4all/docs/source/user_guide/data/loading_data.md "Declare a Validation Holdout" -->
 
 With `refit=False`, or with its equivalent in the other languages, there is no
@@ -237,7 +235,6 @@ takes the predictions of any model with the name of each sample:
   gives a warning with its size, and the guarantee is marked `invalidated`. If you do not
   give them, a warning says that nobody checked it.
 <!-- bindings/rust/nirs4all/tests/conformal_rows.rs calibration_by_sample_keeps_its_promise_and_calibration_by_scan_does_not, each_group_has_its_own_rank, rows_that_trained_the_model_invalidate_the_guarantee -->
-<!-- bindings/rust/nirs4all/tests/methods_artifact_facet_actions.rs owner_derived_context_refuses_physical_and_origin_training_overlap; nirs4all/nirs4all/api/calibrate.py takes arrays without a training record -->
 
 A robustness report (`pipeline_robustness`) measures the model and its intervals on changed
 spectra. With `matched_recalibration` and `structural_refit`, the calibration rows have the same
@@ -245,20 +242,6 @@ change as the evaluated rows, each with its own draw, and the coverage above hol
 `clean_frozen`, the calibration saw unchanged spectra. The report then gives the coverage that
 it measured, and marks the guarantee `invalidated`.
 <!-- Core tests/test_pipeline_robustness.py test_each_mode_against_numpy_and_sklearn, test_noise_is_relative_seeded_and_new_for_each_row -->
-
-## The portable runner
-
-The command `portable-pipeline-run` (`command` in Python, MATLAB/Octave and JavaScript)
-executes a short list of Methods steps, the same way in every language. They use one
-split, for example Kennard-Stone or SPXY, or no split at all.
-
-- With a split, candidates are compared on the reserved rows. That score has chosen
-  the winner, so it is not an independent test score.
-- Without a split, the model is fitted and scored on the same rows. The result says
-  `scope = "training"`.
-- With equal scores, the first candidate wins.
-
-<!-- docs/PARITY.md "Portable execution and split order"; ties: SRC/runtime/single_holdout_tests.rs ordinal_enumeration_ties_and_selected_closure_are_exact, v2_maximizes_native_accuracy_and_keeps_the_first_ordinal_tie -->
 
 ## What the library cannot check
 

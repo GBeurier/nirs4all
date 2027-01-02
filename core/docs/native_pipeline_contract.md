@@ -377,8 +377,10 @@ A number or a boolean is read as its text: `2` and `2.0` are the group `2`.
 - A row without a text, or of a group that has no training row, is refused with its name,
   in training and in prediction. A missing column is refused with the name of the column.
 - Every group must give the same number of columns.
-- A choice inside the branch is refused. Choices after the merge, or between complete
-  recipes, run. A residual model can follow the merge.
+- The list of a group can hold `exclude`, a training augmentation, `concat_transform`,
+  `feature_augmentation` and other branches: each step learns from the rows of its group.
+  `exclude`, an augmentation and `y_processing` need a model at the end of the list.
+- A residual model can follow the merge.
 
 ### Steps for the spectra of another instrument
 
@@ -397,7 +399,7 @@ pipeline:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `preprocessing_spec` | a list of usual corrections | The candidates: steps, lists of steps, or a generator |
+| `preprocessing_spec` | a list of usual corrections | The candidates: steps, lists of steps, or a generator. A step can have a short name: `snv`, `rsnv`, `msc`, `emsc`, `area_norm`, `detrend`, `d1`, `d2`, `savgol`, `savgol_15`, `savgol_d1`, `savgol_d2`, `savgol15_d1`, `gaussian`, `gaussian2`, `haar` or `identity`. `snv>d1` is a chain |
 | `depth`, `keep` | 1, 5 | `depth: 2` also compares chains of two of the `keep` best candidates |
 | `top_k` | 3 | The largest number of chains that go to the recipe, whose folds compare them. The folds see the errors of the model, and the measures of the spectra do not. With 1, the best chain runs alone. A chain that ranks after no step at all does not go to the recipe |
 | `merge` | `false` | Give these `top_k` chains side by side to one model, in place of comparing them |
@@ -444,8 +446,10 @@ recipe. The predictions are joined; `{"merge": "concat"}` after the branch says 
   group in training, or put one model after the merge.
 - For classes, a group whose training rows miss a class gives it the probability zero.
 - `steps` can be an object with one list for each group, each with its own model.
-- Refused: several models for one group, a choice or a search of parameters in the branch,
-  another model before it, and a training augmentation before it.
+- Two models in the list, or after the branch, are two pipelines, each with one model for
+  each group. The model can also stand just after the branch, without a merge.
+- Refused: groups with different numbers of models, a stack, a mean or another step after the
+  models of the groups, and a search of the parameters of the whole recipe (`tuning`).
 
 ### Stacks and final models
 
@@ -612,12 +616,11 @@ The exported schema is `nirs4all.native-pipeline.v2`. Export, load, predict and
 retrain are the same functions as below. `export --input <record> --destination
 model.n4a` writes the run as a `.n4a` file (a name without a suffix gets `.n4a`, and `model.json`
 gets the JSON record), and `load_model --archive model.n4a` gives
-the record back, without the result rows. `inspect_n4a`, `n4a-predict` and `n4a-retrain`
-read this file. The file has the recipe as the user wrote it (`recipe.json`), the scores
+the record back, without the result rows. `inspect_n4a`, `predict` and `retrain` read this file. The file has the recipe as the user wrote it (`recipe.json`), the scores
 and one member for each fitted state. It has no row of the dataset, but it has the
-predictions of the run. `n4a-retrain` runs the recipe again on the new rows, with its
+predictions of the run. `retrain` runs the recipe again on the new rows, with its
 folds and its selection. `--mode transfer` keeps the fitted steps before the model: see
-[native n4a actions](n4a_native_actions.md).
+[models in `.n4a` files](n4a_native_actions.md).
 
 ### The fitted states of a record
 
@@ -815,6 +818,11 @@ sample names, groups, weights, metadata, axis) and blocks (`x`, `y`, the bytes o
   training from the rows of the fit, for `validation_split` or `patience`: with the seed of
   the fit, by class for a classifier, and with the rows of one sample, origin or group on
   the same side. The host receives their positions as `watch`.
+- A network that declares `reads_views` receives with each `fit` the widths of the views of `feature_augmentation`, source
+  by source, in `views`: `[[10, 10, 10]]` for three views of one source. The columns of `x` stand side by side as for any
+  operator, and the network makes its channels from them. It keeps this arrangement in its state, because a prediction has no `views`. A merge and
+  `concat_transform` give one view, and without several views the field is absent.
+- The answer of a `fit` can have a `note`, one sentence for the user. It becomes a warning of the run, said once.
 - The library checks the parameters. Its error stops the run with the step, the fold and
   the text of the library. Parameters that the data refuse take one variant out of a
   comparison, as with Methods.
@@ -1236,21 +1244,6 @@ beeswarm, classifier, host model, stack, mean or a regressor without the request
 
 Dependent origins and groups require explicitly declared folds, as `fold_ids` or as a list. Native IO/DAG validate identity and reject group or origin overlap. Prediction provides explicit fresh sample IDs and executes PREDICT from captured N4ME states without fitting.
 
-Export writes an atomic, non-overwriting JSON file. Its schema is `nirs4all.native-pipeline.v1`, version 2, containing the config, native TrainingOutcome, portable Package V2 and fitted states. The config is checked against signed campaign recipe metadata; package fingerprints, refit artifact families and outcome links are native-validated before load/export/predict. R, Node and MATLAB preserve package JSON bytes so uint64 fingerprints are never rounded through host JSON numbers. This envelope has its own JSON transport; generic Archive V2/V3 export is a separate qualification profile.
-
-The Node API currently requires a native CLI host; it refuses browser execution. Python, R and MATLAB bindings contain no numerical learning implementation. Arbitrary SDK Python estimators and arbitrary DL weights are outside this contract.
+Export to a `.json` name writes the record of the run. Its schema is `nirs4all.native-pipeline.v2`, containing the config, native TrainingOutcome, portable Package V2 and fitted states. The config is checked against signed campaign recipe metadata; package fingerprints, refit artifact families and outcome links are native-validated before load/export/predict. R, Node and MATLAB preserve package JSON bytes so uint64 fingerprints are never rounded through host JSON numbers.
 
 Explicit Methods library paths supplied at training or loading are retained by the in-memory CPU facades for prediction and retraining. A per-call path overrides that runtime. Exported native model JSON contains no host library path; a new host supplies its own runtime when loading.
-
-The new [native n4a actions](n4a_native_actions.md) compose the typed pipeline
-producer into canonical containers on a separate byte-facing path. Only that
-producer adds reserved schema/relation metadata before owner fingerprinting.
-For an admitted numeric IO-backed canonical record that mixes train and test
-rows, the complete record is stored unchanged while training, folds, selection
-and refit use only the train rows; held-out rows serve prediction only. This is
-the admitted canonical contract; qualification stays per profile, operation,
-artifact and platform. This transport path scopes the record by the same
-contract or refuses it, and no further claim is made for it. See
-[native n4a actions](n4a_native_actions.md).
-The existing `nirs4all.native-pipeline.v1` request/transport path is retained;
-byte-equivalence and runtime qualification remain explicit controller gates.

@@ -9,10 +9,10 @@ route: native
 data: data/native_dense_14x3.json
 operations: [fit]
 recipe:
-  steps:
-    - {method_id: preprocessing.scaling.standard_scale, role: transformer}
-    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: true}}
-  candidates: [{alhpa: 4.0}]
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: 'n4m:preprocessing.scaling.standard_scale'}
+    - {model: {class: 'n4m:models.regularized.ridge', params: {alpha: 1.0, scale_x: true, alhpa: 4.0}}}
 # nirs4all-core 0.10.0 refuses with the same text.
 expect:
   outcome: {refused: "alhpa"}

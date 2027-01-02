@@ -10,7 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from . import _states
-from ._native_multimodal import NativeMultimodal
+from ._exported_model import unpickled
 from ._native_pipeline import (
     NativePipeline,
     _cells,
@@ -19,7 +19,6 @@ from ._native_pipeline import (
     _library,
     _record,
     _rows,
-    _unpickled,
     _warned,
 )
 from ._step_rows import StepRows, step_rows
@@ -70,7 +69,7 @@ class FittedModel:
         """See `NativePipeline.fitted_step`."""
         from ._native import host_step_state
 
-        return _unpickled(host_step_state(self._archive, node))
+        return unpickled(host_step_state(self._archive, node))
 
     def _ask(self, ask: Callable[..., str], rows: dict[str, Any]) -> dict[str, Any]:
         library = _library(self._methods_library_path)
@@ -81,13 +80,11 @@ class FittedModel:
         return retrain_model(self, data, random_state=random_state)
 
 
-def load_model(path: str | Path, *, methods_library_path: str | Path | None = None, host: Any = None) -> NativePipeline | NativeMultimodal | FittedModel:
-    """Open a run, a multimodal model or a single fit by its content."""
+def load_model(path: str | Path, *, methods_library_path: str | Path | None = None, host: Any = None) -> NativePipeline | FittedModel:
+    """Open a run or a single fit by its content."""
     record = _invoke(None, "load_model", None, archive=Path(path).resolve())
     if record.get("kind") == "fit":
         return FittedModel(Path(path).read_bytes(), methods_library_path, host)
-    if "target_models" in record:
-        return NativeMultimodal(record, methods_library_path=methods_library_path)
     return NativePipeline(record, methods_library_path=methods_library_path, host=host)
 
 

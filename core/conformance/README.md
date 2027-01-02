@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave, JavaScript and Rust.
 This folder holds the tests that prove it, once for all five SDKs.
 
-- **`scenarios/`**: 318 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 272 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`functions/choices.json`** checks the operator and scores of the final AOM-PLS
   fit against a direct Methods fit in Python, R, Octave and JavaScript.
@@ -14,8 +14,7 @@ This folder holds the tests that prove it, once for all five SDKs.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
   directly, in a pipeline and from its archive. It has its own
   [README](batteries/README.md).
-- **`archives/`**: the files that a release wrote once, and what they must give in
-  every later version. See [Files of earlier releases](#files-of-earlier-releases).
+- **`archives/`**: the exchange of saved files between the installed SDKs.
 - **`tools/`**: the programs that compute the data and the expected values, and
   the negative controls of the verifier.
 
@@ -132,12 +131,9 @@ when hosts word it differently.
 | Route | Public operation |
 | --- | --- |
 | `native` | Native pipeline: folds from the dataset or a splitter, candidates, refit, replay |
-| `native-stack` | The same with stacked models |
-| `native-multimodal` | Several sources, one outcome per target |
 | `native-conformal` | Recipe fit and export, calibration, intervals and their metrics |
 | `native-robustness` | Train on `data`, measure the changes of `query_record` and optionally recalibrate on `calibration`. NumPy and scikit-learn supply the expected fields in `tools/derive_robustness.py` |
 | `conformal-rows` | Calibration and its application to the predictions of any model. `data` holds the rows of both, and `recipe` the options |
-| `portable` | Portable pipeline document on a dense dataset or a dataset record |
 | `fold-cv` | Cross-validation on a fold list given by the user, refit, replay |
 | `dataset-calls` | Call the public functions in `recipe.steps` with arguments in the order of `api.yaml`. Edits supply the next dataset. Reads put named answers in `fit`. The prediction step trains on the edited dataset and puts the validation RMSE in `replay`. |
 | `importance` | Fit one PLS component on orthogonal columns and compare coefficients, VIP and selectivity ratios with their formulas. |
@@ -211,8 +207,10 @@ For each `<out>/<id>/plan.json` the launcher writes `<out>/<id>/<host>.observati
 - `native-conformal` puts `calibration`, `prediction`, `metrics` and
   `reversed_truth_refusal` in `fit`.
 - `native-robustness` puts the complete report in `fit`. Each key of its anchor is a JSON pointer into that report. With `callback`, the predictor returns its call count for each row. With `reversed`, it returns sample IDs in reverse order.
-- `archive` puts one answer per operation in `fit`: see
-  [Files of earlier releases](#files-of-earlier-releases).
+- `archive` opens a file that another host wrote and predicts with it. `fit` is
+  `{"open": {"status", "value"}, "predict": ...}`, with `message` instead of `value` for a
+  refusal. Every reader inspects a model with Python operators. Without a Python host, its
+  prediction must explain which host the model needs.
 - `fold-cv` has no owner document on every host. `fit` is `{"folds": [{"fold_id",
   "sample_ids", "values"}], "average": {"sample_ids", "values"}, "rmse"}` and
   `replay` is `{"sample_ids", "values"}`. Write `null` for what the SDK does not return.
@@ -225,36 +223,9 @@ repository, is the shortest one to copy.
 
 ## Exchange between installed clients
 
-Run [the exchange](../tests/parity/workflows/README.md) before release. It uses
-the scenario plans to write fresh files and the archive route below to read
-each file with Python, R, Octave and Node.
-
-## Files of earlier releases
-
-Archives and workspaces written by release 1.11 must open, predict the same and
-allow a retrain in every later version. `archives/<version>/` holds such files:
-a recipe, native models, a role envelope, an experiment, models of the Python SDK
-and a workspace. `expected.json` lists the cases and records, for each one, the
-inventory, the scores, the predictions, and the predictions after a retrain on
-other labels. Never rewrite a version folder. A new release may add its own.
-
-The published packages of the release write the folder with one command, and
-`run_host.sh` then runs its cases with the scenarios, as `archive.<version>.<case>`:
-
-```sh
-python conformance/archives/generate.py conformance/archives/<version>
-SCENARIOS='archive.*' <run.sh of a host> <out>
-```
-
-- `NIRS4ALL_CORE_CLI`, `NIRS4ALL_DAGML_CLI` and `N4M_LIBRARY_PATH` are set as above.
-  `generate.py` also needs PyTorch and the launcher of the `nirs4all` checkout.
-- `archives/check.py` copies the files into `<out>`, then judges every host against
-  `expected.json`. Without a version folder it prints `SKIP`.
-- The launcher answers `{"open": {"status", "value"}, "predict": ..., "retrain": ...}`
-  in `fit`, with `message` instead of `value` for a refusal. A case whose `needs`
-  are not installed has the status `skipped`.
-- All readers must inspect a Python model. With no Python host, prediction and
-  retraining must explain which host the model needs.
+Run `python conformance/archives/exchange.py` from `core/` before a release
+([settings](../tests/parity/workflows/README.md)). Python, R, Octave and Node write the
+files of some scenarios, and each one reads all of them with the route `archive`.
 
 ## Recipes on arrays
 
@@ -302,33 +273,24 @@ A training row without a target takes no part in a run. With
 The launcher reads each fold, the average and its score from the results of the run,
 then predicts with the exported model.
 
-## Seeded augmentation follows the order of the rows
+## Seeded augmentation
 
-An augmenter draws its random numbers row after row, in the order in which the split
-lists the training rows. The same samples in another order therefore get other noise,
-and the fitted model changes, with the same seed. On
-`native.registry.augment_append`, reversing the rows moves the out-of-fold RMSE from
-0.1815 to 0.1997. Without augmentation the difference is 9e-16.
-
-The three `native.registry.augment_*` anchors fix this order for folds, which keep the
-dataset order. `portable.registry.train_augmentation` fixes it for Kennard-Stone, which
-lists the training rows in the order of their selection. Only training rows draw noise.
-To compare two runs of a seeded augmentation, keep the rows in the same order.
+Each copy has its own draw, which depends on the seed, the step, the sample ID and the number of
+the copy. The same samples in another order therefore get the same copies
+(`native.augmentation.row_order`). Only training rows draw noise.
 
 ## Limits
 
 - The data are small and the hosts run on Linux. Speed, memory and other platforms
   are not tested.
-- `ks_regression_130x2151.json` is the only real dataset. It is the regression sample
-  data of the Python SDK.
 
-## Portable dense regression
+## Neural models in ONNX
 
 Run `python conformance/archives/neural.py` from the Core checkout. This
 optional integration test uses the Python SDK with PyTorch, scikit-learn,
 ONNX and ONNX Runtime, the installed R package and jsonlite, Octave, Node
-with the built WASM binding and onnxruntime-web, and the Rust CLI built
-with `--features onnx-runtime`. Set `N4M_LIBRARY_PATH` for the training run,
+with the built WASM binding and onnxruntime-web, and the Rust
+CLI. Set `N4M_LIBRARY_PATH` for the training run,
 `NIRS4ALL_CORE_CLI` to the CLI and `ORT_DYLIB_PATH` to the absolute path of
 the trusted ONNX Runtime shared library. The readers need no training data.
 For installed clients, set `NODE_CLIENT` to a disposable npm project containing

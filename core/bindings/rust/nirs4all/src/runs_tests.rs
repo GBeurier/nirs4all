@@ -69,6 +69,39 @@ fn each_recipe_runs_on_each_dataset_and_one_ranking_holds_them_all() {
     assert_eq!((report.len(), best(&report)), (4, best(&ranked)));
 }
 
+/// Lists that share out the steps of one recipe are not recipes that a run can compare.
+#[test]
+fn a_recipe_without_a_model_does_not_run_beside_one_that_has_a_model() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let (scale, model) = (
+        json!([{"class": SCALE}]),
+        json!(["n4m:models.regularized.ridge"]),
+    );
+    let of = |lists: Value| run(json!({"datasets": [{"dataset": data()}], "pipeline": lists}));
+    for (lists, own) in [
+        (
+            json!([scale, model]),
+            "This one has a model, and a recipe before it has none",
+        ),
+        (
+            json!([model, scale]),
+            "This one has no model, and a recipe before it has one",
+        ),
+    ] {
+        let error = of(lists).unwrap_err();
+        assert!(error.unsupported && error.message.contains(own), "{error}");
+        assert!(error.message.contains("pipelines[1]"), "{error}");
+        assert!(
+            error.message.contains("`[scaler, splitter, model]`"),
+            "{error}"
+        );
+    }
+    let runs = of(json!([scale, scale])).unwrap();
+    assert_eq!(runs["runs"].as_array().unwrap().len(), 2);
+}
+
 #[test]
 fn datasets_of_one_name_have_two_names_in_the_results() {
     if !crate::methods::test_runtime::available() {

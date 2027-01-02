@@ -23,11 +23,8 @@
 //!
 //! This is the only role surface of the crate in both Methods runtime modes
 //! (see `docs/METHODS_RUNTIME.md`). With the default `methods-dynamic` feature
-//! the runtime is selected with `n4m::configure_library` or `N4M_LIBRARY_PATH`;
-//! a process fixes a single libn4m file, so a process that also replays
-//! Archive V2 selects it once through
-//! [`crate::preflight_methods_archive_v2_library`], whose attested snapshot
-//! then serves both the role recipes and the replay. With `methods-linked` the
+//! the runtime is selected with `n4m::configure_library` or `N4M_LIBRARY_PATH`,
+//! and a process keeps a single libn4m file. With `methods-linked` the
 //! system loader maps libn4m before `main`: nothing is selected, opened or
 //! copied, and [`crate::methods_runtime_attestation`] reports the mapped image.
 
@@ -83,14 +80,14 @@ const OPERATION_OUTPUTS: &[(&str, &str)] = &[
 pub fn resolve_n4m_role(class_name: &str) -> Result<MethodInfo, String> {
     let method_id = n4m_role_method_id(class_name)
         .ok_or_else(|| format!("'{class_name}' is not an n4m:<method id> token"))?;
-    crate::native_methods_replay::select_methods_library()?;
+    crate::methods_library::select_methods_library()?;
     roles::method_info(method_id)
         .map_err(|error| format!("unknown n4m role token '{class_name}': {error}"))
 }
 
 /// Recipe steps the native manifest offers, in catalog order.
 pub fn n4m_role_capabilities() -> Result<Value, String> {
-    crate::native_methods_replay::select_methods_library()?;
+    crate::methods_library::select_methods_library()?;
     let manifest: Value = serde_json::from_str(&roles::manifest_json().map_err(native)?)
         .map_err(|error| error.to_string())?;
     manifest_role_capabilities(&manifest)
@@ -319,7 +316,7 @@ fn param_value(kind: ParamType, value: &Value) -> Option<ParamValue> {
 
 /// A context on the library of the runs: a direct call may be the first one of the process.
 fn context() -> Result<Context, String> {
-    crate::native_methods_replay::select_methods_library()?;
+    crate::methods_library::select_methods_library()?;
     Context::new().map_err(native)
 }
 
@@ -681,16 +678,6 @@ impl N4mRolePipeline {
         Self::fitted(recipe, pipeline, class_names)
     }
 
-    /// Serialize already authorized N4ME states without fitting on replay data.
-    pub(crate) fn from_refit_states(recipe: &Value, states: &[&[u8]]) -> Result<Value, String> {
-        let ctx = context()?;
-        let mut pipeline = role_pipeline(&ctx, recipe)?;
-        pipeline.import_states(&ctx, states).map_err(native)?;
-        // Each state already crossed the controller's retention check.
-        let fitted = Self::fitted(recipe, pipeline, None)?;
-        serde_json::from_str(&fitted.to_json(true)?).map_err(|e| e.to_string())
-    }
-
     /// Read a version 8 envelope and rebuild its fitted pipeline from the
     /// N4ME states.
     pub fn from_json(text: &str) -> Result<Self, String> {
@@ -843,11 +830,10 @@ mod tests {
     pub(super) fn configured() -> bool {
         match std::env::var("NIRS4ALL_METHODS_LIB") {
             Ok(path) => {
-                // Share the attested process identity of the Archive V2 tests
-                // that run in this binary instead of a second libn4m file.
-                crate::native_methods_replay::configure_methods_runtime_for_source(
-                    std::path::Path::new(&path),
-                )
+                // The tests of this binary share one libn4m file.
+                crate::methods_library::configure_methods_runtime_for_source(std::path::Path::new(
+                    &path,
+                ))
                 .expect("NIRS4ALL_METHODS_LIB must name libn4m");
                 true
             }
@@ -1140,8 +1126,6 @@ mod tests {
         .unwrap();
         assert_eq!(refit.feature_names(), Some(names.as_slice()));
         let predicted = values(refit.predict(&x_test, m, Some(&refs(&names))).unwrap());
-        // Fresh fitting has an owner-versioned oracle; the stored historical
-        // envelope above must continue replaying against its original bytes.
         let fresh = super::tests::fixture(include_str!(
             "../tests/parity/expected/n4m_roles_v8_named_refit_methods139.json"
         ));
@@ -1778,9 +1762,6 @@ mod tests {
         );
         let error = crate::load_pipeline_definition_str(r#"["n4m:not.a.method"]"#).unwrap_err();
         assert!(error.contains("n4m:not.a.method"), "{error}");
-        assert!(crate::parse_execution_plan(&definition)
-            .unwrap_err()
-            .contains("$.pipeline[0]: object required"));
 
         let capabilities = n4m_role_capabilities().unwrap();
         let cppls = capabilities

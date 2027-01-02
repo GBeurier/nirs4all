@@ -70,9 +70,6 @@ impl Params {
         );
         Ok(())
     }
-    pub fn set_double(&mut self, key: &str, value: f64) -> Transport<()> {
-        self.set(key, &ParamValue::Double(value))
-    }
     pub fn set_int(&mut self, key: &str, value: i64) -> Transport<()> {
         self.set(key, &ParamValue::Int(value))
     }
@@ -285,36 +282,6 @@ impl RolePipeline {
             features: JsValue::UNDEFINED,
         })
     }
-    pub fn set_feature_names(&mut self, _: &Context, names: &[&str]) -> Transport<()> {
-        self.features = feature_names(Some(names));
-        Ok(())
-    }
-    pub fn fit(&mut self, _: &Context, i: &FitInputs) -> Transport<()> {
-        call(
-            "roleFit",
-            &[
-                self.model.clone(),
-                i.0.into(),
-                i.1.clone().into(),
-                self.features.clone(),
-            ],
-        )?;
-        Ok(())
-    }
-    pub fn export_states(&self, _: &Context, allow: bool) -> Transport<Vec<Vec<u8>>> {
-        let states = call("roleExport", &[self.model.clone(), allow.into()])?
-            .dyn_into::<Array>()
-            .map_err(|_| "expected Methods pipeline states")?;
-        states
-            .iter()
-            .map(|state| {
-                state
-                    .dyn_into::<Uint8Array>()
-                    .map(|bytes| bytes.to_vec())
-                    .map_err(|_| "expected Methods state bytes".into())
-            })
-            .collect()
-    }
     pub fn import_states(&mut self, _: &Context, states: &[&[u8]]) -> Transport<()> {
         // Only stateful steps emit bytes. Methods owns the step-to-state mapping.
         let states = states
@@ -327,26 +294,6 @@ impl RolePipeline {
         )?;
         let old = std::mem::replace(&mut self.model, model);
         call("dispose", &[old]).map(|_| ())
-    }
-    pub fn predict(&self, _: &Context, x: MatrixRef, names: Option<&[&str]>) -> Transport<Matrix> {
-        matrix(call(
-            "rolePredict",
-            &[self.model.clone(), x.into(), feature_names(names)],
-        )?)
-    }
-    pub fn predict_labels(
-        &self,
-        _: &Context,
-        x: MatrixRef,
-        names: Option<&[&str]>,
-    ) -> Transport<Vec<i64>> {
-        decode(call(
-            "roleLabels",
-            &[self.model.clone(), x.into(), feature_names(names)],
-        )?)
-    }
-    pub fn classes(&self) -> Transport<Vec<i64>> {
-        decode(call("classes", std::slice::from_ref(&self.model))?)
     }
     pub fn input_affine_coefficients(&self, _: &Context) -> Transport<(Matrix, Vec<f64>)> {
         let form: Array =

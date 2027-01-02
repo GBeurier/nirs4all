@@ -1,6 +1,6 @@
 //! Page entire native rows. Physical row numbers locate blocks within one
 //! immutable result file, never samples or targets across runs.
-use super::{digest, experiment, identifier, is_experiment, lookup, Result};
+use super::{digest, experiment, identifier, known_run, lookup, Result};
 use crate::results_read::Filters;
 use dag_ml_results::{NativePredictionRow, NativeResultsView};
 use rusqlite::Connection;
@@ -101,9 +101,7 @@ impl Query {
                 return Err("duplicate_prediction_run".into());
             }
             let entry = lookup(&db, id, "run")?;
-            if !is_experiment(&entry)? {
-                return Err(format!("unsupported_prediction_profile: {id}").into());
-            }
+            known_run(&entry)?;
             if entry["run_id"] != *id {
                 return Err("run_identity_mismatch".into());
             }

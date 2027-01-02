@@ -17,46 +17,24 @@ include = [
     "LICENSES/CECILL-2.1.txt",
     "LICENSES/AGPL-3.0-or-later.txt",
     "src/**/*.rs",
-    "src/r_provider_probe.R",
-    "src/r_provider_resolve.R",
     "tests/fixtures/methods/**",
-    "tests/methods_*.rs",
     "tests/support/methods.rs",
     "tests/n4a_container.rs",
     "tests/n4a_owner_roundtrip.rs",
     "tests/n4a_owned.rs",
     "tests/n4a_owner_semantic.rs",
-    "tests/n4a_owner_native_predict.rs",
-    "tests/n4a_owner_calibrate.rs",
-    "tests/n4a_owner_portable.rs",
-    "tests/n4a_wasm_exchange.rs",
     "tests/n4a_exchange.rs",
-    "tests/later_files.rs",
     "tests/readme_examples.rs",
-    "tests/n4a_cli.rs",
     "tests/n4a_unbounded.rs",
     "tests/charts.rs",
     "tests/procedure_charts.rs",
     "tests/fixtures/procedure_charts_v1/**",
-    "tests/fixtures/n4a_native_actions_v1/**",
     "tests/parity/fixtures/n4a_v1/**",
-    "tests/parity/fixtures/model_1_10.n4a",
     "tests/parity/fixtures/n4a_host_opaque_v1/**",
     "tests/parity/fixtures/workspace_snapshot_v2/**",
-    "tests/parity/fixtures/portable_kennard_stone_snv_pls.json",
-    "tests/parity/fixtures/portable_kennard_stone_snv_pls.yaml",
-    "tests/parity/fixtures/portable_methods_pipeline.json",
-    "tests/parity/fixtures/portable_methods_pipeline.yaml",
-    "tests/parity/fixtures/portable_savgol_pls.json",
-    "tests/parity/fixtures/portable_savgol_pls.yaml",
-    "tests/parity/fixtures/portable_snv_pls.json",
-    "tests/parity/fixtures/portable_snv_pls.yaml",
-    "tests/parity/fixtures/execution_contract_cases.json",
     "tests/parity/fixtures/n4m_roles_v8_python_trained.json",
     "tests/parity/fixtures/n4m_roles_v8_python_named.json",
     "tests/parity/fixtures/n4m_role_pipeline_methods.json",
-    "tests/parity/expected/portable_python_oracle.json",
-    "tests/parity/expected/portable_split_order.json",
     "tests/parity/expected/n4m_roles_v8_named_refit_methods139.json",
     "tests/parity/expected/n4m_roles_methods110.json",
 ]
@@ -82,8 +60,9 @@ harness = false
 # feature. Enabling it only un-gates the `datasets` upstream surface in this
 # crate; it pulls in NO extra compiled dependency (the Rust binding delegates to
 # the datasets host at runtime, it never vendors the datasets crate).
-default = ["methods-dynamic"]
+default = ["methods-dynamic", "onnx-runtime"]
 onnx-linear = ["dag_ml_core/onnx-linear"]
+# ONNX Runtime is loaded at the first `.onnx`, and no build or start needs it.
 onnx-runtime = ["onnx-linear", "dep:ort"]
 datasets = []
 # Methods runtime: exactly one of the next two features. n4m 0.8 stops the build
@@ -105,8 +84,8 @@ crc32fast = "1.5"
 dag_ml_crate = { package = "dag-ml", version = "0.13" }
 dag_ml_core = { package = "dag-ml-core", version = "0.13.1" }
 dag_ml_results = { package = "dag-ml-results", version = "0.13" }
-dag_ml_data_crate = { package = "dag-ml-data", version = "0.4" }
-dag_ml_data_provider_crate = { package = "dag-ml-data-provider", version = "0.4" }
+dag_ml_data_crate = { package = "dag-ml-data", version = "0.5" }
+dag_ml_data_provider_crate = { package = "dag-ml-data-provider", version = "0.5" }
 # Draws the charts (src/charts/draw.rs only).
 kuva = { version = "0.6", features = ["png"] }
 libloading = { version = "0.8", optional = true }

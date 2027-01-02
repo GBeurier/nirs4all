@@ -1,10 +1,11 @@
 //! Charts of a public dataset record: spectra, folds and targets.
 use std::collections::{BTreeMap, BTreeSet};
 
+use dag_ml_core::{DslChartColor, DslChartOptions, DslChartRows};
 use nirs4all_io_core::public_dataset::normalize_dataset;
 use serde_json::{json, Value};
 
-use super::numbers::{bins, principal_plane, summary, Summary};
+use super::numbers::{bins, principal_places, summary, Summary};
 use super::*;
 
 /// Samples with the value that gives their colour. A class is its index in `classes`.
@@ -16,8 +17,8 @@ pub(super) struct Samples {
     pub partitions: Vec<String>,
     pub label: String,
     fold_ids: Vec<String>,
-    /// Rows that an `exclude` step removed.
-    pub removed: BTreeSet<usize>,
+    /// Rows that an `exclude` step removed, with the names of its filters.
+    pub removed: BTreeMap<usize, String>,
     /// The operator that made each copy.
     pub copies: BTreeMap<usize, String>,
     /// What the steps before a chart change in the training rows, by fold. The final fit has no
@@ -100,6 +101,7 @@ impl Block {
                 x: self.x.clone(),
                 y,
                 dashed: false,
+                opacity: None,
             },
             color,
             names: rows.iter().map(|row| samples.ids[*row].clone()).collect(),
@@ -141,7 +143,7 @@ fn blocks(tables: &[Table]) -> Result<Vec<(&Table, &Block)>> {
 /// A run has already read the dataset. Its fold chart only needs the rows and their colours.
 pub(super) fn samples(record: &Value, by: Option<&str>, chart: &str) -> Result<Samples> {
     let data = &record["dataset"];
-    let cells: Vec<Value> = match by {
+    let mut cells: Vec<Value> = match by {
         Some(column) => {
             let cells = data["metadata"][column].as_array();
             let cells = cells.ok_or_else(|| format!("no metadata column `{column}`"))?;
@@ -167,8 +169,14 @@ pub(super) fn samples(record: &Value, by: Option<&str>, chart: &str) -> Result<S
             cells.map(cell).collect()
         }
     };
+    let mut by = by;
     if cells.is_empty() || (chart != "folds" && cells.iter().all(Value::is_null)) {
-        return Err("this chart needs a dataset with targets".into());
+        if matches!(chart, "folds" | "targets") {
+            return Err("this chart needs a dataset with targets".into());
+        }
+        // Without targets the lines of the spectra have one colour.
+        cells = vec![json!("samples"); items(&data["sample_ids"]).len()];
+        by = Some("samples");
     }
     let mut levels: Vec<Value> = Vec::new();
     let task = data["task_type"].as_str().unwrap_or_default();
@@ -200,7 +208,7 @@ pub(super) fn samples(record: &Value, by: Option<&str>, chart: &str) -> Result<S
         partitions: strings(&data["partitions"]["values"]),
         label: by.map(str::to_owned).or(target).unwrap_or("y".into()),
         fold_ids: strings(&record["fold_ids"]),
-        removed: BTreeSet::new(),
+        removed: BTreeMap::new(),
         copies: BTreeMap::new(),
         changes: BTreeMap::new(),
     })
@@ -360,6 +368,17 @@ impl Samples {
         sets.collect()
     }
 
+    /// The sets of `colored`, then the rows without a target.
+    fn by_target(&self, rows: &[usize]) -> Vec<(Vec<usize>, Color)> {
+        let known = rows.partition_point(|&row| self.values[row].is_finite());
+        let mut sets = self.colored(&rows[..known]);
+        if known < rows.len() {
+            let missing = Color::Category("Missing target".into());
+            sets.push((rows[known..].to_vec(), missing));
+        }
+        sets
+    }
+
     /// The name and the training and validation rows of each fold: those of the run, or those of
     /// the dataset.
     fn folds(&self, declared: &Value) -> Vec<(String, [Vec<usize>; 2])> {
@@ -401,7 +420,7 @@ pub(super) fn spectra(tables: &[Table], partition: Option<&str>, highlight: bool
     for (table, block) in blocks(tables)? {
         let samples = &table.samples;
         let rows = samples.rows(partition);
-        let apart = |row: &usize| highlight && samples.removed.contains(row);
+        let apart = |row: &usize| highlight && samples.removed.contains_key(row);
         let (removed, kept): (Vec<usize>, Vec<_>) = rows.iter().partition(|row| apart(row));
         let kept = samples.colored(&kept).into_iter();
         let mut series =
@@ -463,6 +482,7 @@ pub(super) fn spectral_distribution(tables: &[Table], folds: &Value) -> Result<C
                     x: block.x.clone(),
                     y: vec![of(|s| s.mean)],
                     dashed: false,
+                    opacity: None,
                 };
                 series.push(series_of(mean, name));
             }
@@ -483,29 +503,48 @@ fn series_of(marks: Marks, color: &str) -> Series {
     series(marks, color, vec![])
 }
 
-/// At most 50 of these rows, at equal distances.
-fn some(rows: Vec<usize>) -> Vec<usize> {
-    let step = rows.len().div_ceil(50).max(1);
-    rows.into_iter().step_by(step).collect()
+/// At most `most` of these rows, at equal distances, and their number: `22 copies`, or
+/// `50 of 220 copies shown`.
+fn some(rows: &[usize], most: usize, kind: &str) -> (Vec<usize>, String) {
+    let count = rows.len();
+    if count <= most {
+        return (rows.to_vec(), format!("{count} {kind}"));
+    }
+    let shown = (0..most).map(|at| rows[at * count / most]).collect();
+    (shown, format!("{most} of {count} {kind} shown"))
 }
 
 /// The training spectra and their copies. With `details`, each operator has its panel.
-pub(super) fn augmentation(tables: &[Table], details: bool) -> Result<Chart> {
+pub(super) fn augmentation(
+    tables: &[Table],
+    details: bool,
+    options: &DslChartOptions,
+) -> Result<Chart> {
+    let most = options.max_samples.unwrap_or(50);
     let mut panels = Vec::new();
     for (table, block) in blocks(tables)? {
         let (samples, name) = (&table.samples, table.name(block));
         let copy = |row: &usize| samples.copies.contains_key(row);
         let train = samples.rows(Some("train")).into_iter();
         let (copies, originals): (Vec<_>, Vec<_>) = train.partition(copy);
-        let count = originals.len();
-        let title = format!("{name} ({count} originals, {} copies)", copies.len());
-        let first = |color: &str| {
-            let rows = some(originals.clone());
-            block.lines(samples, &rows, Color::Category(color.into()))
+        let lines = |rows: &[usize], color: &str, own: Option<f64>| {
+            let mut series = block.lines(samples, rows, Color::Category(color.into()));
+            if let Marks::Lines { opacity, .. } = &mut series.marks {
+                *opacity = own;
+            }
+            series
+        };
+        let kind = if details { "samples" } else { "originals" };
+        let (shown, counted) = some(&originals, most, kind);
+        let first = lines(&shown, "original", options.alpha_original);
+        let copied = |rows: &[usize]| {
+            let (shown, counted) = some(rows, most, "copies");
+            (lines(&shown, "copy", options.alpha_augmented), counted)
         };
         if !details {
-            let copies = block.lines(samples, &some(copies), Color::Category("copy".into()));
-            panels.push(block.panel(title, vec![first("original"), copies], None));
+            let (copies, copied) = copied(&copies);
+            let title = format!("{name} ({counted}, {copied})");
+            panels.push(block.panel(title, vec![first, copies], None));
             continue;
         }
         let mut operators: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
@@ -515,13 +554,13 @@ pub(super) fn augmentation(tables: &[Table], details: bool) -> Result<Chart> {
                 .or_default()
                 .push(row);
         }
-        let title = format!("{name} originals ({count} samples)");
-        panels.push(block.panel(title, vec![first("original")], None));
+        let title = format!("{name} originals ({counted})");
+        panels.push(block.panel(title, vec![first.clone()], None));
         for (operator, rows) in operators {
             let short = operator.rsplit(['.', ':']).next().unwrap_or(operator);
-            let title = format!("{name} {short} ({} copies)", rows.len());
-            let copies = block.lines(samples, &some(rows), Color::Category("copy".into()));
-            panels.push(block.panel(title, vec![first("original"), copies], None));
+            let (copies, copied) = copied(&rows);
+            let title = format!("{name} {short} ({copied})");
+            panels.push(block.panel(title, vec![first.clone(), copies], None));
         }
     }
     let columns = if panels.len() == 4 {
@@ -536,50 +575,114 @@ pub(super) fn augmentation(tables: &[Table], details: bool) -> Result<Chart> {
     ))
 }
 
-/// The training rows in the plane of their first two principal components: those that the
-/// `exclude` steps keep, and those that they remove.
-pub(super) fn exclusion(tables: &[Table]) -> Result<Chart> {
+/// The training rows on their first principal components: those that the `exclude` steps keep,
+/// and those that they remove. Three components give three planes.
+pub(super) fn exclusion(tables: &[Table], options: &DslChartOptions) -> Result<Chart> {
+    let color = options.color_by.unwrap_or(DslChartColor::Status);
+    let components = options.n_components.unwrap_or(2);
+    let planes: &[[usize; 2]] = match components {
+        2 => &[[0, 1]],
+        _ => &[[0, 1], [0, 2], [1, 2]],
+    };
     let mut panels = Vec::new();
     for table in tables {
         let samples = &table.samples;
         blocks(std::slice::from_ref(table))?;
-        let trains =
-            |row: &usize| samples.partition(*row) == "train" || samples.removed.contains(row);
-        let rows = (0..samples.ids.len()).filter(trains).collect::<Vec<_>>();
+        let (test, train): (Vec<_>, Vec<_>) = (0..samples.ids.len())
+            .filter(|row| {
+                ["train", "test"].contains(&samples.partition(*row))
+                    || samples.removed.contains_key(row)
+            })
+            .partition(|row| {
+                samples.partition(*row) == "test" && !samples.removed.contains_key(row)
+            });
+        let test = match options.partition {
+            Some(DslChartRows::All) => test,
+            _ => Vec::new(),
+        };
+        let rows = [&train[..], &test].concat();
         let cells = rows
             .iter()
             .flat_map(|row| table.blocks.iter().flat_map(|b| &b.rows[*row]));
         let cells = cells.map(|cell| cell.ok_or("this chart needs spectra without missing values"));
         let cells = cells.collect::<std::result::Result<Vec<_>, _>>()?;
-        let (scores, shares) = principal_plane(&cells, rows.len())?;
-        let points = |removed: bool, color: &str| {
-            let own = rows.iter().zip(&scores);
-            let own = own.filter(|(row, _)| samples.removed.contains(row) == removed);
-            let (own, places): (Vec<&usize>, Vec<&[f64; 2]>) = own.unzip();
-            let (x, y) = places.into_iter().map(|[x, y]| (*x, *y)).unzip();
-            let names = own.iter().map(|row| samples.ids[**row].clone()).collect();
-            series(Marks::Points { x, y }, color, names)
-        };
-        let removed = samples.removed.len();
-        let share = 100.0 * removed as f64 / rows.len() as f64;
+        let (places, shares) = principal_places(&cells, rows.len(), components)?;
+        let places = rows.iter().copied().zip(places).collect::<BTreeMap<_, _>>();
+
+        let (removed, kept): (Vec<_>, Vec<_>) = train
+            .iter()
+            .copied()
+            .partition(|row| samples.removed.contains_key(row));
+        let named = |name: &str| Color::Category(name.into());
+        let mut sets = Vec::new();
+        match color {
+            DslChartColor::Status => {
+                sets.push((kept, named("included"), false));
+                sets.push((removed.clone(), named("excluded"), false));
+            }
+            DslChartColor::Reason => {
+                sets.push((kept, named("included"), false));
+                let mut reasons: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+                for row in &removed {
+                    let own = reasons.entry(&samples.removed[row]).or_default();
+                    own.push(*row);
+                }
+                let reasons = reasons.into_iter();
+                sets.extend(reasons.map(|(reason, rows)| (rows, named(reason), false)));
+            }
+            DslChartColor::Y => {
+                for (rows, crossed) in [(kept, false), (removed.clone(), true)] {
+                    let own = samples.by_target(&samples.sort(rows)).into_iter();
+                    sets.extend(own.map(|(rows, color)| (rows, color, crossed)));
+                }
+            }
+        }
+        if !test.is_empty() {
+            sets.push((test.clone(), named("test"), false));
+        }
+
+        let (removed, trained) = (removed.len(), train.len());
+        let share = 100.0 * removed as f64 / trained as f64;
+        let mut title = format!("{removed} of {trained} rows removed ({share:.1} %)");
+        if color == DslChartColor::Y {
+            title += ", shown as crosses";
+        }
+        if !test.is_empty() {
+            title += &format!(", {} test rows", test.len());
+        }
+        let title = Vec::from_iter(table.branch.iter().cloned().chain([title])).join(", ");
         let label = |at: usize| axis(&format!("PC{} ({:.1} %)", at + 1, 100.0 * shares[at]), None);
-        let title = format!("{removed} of {} rows removed ({share:.1} %)", rows.len());
-        panels.push(Panel {
-            title: table
-                .branch
-                .iter()
-                .cloned()
-                .chain([title])
-                .collect::<Vec<_>>()
-                .join(", "),
-            x: label(0),
-            y: label(1),
-            color_scale: None,
-            series: vec![points(false, "included"), points(true, "excluded")],
-        });
+        for [across, up] in planes {
+            let points = |(rows, color, crossed): &(Vec<usize>, Color, bool)| {
+                let along = |at: usize| rows.iter().map(|row| places[row][at]).collect();
+                Series {
+                    marks: Marks::Points {
+                        x: along(*across),
+                        y: along(*up),
+                        crossed: *crossed,
+                    },
+                    color: color.clone(),
+                    names: rows.iter().map(|row| samples.ids[*row].clone()).collect(),
+                }
+            };
+            panels.push(Panel {
+                title: title.clone(),
+                x: label(*across),
+                y: label(*up),
+                color_scale: match color {
+                    DslChartColor::Y => samples.color_scale(),
+                    _ => None,
+                },
+                series: sets.iter().map(points).collect(),
+            });
+        }
     }
     let columns = panels.len().min(3);
-    Ok(figure("Rows removed by `exclude`".into(), columns, panels))
+    let title = options.title.clone();
+    let title = title.unwrap_or_else(|| "Rows removed by `exclude`".into());
+    let mut chart = figure(title, columns, panels);
+    chart.hide_legend = options.show_legend == Some(false);
+    Ok(chart)
 }
 
 pub(super) fn folds(mut samples: Samples, folds: &Value) -> Result<Chart> {
@@ -626,15 +729,7 @@ fn stacks(samples: &Samples, label: &str, title: String, bars: Vec<(String, Vec<
     let mut series = Vec::new();
     for (at, (_, rows)) in bars.iter().enumerate() {
         let mut from = 0;
-        let known = rows.partition_point(|&row| samples.values[row].is_finite());
-        let mut sets = samples.colored(&rows[..known]);
-        if known < rows.len() {
-            sets.push((
-                rows[known..].to_vec(),
-                Color::Category("Missing target".into()),
-            ));
-        }
-        for (rows, color) in sets {
+        for (rows, color) in samples.by_target(rows) {
             let marks = Marks::Bars {
                 x: vec![at as f64; rows.len()],
                 width: 0.9,

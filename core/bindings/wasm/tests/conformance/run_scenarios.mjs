@@ -37,12 +37,12 @@ function fromFiles(path, options) {
   return n4a.dataset(basename(path), null, { ...options, files });
 }
 
-/** A file of an earlier release: each operation answers or refuses. */
-async function savedFile(plan, work) {
+/** A file that another host wrote: each operation answers or refuses. */
+async function savedFile(plan) {
   const fit = {};
   for (const name of plan.operations) {
     try {
-      fit[name] = { status: 'ok', value: await savedOperation(name, plan, work) };
+      fit[name] = { status: 'ok', value: await savedOperation(name, plan) };
     } catch (error) {
       fit[name] = { status: 'refused', message: String(error?.message ?? error) };
     }
@@ -50,48 +50,16 @@ async function savedFile(plan, work) {
   return { fit };
 }
 
-async function savedOperation(name, { kind, file, data, query, run_id, sha256 }, work) {
-  const path = (suffix) => join(work, `${host}.${suffix}`);
-  if (['recipe', 'canonical'].includes(kind)) {
-    if (name === 'open') return owner(await n4a.inspect_n4a(file));
-    if (kind === 'recipe') {
-      await n4a.command('n4a-read', { archive: file, directory: path('members'), artifact: 'recipe' });
-      const [member] = readdirSync(path('members')).filter((one) => one.startsWith('member'));
-      return portable(exact(read(join(path('members'), member))), exact(read(data)));
-    }
-    const native = { ...library(), expected_archive_sha256: sha256, methods_library_sha256: process.env.N4M_EXPECTED_LIBRARY_SHA256 };
-    let archive = file, model = null;
-    if (name === 'retrain') {
-      archive = path('retrained.n4a');
-      model = owner(await n4a.command('n4a-retrain', { ...native, archive: file, input: data, destination: archive, run_id: 'run:retrain', container_id: 'retrain' }));
-      native.expected_archive_sha256 = model.archive_sha256;
-    }
-    return { model, prediction: owner(await n4a.command('n4a-predict', { ...native, archive, entrypoint: 'predict-external', input: query,
-      source_id: 'spectra', partition: 'test', request_id: 'request', run_id: 'run:predict' })) };
-  }
-  if (kind === 'roles') {
-    let fitted = exact(read(file));
-    if (name === 'open') return { envelope: fitted, loaded: owner(await n4a.command('role-apply', library(), { fitted })) };
-    const { x, sample_ids } = exact(read(query)), rows = name === 'retrain' && exact(read(data));
-    if (rows) fitted = owner(await n4a.command('role-fit', library(), { recipe: fitted.recipe, sample_ids: rows.sample_ids, x: rows.x, labels: rows.y }));
-    return { model: null, prediction: { sample_ids, values: owner(await n4a.command('role-apply', library(), { fitted, x })).values } };
-  }
+async function savedOperation(name, { kind, file, query }) {
   if (name === 'open') {
     if (kind === 'host') return owner(await n4a.inspect_n4a(file));
     if (kind === 'experiment') return owner(await n4a.open_experiment(file));
     if (kind === 'workspace') return stored(file);
   }
-  let model = kind === 'workspace' ? await n4a.model(await n4a.open_workspace(file), run_id) : await n4a.load_model(file);
+  const model = await n4a.load_model(file);
   if (name === 'open') return owner(model);
-  if (name === 'retrain') model = await n4a.retrain(model, read(data));
   const { x, sample_ids } = json(query);
-  return { model: owner(model), prediction: owner(await n4a.predict(model, x ? { X: x, sample_ids } : read(query))) };
-}
-
-/** A holdout recipe goes to its own command of Core, as in the other languages. */
-async function portable(definition, dataset) {
-  const { profile } = await n4a.command('portable-pipeline-plan', {}, { schema_version: 1, definition });
-  return owner(await n4a.command('portable-pipeline-run', host === 'browser' ? {} : library(), { schema_version: 1, definition, profile, dataset }));
+  return { prediction: owner(await n4a.predict(model, x ? { X: x, sample_ids } : read(query))) };
 }
 
 /** The rows of a document `{ x, y, sample_ids }`, with the partition of each one. */
@@ -160,7 +128,7 @@ async function datasetCalls({ dataset: { X, y, ...options }, steps, pipeline }) 
 
 async function observe(plan, recipe, work) {
   const asks = (name) => plan.operations.includes(name), { route } = plan;
-  if (route === 'archive') return savedFile(plan, work);
+  if (route === 'archive') return savedFile(plan);
   if (route === 'host' || route === 'fold-cv') return userRun(plan, recipe, work);
   if (route === 'importance') {
     const { x, y, sample_ids, pipeline, methods } = plan.recipe, fit = {};
@@ -193,10 +161,6 @@ async function observe(plan, recipe, work) {
     const path = join(work, `${host}.workspace`), saved = exact(read(plan.data));
     const id = await n4a.save_workspace_calibrated_result(path, saved, recipe);
     return { fit: owner(await n4a.load_workspace_calibrated_result(path, id)) };
-  }
-  if (route === 'portable') {
-    const given = plan.recipe_file ? owner(await n4a.command('recipe-read', { input: plan.recipe_file })) : recipe;
-    return { fit: await portable(given, exact(read(plan.data))) };
   }
   if (route === 'columns') return { fit: owner(await n4a.pipeline_columns(recipe.pipeline, JSON.parse(encode(recipe.columns)))) };
   if (route === 'dataset-calls') return datasetCalls(plan.recipe);
@@ -288,17 +252,14 @@ async function observe(plan, recipe, work) {
     }
     return { fit: owner(runs) };
   }
-  let model, data;
-  if (route === 'native-multimodal') model = await n4a.run_multimodal(read(plan.data), recipe.pipeline, recipe.source_policies);
-  else if (route === 'native' || route === 'native-stack') {
-    const options = { operands, folds: plan.folds && json(plan.folds).folds };
-    data = plan.dataset_files ? await fromFiles(plan.dataset_files, options) : await n4a.dataset(read(plan.data), undefined, options);
-    if (asks('preview')) {
-      const replay = await n4a.chart('folds', { dataset: data, pipeline: recipe });
-      return { fit: owner(await n4a.run(recipe, data, { save_artifacts: false })), replay };
-    }
-    model = await n4a.run(plan.recipe_file ?? recipe, data, host === 'browser' && !asks('workspace') ? {} : { save_charts: false, ...asks('workspace') ? { workspace_path: folder } : { save_artifacts: false } });
-  } else throw new Error(`unknown route ${route}`);
+  if (route !== 'native') throw new Error(`unknown route ${route}`);
+  const options = { operands, folds: plan.folds && json(plan.folds).folds };
+  const data = plan.dataset_files ? await fromFiles(plan.dataset_files, options) : await n4a.dataset(read(plan.data), undefined, options);
+  if (asks('preview')) {
+    const replay = await n4a.chart('folds', { dataset: data, pipeline: recipe });
+    return { fit: owner(await n4a.run(recipe, data, { save_artifacts: false })), replay };
+  }
+  let model = await n4a.run(plan.recipe_file ?? recipe, data, host === 'browser' && !asks('workspace') ? {} : { save_charts: false, ...asks('workspace') ? { workspace_path: folder } : { save_artifacts: false } });
   const answer = { fit: owner(model), ...plan.dataset_files && { dataset: exact(data.record) } };
   if (asks('second_names')) await n4a.transform(model, data, undefined, { sample_ids: ['extra'] });
   if (asks('replacement')) await n4a.retrain(model, data, { new_model: recipe.dsl[0] });

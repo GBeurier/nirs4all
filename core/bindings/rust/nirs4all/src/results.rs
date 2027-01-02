@@ -1,15 +1,13 @@
 //! Read a persisted experiment through dag-ml's validated native results store.
 //!
-//! Scores and predictions remain owned by the native results triple; a linked
-//! Core Archive V2 is a separate model transport, not a checkpoint or workspace.
+//! Scores and predictions are the native results of DAG-ML. The `.n4a` file of the
+//! model stays beside them.
 
 pub use crate::results_read::{read_results, ResultsReader};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[cfg(not(target_arch = "wasm32"))]
-use dag_ml_results::read_native_results;
 use dag_ml_results::{NativePredictionRow, NativeResultsView};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -345,15 +343,13 @@ fn read_model(
             return Err("experiment model archive hash mismatch".into());
         }
     }
-    let model =
-        crate::n4a_native_package::read_native_package(&opened.map_err(|e| e.to_string())?, None)
-            .map_err(|e| e.to_string())?;
-    check_model(
-        native,
-        model.training_outcome().map_err(|e| e.to_string())?,
-        model.predictor_package().map_err(|e| e.to_string())?,
-    )?;
-    Ok(model.reference().archive_sha256().into())
+    let opened = opened.map_err(|e| e.to_string())?;
+    let budget = crate::n4a::N4aMemberBytes::metadata(&opened).memory_budget();
+    let stored = crate::n4a_owner_portable::read_stored_training(&opened, budget);
+    let stored = stored.map_err(|e| e.to_string())?;
+    let (outcome, package) = stored.fit.scored().map_err(|e| e.to_string())?;
+    check_model(native, outcome, package)?;
+    Ok(opened.receipt().container_sha256.clone())
 }
 
 fn check_model(
@@ -382,54 +378,7 @@ fn check_model(
             "model archive does not close over experiment winner",
         ));
     }
-    // The rows of a recipe run name their reports in the score set, which is the one of
-    // the outcome: `read_native_results_bytes` compares them.
-    if native.manifest.get("run").is_none() {
-        let rows: Vec<Value> = native
-            .predictions
-            .iter()
-            .map(|row| serde_json::to_value(row).map_err(|error| error.to_string()))
-            .collect::<Result<_, _>>()?;
-        crate::result_projection::validate_training_predictions(outcome, &rows)?;
-    }
     Ok(())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-/// Persist the exact native training evidence without rescoring or reselection.
-///
-/// CV score reports keep their fold scopes; prediction rows contain the native
-/// retained OOF averages, CV ensembles and selected final output blocks. An
-/// absent final target block stays absent rather than being reconstructed.
-pub fn write_training_results(
-    outcome: &dag_ml_core::TrainingOutcome,
-    dataset: &crate::DatasetPackage,
-    source_id: &str,
-    directory: impl AsRef<Path>,
-) -> Result<NativeResultsView, String> {
-    outcome.validate().map_err(|error| error.to_string())?;
-    let _ = source_id; // IO/source attestation already bound the signed outcome.
-    let projected = crate::result_projection::project_training_predictions(
-        outcome,
-        &dataset.name,
-        &dataset.task_type,
-    )?;
-    let rows: Vec<NativePredictionRow> = projected
-        .into_iter()
-        .map(|row| serde_json::from_value(row).map_err(|error| error.to_string()))
-        .collect::<Result<_, _>>()?;
-    let selected = outcome.selected_variant_id.as_str();
-    let scores = serde_json::to_value(&outcome.score_set).map_err(|error| error.to_string())?;
-    let manifest = serde_json::json!({
-        "schema_version": 2, "engine": "dag-ml", "run_id": outcome.run_id.as_str(),
-        "selected_variant_id": selected, "training_outcome_fingerprint": outcome.outcome_fingerprint,
-        "score_set_hash": dag_ml_results::score_set_hash(&scores),
-        "files": {"score_set": "score_set.json", "predictions": "predictions.parquet"}
-    });
-    fs::create_dir(directory.as_ref()).map_err(|error| error.to_string())?;
-    dag_ml_results::write_native_results(directory.as_ref(), manifest, scores, rows)
-        .map_err(|error| error.to_string())?;
-    read_native_results(directory).map_err(|error| error.to_string())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -594,7 +543,7 @@ fn replace_experiment(stage: &Path, target: &Path) -> Result<(), String> {
     saved
 }
 
-/// Atomically save a native result and optional selected Core Archive V2.
+/// Atomically save a native result and the optional `.n4a` file of its model.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save_experiment_results(
     native_directory: impl AsRef<Path>,

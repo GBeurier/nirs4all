@@ -23,19 +23,12 @@ pub(crate) struct WrittenRecipe {
     pub(crate) study: Option<Value>,
 }
 
-/// A recipe with `candidates` or `bases`, which has no other options.
-pub(crate) fn is_native(recipe: &Value) -> bool {
-    ["candidates", "bases"]
-        .iter()
-        .any(|name| recipe.get(name).is_some())
-}
-
 /// A file in JSON or YAML.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn document(path: &std::path::Path) -> Result<Value, String> {
     let named = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
     let written = std::fs::read_to_string(path).map_err(|error| named(&error))?;
-    let read = crate::portable_execution::decode_definition(&written);
+    let read = crate::pipeline_definition::decode_definition(&written);
     read.map_err(|error| named(&error))
 }
 
@@ -80,17 +73,6 @@ pub(crate) fn read(recipe: &Value, request: &Value) -> Result<WrittenRecipe, Str
         ))
     });
     let given = given.collect::<Vec<_>>();
-    if is_native(recipe) {
-        if let Some((name, _)) = given.iter().find(|(name, value)| !is_default(name, value)) {
-            return Err(format!(
-                "`{name}` is for a recipe that is a list of steps: this one has `candidates` or `bases`"
-            ));
-        }
-        return Ok(WrittenRecipe {
-            record: recipe.clone(),
-            study: None,
-        });
-    }
     let mut own = Vec::new();
     let mut record = record_of(recipe, &mut own)?;
     let own = own.into_iter().map(|option| (option, true));
@@ -128,11 +110,73 @@ pub(crate) fn read(recipe: &Value, request: &Value) -> Result<WrittenRecipe, Str
             }
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    name_trained_files(&mut record["dsl"], true)?;
     let mut study = take_study(&mut record["tuning"], "tuning")?;
     take_step_studies(&mut record["dsl"], &mut study)?;
     let fields = record.as_object_mut().ok_or(NO_STEPS)?;
     fields.retain(|name, value| name == "dsl" || !(value.is_null() || is_default(name, value)));
     Ok(WrittenRecipe { record, study })
+}
+
+/// The keys of a step whose values are no operators.
+#[cfg(not(target_arch = "wasm32"))]
+const NO_OPERATORS: [&str; 10] = [
+    "params",
+    "model_params",
+    "train_params",
+    "finetune_params",
+    "refit_params",
+    "tuning",
+    "name",
+    "id",
+    "description",
+    "metadata",
+];
+
+/// Write the operator of each trained file: `"model.onnx"`, or `{"file": "model.onnx"}`. Alone in a
+/// list of steps (`step`), it is a model.
+#[cfg(not(target_arch = "wasm32"))]
+fn name_trained_files(value: &mut Value, step: bool) -> Result<(), String> {
+    use crate::methods::file_host;
+    let file = match &*value {
+        Value::Object(fields) if fields.len() == 1 => fields.get("file"),
+        other => Some(other),
+    };
+    let file = file.and_then(Value::as_str).map(str::to_owned);
+    let named = file.and_then(|file| Some((file_host::reader(&file)?, file)));
+    if let Some((class, file)) = named {
+        let (_, sha256) = file_host::read_file(&file)?;
+        let name = std::path::Path::new(&file).file_name();
+        let name = name.map(|name| name.to_string_lossy().into_owned());
+        let operator =
+            json!({"class": class, "params": {"file": file, "name": name, "sha256": sha256}});
+        *value = if step {
+            json!({"model": operator})
+        } else {
+            operator
+        };
+        return Ok(());
+    }
+    match value {
+        Value::Array(items) => items
+            .iter_mut()
+            .try_for_each(|item| name_trained_files(item, step)),
+        Value::Object(fields) => fields
+            .iter_mut()
+            .filter(|(name, _)| !NO_OPERATORS.contains(&name.as_str()))
+            .try_for_each(|(name, item)| match item {
+                // The names of the branches are those of the user.
+                Value::Object(branches) if step && name == "branch" => branches
+                    .values_mut()
+                    .try_for_each(|steps| name_trained_files(steps, true)),
+                _ => {
+                    let steps = ["pipeline", "steps", "branch", "_or_", "_chain_"];
+                    name_trained_files(item, step && steps.contains(&name.as_str()))
+                }
+            }),
+        _ => Ok(()),
+    }
 }
 
 /// The steps of a recipe, as a list.

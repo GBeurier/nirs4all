@@ -1,0 +1,23 @@
+schema: nirs4all.test-scenario.v0
+id: native.splitter.kbins_keeps_origins
+title: "Stratified bins keep the rows of one origin sample in one part"
+families: [T05]
+origin:
+  kind: new
+  ref: "dag-ml SampleRelationSet::split_blocks"
+route: native
+data: data/native_spectra_hidden_origins.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {split: {class: 'n4m:splitters.kbins_stratified', params: {test_size: 0.25, seed: 3}}}
+    - {model: {class: 'n4m:models.regularized.ridge', params: {alpha: 0.01, scale_x: false}}}
+# Each row has its own group, but the first two share u00.
+expect:
+  outcome: run
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: recorded, groups: origin}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

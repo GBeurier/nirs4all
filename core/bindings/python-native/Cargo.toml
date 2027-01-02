@@ -6,7 +6,7 @@ rust-version = "1.89"
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Native Archive V2/V3 and Methods replay bridge for the nirs4all-core Python facade"
+description = "Compiled support of the nirs4all Python package"
 
 [lib]
 name = "_native"

@@ -1,4 +1,4 @@
-"""Derive data and anchors for the registry, structural and multimodal scenarios.
+"""Derive data and anchors for the registry, structural and classification scenarios.
 
 Offline tool, never part of an SDK test run. Every expected value is computed
 twice: by composing Methods (n4m) roles on the declared rows, and by an
@@ -27,7 +27,6 @@ import numpy as np
 from scipy.signal import savgol_filter
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.cross_decomposition import PLSSVD, PLSRegression
-from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import StandardScaler
@@ -122,17 +121,6 @@ def sklearn_model(name, p):
     return PLSRegression(scale=scale, tol=1e-20, max_iter=20000, **p)
 
 
-def augment(name, params, x, reference):
-    """Noisy copy of the rows. Methods documents its draws as those of NumPy's `default_rng`."""
-    if reference:
-        rng = np.random.default_rng(params["seed"])
-        if name == "gain_noise":  # one gain per row
-            return x * (1 + params["sigma_gain"] * rng.normal(size=(len(x), 1)))
-        return x + params["sigma"] * x.std(1, keepdims=True) * rng.normal(size=x.shape)
-    cls = roles.MultiplicativeNoise if name == "gain_noise" else roles.GaussianNoise
-    return np.asarray(cls(**params).augment(x), dtype=float)
-
-
 def outlier_mask(name, params, x, y, reference):
     """True for the rows a filter keeps."""
     if name == "y_outlier":
@@ -188,9 +176,6 @@ def fit_predict(steps, model, x, y, rows, fit, reference):
         elif name == "row_branch":
             fx, qx, kept_rows = row_branch(params, fx, qx, reference)
             removed.append(kept[~kept_rows].tolist())
-        elif name in ("append_noise", "noise", "gain_noise"):
-            noisy = augment(name, params, fx, reference)
-            fx, fy = (np.vstack([fx, noisy]), np.concatenate([fy, fy])) if name == "append_noise" else (noisy, fy)
         else:
             fx, qx = transform(name, params, fx, fx, reference), transform(name, params, fx, qx, reference)
     return np.asarray(predict(model[0], model[1], fx, fy, qx, reference)).reshape(len(rows), *y.shape[1:]), removed
@@ -234,8 +219,6 @@ def native_anchor(record, query, steps, model, candidates, origin, *, held=None,
             chosen = (model[0], {**model[1], **patch})
             visits, removed = {}, {}
             for valid in held:
-                # Dataset row order. Only seeded noise depends on it, and no owner document
-                # states it: it was read from a run of the published Core 0.10.0.
                 pool = [i for i in train if i not in valid]
                 values, gone = fit_predict(steps, chosen, x, y, x[valid], pool, mode)
                 for i, value in zip(valid, values, strict=True):
@@ -371,11 +354,6 @@ def native(out: Path) -> None:
     write(data / "native_spectra_40x28.float32.query.json", exact_query)
     marks = {"filter": {"method": "pca", "n_components": 3, "threshold_multiplier": 1.1}, "kept": [("snv", {})], "flagged": [("msc", {})]}
     anchor("native.branch.by_filter", [("row_branch", marks)], pls, [{}], reg("branches_merges", "branch_separation_by_filter"), rec=exact, q=exact_query, python_sdk="nirs4all.run and nirs4all.predict of the Python SDK gave these values bit for bit on 2026-12-25")
-    smooth = ("savgol", {"window_length": 5, "polyorder": 2, "mode": "interp"})
-    seeded = "the order in which the augmenter receives the rows (dataset row order) is not documented by the owner: it was read from a run, and the published Core 0.10.0 gives the same, so this anchor pins it"
-    anchor("native.registry.augment_append", [("snv", {}), ("append_noise", {"sigma": 0.05, "seed": 42})], pls, [{}], reg("augmentation", "sample_augmentation_gaussian"), shares=seeded)
-    anchor("native.registry.augment_in_place", [smooth, ("noise", {"sigma": 0.02, "seed": 42})], ridge, [{}], reg("augmentation", "sample_augmentation_after_savgol"), shares=seeded)
-    anchor("native.registry.augment_chained_in_place", [("snv", {}), ("gain_noise", {"sigma_gain": 0.05, "seed": 1}), ("noise", {"sigma": 0.02, "seed": 2})], pls, [{}], reg("augmentation", "sample_augmentation_chained"), shares=seeded)
 
     # Two responses, from different bands, so a swapped column is visible.
     two = np.column_stack([y, 10.0 * x[:, 4] - 3.0 * x[:, 21]])
@@ -545,7 +523,6 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
     (fit, valid), = roles.KennardStone(test_size=0.3).split(x[order])
     chosen = kennard_stone(x[order], len(fit))
     assert chosen == sorted(int(i) for i in fit), "Kennard-Stone disagrees with the NumPy reference"
-    anchor("native.splitter.kennard_stone", [("snv", {})], pls, [{}], "nirs4all/tests/integration/parity/cases_baseline.py::baseline_kennard_stone_plsr", rec=bare, held=[[order[k] for k in valid]], refit=[order[k] for k in chosen], split_reference="NumPy Kennard-Stone, identical membership")
     # A recipe of the DSL fits its final model on all the training rows.
     anchor("native.option.refit_params", [("snv", {})], pls, [{}], "nirs4all/tests/integration/parity/cases_refit_predict.py::refit_params_use_all_partitions", rec=bare, held=[[order[k] for k in valid]], split_reference="NumPy Kennard-Stone, identical membership")
 
@@ -816,175 +793,6 @@ def selector_labels(data, anchors, x, rec, held, train, ids, query):
     }, 1)
 
 
-# ------------------------------------------------------------ portable
-
-
-def portable(out: Path, core: Path) -> None:
-    data, anchors = out / "data", out / "anchors"
-    dense = json.loads((data / "portable_dense_40x28.json").read_text())
-    x, y = np.asarray(dense["X"], dtype=float).reshape(40, 28), np.asarray(dense["y"], dtype=float)
-    ks = next(iter(roles.KennardStone(test_size=0.3).split(x)))
-    everything = (np.arange(40), np.arange(40))
-
-    def anchor(name, chains, n, split, origin, *, shares=None, reference=True, before=(), **notes):
-        """PLS(n) on the concatenated outputs of one or more transform chains."""
-        train, valid = ([int(i) for i in part] for part in split)
-        out = {}
-        for mode in (False, True) if reference else (False,):
-            fx, fy, qx = x[train], y[train], x[valid]
-            for step in before:
-                if step[0] == "y_outlier":
-                    keep = outlier_mask(*step, fx, fy, mode)
-                    fx, fy = fx[keep], fy[keep]
-                else:
-                    fx = augment(*step, fx, mode)
-            blocks = []
-            for chain in chains:
-                a, b = fx, qx
-                for step, params in chain:
-                    if mode and step in ("pca", "svd"):
-                        cls = PCA if step == "pca" else TruncatedSVD
-                        extra = {} if step == "pca" else {"algorithm": "arpack"}
-                        est = cls(params["n_components"], **extra).fit(a)
-                        a, b = est.transform(a), est.transform(b)
-                    else:
-                        a, b = transform(step, params, a, a, mode), transform(step, params, a, b, mode)
-                blocks.append((a, b))
-            a, b = (np.hstack(side) for side in zip(*blocks, strict=True))
-            model = ("pls", {"n_components": n} if mode else {"n_components": n, "solver": "simpls"})
-            out[mode] = np.asarray(predict(*model, a, fy, b, mode)).ravel()
-        checks = dict(notes)
-        if reference:
-            checks |= {"reference": "NumPy, SciPy and sklearn", "max_abs_predictions": max_abs(out[False], out[True])}
-            assert checks["max_abs_predictions"] < BOUND, (name, checks)
-        rmse = float(np.sqrt(np.mean((out[False] - y[valid]) ** 2)))
-        write(anchors / f"{name}.json", {
-            "provenance": provenance("owner-composition", origin, shares, **checks),
-            "split": {"train": train, "validation": valid},
-            "variants": [{"n_components": n, "rmse": rmse, "predictions": out[False].tolist()}],
-            "selected_index": 0,
-        }, 1)
-        return out[False]
-
-    snv, msc = ("snv", {}), ("msc", {})
-    reg = "nirs4all/tests/integration/parity/cases_{}.py::{}".format
-    anchor("portable.registry.branch_snv_msc", [[snv], [msc]], 5, ks, reg("branches_merges", "branch_dup_two_way_merge_features"))
-    anchor("portable.registry.three_views", [[snv], [("first_derivative", {})], [("detrend", {})]], 4, ks, reg("augmentation", "feature_augmentation_replace_three_views"))
-    anchor("portable.registry.pca_svd_views", [[snv, ("pca", {"n_components": 4})], [snv, ("svd", {"n_components": 3})]], 4, ks, reg("augmentation", "concat_transform_pca_svd_plsr"))
-    snv_x = transform("snv", {}, x, x, False)
-    spxy = next(iter(roles.SPXY(test_size=0.3).split(snv_x, y)))
-    anchor("portable.registry.snv_spxy_pls10", [[snv]], 10, spxy, reg("baseline", "baseline_spxy_plsr"))
-    anchor("portable.registry.exclude_y", [[snv]], 4, ks, reg("tags_exclude", "exclude_single_y_zscore"), before=[("y_outlier", {"method": "zscore", "threshold": 1.5})])
-    anchor("portable.registry.train_augmentation", [[snv]], 4, ks, reg("augmentation", "sample_augmentation_gaussian"), before=[("noise", {"sigma": 0.01, "seed": 3})], shares="the order in which the augmenter receives the training rows (Kennard-Stone selection order, not dataset order) is taken from the splitter and is not documented by the owner. Another order gives other values")
-    # Frozen Python oracle of the Core fixtures (40 shared spectra).
-    oracle = {c["name"]: c for c in json.loads((core / "bindings/rust/nirs4all/tests/parity/expected/portable_python_oracle.json").read_text())["cases"]}
-    smooth = ("savgol", {"window_length": 11, "polyorder": 2, "deriv": 0, "mode": "interp"})
-    for name, chain, split in (("portable_snv_pls", [snv], everything), ("portable_savgol_pls", [smooth], everything), ("portable_kennard_stone_snv_pls", [snv], ks)):
-        got = anchor(f"portable.core.{name.removeprefix('portable_')}", [chain], 4, split, f"nirs4all-core/bindings/rust/nirs4all/tests/parity/fixtures/{name}.json",
-                     frozen_oracle=max_abs_with(oracle[name]))
-        assert max_abs(got, oracle[name]["variants"][0]["predictions"]) < BOUND
-    anchor("portable.core.numeric_string", [[]], 2, ks, "nirs4all-core/bindings/rust/nirs4all/tests/parity/fixtures/execution_contract_cases.json::numeric_string")
-
-    # Integer class codes; SparsePLSDA predicts codes and is scored by accuracy.
-    train, valid = ([int(i) for i in part] for part in ks)
-    codes = np.digitize(y, np.quantile(y, [0.33, 0.66]))
-    write(data / "portable_dense_40x28.classes.json", {**dense, "y": codes.tolist()})
-    model = roles.SparsePLSDA(n_components=2, sparsity_lambda=0.05).fit(snv_x[train], codes[train])
-    labels = [float(v) for v in np.asarray(model.predict(snv_x[valid]))]
-    plain = transform("snv", {}, x, x, True)
-    scores, active = sparse_pls_da(plain[train], codes[train], plain[valid], 2, 0.05)
-    checks = {"reference": "sparse PLS of Chun and Keles (2010) and linear discriminant analysis in NumPy", "max_abs_predictions": max_abs(labels, scores.argmax(1)), "max_abs_class_scores": max_abs(model.decision_function(snv_x[valid]), scores)}
-    assert checks["max_abs_predictions"] == 0 and checks["max_abs_class_scores"] < BOUND, checks
-    limits = f"{active} of {x.shape[1]} variables stay active, so the anchor does not prove the sparse selection"
-    write(anchors / "portable.registry.sparse_pls_da.json", {
-        "provenance": provenance("owner-composition", reg("baseline", "baseline_classification_rf_stratified"), limits, **checks),
-        "split": {"train": train, "validation": valid},
-        "variants": [{"n_components": 2, "accuracy": float(np.mean(np.array(labels) == codes[valid])), "predictions": labels}],
-        "selected_index": 0,
-    }, 1)
-
-
-def simpls(x, y, n_components):
-    """de Jong (1993): X rotations and coefficients for centred x and y."""
-    cross, rotations, y_loadings, basis = x.T @ y, [], [], []
-    for _ in range(n_components):
-        weight = np.linalg.svd(cross, full_matrices=False)[0][:, 0]
-        weight = weight / np.linalg.norm(x @ weight)
-        score = x @ weight
-        loading = x.T @ score
-        for v in basis:
-            loading = loading - v * (v @ loading)
-        basis.append(loading / np.linalg.norm(loading))
-        cross = cross - np.outer(basis[-1], basis[-1] @ cross)
-        rotations.append(weight)
-        y_loadings.append(y.T @ score)
-    rotations = np.column_stack(rotations)
-    return rotations, rotations @ np.array(y_loadings)
-
-
-def sparse_pls_da(x, labels, rows, n_components, eta):
-    """Linear discriminants on the components of the sparse PLS of Chun and Keles (2010).
-
-    The settings of R `spls::splsda`: class indicators, kappa 0.5, SIMPLS selection and fit,
-    eps 1e-4, 100 steps, then the linear discriminant analysis of `MASS::lda` with the class
-    shares as priors. Returns the discriminants and the number of active variables."""
-    mean, scale = x.mean(0), x.std(0, ddof=1)
-    x, y = (x - mean) / scale, np.eye(labels.max() + 1)[labels]
-    y, deflated, beta = y - y.mean(0), x, np.zeros((x.shape[1], y.shape[1]))
-    for k in range(1, n_components + 1):
-        cross = deflated.T @ y
-        cross = cross / np.median(np.abs(cross))
-        direction = np.full(len(cross), 10.0)
-        for _ in range(100):
-            a = cross @ (cross.T @ direction)
-            step = cross @ (cross.T @ (a / np.linalg.norm(a)))
-            step = np.sign(step) * np.maximum(np.abs(step) - eta * np.abs(step).max(), 0)
-            change, direction = np.abs(step - direction).max(), step
-            if change < 1e-4:
-                break
-        active = np.flatnonzero((direction != 0) | beta.any(1))
-        rotations, coefficients = simpls(x[:, active], y, min(k, len(active)))
-        beta[:] = 0
-        beta[active] = coefficients
-        deflated = x.copy()
-        deflated[:, active] -= x[:, active] @ rotations @ np.linalg.pinv(rotations)
-    components = x[:, active] @ rotations
-    groups = [components[labels == label] for label in range(labels.max() + 1)]
-    means = np.array([group.mean(0) for group in groups])
-    pooled = sum((group - m).T @ (group - m) for group, m in zip(groups, means)) / (len(labels) - len(groups))
-    weights = np.linalg.solve(pooled, means.T)
-    offsets = np.log(np.bincount(labels) / len(labels)) - 0.5 * np.sum(means.T * weights, axis=0)
-    return ((rows - mean) / scale)[:, active] @ rotations @ weights + offsets, len(active)
-
-
-def max_abs_with(case) -> dict:
-    return {"source": "expected/portable_python_oracle.json", "rmse": case["variants"][0]["rmse"], "bound": BOUND}
-
-
-# ------------------------------------------------------------ multimodal
-
-
-def encode(rec):
-    """Independent source encoder: identity spectra and ragged summaries (per
-    channel mean, population std, min, max; length, duration, presence)."""
-    x, series = rec["dataset"]["sources"]
-    if "offsets" not in series:
-        at = {k: i for i, k in enumerate(series["sample_ids"])}
-        other = np.asarray(series["array"]["values"], dtype=float)
-        return np.hstack([np.asarray(x["array"]["values"], dtype=float), other[[at[k] for k in rec["dataset"]["sample_ids"]]]])
-    values = np.asarray(series["array"]["values"], dtype=float)
-    times, offsets = series["time_coordinates"]["values"], series["offsets"]["values"]
-    rows = []
-    for start, stop in zip(offsets, offsets[1:]):
-        part = values[start:stop]
-        if len(part):
-            stats = np.stack([part.mean(0), part.std(0), part.min(0), part.max(0)], axis=1)
-            rows.append(np.r_[stats.ravel(), len(part), times[stop - 1] - times[start], 1])
-        else:
-            rows.append(np.zeros(11))
-    return np.column_stack([x["array"]["values"], rows])
-
-
 def pls_lda(x, y, query):
     """One-component PLS-LDA: SVD direction of centred X'Y, empirical priors,
     unbiased pooled within-class variance."""
@@ -997,157 +805,9 @@ def pls_lda(x, y, query):
     return labels[cost.argmin(1)].astype(float), None
 
 
-def multimodal_anchor(rec, query, candidates, origin, *, estimator=None, held=None, shares=None):
-    """Per-target campaign: the scaler sees every training row of the fold, the
-    estimator only the rows whose label is observed."""
-    ds = rec["dataset"]
-    ids, x, qx = ds["sample_ids"], encode(rec), encode(query)
-    train = [i for i, p in enumerate(ds["partitions"]["values"]) if p == "train"]
-    if held is None:
-        if any(rec["fold_ids"][i] for i in train):
-            held = declared(rec, ids, train)
-        else:
-            held = [train[0::2], train[1::2]]
-    targets = {}
-    for t, name in enumerate(ds["target_names"]):
-        values = ds["y"]["values"]
-        seen = [ds["target_mask"]["values"][i][t] if ds.get("target_mask") else True for i in range(len(ids))]
-        y = np.array([(v[t] if isinstance(v, list) else v) if s else np.nan for v, s in zip(values, seen, strict=True)], dtype=float)
-
-        def run(rows, new, patch):
-            scaler = StandardScaler().fit(x[rows])
-            fit = [i for i in sorted(rows) if seen[i]]
-            z, q = scaler.transform(x[fit]), scaler.transform(new)
-            return estimator(z, y[fit], q) if estimator else (Ridge(patch["alpha"]).fit(z, y[fit]).predict(q), None)
-
-        runs = []
-        for patch in candidates:
-            oof, proba = {}, {}
-            for valid in held:
-                out, p = run([i for i in train if i not in valid], x[valid], patch)
-                oof.update({ids[i]: float(v) for i, v in zip(valid, out, strict=True)})
-                if p is not None:
-                    proba.update({ids[i]: [float(v) for v in row] for i, row in zip(valid, p, strict=True)})
-            rows = [i for i in train if seen[i]]
-            got, want = np.array([oof[ids[i]] for i in rows]), y[rows]
-            score = class_scores(want, got)["balanced_accuracy"] if estimator else float(np.sqrt(np.mean((got - want) ** 2)))
-            runs.append((score, patch, oof, proba))
-        best = (max if estimator else min)(runs, key=lambda r: r[0])
-        labels, new_proba = run(train, qx, best[1])
-        targets[name] = {
-            "selection": {"ranked_scores": sorted((r[0] for r in runs), reverse=bool(estimator)), "selected_patch": best[1]},
-            "oof": best[2],
-            "replay": {"sample_ids": query["dataset"]["sample_ids"], "values": [float(v) for v in labels]},
-        }
-        if best[3]:
-            targets[name]["probabilities"] = best[3]
-            targets[name]["replay"]["probabilities"] = {s: [float(v) for v in p] for s, p in zip(query["dataset"]["sample_ids"], new_proba, strict=True)}
-    method = "owner-composition" if shares else "independent-reference"
-    return {"provenance": provenance(method, origin, shares, encoder="NumPy", scaler="sklearn StandardScaler"), "targets": targets}
-
-
-def multimodal(out: Path, core: Path) -> None:
-    data, anchors = out / "data", out / "anchors"
-    sys.path.insert(0, str(core / "bindings/python/tests"))
-    from test_native_multimodal import ragged_fixture
-
-    base, _, _, _, _, mask = ragged_fixture()
-    base["origin_ids"] = ["origin-" + key for key in base["origin_ids"]]
-    whole = copy.deepcopy(base)
-    query = json.loads((core / "conformance/scenarios/data/ragged_12.query_record.json").read_bytes())
-    origin = "nirs4all-core/tests/parity/workflows/{}".format
-    alphas = [{"alpha": 5.0}, {"alpha": 0.1}]
-
-    base["dataset"]["partitions"]["values"][-2:] = ["test"] * 2
-    write(data / "ragged_12.json", base)
-    write(anchors / "native.multimodal.ragged.json", multimodal_anchor(base, query, alphas, origin("fit_scope.py (base) and test_native_multimodal.py")), 1)
-    poisoned = copy.deepcopy(base)
-    for row, seen in zip(poisoned["dataset"]["y"]["values"], poisoned["dataset"]["target_mask"]["values"], strict=True):
-        row[:] = [v if s else 123456 for v, s in zip(row, seen, strict=True)]
-    write(data / "ragged_12.poisoned_masked_labels.json", poisoned)
-    held = copy.deepcopy(base)
-    held["dataset"]["y"]["values"][-2:] = [[1000.0, -50.0], [-999.0, 5000.0]]
-    for row in held["dataset"]["sources"][0]["array"]["values"][-2:]:
-        row[1] += 1000
-    write(data / "ragged_12.test_rows.json", held)
-
-    grouped = copy.deepcopy(whole)
-    grouped["origin_ids"] = [f"specimen{i % 6}" for i in range(12)]
-    grouped["fold_ids"] = ["fold" + "011001"[i % 6] for i in range(12)]
-    grouped["dataset"]["y"]["values"][1][1] += 5.0
-    write(data / "ragged_12.grouped.json", grouped)
-    anchor = multimodal_anchor(grouped, query, alphas, origin("fit_scope.py (target_refit)"))
-    assert [t["selection"]["selected_patch"]["alpha"] for t in anchor["targets"].values()] == [0.1, 5.0]
-    write(anchors / "native.multimodal.target_refit.json", anchor, 1)
-    crossed = copy.deepcopy(grouped)
-    crossed["fold_ids"][6] = "fold1"
-    write(data / "ragged_12.origin_across_folds.json", crossed)
-    crossed = copy.deepcopy(grouped)
-    crossed["dataset"]["partitions"]["values"][-2:] = ["test"] * 2
-    crossed["fold_ids"][-2:] = [None, None]
-    write(data / "ragged_12.origin_across_test.json", crossed)
-    blind = copy.deepcopy(whole)
-    for i in range(0, 12, 2):
-        blind["dataset"]["target_mask"]["values"][i][0] = False
-        blind["dataset"]["y"]["values"][i][0] = None
-    write(data / "ragged_12.unobserved_fold.json", blind)
-
-    classes = copy.deepcopy(whole)
-    codes = np.column_stack([np.arange(12) // 2 % 2, np.repeat([3, 3, 7, 11, 11, 7], 2)])
-    classes["dataset"].update(target_names=["binary", "grade"], task_type="classification")
-    classes["dataset"]["y"].update(dtype="int64", values=np.where(mask, codes, 999).tolist())
-    write(data / "ragged_12.classes.json", classes)
-    write(anchors / "native.multimodal.pls_lda.json", multimodal_anchor(classes, query, [{}], origin("classification.py"), estimator=pls_lda), 1)
-
-    # The same rows with names: 0 and 1 are absent and present, and 3, 7, 11 sort as high, low, medium.
-    grades = np.column_stack([codes[:, 0], np.array([1, 2, 0])[np.searchsorted([3, 7, 11], codes[:, 1])]])
-    renamed = copy.deepcopy(classes)
-    renamed["dataset"]["y"]["values"] = np.where(mask, grades, 999).tolist()
-    write(anchors / "native.multimodal.text_classes.json", multimodal_anchor(renamed, query, [{}], origin("classification.py (classes by name)"), estimator=pls_lda), 1)
-    values = [[["absent", "present"][a], ["high", "low", "medium"][b]] for a, b in grades]
-    values = [[v if s else "unknown" for v, s in zip(*pair, strict=True)] for pair in zip(values, mask, strict=True)]
-    renamed["dataset"]["y"].update(dtype="<U7", values=values)
-    write(data / "ragged_12.text_classes.json", renamed)
-
-    def logistic(z, y, q):
-        model = roles.PLSLogistic(n_components=1).fit(z, y)
-        return np.asarray(model.predict(q), dtype=float), np.asarray(model.predict_proba(q))
-    write(anchors / "native.multimodal.pls_logistic.json", multimodal_anchor(classes, query, [{}], origin("classification.py (probabilities added)"), estimator=logistic, shares="n4m PLSLogistic gives the labels and probabilities"), 1)
-
-    # Three dense blocks of the shared spectra, each source in its own row order.
-    dense = json.loads((data / "portable_dense_40x28.json").read_text())
-    x, y, ids, folds, parts = spectra(dense)
-    rec = record(x[:, :10], y, ids, folds, parts, name="three-blocks")
-    write_three(rec, x, ids)
-    write(data / "dense_three_sources.json", rec)
-    q = copy.deepcopy(rec)
-    keep = [30, 5, 2]
-    q["origin_ids"] = [ids[i] for i in keep]
-    q["fold_ids"] = [None] * 3
-    q["dataset"].update(sample_ids=[ids[i] for i in keep], y=None)
-    q["dataset"]["partitions"] = {"dtype": "<U7", "shape": [3], "values": ["predict"] * 3}
-    for part, lo, hi in zip(q["dataset"]["sources"], (0, 10, 18), (10, 18, 28), strict=True):
-        part.update(sample_ids=[ids[i] for i in keep])
-        part["array"] = {"dtype": "float64", "shape": [3, hi - lo], "values": x[keep][:, lo:hi].tolist()}
-    write(data / "dense_three_sources.query_record.json", q)
-    # The scaler works per column, so scaling each block equals scaling their concatenation.
-    flat = record(x, y, ids, folds, parts)
-    own = native_anchor(flat, {"sample_ids": q["dataset"]["sample_ids"], "x": x[keep].tolist()}, [("scale", {})], ("ridge", {"scale_x": False}), [{"alpha": 0.1}, {"alpha": 10.0}], "nirs4all/tests/integration/parity/cases_multi_source.py::multi_source_sources_concat_then_rf")
-    write(anchors / "native.multimodal.three_dense_sources.json", {"provenance": own.pop("provenance"), "targets": {"y": own}}, 1)
-
-
-def write_three(rec, x, ids):
-    for name, lo, hi, step in (("swir", 10, 18, 3), ("mir", 18, 28, 11)):
-        order = [(i * step + 1) % 40 for i in range(40)]
-        rec["dataset"]["sources"].append(source(name, x[order][:, lo:hi], [ids[i] for i in order]))
-
-
 def main() -> None:
-    core = PACK.parent
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else PACK / "scenarios"
     native(out)
-    portable(out, core)
-    multimodal(out, core)
 
 
 if __name__ == "__main__":

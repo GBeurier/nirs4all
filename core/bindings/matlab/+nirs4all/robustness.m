@@ -5,7 +5,8 @@ function report = robustness(model, data, scenarios, varargin)
 %   within this dataset. Scans of the same sample contribute one calibration score.
 %   The function takes X and optionally info (sample_ids, numbered_rows, groups and metadata).
 %   It gives a column per target or a struct with values (probabilities) and classes. SCENARIOS is a cell array of structs with
-%   kind ('spectral_noise', 'spectral_offset', 'spectral_slope', 'spectral_scale' or 'spectral_shift'), severity
+%   kind ('spectral_noise', 'spectral_offset', 'spectral_slope', 'spectral_scale', 'spectral_shift', or for the
+%   predictions alone 'prediction_noise' or 'prediction_bias'), severity
 %   and optional random_state, or with operator, an augmentation of nirs4all-methods.
 %   Options: mode, 'clean_frozen' (by default: the model and the calibration stay), 'matched_recalibration' or
 %   'structural_refit', which fits the recipe again on training; calibration, a result of nirs4all.calibrate or

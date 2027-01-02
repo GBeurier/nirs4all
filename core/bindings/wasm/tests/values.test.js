@@ -111,6 +111,7 @@ test('positions index the original blocks and edits keep their precision', { ski
   assert.deepEqual(await n4a.x(marked, { checked: true }), position.map((i) => block[i]));
   assert.deepEqual(await n4a.x_rows(marked, ['s1', 's0']), [block[1], block[0]]);
   assert.deepEqual(marked.toJSON().dataset.sources[0].array.values, block);
+  await assert.rejects(async () => n4a.rows(await n4a.remove_tag(marked, 'checked'), { checked: true }), /checked/);
 });
 
 test('renaming keeps the folds, source order and integer sample names', { skip }, async () => {

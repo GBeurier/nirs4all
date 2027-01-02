@@ -17,7 +17,7 @@ function data = dataset(X, y, varargin)
 %   Also see nirs4all.dataset_summary, bands, signal_type and get_tag.
 %   Changes return the new dataset, for example data = nirs4all.declare(data, struct('repetition', 'plant')).
 %   See nirs4all.add_samples, augment_samples, add_targets, add_metadata, add_metadata_column,
-%   update_metadata, set_tag and set_folds. Pass the result to nirs4all.run or nirs4all.predict.
+%   update_metadata, set_tag, remove_tag and set_folds. Pass the result to nirs4all.run or nirs4all.predict.
 %
 %   Options, which replace what the files say:
 %     target        for one table: the column of the target
@@ -30,7 +30,8 @@ function data = dataset(X, y, varargin)
 %     partition     'train' (by default), 'val' or 'test', for all rows or a cell with one for each; or a
 %                   struct with the numbers of the rows of each partition, as struct('train', 1:20, 'test', 21:30)
 %     wavelengths   the position of each column; unit, 'nm' or 'cm-1', is theirs or that of the names of the
-%                   columns. By default the unit that the names write, or 'nm'
+%                   columns. By default the unit that the names write, and 'nm' for wavelengths. Names that
+%                   are bare numbers have no unit
 %     feature_names  the names of the columns, in place of wavelengths; target_names those of the targets
 %     task_type      'regression' or 'classification', when the type of y does not say it
 %     folds         your folds: structs with fold_id, train_sample_ids and validation_sample_ids

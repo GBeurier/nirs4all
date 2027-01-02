@@ -271,12 +271,6 @@ pub fn count_recipe(template: &str, recipe: bool) -> Result<usize, String> {
     }
 }
 
-/// Replace the `_preset_` names of a template by their definitions.
-pub fn resolve_presets_json(template: &str, presets: &str) -> Result<String, String> {
-    let resolved = resolve_presets(&strict(template)?, &strict(presets)?)?;
-    serde_json::to_string(&resolved).map_err(|error| error.to_string())
-}
-
 /// The texts about constraints that name no choice of their generator.
 pub fn recipe_warnings(template: &str) -> Result<Vec<String>, String> {
     Ok(unmatched_constraint_members(&strict(template)?))
@@ -394,8 +388,6 @@ mod tests {
         assert!(expand_recipe_json(&request)
             .unwrap()
             .contains(r#"{"model":{"class":"A","params":{"z":1,"b":2,"a":0}}}"#));
-        let resolved = resolve_presets_json(template, r#"{"g":{"b":[1,2],"a":[0]}}"#).unwrap();
-        assert_eq!(count_recipe(&resolved, true).unwrap(), 2);
         assert!(recipe_keywords_json()
             .unwrap()
             .contains(r#""name":"_preset_""#));

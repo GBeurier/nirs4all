@@ -27,6 +27,12 @@ fn command(root: &Path, name: &str, options: &[(&str, &str)]) -> Result<Value, S
     Ok(serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap())
 }
 
+fn stored_model(model: &std::path::Path) -> crate::n4a_owner_portable::StoredTraining {
+    let budget = crate::n4a::N4aMemoryBudget::host_allocator();
+    let file = crate::n4a_file::open_n4a_file(model, budget).unwrap();
+    crate::n4a_owner_portable::read_stored_training(&file, budget).unwrap()
+}
+
 #[test]
 fn the_workspace_of_a_run_keeps_its_success_and_its_failure() {
     if !crate::methods::test_runtime::available() {
@@ -89,9 +95,9 @@ fn the_workspace_of_a_run_keeps_its_success_and_its_failure() {
     let named = |id| [("run-id", id), ("destination", model.to_str().unwrap())];
     assert!(command(&root, "workspace-export-model", &named("run:pair.2")).is_err());
     command(&root, "workspace-export-model", &named("run:pair.1")).unwrap();
-    let archive = crate::n4a_native_package::load_native_predictor_package(&model).unwrap();
+    let trained = stored_model(&model);
     assert_eq!(
-        archive.training_outcome().unwrap().run_id.as_str(),
+        trained.fit.scored().unwrap().0.run_id.as_str(),
         "run:pair.1"
     );
 
@@ -264,8 +270,8 @@ fn a_workspace_keeps_the_names_of_the_classes() {
         ("destination", path.to_str().unwrap()),
     ];
     command(temp.path(), "workspace-export-model", &named).unwrap();
-    let archive = crate::n4a_native_package::load_native_predictor_package(&path).unwrap();
-    let output = &archive.predictor_package().unwrap().output_bindings[0];
+    let trained = stored_model(&path);
+    let output = &trained.fit.scored().unwrap().1.output_bindings[0];
     assert_eq!(json!(output.class_labels), classes);
 }
 
@@ -291,11 +297,6 @@ fn a_stopped_run_and_an_unsupported_recipe_are_no_failed_runs() {
     let error = run(&large, "run:two").unwrap_err();
     assert!(error.unsupported, "{error}");
     assert_eq!(command(&root, "workspace-runs", &[]).unwrap(), json!([]));
-    let stack = json!({"stack": {}, "dataset": data(), "workspace": root});
-    assert!(run(&stack, "run:three")
-        .unwrap_err()
-        .message
-        .contains("DAG-ML DSL"));
 }
 
 #[test]
@@ -407,11 +408,19 @@ fn a_run_that_cannot_be_written_keeps_its_result_with_a_warning() {
                 std::fs::write(&folder, "a file").unwrap();
                 let native = crate::results_read::results_view(&plain["results"]).unwrap();
                 let proofs = crate::n4a_owner_native::recipe_archive::proofs(&plain).unwrap();
-                Ok((plain.clone(), native, Some(proofs)))
+                Ok(DslFit::Scored(Box::new((
+                    plain.clone(),
+                    native,
+                    Some(proofs),
+                ))))
             })
         });
-        let (mut made, native, _) =
-            made.unwrap_or_else(|error| panic!("{option}: {}", error.message));
+        let DslFit::Scored(made) =
+            made.unwrap_or_else(|error| panic!("{option}: {}", error.message))
+        else {
+            panic!("{option}: no scores");
+        };
+        let (mut made, native, _) = *made;
         made["results"] = native.into_value().unwrap();
         let warnings = &made["results"]["manifest"]["run"]["warnings"];
         let warnings = warnings.as_array().unwrap();
@@ -429,7 +438,7 @@ fn a_run_that_cannot_be_written_keeps_its_result_with_a_warning() {
             Err(RunError::from("the model did not fit"))
         })
     });
-    let message = made.unwrap_err().message;
+    let message = made.err().unwrap().message;
     let first = "the model did not fit. The failed run is not recorded: ";
     assert!(message.starts_with(first), "{message}");
 }

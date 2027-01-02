@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::methods::host::HostSource;
-use crate::methods::SourceForm;
+use crate::methods::{SourceColumns, SourceForm};
 use dag_ml_core::NodeId;
 
 /// The capability of a host operator that takes several sources apart.
@@ -20,6 +20,22 @@ impl NodeMethod {
             }
         }
         Ok(())
+    }
+}
+
+impl Layout {
+    /// For each source, the numbers of columns of its views. Empty when no source has several.
+    pub(super) fn views(&self) -> Vec<Vec<usize>> {
+        fn of(source: &SourceColumns) -> &str {
+            source.view_of.as_ref().unwrap_or(&source.name)
+        }
+        let sources = self.sources.chunk_by(|left, right| of(left) == of(right));
+        let widths = sources.map(|views| views.iter().map(|view| view.columns).collect());
+        let widths = widths.collect::<Vec<Vec<usize>>>();
+        match widths.iter().any(|views| views.len() > 1) {
+            true => widths,
+            false => Vec::new(),
+        }
     }
 }
 
@@ -74,7 +90,7 @@ impl HostNode {
         let Some(layout) = self.read.get() else {
             return Vec::new();
         };
-        let of = |source: &'a crate::methods::SourceColumns| HostSource {
+        let of = |source: &'a SourceColumns| HostSource {
             name: &source.name,
             columns: source.columns,
             presence: source.presence,

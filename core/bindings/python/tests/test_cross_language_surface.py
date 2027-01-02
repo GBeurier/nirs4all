@@ -7,10 +7,9 @@ unavailable (those runtime gates simply skip):
 
 1. The upstream registry (keys and role strings) is identical across the Rust and WASM
    bindings and the machine-readable ``compat`` registry.
-2. WASM and Rust expose a facade or re-export for the upstream DAG-ML
+2. WASM and Rust re-export the upstream DAG-ML
    process-local loss/metric registry.
 
-Native execution profiles are gated separately by ``test_capability_matrix.py``.
 These checks run in pure Python by reading the binding source files, so surface
 drift in *any* binding is caught in the required Python gate even on machines
 where Node, Octave, or ``cargo`` are unavailable. They complement (do not
@@ -131,15 +130,11 @@ class UpstreamRegistryParityTests(unittest.TestCase):
         self.assertEqual(_rust_upstreams()[1], roles)
 
 
-class LocalImplementationRegistryFacadeParityTests(unittest.TestCase):
+class LocalImplementationRegistryTests(unittest.TestCase):
     def test_wasm_and_rust_expose_the_upstream_dag_ml_registry(self) -> None:
         markers = {
             "wasm-module": (WASM_TYPES, r"load_dag_ml_wasm\("),
             "rust-reexport": (RUST_LIB, r"pub use dag_ml_crate::\*;"),
-            "rust-facade": (
-                RUST_LIB,
-                r"pub fn local_implementation_registry<T>\(\) -> LocalImplementationRegistry<T>",
-            ),
         }
         for label, (path, pattern) in markers.items():
             with self.subTest(binding=label):

@@ -1,7 +1,7 @@
 //! Project auxiliary data only after the scheduler, filters and target masks
 //! have fixed the fit matrix. Feature handles retain identities, never fold indices.
 use super::*;
-use crate::methods::host::{HostRows, LABELLED_ROWS};
+use crate::methods::host::{HostRows, LABELLED_ROWS, READS_VIEWS};
 use crate::methods::{
     AxisRef, Columns, DomainMode, FitDeclarations, MethodsDatasetOperands, NotGiven, RowOperand,
     SourceColumns,
@@ -890,6 +890,7 @@ impl Layout {
             sample_ids: &rows.sample_ids,
             numbered_rows: !self.is_given(NotGiven::NAMES, &rows.sample_ids),
             target_names: &rows.target_names,
+            class_names: self.class_names(&rows.target_names),
             groups,
             group_names: names.flatten(),
             sample_weight: weights
@@ -903,8 +904,21 @@ impl Layout {
                 },
             ),
             sources: Vec::new(),
+            views: match method.capabilities.contains(READS_VIEWS) {
+                true => self.views(),
+                false => Vec::new(),
+            },
             watch: None,
         })
+    }
+
+    /// The names of the classes of these targets, when every one has some.
+    fn class_names(&self, targets: &[String]) -> Vec<&[String]> {
+        let names = targets.iter().map(|target| {
+            let names = self.data.class_names.get(target);
+            names.map(Vec::as_slice)
+        });
+        names.collect::<Option<_>>().unwrap_or_default()
     }
 
     /// The rows of a fit that watch its training: `share` of them, by class for a classifier.

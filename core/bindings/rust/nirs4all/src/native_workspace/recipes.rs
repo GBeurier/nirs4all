@@ -5,11 +5,8 @@
 mod tests;
 
 use super::{
-    experiment, identifier, insert_entry, is_experiment, lookup, lookup_optional, publication,
-    Result,
+    experiment, identifier, insert_entry, known_run, lookup, lookup_optional, publication, Result,
 };
-use crate::multimodal_workflow::SourcePolicy;
-use crate::native_pipeline_contract::NativePipelineRecipe;
 use dag_ml_core::{DslTrainingRecipe, DSL_TRAINING_RECIPE_SCHEMA};
 use rusqlite::{params, Connection, Transaction};
 use serde::Deserialize;
@@ -24,8 +21,6 @@ pub(super) struct Save {
     recipe_id: String,
     /// The recipe. Without it, the one of `from_run`.
     pipeline: Option<Value>,
-    /// The sources of a multimodal run, which `append` compares with this recipe.
-    source_policies: Option<Vec<SourcePolicy>>,
     from_run: Option<String>,
     category: Option<String>,
     description: Option<String>,
@@ -65,10 +60,6 @@ fn checked(pipeline: Value) -> Result<Value> {
         DslTrainingRecipe::deserialize(&pipeline).map_err(|error| refused(&error))?;
         return Ok(pipeline);
     }
-    if pipeline.get("schema").is_none() && pipeline.get("steps").is_some() {
-        NativePipelineRecipe::deserialize(&pipeline).map_err(|error| refused(&error))?;
-        return Ok(pipeline);
-    }
     Err(refused(&"write a list of steps, or a mapping with the list `pipeline`").into())
 }
 
@@ -76,11 +67,9 @@ fn checked(pipeline: Value) -> Result<Value> {
 fn recipe_of_run(db: &Connection, root: &Path, run_id: &str) -> Result<Value> {
     let entry = lookup(db, run_id, "run")
         .map_err(|_| format!("unknown_entry: the workspace has no run `{run_id}`"))?;
-    let mut recipe = Value::Null;
-    if is_experiment(&entry)? {
-        let mut results = experiment::native_results(root, &entry)?;
-        recipe = results.manifest["run"]["recipe"].take();
-    }
+    known_run(&entry)?;
+    let mut results = experiment::native_results(root, &entry)?;
+    let recipe = results.manifest["run"]["recipe"].take();
     if recipe.is_null() {
         return Err(format!("missing_recipe: the run `{run_id}` was saved without one").into());
     }
@@ -103,12 +92,7 @@ impl Save {
             }
         };
         let mut entry = json!({"recipe_id": self.recipe_id});
-        if let Some(policies) = self.source_policies {
-            entry["pipeline"] = json!(NativePipelineRecipe::deserialize(pipeline)?);
-            entry["source_policies"] = json!(policies);
-        } else {
-            entry["pipeline"] = checked(pipeline)?;
-        }
+        entry["pipeline"] = checked(pipeline)?;
         let texts = [
             ("from_run", self.from_run),
             ("category", self.category),
@@ -188,7 +172,7 @@ impl Find {
         found.retain(|recipe| self.accepts(recipe));
         for recipe in &mut found {
             let fields = recipe.as_object_mut().ok_or("invalid_reference")?;
-            fields.retain(|name, _| name != "pipeline" && name != "source_policies");
+            fields.remove("pipeline");
         }
         Ok(found.into())
     }

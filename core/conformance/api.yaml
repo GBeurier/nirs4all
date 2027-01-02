@@ -35,7 +35,7 @@
     "Python run accepts verbosity and Matplotlib display settings. JavaScript sessions also support run as a method. R and Octave use one-based source and row positions."
   ],
   "local": {
-    "python": "The framework decorator, is_gpu_available and is_tensorflow_available inspect Python frameworks. export_onnx_linear reads a fitted scikit-learn estimator. export_onnx_neural accepts a trained PyTorch pipeline or an ONNX graph. Python also converts arrays and data frames, displays SHAP values and draws charts.",
+    "python": "The framework decorator, is_gpu_available and is_tensorflow_available inspect Python frameworks. export_onnx_linear reads a fitted scikit-learn estimator. export_onnx_neural accepts a trained PyTorch pipeline or an ONNX graph. trained keeps a fitted Python object as it is in a recipe. Python also converts arrays and data frames, displays SHAP values and draws charts.",
     "r": "nirs4all_host serves R callbacks. nirs4all_torch and nirs4all_recipes construct steps for those libraries.",
     "octave": "serve_host runs the MATLAB or Octave callbacks.",
     "javascript": "use_wasm and the module loaders handle WebAssembly. Native archive, ONNX and product readers work with JavaScript promises, streams and byte arrays. Estimator controller factories adapt JavaScript models. The classic-ml and methods modules construct estimators, supply host rows and refit stacks with JavaScript callbacks. Methods recipe steps and native estimators keep the library’s methodId."
@@ -48,11 +48,6 @@
     "prediction-names",
     "explanation-summary",
     "model-file",
-    "native-multimodal-predict",
-    "native-multimodal-retrain",
-    "native-multimodal-load",
-    "native-multimodal-export",
-    "runtime-inventory",
     "recipe-read",
     "publish-directory",
     "transfer-choice",
@@ -187,17 +182,6 @@
       "r": "data unit=NULL src=1L",
       "javascript": "data, unit, src = 0",
       "command": "bands"
-    },
-    "bind_training_runtimes": {
-      "arguments": [
-        "training_request:Path",
-        "request:Record"
-      ],
-      "result": "Record",
-      "fields": [],
-      "help": "Attach prepared runtimes to the training request.",
-      "refuses": "Missing runtime or packages, invalid lock or inconsistent inventory.",
-      "command": "bind_training_runtimes"
     },
     "calibrate": {
       "arguments": [
@@ -973,75 +957,17 @@
       "octave": "calibration prediction varargin",
       "javascript": "calibration, prediction, options"
     },
-    "prepare_python_runtime": {
+    "remove_tag": {
       "arguments": [
-        "lock:Record",
-        "destination:Path",
-        "python:Path",
-        "uv:Path",
-        "wheelhouse:Path",
-        "restore_inventory_sha256:Text=null"
+        "data:Data",
+        "name:Text"
       ],
-      "result": "Record",
+      "result": "Dataset",
       "fields": [],
-      "help": "Install a locked Python environment.",
-      "refuses": "Missing runtime or packages, invalid lock or inconsistent inventory.",
-      "python": "lock destination python uv wheelhouse restore_inventory_sha256=None",
-      "r": "lock destination python uv wheelhouse restore_inventory_sha256=NULL",
-      "command": "prepare_python_runtime",
-      "octave_defaults": "6:restore_inventory_sha256=''"
-    },
-    "prepare_r_runtime": {
-      "arguments": [
-        "lock:Record",
-        "destination:Path",
-        "bundle:Path",
-        "restore_inventory_sha256:Text=null"
-      ],
-      "result": "Record",
-      "fields": [],
-      "help": "Install a locked R environment.",
-      "refuses": "Missing runtime or packages, invalid lock or inconsistent inventory.",
-      "python": "lock destination bundle restore_inventory_sha256=None",
-      "r": "lock destination bundle restore_inventory_sha256=NULL",
-      "command": "prepare_r_runtime",
-      "octave_defaults": "4:restore_inventory_sha256=''"
-    },
-    "resolve_python_runtime": {
-      "arguments": [
-        "requirements:Record",
-        "python:Path",
-        "uv:Path",
-        "wheelhouse:Path"
-      ],
-      "result": "Lock",
-      "fields": [],
-      "help": "Lock the required Python packages.",
-      "refuses": "Missing runtime or packages, invalid lock or inconsistent inventory.",
-      "command": "resolve_python_runtime"
-    },
-    "resolve_r_runtime": {
-      "arguments": [
-        "requirements:Record",
-        "bundle:Path"
-      ],
-      "result": "Lock",
-      "fields": [],
-      "help": "Lock the required R packages.",
-      "refuses": "Missing runtime or packages, invalid lock or inconsistent inventory.",
-      "command": "resolve_r_runtime"
-    },
-    "restore_runtimes": {
-      "arguments": [
-        "workspace:Text",
-        "request:Record",
-        "destination:Path"
-      ],
-      "result": "Record",
-      "fields": [],
-      "help": "Restore the environments of a workspace.",
-      "refuses": "Missing runtime or packages, invalid lock or inconsistent inventory.",
-      "command": "restore_runtimes"
+      "help": "Remove a tag.",
+      "refuses": "Unknown tag.",
+      "method": "SpectroDataset",
+      "command": "remove_tag"
     },
     "results": {
       "arguments": [
@@ -1242,19 +1168,6 @@
         "prediction_names",
         "progress"
       ]
-    },
-    "run_multimodal": {
-      "arguments": [
-        "data:Data",
-        "pipeline:Recipe",
-        "source_policies:List"
-      ],
-      "result": "Model",
-      "fields": [],
-      "help": "Fit targets from several sources with explicit missing-source policies.",
-      "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
-      "python": "data pipeline source_policies * methods_library_path=None run_id=None cli=None",
-      "command": "run_multimodal"
     },
     "save_experiment": {
       "arguments": [

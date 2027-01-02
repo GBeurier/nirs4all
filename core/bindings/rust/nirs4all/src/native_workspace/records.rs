@@ -57,7 +57,8 @@ impl Staged {
             let (entry, expected) = match dependency {
                 Reference::Run { run_id, sha256 } => {
                     let mut entry = super::lookup(tx, &run_id, "run")?;
-                    if super::is_experiment(&entry)? && entry["sha256"] != sha256 {
+                    super::known_run(&entry)?;
+                    if entry["sha256"] != sha256 {
                         entry = super::experiment::select_export(tx, &run_id, Some(&sha256))?;
                     }
                     (entry, sha256)

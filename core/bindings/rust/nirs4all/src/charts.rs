@@ -52,6 +52,9 @@ pub struct Chart {
     pub columns: usize,
     /// The legend: name and `#rrggbb` colour of each category that a series names.
     pub legend: Vec<(String, String)>,
+    /// The recipe asks for a picture without the legend.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_legend: bool,
     pub panels: Vec<Panel>,
     /// The assignments in bar order when previewing a recipe.
     #[serde(default, skip_serializing_if = "Value::is_null")]
@@ -126,20 +129,21 @@ pub enum Marks {
         x: Vec<f64>,
         y: Vec<Vec<Option<f64>>>,
         dashed: bool,
+        /// From 0 to 1, when the recipe gives it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opacity: Option<f64>,
     },
     Points {
         x: Vec<f64>,
         y: Vec<f64>,
+        /// Crosses in place of discs.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        crossed: bool,
     },
     /// Shaded intervals across the height of the panel.
-    Spans {
-        bounds: Vec<[f64; 2]>,
-    },
+    Spans { bounds: Vec<[f64; 2]> },
     /// Horizontal changes, one per category, from base to base + height.
-    Waterfall {
-        base: Vec<f64>,
-        height: Vec<f64>,
-    },
+    Waterfall { base: Vec<f64>, height: Vec<f64> },
     /// Vertical bars centred on `x`, from `base` to `base + height`.
     Bars {
         x: Vec<f64>,
@@ -162,9 +166,7 @@ pub enum Marks {
         links: Vec<[usize; 2]>,
     },
     /// The text of each cell. Row 0 is the first category of `y`.
-    Cells {
-        texts: Vec<Vec<String>>,
-    },
+    Cells { texts: Vec<Vec<String>> },
 }
 
 /// The choices of a chart. A chart ignores the names that it does not use, except `by_repetition`,
@@ -230,9 +232,10 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
     let options = &request.options;
     let result = &request.result;
     if options.pipeline.is_some() {
-        if request.chart != "folds" || !result.is_null() || request.dataset.is_null() {
+        let previews = ["folds", "pipeline_diagram"].contains(&request.chart.as_str());
+        if !previews || !result.is_null() || request.dataset.is_null() {
             return Err(
-                "give `pipeline` to `folds` with a `dataset` and without a `result`".into(),
+                "give `pipeline` to `folds` or `pipeline_diagram`, with a `dataset` and without a `result`".into(),
             );
         }
     } else if options.random_state.is_some() {
@@ -307,7 +310,9 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
         "score_distribution" => scores::distribution(&result()?, options),
         "candlestick" => scores::candlestick(&result()?, options),
         "branch_summary" => scores::branches(&result()?, options),
-        "pipeline_diagram" => diagram::pipeline(&read(run)?, run, options),
+        "pipeline_diagram" if options.pipeline.is_none() => {
+            diagram::pipeline(&read(run)?, run, options)
+        }
         name @ ("spectral" | "beeswarm" | "waterfall") => {
             explanation::check(name, run["additive"] != false)?;
             explanation::check_bins(name, options)?;
@@ -322,16 +327,17 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
             table.samples.place_validation(folds);
             data::spectral_distribution(&[table], folds)
         }
-        name @ ("folds" | "targets") => {
+        name @ ("folds" | "targets" | "pipeline_diagram") => {
             if let Some(pipeline) = &options.pipeline {
                 #[cfg(not(target_arch = "wasm32"))]
-                let library = crate::native_methods_replay::configured_source()
+                let library = crate::methods_library::configured_source()
                     .or_else(|| std::env::var_os("N4M_LIBRARY_PATH").map(Into::into))
                     .ok_or("a recipe needs the Methods library")?;
                 #[cfg(target_arch = "wasm32")]
                 let library = std::path::PathBuf::from("wasm");
                 let pipeline = crate::runs::recipe_item(pipeline)?;
-                crate::pipeline_workflow::fold_chart(
+                crate::pipeline_workflow::recipe_chart(
+                    name == "folds",
                     dataset,
                     &pipeline,
                     options.random_state,
@@ -374,6 +380,8 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
     chart.renderer.clone_from(&options.renderer);
     Ok(chart)
 }
+
+pub(crate) use diagram::preview as recipe_diagram;
 
 /// Draw the rows as the recipe reads them, after its changes of partition and repetitions.
 pub(crate) fn preview(
@@ -534,6 +542,7 @@ fn figure(title: String, columns: usize, panels: Vec<Panel>) -> Chart {
         title,
         columns,
         legend,
+        hide_legend: false,
         panels,
     }
 }

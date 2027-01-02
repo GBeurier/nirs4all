@@ -68,8 +68,7 @@ fn new_rows(record: &Value, data: &Value) -> Vec<f64> {
     let pick = |values: &Value| rows.iter().map(|row| values[*row].clone()).collect();
     let ids: Vec<Value> = pick(&data["dataset"]["sample_ids"]);
     let x: Vec<Value> = pick(&data["dataset"]["sources"][0]["array"]["values"]);
-    let stored =
-        crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string()).unwrap();
+    let stored = crate::native_pipeline_contract::read_pipeline(&record.to_string()).unwrap();
     let request = json!({"model": stored, "sample_ids": ids, "x": x});
     let replay = crate::pipeline_workflow::predict(&request, &library(), "stack-replay").unwrap();
     let block = &replay["outputs"][0]["predictions"][0];
@@ -246,7 +245,7 @@ fn an_average_gives_the_values_of_scikit_learn() {
         let mut cut = record;
         let states = &mut cut["package"]["execution_bundle"]["refit_artifacts"];
         states.as_array_mut().unwrap().pop();
-        let cut = crate::native_pipeline_contract::parse_native_pipeline_record(&cut.to_string());
+        let cut = crate::native_pipeline_contract::read_pipeline(&cut.to_string());
         assert!(cut.is_err());
     }
 }
@@ -646,8 +645,7 @@ fn assert_anchor(name: &str, dsl: Value, data: &str, query: &str) -> Value {
     for (id, value) in &expected {
         assert_near(rows[id], *value);
     }
-    let stored =
-        crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string()).unwrap();
+    let stored = crate::native_pipeline_contract::read_pipeline(&record.to_string()).unwrap();
     let mut request = query;
     request["model"] = json!(stored);
     let replay = crate::pipeline_workflow::predict(&request, &library(), "anchor-replay").unwrap();
@@ -1013,9 +1011,14 @@ fn stacks_that_cannot_run_are_refused_before_any_fit() {
     let mut open = plain.clone();
     open.as_array_mut().unwrap().pop();
     refused(open, "write one model after this merge, or `merge: mean`");
-    let mut after = average(json!("mean"));
-    after.as_array_mut().unwrap().push(pls(2));
-    refused(after, "the mean of the branches ends a recipe");
+    // A model after the mean reads the mean.
+    let after = |merge: Value| {
+        let mut steps = average(merge);
+        steps.as_array_mut().unwrap().push(ridge(0.5));
+        held_out(&run(steps, &data).unwrap())
+    };
+    let chosen = after(json!({"predictions": [{"aggregate": "mean"}]}));
+    assert_eq!(after(json!("mean")), chosen);
     let weighted = average(json!("weighted_mean"));
     refused(
         weighted,
@@ -1165,8 +1168,7 @@ fn new_classes(record: &Value, data: &Value) -> (Vec<String>, Vec<Vec<f64>>) {
     let pick = |values: &Value| rows.iter().map(|row| values[*row].clone()).collect();
     let ids: Vec<Value> = pick(&data["dataset"]["sample_ids"]);
     let x: Vec<Value> = pick(&data["dataset"]["sources"][0]["array"]["values"]);
-    let stored =
-        crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string()).unwrap();
+    let stored = crate::native_pipeline_contract::read_pipeline(&record.to_string()).unwrap();
     let request = json!({"model": stored, "sample_ids": ids, "x": x});
     let replay = crate::pipeline_workflow::predict(&request, &library(), "classes-replay").unwrap();
     let labels = serde_json::from_value(replay["labels"].clone()).unwrap();

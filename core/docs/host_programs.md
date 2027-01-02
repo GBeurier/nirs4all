@@ -26,8 +26,7 @@ Core never searches for a program. Name it in a variable:
 | `octave:` | `NIRS4ALL_HOST_OCTAVE` | an `octave-cli`, with `+nirs4all` on `OCTAVE_PATH` |
 | `javascript:` | `NIRS4ALL_HOST_JAVASCRIPT` | a Node.js, started in a folder whose `node_modules` has `nirs4all` |
 
-The value can be the `executable` of an installation that Core prepared
-([Python](python_provider.md), [R](r_provider.md)). In Python, set the variable for the other language before starting the run.
+In Python, set the variable for the other language before starting the run.
 
 ```python
 import os
@@ -116,14 +115,14 @@ The fields of a call are `action`, `operator` (without its language), `params`, 
 shapes of `x` and `y`, the `sample_ids` (with `numbered_rows` when some of the rows have no name: these
 are numbers), and what the operator asked for: `groups`
 (numbers, with their names in `group_names`), `sample_weight`, `metadata`, `axis` (the unit and the position of each column; wavelengths and
-wavenumbers are in `nm`). `groups` is `null` and `metadata` is empty when the dataset has none. When the
+wavenumbers are in `nm`), and `views` (the widths of the views of each source, for a network). `groups` is `null` and `metadata` is empty when the dataset has none. When the
 rows come from several inputs, as with `score_data`, a call has the columns that all its rows were given.
 Only an `exclude` that reads nothing but metadata gets every column, with `null` for a row without it.
 
 | `action` | Answer |
 | --- | --- |
 | `describe` | `operator`: `roles`, `capabilities`, `inputs`, `params`, `library`; `null` for an unknown one. With a role in the task, the program also checks `params` |
-| `fit` | `handle`; `classes` for a classifier; `seeded`, the parameters that received the seed; `components`, `{"model", "asked", "found"}`, for a PLS whose rows have fewer components than it was asked for |
+| `fit` | `handle`; `classes` for a classifier; `seeded`, the parameters that received the seed; `components`, `{"model", "asked", "found"}`, for a PLS whose rows have fewer components than it was asked for; `note`, a sentence that becomes a warning of the run |
 | `predict`, `transform`, `predict_proba` | `shape` and a block of numbers |
 | `split` | `folds`: `{"train": [...], "validation": [...]}` for each fold, with the numbers of the rows from 0; `seeded` |
 | `mask` | `shape` and a block with 1 for each row that a filter keeps and 0 for the others. A filter whose `inputs` have `"x": "none"`, `"y": "none"` and `"metadata": "required"` receives no spectra, and its rows leave the run before the folds |

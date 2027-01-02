@@ -62,10 +62,6 @@ fn a_complete_record_stays_as_it_is_and_takes_options() {
         named["dsl"],
         json!({"pipeline": list, "id": "corn", "root_seed": 7})
     );
-    let native = json!({"steps": [], "candidates": [{}]});
-    assert_eq!(record(native.clone(), json!({"refit": true})), native);
-    assert!(refused(native, json!({"refit": false}))
-        .contains("`refit` is for a recipe that is a list of steps"));
 }
 
 #[test]

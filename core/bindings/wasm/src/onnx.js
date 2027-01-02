@@ -1,4 +1,4 @@
-import { load_archive_v2_native } from './archive-v2.js';
+import { load_core_native } from './native.js';
 
 function snapshot(values, Type, name) {
   if (!(values instanceof Type) || !(values.buffer instanceof ArrayBuffer)) {
@@ -13,13 +13,13 @@ export async function write(method, graph, { feature_names, target_names, input_
     feature_names, target_names,
     input_representation, output_representation,
   });
-  const native = await load_archive_v2_native();
+  const native = await load_core_native();
   return native[method](bytes, axes);
 }
 
 export async function inspect(method, archive) {
   const bytes = snapshot(archive, Uint8Array, 'ONNX archive');
-  const native = await load_archive_v2_native();
+  const native = await load_core_native();
   return JSON.parse(native[method](bytes));
 }
 
@@ -36,7 +36,7 @@ export async function predict(method, archive, { values, shape, feature_names, i
   const request = JSON.stringify({
     feature_names, input_representation, sample_ids, shape,
   });
-  const native = await load_archive_v2_native();
+  const native = await load_core_native();
   const plan = native[method](bytes, request, input);
   try {
     const { input_name: inputName, output_name: outputName, input_dtype: dtype = 'float32' } = JSON.parse(plan.info());

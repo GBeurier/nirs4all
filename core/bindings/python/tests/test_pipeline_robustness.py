@@ -195,3 +195,19 @@ def test_class_metrics_skip_only_the_missing_pair(cohorts):
     [result] = report["reference"]["metrics"]
     assert result["n_samples"] == len(y) - 1
     assert result["metrics"]["accuracy"] == 1
+
+
+def test_a_scenario_can_change_the_predictions_alone(cohorts):
+    (x, y), new = cohorts["train"], cohorts["new"]
+    result = _native_pipeline.run_pipeline(record("t", x, y), [{"model": Ridge(alpha=1.0)}], host=_sklearn_host.SklearnHost())
+    data = record("n", *new)
+    scenarios = [{"kind": "prediction_bias", "severity": 0.5}, {"kind": "prediction_noise", "severity": 0.1, "random_state": 4}]
+    report = _robustness.pipeline_robustness(result, data, scenarios)
+
+    def predicted(case):
+        return np.ravel(case["point_predictions"])
+    clean, biased, noisy = map(predicted, [report["reference"], *report["scenarios"]])
+    np.testing.assert_allclose(biased, clean + 0.5, atol=1e-9)
+    assert 0.02 < np.std(noisy - clean) / np.std(clean) < 0.3
+    with pytest.raises(RuntimeError, match="clean_frozen"):
+        _robustness.pipeline_robustness(result, data, scenarios[:1], mode="matched_recalibration", calibration={"dataset": data, "coverages": [0.5]})

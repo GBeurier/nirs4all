@@ -9,7 +9,7 @@ use dag_ml_core::plan::RefitScope;
 use dag_ml_core::runtime::VariantValidationPredictions;
 use dag_ml_core::{
     branch_name, joins_models, refit_params, step_text, ClassificationProbabilityBlock, FoldId,
-    GraphSpec, NodeId, NodeSpec, PredictionBlock, PredictionLevel, PredictionPartition,
+    GraphSpec, Matrix, NodeId, NodeSpec, PredictionBlock, PredictionLevel, PredictionPartition,
     PredictionUnitId, RegressionMetricReport, SampleRelationSet, ScoreReportKey, TrainingOutcome,
     VariantId, GROUP_MODELS_METADATA_KEY, UNCOMPARED_ROWS, UNPREDICTED_ROWS,
 };
@@ -62,8 +62,8 @@ pub(crate) struct RunFacts<'a> {
 
 struct Arrays<'a> {
     samples: Vec<&'a str>,
-    predicted: &'a [Vec<f64>],
-    truth: &'a [Vec<f64>],
+    predicted: &'a Matrix,
+    truth: &'a Matrix,
     observed: Option<&'a [Vec<bool>]>,
     probabilities: Option<&'a ClassificationProbabilityBlock>,
 }
@@ -127,7 +127,7 @@ struct UnscoredTest<'a> {
     probabilities: Option<&'a ClassificationProbabilityBlock>,
     /// The model on its training rows.
     model: &'a RegressionMetricReport,
-    truth: Vec<Vec<f64>>,
+    truth: Matrix,
     observed: Vec<Vec<bool>>,
 }
 
@@ -195,7 +195,7 @@ fn unscored_tests<'a>(
                     block,
                     probabilities: probabilities_of(variant, block),
                     model,
-                    truth: vec![vec![0.0; width]; rows],
+                    truth: vec![vec![0.0; width]; rows].into(),
                     observed: vec![vec![false; width]; rows],
                 });
             }
@@ -413,7 +413,10 @@ pub(crate) fn described(node: &NodeSpec, seed: &Value) -> Option<Value> {
     };
     let given = node.metadata.get("dsl_name").and_then(Value::as_str);
     let short = reference.rsplit(['.', ':']).next().map(str::to_owned);
-    let name = given.map(str::to_owned).or(short);
+    let trained = short.as_deref() == Some(crate::methods::host::TRAINED_OPERATOR);
+    let file = node.params.get("name").filter(|_| trained);
+    let file = file.and_then(Value::as_str);
+    let name = given.or(file).map(str::to_owned).or(short);
     let params = node.params.iter();
     let params = params.filter(|(_, value)| **value != crate::methods::host::not_given());
     let params = params.collect::<BTreeMap<_, _>>();
@@ -670,7 +673,7 @@ pub(crate) fn run_results(
             let order = order.collect::<Option<Vec<_>>>();
             let mut order = order.ok_or("a scored sample is not a row of the dataset")?;
             order.sort_unstable();
-            let numbers = |values: &[Vec<f64>], observed: Option<&[Vec<bool>]>| {
+            let numbers = |values: &Matrix, observed: Option<&[Vec<bool>]>| {
                 let values = order.iter().flat_map(|(_, at)| {
                     let seen = |column| observed.is_none_or(|mask| mask[*at][column]);
                     let values = values[*at].iter().enumerate();

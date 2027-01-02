@@ -66,7 +66,7 @@ fn fit(dsl: Value, data: &Value) -> Result<Value, String> {
 }
 
 fn ask(record: &Value, data: &Value) -> Result<Value, String> {
-    let stored = crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string());
+    let stored = crate::native_pipeline_contract::read_pipeline(&record.to_string());
     let request = json!({"model": stored?, "dataset": data});
     let replay = crate::pipeline_workflow::predict(&request, &library(), "sources-replay")?;
     Ok(replay["outputs"][0]["predictions"][0]["values"].clone())
@@ -379,13 +379,6 @@ fn a_source_that_cannot_be_joined_is_refused() {
             data["source_alignment"] = json!("left");
         },
         r#"the source "nir" has no row for 1 sample(s): s03"#,
-    );
-    let recipe = json!({"steps": [{"method_id": "models.regularized.ridge", "role": "regressor"}], "candidates": [{}]});
-    let error = json!({"dataset": two(), "pipeline": recipe});
-    let error = crate::pipeline_workflow::run(&error, "", &library(), "sources").unwrap_err();
-    assert!(
-        error.to_string().contains("name it with `source_id`"),
-        "{error}"
     );
 }
 

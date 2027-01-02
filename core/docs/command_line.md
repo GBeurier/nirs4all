@@ -92,7 +92,7 @@ nirs4all workspace-best --workspace results --metric rmse --partition test --sco
 ## Results, models and files
 
 `results` answers a query, a ranking or the report table of a run, and `chart` draws its
-charts. `run` fits a recipe. To search, put `tuning` in the recipe. A trial
+charts. `run` fits a recipe: see [below](#fit-a-recipe). To search, put `tuning` in the recipe. A trial
 takes the mean of the fold scores. Set `search_checkpoint` to `{"storage":"study.json"}`
 in the request, then add `"resume":true` to that object to continue the search.
 `export` writes the model and `load_model` reads it.
@@ -124,5 +124,67 @@ file `--destination`: `mode` is `full` or `transfer`, which keeps the fitted ste
 last one. The request `notes` of `results` gives the warnings, the notices and the failed recipes of
 `model`, the answer of `run`.
 
-`inspect_n4a`, `n4a-read`, `n4a-predict` and `n4a-retrain` work on
-[`.n4a` files](n4a_native_actions.md).
+`inspect_n4a`, `n4a-read` and `n4a-write` work on [`.n4a` files](n4a_native_actions.md).
+
+## Fit a recipe
+
+`run` needs three things:
+
+| Option | Value |
+| --- | --- |
+| `--input` | A JSON file with the recipe in `pipeline` and the data in `dataset`: a dataset file, or a record |
+| `--run-id` | A name for this run |
+| `--methods-library` | The path of the library of Methods. `python -c "import n4m; print(n4m.library_path())"` prints it |
+
+The dataset file `dataset.json` names the files of the spectra and of the target:
+
+```json
+{"train_x": "spectra.csv", "train_y": "moisture.csv"}
+```
+
+Here `spectra.csv` has the wavelengths in its first line, then one line for each sample, with `;` between the cells.
+`moisture.csv` has the name of the target, then one value on each line.
+
+The request `run.json` holds the recipe. An operator of Methods starts with `n4m:`:
+
+```json
+{
+  "pipeline": [
+    "n4m:preprocessing.scatter.snv",
+    {"split": "kfold", "n_splits": 3},
+    {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 2}}}
+  ],
+  "dataset": "dataset.json"
+}
+```
+
+```bash
+LIBRARY=$(python -c "import n4m; print(n4m.library_path())")
+
+nirs4all run --input run.json --run-id first --methods-library "$LIBRARY" --output first.json
+nirs4all export --input first.json --destination model.n4a
+nirs4all predict --archive model.n4a --input new.json --run-id first-prediction --methods-library "$LIBRARY"
+```
+
+`new.json` has the new spectra and their names, such as
+`{"x": [[0.1, 0.2, 0.3, 0.4, 0.5, 0.6]], "sample_ids": ["new"]}`, with as many columns as `spectra.csv`.
+
+To keep the run in a workspace and read its scores:
+
+```bash
+nirs4all save_experiment --input first.json --destination first-run
+nirs4all create_workspace --workspace trial
+nirs4all workspace-import --workspace trial --input first-run
+nirs4all workspace-best --workspace trial
+```
+
+An operator of another language has its language before its name, and a variable names the program
+that runs it: see [Operators of several languages](host_programs.md).
+
+```bash
+# In run.json: {"model": {"class": "python:sklearn.linear_model.Ridge"}}
+export NIRS4ALL_HOST_PYTHON=$(which python)
+```
+
+`--progress stderr` writes a line for each finished task and `--trials stderr` one for each new trial of a search.
+`--stop FILE` stops the run when this file exists. `--source-id` names one source of the dataset.

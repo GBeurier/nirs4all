@@ -11,7 +11,7 @@ stops in `n4m`. DAG-ML 0.13 has no Methods runtime features.
 | `methods-linked` | The system loader maps libn4m before `main`. Core never opens, copies or configures a library file. | no |
 
 Both modes expose the same single root role surface (`N4mRolePipeline`,
-`n4m_role_capabilities`, the `.n4a` and Archive V2 entries) and one
+`n4m_role_capabilities`, the functions of the `.n4a` files) and one
 process-wide Methods runtime container. `python-native` and WASM do not
 select a feature and stay dynamic.
 
@@ -79,11 +79,10 @@ targets, so a downstream executable that links `nirs4all` with
 | Digest of the library | Of the bytes read for the snapshot. | The owner's one-time SHA-256 of the mapped image (`/proc/self/maps`, device and inode). |
 | `N4M_LIBRARY_PATH` | Selects a library for entries that read it. | No effect on the binding. |
 | Non-Linux targets | Unchanged. | Typed refusal: the attestation needs `/proc/self/maps`. |
-| `run_portable_pipeline_with_exported_model`, `predict_exported_portable_model_with_library`, `validate_exported_portable_model_with_library` and the `PortableSession` methods that call them | Available (raw C-ABI table opened by path, module `methods_raw`). | Refused by name: they open libn4m by path. |
 
 Every entry that takes a library path resolves it through the same funnel
-(`preflight_methods_archive_v2_library`, the `.n4a` and Archive V2 replay and
-prediction routes, the role pipeline). The path attestation therefore applies
+(`methods::configure_methods_runtime_for_source`, the prediction from a `.n4a` file,
+the role pipeline). The path attestation therefore applies
 to all of them; there is no entry that skips it in either mode.
 
 `methods_runtime_attestation()` returns a `MethodsRuntimeAttestation` in both

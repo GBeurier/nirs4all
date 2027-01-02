@@ -46,16 +46,3 @@ export async function chart(name, { result, dataset, file, format, ...rest } = {
   await ask('chart', request, { output, flags: { format: /[^.]*$/.exec(output)[0].toLowerCase() } });
   return output;
 }
-
-/** Lock the packages of a Python, or of an R, for a recipe. */
-export const resolve_python_runtime = (requirements, python, uv, wheelhouse) => command('resolve_python_runtime', { python, uv, wheelhouse }, requirements);
-export const resolve_r_runtime = (requirements, bundle) => command('resolve_r_runtime', { bundle }, requirements);
-/** Install them in a new folder, without the network. */
-export const prepare_python_runtime = (lock, destination, python, uv, wheelhouse, restore_inventory_sha256) =>
-  command('prepare_python_runtime', { destination, python, uv, wheelhouse, restore_inventory_sha256 }, lock);
-export const prepare_r_runtime = (lock, destination, bundle, restore_inventory_sha256) =>
-  command('prepare_r_runtime', { destination, bundle, restore_inventory_sha256 }, lock);
-/** Name the prepared runtimes of a training in its request. */
-export const bind_training_runtimes = (training_request, request) => command('bind_training_runtimes', { training_request }, request);
-/** Install again the runtimes that a workspace names. */
-export const restore_runtimes = (workspace, request, destination) => command('restore_runtimes', { workspace, destination }, request);

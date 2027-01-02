@@ -11,7 +11,6 @@ would give, to show that the scenario tells the difference.
 
 from __future__ import annotations
 
-import copy
 import itertools
 import json
 import math
@@ -22,13 +21,14 @@ from pathlib import Path
 import numpy as np
 import sklearn
 from sklearn.base import clone
+from sklearn.compose import TransformedTargetRegressor
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import GroupKFold
 from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
 
 PACK = Path(__file__).resolve().parents[1]
 
@@ -569,6 +569,10 @@ def generators(root: Path, anchors: Path) -> None:
     ]
     anchor("native.views.steps_on_each_view", [[lambda views=views: Branches(*views)] for views in actions], 1, text)
     anchor("native.views.concat_transform", [[StandardScaler, lambda: Branches([Snv, Detrend], [FirstDerivative])]], 0, text)
+    # A `concat_transform` in another one gives its columns in its place. In `feature_augmentation`
+    # it is one view, so SNV reads all its columns together.
+    views = [[StandardScaler], [Detrend], [FirstDerivative]]
+    anchor("native.views.concat_nested", [[lambda: Branches([Snv], [lambda: Branches(*views), Snv])]], 0, text)
     # `scale_x: true` of the Methods Ridge is a scaler before the model.
     anchor("native.generator.or_preprocessing", [[Snv, StandardScaler], [StandardScaler, StandardScaler]], 1, "NumPy SNV, scikit-learn StandardScaler and Ridge on each choice")
 
@@ -648,6 +652,24 @@ def expanded_recipes(root: Path, anchors: Path) -> None:
     anchor("native.generator.zip", models((f"pls n_components={n} scale_x={scale}", pls(n, scale)) for n, scale in ((2, True), (4, False))))
     anchor("native.generator.range_dict", models((f"pls n_components={n}", pls(n)) for n in (2, 4, 6)))
     anchor("native.generator.or_models", models([("pls n_components=2", pls(2)), ("ridge alpha=0.1", lambda: Ridge(0.1))]))
+
+    # The steps after a branch run on each of its lists, and each list ends with the two models.
+    ends = [("ridge alpha=0.1", lambda: Ridge(0.1)), ("first_derivative, pls n_components=2", lambda: make_pipeline(FunctionTransformer(FirstDerivative().transform), PLSRegression(2)))]
+    anchor("native.branch.shared_steps", [
+        (f"{first} + detrend, {label}", [steps[first], Detrend], model)
+        for first in ("snv", "msc") for label, model in ends
+    ], by_label)
+    # Each choice under `branch` is a branch.
+    anchor("native.branch.choices", chains([("msc", "detrend"), ("snv", "detrend"), ("first_derivative", "detrend")], 2), by_label)
+
+    # Without an intercept the scale of the target counts. `null` leaves it as it is.
+    def origin():
+        return Ridge(1.0, fit_intercept=False)
+
+    anchor("native.y_processing.choice", models([
+        ("raw target", origin),
+        ("scaled target", lambda: TransformedTargetRegressor(origin(), transformer=StandardScaler())),
+    ]), by_label)
 
     def ridges(alphas):
         return models((f"ridge alpha={alpha}", lambda alpha=alpha: Ridge(alpha)) for alpha in alphas)
@@ -776,89 +798,6 @@ def fold_searches(root: Path, anchors: Path) -> None:
 # ---------------------------------------------------------------- absent source
 
 
-def summary(values, start: float, stop: float) -> list[float]:
-    """One channel: mean, population standard deviation, minimum, maximum, length, duration, presence."""
-    values = np.asarray(values, dtype=float)
-    return [values.mean(), values.std(), values.min(), values.max(), len(values), stop - start, 1.0] if len(values) else [0.0] * 7
-
-
-def multimodal_record(ids, x, series, y=None, folds=None, partitions=None) -> dict:
-    offsets = np.cumsum([0, *map(len, series)]).tolist()
-    n = len(ids)
-    return {
-        "schema": "nirs4all.dataset.v2", "schema_version": 2,
-        "origin_ids": [f"o-{i}" for i in ids], "fold_ids": folds or [None] * n,
-        "dataset": {
-            "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "absent-source", "sample_ids": ids,
-            "sources": [
-                {"name": "spectra", "sample_ids": ids, "representation_id": "signal_1d", "axes": ["sample", "wavelength"],
-                 "feature_names": None, "axis_units": {}, "axis_coordinates": {},
-                 "array": {"dtype": "float64", "shape": [n, len(x[0])], "values": np.asarray(x, dtype=float).tolist()}},
-                {"name": "kinetics", "source_kind": "ragged_series", "sample_ids": ids, "representation_id": "series_mv",
-                 "axes": ["sample", "time", "variable"],
-                 "array": {"dtype": "float64", "shape": [offsets[-1], 1], "values": [[float(v)] for row in series for v in row]},
-                 "offsets": {"dtype": "int64", "shape": [n + 1], "values": offsets},
-                 "time_coordinates": {"dtype": "float64", "shape": [offsets[-1]], "values": [k / 2 for row in series for k in range(len(row))]},
-                 "channel_names": ["a"], "time_unit": "s",
-                 "presence_mask": {"dtype": "bool", "shape": [n], "values": [bool(row) for row in series]}},
-            ],
-            "y": None if y is None else {"dtype": "float64", "shape": [n, 1], "values": [[float(v)] for v in y]},
-            "groups": None,
-            "partitions": {"dtype": "<U7", "shape": [n], "values": partitions or ["predict"] * n},
-            "target_names": ["response"],
-        },
-    }
-
-
-def absent_source(data: Path, anchors: Path) -> None:
-    ids = [f"m{i}" for i in (7, 2, 9, 0, 5, 3, 8, 1, 6, 4)]
-    x = X[:10, :2]
-    # The four rows of fold "b" and the first Test row have no kinetics. When fold "a"
-    # is held out, the source is absent from every row that the model may learn from.
-    series = [[1, 2], [], [0.5, 1.5, 4], [2], [], [3, 1], [], [], [], [2, 2.5]]
-    folds = ["a", "b", "a", "a", "b", "a", "b", "b", None, None]
-    y = [2.5, -1.0, 4.0, 3.5, 0.5, 6.0, 1.25, -2.0, 90.0, -90.0]
-    record = multimodal_record(ids, x, series, y, folds, ["train"] * 8 + ["test"] * 2)
-    write(data / "absent_source_10.json", record)
-    unseen = [[1.25, 0.5], [-0.5, 2.0], [0.75, 1.0]]
-    query_ids, query_series = ["u1", "u0", "u2"], [[2, 3, 1], [], [0.5]]
-    write(data / "absent_source_10.query_record.json", multimodal_record(query_ids, unseen, query_series))
-    gap = copy.deepcopy(record)
-    gap["dataset"]["sources"][0]["presence_mask"] = {"dtype": "bool", "shape": [10], "values": [i != 1 for i in range(10)]}
-    write(data / "absent_source_10.dense_gap.json", gap)
-
-    def encode(spectra, rows):
-        return np.array([[*s, *summary(row, 0, (len(row) - 1) / 2)] for s, row in zip(spectra, rows, strict=True)], dtype=float)
-
-    z, target, held = encode(x, series)[:8], np.array(y[:8]), np.array(folds[:8])
-    new = encode(unseen, query_series)
-
-    def predict(rows, columns, alpha, spectra):
-        return make_pipeline(StandardScaler(), Ridge(alpha)).fit(z[rows][:, columns], target[rows]).predict(spectra[:, columns])
-
-    runs, full = [], list(range(z.shape[1]))
-    for alpha in (0.5, 8.0):
-        oof = np.empty(8)
-        for fold in "ab":
-            oof[held == fold] = predict(held != fold, full, alpha, z[held == fold])
-        # Without kinetics in the training rows, the model is a model of the spectra alone.
-        assert np.allclose(oof[held == "a"], predict(held != "a", [0, 1], alpha, z[held == "a"]), atol=1e-12)
-        runs.append((rmse(oof - target), alpha, oof))
-    _, alpha, oof = min(runs, key=lambda run: run[0])
-    replay = predict(slice(None), full, alpha, new)
-    dropped = Ridge(alpha).fit(StandardScaler().fit(z[held == "a"]).transform(z[held == "a"]), target[held == "a"])
-    write(anchors / "native.multimodal.absent_source.json", {
-        "provenance": provenance("NumPy summaries of the series, scikit-learn StandardScaler and Ridge"),
-        "other_replays": {"rows_without_the_source_dropped": dropped.predict(StandardScaler().fit(z[held == "a"]).transform(new)).tolist()},
-        "targets": {"response": {
-            "selection": {"ranked_scores": sorted(run[0] for run in runs), "selected_patch": {"alpha": alpha}},
-            "oof": by_id(ids[:8], oof),
-            "replay": {"sample_ids": query_ids, "values": replay.tolist()},
-        }},
-    }, 1)
-    print("absent source", [(run[1], run[0]) for run in runs], replay)
-
-
 def main() -> None:
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else PACK / "scenarios"
     data, anchors = root / "data", root / "anchors"
@@ -870,7 +809,6 @@ def main() -> None:
     generators(root, anchors)
     expanded_recipes(root, anchors)
     fold_searches(root, anchors)
-    absent_source(data, anchors)
 
 
 if __name__ == "__main__":

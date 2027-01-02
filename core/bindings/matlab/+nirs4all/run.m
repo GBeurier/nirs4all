@@ -28,8 +28,8 @@ function result = run(pipeline, dataset, varargin)
 %     save_charts     draw the chart steps in charts/ of the workspace: true by default
 %     results_path    a folder that gets one folder with the results of each run
 %     test_data       a dataset with test rows, when DATASET has none
-%     source_id, prediction_names   for a recipe with steps and candidates: its source, and names for the
-%                    outputs of a model without a score, as a survival model
+%     source_id      the name of the one source to read: by default a recipe reads every source
+%     prediction_names   names for the outputs of one fixed model that no target scores, as {'risk'} for a survival model
 %
 %   nirs4all.results reads the scores, nirs4all.predict predicts with the model, and nirs4all.export writes it.
 %

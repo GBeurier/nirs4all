@@ -85,11 +85,6 @@ fn stack_merge<'py>(
 }
 
 #[pyfunction]
-fn capability_manifest(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
-    Ok(pythonize::pythonize(py, &nirs4all::capability_manifest())?)
-}
-
-#[pyfunction]
 fn recipe_keywords_json() -> PyResult<String> {
     generation::recipe_keywords_json().map_err(PyValueError::new_err)
 }
@@ -109,6 +104,5 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<RecipeExpansion>()?;
     module.add_function(wrap_pyfunction!(choice_steps, module)?)?;
     module.add_function(wrap_pyfunction!(stack_merge, module)?)?;
-    module.add_function(wrap_pyfunction!(capability_manifest, module)?)?;
     module.add_function(wrap_pyfunction!(recipe_keywords_json, module)?)
 }

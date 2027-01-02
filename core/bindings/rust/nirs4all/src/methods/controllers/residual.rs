@@ -167,7 +167,12 @@ mod tests {
         let runtime =
             crate::methods::configure_methods_runtime_for_source(library.as_ref()).unwrap();
         let mut registry = RuntimeControllerRegistry::new();
-        crate::methods::register_methods(&mut registry, runtime).unwrap();
+        super::super::estimator::register_estimators_with_operands(
+            &mut registry,
+            runtime,
+            Default::default(),
+        )
+        .unwrap();
         let provider = InMemoryDataProvider::new(ControllerId::new("controller:provider").unwrap());
         let regressor = n4m_controller_id(N4mRole::Regressor).unwrap();
         let mut task = task(regressor, "model");
@@ -201,24 +206,19 @@ mod tests {
         let runtime =
             crate::methods::configure_methods_runtime_for_source(library.as_ref()).unwrap();
         let mut registry = RuntimeControllerRegistry::new();
-        crate::methods::register_methods(&mut registry, runtime).unwrap();
+        super::super::estimator::register_estimators_with_operands(
+            &mut registry,
+            runtime,
+            Default::default(),
+        )
+        .unwrap();
         let provider = InMemoryDataProvider::new(ControllerId::new("controller:provider").unwrap());
-        let models = [
-            crate::methods::METHODS_PLS_CONTROLLER_ID,
-            crate::methods::METHODS_RIDGE_CONTROLLER_ID,
-            crate::methods::METHODS_NATIVE_REGRESSION_CONTROLLER,
-            "controller:n4m.classifier",
-        ];
-        for id in models {
-            let controller = registry.get(&ControllerId::new(id).unwrap()).expect(id);
-            let error = controller
-                .invoke_with_data_provider(&task(id, "model"), &provider)
-                .unwrap_err()
-                .to_string();
-            assert!(
-                error.contains("fits only the observed target"),
-                "{id}: {error}"
-            );
-        }
+        let id = "controller:n4m.classifier";
+        let controller = registry.get(&ControllerId::new(id).unwrap()).expect(id);
+        let error = controller
+            .invoke_with_data_provider(&task(id, "model"), &provider)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("fits only the observed target"), "{error}");
     }
 }

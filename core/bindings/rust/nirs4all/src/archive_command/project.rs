@@ -242,6 +242,7 @@ const OTHERS: &[(&str, &str)] = &[
         "metadata_numeric",
         "Encode a column using labels or one-hot encoding.",
     ),
+    ("remove_tag", "Remove a tag."),
     ("rows", "Select samples and identify their origins."),
     (
         "set_folds",
@@ -259,10 +260,6 @@ const OTHERS: &[(&str, &str)] = &[
     (
         "expand_recipe",
         "List a page of variants with their choices",
-    ),
-    (
-        "run_multimodal",
-        "Fit a model for each target across sources",
     ),
     ("export", "Write a trained model"),
     ("load_model", "Read a trained model"),
@@ -314,8 +311,6 @@ const OTHERS: &[(&str, &str)] = &[
     ("chart", "Draw a chart of the results of a run"),
     ("inspect_n4a", "Show the content of a .n4a file"),
     ("n4a-read", "Read a member of a .n4a file"),
-    ("n4a-predict", "Predict with a .n4a file"),
-    ("n4a-retrain", "Fit the recipe of a .n4a file on new data"),
 ];
 
 pub(super) fn options(command: &str) -> Option<&'static [&'static str]> {
@@ -811,8 +806,6 @@ struct Workspace<'a> {
 impl<'a> Workspace<'a> {
     fn open(root: &'a Path) -> Result<Self> {
         if !root.join(CATALOG).is_file() {
-            native_workspace::refuse_old_workspace(root)
-                .map_err(|error| format!("{}: {error}", root.display()))?;
             return Err(format!(
                 "{} is no workspace. Create one with create_workspace",
                 root.display()
@@ -1407,15 +1400,6 @@ mod tests {
         };
         let missing = run("workspace-runs", &[]).unwrap_err();
         assert!(missing.contains("create_workspace"), "{missing}");
-        let old = temp.path().join("old");
-        std::fs::create_dir(&old).unwrap();
-        std::fs::write(old.join("store.sqlite"), "runs").unwrap();
-        let refused = super::Workspace::open(&old).err().unwrap().to_string();
-        assert!(
-            refused.contains("1.10 or an earlier version wrote it"),
-            "{refused}"
-        );
-        assert_eq!(std::fs::read_dir(&old).unwrap().count(), 1);
         run("create_workspace", &[]).unwrap();
         assert!(run("create_workspace", &[])
             .unwrap_err()

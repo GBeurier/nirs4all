@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import pickle
 import shutil
 import subprocess
 import sys
@@ -19,7 +18,8 @@ from uuid import uuid4
 
 from . import _states
 from ._dataset import dataset as _dataset
-from ._step_rows import StepRows, step_rows
+from ._exported_model import unpickled
+from ._step_rows import RecipeRows, StepRows, recipe_rows, step_rows
 
 
 class CommandRefused(RuntimeError, ValueError):
@@ -90,36 +90,6 @@ def native_json(object: Any) -> str:
 def operator(name: str, params: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Name an operator and its parameters in a recipe."""
     return {"class": name, "params": dict(params or {})}
-
-
-def resolve_python_runtime(requirements: Any, python: str, uv: str, wheelhouse: str) -> dict[str, Any]:
-    """Lock the Python packages of a recipe."""
-    return _invoke(None, "resolve_python_runtime", requirements, python=python, uv=uv, wheelhouse=wheelhouse)
-
-
-def resolve_r_runtime(requirements: Any, bundle: str) -> dict[str, Any]:
-    """Lock the R packages of a recipe."""
-    return _invoke(None, "resolve_r_runtime", requirements, bundle=bundle)
-
-
-def prepare_python_runtime(lock: Any, destination: str, python: str, uv: str, wheelhouse: str, restore_inventory_sha256: str | None = None) -> dict[str, Any]:
-    """Install a locked Python environment."""
-    return _invoke(None, "prepare_python_runtime", lock, destination=destination, python=python, uv=uv, wheelhouse=wheelhouse, restore_inventory_sha256=restore_inventory_sha256)
-
-
-def prepare_r_runtime(lock: Any, destination: str, bundle: str, restore_inventory_sha256: str | None = None) -> dict[str, Any]:
-    """Install a locked R environment."""
-    return _invoke(None, "prepare_r_runtime", lock, destination=destination, bundle=bundle, restore_inventory_sha256=restore_inventory_sha256)
-
-
-def bind_training_runtimes(training_request: str, request: Any) -> dict[str, Any]:
-    """Name the prepared runtimes of a training request."""
-    return _invoke(None, "bind_training_runtimes", request, training_request=training_request)
-
-
-def restore_runtimes(workspace: str, request: Any, destination: str) -> dict[str, Any]:
-    """Install the runtimes named by a workspace."""
-    return _invoke(None, "restore_runtimes", request, workspace=workspace, destination=destination)
 
 
 def run_command(args: Sequence[str]) -> int:
@@ -202,11 +172,6 @@ def _warned(replay: dict[str, Any]) -> dict[str, Any]:
     return replay
 
 
-def _unpickled(state: bytes | None) -> Any:
-    """The object of a state of the host of Python."""
-    return None if state is None else pickle.loads(state)
-
-
 def _hosts(host: Any) -> list[Any]:
     return list(host) if isinstance(host, (list, tuple)) else [host] if host is not None else []
 
@@ -247,6 +212,13 @@ class NativePipeline:
         return deepcopy(self._record["config"])
 
     @property
+    def blocks(self) -> list[RecipeRows]:
+        """The rows after the steps of a recipe without a model: ``values``, ``sample_ids`` and ``sources``, and the rows
+        that taught nothing in ``held_out``. For a run with ``prediction_names``, the predictions of each fold, then those of the
+        final model. Empty for a run with scores: see `transform`."""
+        return [recipe_rows(block) for block in self._record.get("blocks", [])]
+
+    @property
     def classes(self) -> list[Any]:
         """The classes of the final model, in the order of its probabilities: names or numbers. Empty for a regression,
         and one list for each target when there are several."""
@@ -262,10 +234,9 @@ class NativePipeline:
 
     @property
     def refits(self) -> list[NativePipeline]:
-        """The refitted pipelines, the best one in cross-validation first."""
+        """The refitted pipelines. The first criterion of `refit`, or the cross-validation, puts the best one first."""
         first = {key: value for key, value in self._record.items() if key != "other_refits"}
-        records = [first] if self._record["package"] else []
-        records += self._record.get("other_refits", [])
+        records = [record for record in (first, *self._record.get("other_refits", [])) if record["package"]]
         return [NativePipeline(record, self._cli, self._methods_library_path, self._hosts) for record in records]
 
     def to_dict(self) -> dict[str, Any]:
@@ -316,12 +287,12 @@ class NativePipeline:
         return list(_invoke(self._cli, "results", {"model": self._record, "request": {"name": "steps"}})["rows"])
 
     def fitted_step(self, node: str) -> Any:
-        """The fitted object of the step ``node`` when a library of Python runs it, else None."""
+        """The fitted object of the step ``node``: of its Python library, or an estimator of n4m. None for a step that learns nothing."""
         from ._native import host_step_state
 
         states: list[bytes] = []
         text = _states.dumps(self._record, states)
-        return _unpickled(host_step_state(text, node, states))
+        return unpickled(host_step_state(text, node, states), lambda: self.classes)
 
     def _ask_rows(self, what: str, record: dict[str, Any], library: str | Path | None, cli: str | Path | None) -> dict[str, Any]:
         """The answer of Core for new rows. A matrix of NumPy crosses to the native library as it is."""
@@ -423,7 +394,7 @@ class NativePipeline:
         Loading runs no code of a host. A prediction loads its pickles, which run code.
         """
         record = _invoke(cli, "load_model", dict(value)) if isinstance(value, Mapping) else _invoke(cli, "load_model", None, archive=Path(value).resolve())
-        if "config" not in record or "target_models" in record:
+        if "config" not in record:
             raise ValueError("NativePipeline.load reads a run. Use load_model for other models.")
         return cls(record, cli, methods_library_path, host)
 
@@ -524,7 +495,6 @@ def run_pipeline(
     data: Any,
     pipeline: Mapping[str, Any] | Sequence[Any] | None = None,
     *,
-    stack: Mapping[str, Any] | None = None,
     operands: Mapping[str, Any] | None = None,
     folds: Sequence[Mapping[str, Any]] | None = None,
     search_checkpoint: str | Path | Mapping[str, Any] | None = None,
@@ -549,8 +519,7 @@ def run_pipeline(
 ) -> NativePipeline:
     """Compile a live-catalog native recipe, execute CV/OOF selection and refit.
 
-    Provide either a pipeline with ``steps`` and ``candidates``, or a stack with
-    ``method_id``, ordered ``bases``, ``inner_folds`` and ``ridge_lambda``.
+    ``pipeline`` is a list of steps, or a mapping that has this list.
     ``operands`` supplies fit inputs declared by the selected recipe.
     ``folds`` lists the folds of a pipeline, each with ``fold_id``,
     ``train_sample_ids`` and ``validation_sample_ids``. A row may be validated
@@ -568,22 +537,21 @@ def run_pipeline(
     needs no ``score_data``: no model learns from them. ``test_data`` is a dataset with test rows.
     All have the sources of ``data``.
 
-    ``aggregate`` adds scores by sample to a recipe in the DAG-ML DSL, for repeated
+    ``aggregate`` adds scores by sample, for repeated
     measurements: ``column`` is the metadata column that names the sample of each row,
     ``method`` is ``mean``, ``median`` or ``vote``, and ``exclude_outliers`` leaves out the
     predictions far from the others of their sample.
 
-    A recipe in the DAG-ML DSL reads every source of the data: each step prepares each
+    A recipe reads every source of the data: each step prepares each
     source alone, until a merge or the model joins them. ``source_id`` names the one
-    source to read. The other recipes read one source, and need its name when the data
-    has several.
+    source to read.
 
-    The key ``refit`` of a DSL recipe chooses the final models: ``True`` refits the
+    The key ``refit`` of a recipe chooses the final models: ``True`` refits the
     best pipeline, ``False`` none, and ``{"top_k": 3}`` the best three. The result
     predicts with the best one, and its ``refits`` lists them all.
 
     Default folds and splitters see the training rows in the order of the dataset.
-    A ``dag-ml.pipeline-dsl.v1`` recipe predicts and scores the rows of the ``test``
+    The run predicts and scores the rows of the ``test``
     partition: see ``RunResult``. Other rows outside training are not used: pass
     them to ``predict``. The outcome's ``warnings`` count these rows and name the
     operands that no step reads.
@@ -592,8 +560,7 @@ def run_pipeline(
     ``SklearnHost()``. A list gives one host for each language: ``python:`` or ``r:``
     before the name of an operator chooses its host, and a name without a language is of
     the first one. A `_HostProgram` is the program of another language, and Core also starts
-    the one that the variable ``NIRS4ALL_HOST_R`` names. The pipeline is then a recipe in the DAG-ML DSL, or its list of
-    steps, and can hold classes and objects. The run stays in this process, and
+    the one that the variable ``NIRS4ALL_HOST_R`` names. The pipeline can then hold classes and objects. The run stays in this process, and
     the result predicts with the same hosts. An operator whose ``random_state`` is
     empty receives a seed; the outcome's ``warnings`` give it.
 
@@ -619,15 +586,13 @@ def run_pipeline(
 
     ``random_state`` is the seed of the run, in place of the one of the recipe.
     """
-    if _retrain_of is None and (pipeline is None) == (stack is None):
-        raise ValueError("Provide exactly one pipeline or stack recipe")
+    if _retrain_of is None and pipeline is None:
+        raise ValueError("Provide a pipeline")
     library = _library(methods_library_path)
     hosts = _hosts(host)
     request: dict[str, Any] = {"dataset": _record(data), **_run_options(n_jobs, checkpoint, workspace)}
     if _retrain_of is not None:
         request["retrain_of"] = _retrain_of
-    elif stack is not None:
-        request["stack"] = dict(stack)
     else:
         request["pipeline"] = _recipe(pipeline, hosts)
     if operands is not None:

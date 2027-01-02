@@ -328,47 +328,6 @@ def test_a_class_of_n4m_is_written_by_its_name():
         write_recipe([type("Local", (), {"__module__": "n4m.somewhere"})], refuse)
 
 
-SHORT_NAMES = {
-    "SNV": "preprocessing.scatter.snv", "SavitzkyGolay": "preprocessing.derivatives.savitzky_golay", "PLS": "models.pls.pls_regression",
-    "PLSRegression": "models.pls.pls_regression", "SimplePLS": "models.pls.pls_fit_simple", "LSNV": "preprocessing.scatter.local_snv",
-    "CorrelationWeightedSNV": "preprocessing.scatter.correlation_weighted_snv", "RNV": "preprocessing.scatter.robust_snv",
-    "AreaNormalization": "preprocessing.scatter.area_normalization", "Detrend": "preprocessing.baselines.detrend", "MSC": "preprocessing.scatter.msc",
-    "EMSC": "preprocessing.scatter.emsc", "SPA": "selection.spa", "RidgePLS": "models.regularized.ridge_pls", "RobustPLS": "models.regularized.robust_pls",
-    "CPPLS": "models.pls.cppls", "SparseSIMPLS": "models.sparse.sparse_simpls", "ECR": "models.specialized.ecr",
-    "ContinuumRegression": "models.regularized.continuum_regression", "MIRPLS": "models.multiblock.mir_pls",
-    "FusedSparsePLS": "models.sparse.fused_sparse_pls", "BaggingPLS": "models.ensembles.bagging_pls", "BoostingPLS": "models.ensembles.boosting_pls",
-    "RandomSubspacePLS": "models.ensembles.random_subspace_pls", "NPLS": "models.specialized.tensor_pls", "MBPLS": "models.multiblock.mb_pls",
-    "KennardStone": "splitters.kennard_stone", "SPXY": "splitters.spxy", "SparsePLSDA": "models.sparse.sparse_pls_da",
-    "AomChainScores": "aom_pop.aom_chain_scores", "LinearRidgeGrid": "aom_pop.linear_ridge_grid",
-    "ComponentwiseBoosting": "models.ensembles.componentwise_boosting", "MBPLSStandardizedSIMPLS": "models.multiblock.mb_pls_standardized_simpls",
-    "KernelRosipalTrejo": "models.pls.kernel_rosipal_trejo", "AxisUnitConversion": "preprocessing.resampling.axis_unit_conversion",
-    "FromKubelkaMunk": "preprocessing.signal_conversion.from_kubelka_munk", "EnplsFs": "selection.enpls_fs",
-    "ReflectanceFromReferences": "preprocessing.signal_conversion.reflectance_from_references", "IntervalSelect": "selection.interval_select",
-    "SpliceCorrection": "preprocessing.signal_conversion.splice_correction", "SwpaPLS": "selection.swpa_pls",
-}
-
-
-@pytest.mark.parametrize("name", SHORT_NAMES)
-def test_a_short_name_of_n4m_stands_for_its_method(name):
-    def outcome(operator):
-        model = SHORT_NAMES[name].startswith("models.") or name == "LinearRidgeGrid"
-        recipe = [{"model": operator}] if model else [operator, {"model": Ridge()}]
-        try:
-            result = run_pipeline(RECORD, recipe if name in ("KennardStone", "SPXY") else [{"split": KFold(3)}, *recipe], host=SklearnHost())
-            return result.outcome["oof_averages"]
-        except (RuntimeError, ValueError) as error:  # Some need another input, such as the reference spectra.
-            return str(error)
-
-    assert outcome(f"n4m.{name}") == outcome(f"n4m:{SHORT_NAMES[name]}")
-
-
-def test_the_groups_of_bands_are_a_parameter_of_the_short_name():
-    model = {"class": "n4m.GroupSparsePLS", "params": {"n_components": 1, "group_assignment": [0, 0, 1]}}
-    written = {"model": {"class": "n4m:models.sparse.group_sparse_pls", "params": {"n_components": 1}}, "fit_inputs": {"feature_groups": [0, 0, 1]}}
-    short, full = (run_pipeline(RECORD, [KFold(3), step], host=SklearnHost()) for step in ({"model": model}, written))
-    np.testing.assert_array_equal(held_out(short), held_out(full))
-
-
 def test_search_keeps_python_tuples_distinct_from_lists():
     recipe = [{"finetune_params": {"model_params": {"k": (np.int64(1), np.int64(6)), "choices": [1, 6]},
                                    "train_params": {"optimizer": {"betas": (0.9, 0.999)}, "rate": (0.1, 1.0)}}}]

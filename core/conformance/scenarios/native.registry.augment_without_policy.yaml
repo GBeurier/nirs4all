@@ -9,11 +9,10 @@ route: native
 data: data/native_spectra_40x28.json
 operations: [fit]
 recipe:
-  steps:
-    - {method_id: preprocessing.scatter.snv, role: transformer}
-    - {method_id: augmentation.noise.gaussian_noise, role: augmenter, params: {sigma: 0.01, seed: 1}}
-    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}
-  candidates:
-    - {}
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: 'n4m:preprocessing.scatter.snv'}
+    - {class: 'n4m:augmentation.noise.gaussian_noise', params: {sigma: 0.01, seed: 1}}
+    - {model: {class: 'n4m:models.pls.pls_regression', params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}}
 expect:
   outcome: {refused: augmentation_policy}

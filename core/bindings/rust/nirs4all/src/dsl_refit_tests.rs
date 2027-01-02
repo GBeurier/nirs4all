@@ -140,11 +140,8 @@ fn a_ranked_refit_needs_several_pipelines_of_a_sweep() {
     assert_eq!(record["other_refits"].as_array().unwrap().len(), 1);
     let warnings = record["results"]["manifest"]["run"]["warnings"].to_string();
     assert!(warnings.contains("the 5 best pipelines, but the cross-validation ranks 2"));
-    let refusal = run(ridges(), json!({"ranking": "rmsecv"})).unwrap_err();
-    assert!(
-        refusal.contains("`selection` chooses its metric"),
-        "{refusal}"
-    );
+    let refusal = run(ridges(), json!({"ranking": "median"})).unwrap_err();
+    assert!(refusal.contains("`mean_val`"), "{refusal}");
 }
 
 /// Models one after the other are two models of the user: each has its final model. The variants

@@ -6,7 +6,7 @@ use super::*;
 use crate::methods::host::{
     host_session, operator_params, Host, HostAction, HostAnswer, HostCall, HostError, HostRows,
     HostTask, ReceivedSeed, HOST_ESTIMATOR_ARTIFACT_KIND, HOST_METHOD_KIND, HOST_SEED_PARAM,
-    LABELLED_ROWS, WATCHED_TRAINING,
+    LABELLED_ROWS, TRAINED, WATCHED_TRAINING,
 };
 use crate::methods::NotGiven;
 
@@ -173,6 +173,9 @@ impl HostNode {
             let place = fit_place(fold_id.as_deref());
             RunNote::Components { model, place }.add();
         }
+        if let Some(note) = answer.note.take() {
+            RunNote::Host(note).add();
+        }
         if let Some(seed) = self.task.seed.filter(|_| !answer.seeded.is_empty()) {
             self.seeded.store(true, Ordering::SeqCst);
             let seed = ReceivedSeed {
@@ -238,6 +241,10 @@ impl HostNode {
         start: Option<&[u8]>,
     ) -> Result<Fitted> {
         let trained = rows.x.map(|x| x.rows);
+        let id = &self.info.method_id;
+        let session = host_session().filter(|_| self.info.capabilities.contains(TRAINED));
+        let stored = session.and_then(|session| session.trained(id, &self.params));
+        let start = stored.as_deref().or(start);
         let answer = self.call(HostAction::Fit, None, rows, start)?;
         self.check_rows(HostAction::Fit, answer.values.as_ref(), trained)?;
         self.fitted(HostAction::Fit, answer)

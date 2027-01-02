@@ -89,7 +89,7 @@ class Step:
 
 
 class Batch:
-    """The registry form: one copy of each original, with one draw for all of them."""
+    """A wrong form: one draw for all the rows, which depends on their order."""
 
     def __init__(self, augmenter, seed):
         self.augmenter, self.seed = augmenter, seed
@@ -209,7 +209,7 @@ def main() -> None:
         "copies of copies": ([noise, snv, noise], {"copy_the_copies": True}),
     })
 
-    # The same rows in another order. The present draw of the registry form gives another score.
+    # The same rows in another order. One draw for all the rows gives another score.
     order = np.random.default_rng(1).permutation(40).tolist()
     moved = copy.deepcopy(base)
     raw = moved["dataset"]
@@ -220,11 +220,6 @@ def main() -> None:
     batch = [Case(rows, query).run([snv, Batch(GAUSS[:2], 42)], pls(4))[0] for rows in (base, moved)]
     assert abs(batch[0] - batch[1]) > MARGIN
     assert abs(anchor(name("row_order"), Case(moved, query), [snv, turn], turns) - in_turn) < 1e-12
-
-    first, second = Batch(("gaussian", 0.01), 1), Batch(("gain", 0.01), 2)
-    anchor(anchors / "native.registry.two_appending_augmenters.json", case, [snv, first, second], {
-        "one augmenter": ([snv, first], {}), "copies of copies": ([snv, first, second], {"copy_the_copies": True}),
-    }, pls(2))
 
     # Kennard-Stone of the training rows, then two copies before the SNV.
     x, _, _, _, parts = spectra(load("portable_dense_40x28"))

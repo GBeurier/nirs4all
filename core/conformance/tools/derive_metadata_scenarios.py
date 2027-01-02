@@ -222,6 +222,15 @@ def main() -> None:
             "no_step": (lambda _, __, new, ___: new, ridge, True),
         }
         anchor(anchors / f"{name}.json", of, everywhere(scale), ridge, wrong, by_site=True)
+    # Two models in the list of a group are two pipelines. The second one reads the raw and the
+    # scaled columns side by side, and the scaler learns from the rows of the site.
+    views = everywhere(lambda fit, new: np.hstack([new, scale(fit, new)]))
+    wrong = {
+        "steps_learn_from_all_rows": (lambda _, rows, new, __: np.hstack([new, scale(case.x[case.train], new)]), ridge, True),
+        "one_model_for_all_rows": (views, ridge),
+    }
+    alone = everywhere(lambda _, new: new)
+    anchor(anchors / "native.models.by_metadata.lists.json", case, views, ridge, wrong, others=[(alone, ridge, True)], by_site=True)
     # The negative control: two rows with the label of the other must move the score.
     for features, model, by_site in ((lambda of: branch(same, of), pls, False), (lambda _: everywhere(scale), ridge, True)):
         moved = mistaken.run(features(mistaken), model, by_site)["rmse"]

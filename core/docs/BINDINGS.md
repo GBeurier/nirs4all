@@ -48,9 +48,6 @@ Use the same command on the calibrated file to get intervals or class sets.
 in the reference and each scenario. For predictions supplied by the caller,
 use `calibrate_predictions` and `robustness_report`.
 
-The [execution profiles](EXECUTION_PROFILES.md) also describe the readers
-for DAG-ML Packages V2 and V3 in a Core container.
-
 ## Python
 
 Install and import `nirs4all` in Python. Its dependencies include the compiled wheel `nirs4all-core`.
@@ -71,11 +68,6 @@ The answer lists the original path and the file written for each member.
 - Future external operator adapters should use traits and typed builder APIs,
   with capabilities declared at compile time or through explicit runtime feature
   checks.
-- With the public DAG-ML local-registry surface,
-  `local_implementation_registry::<T>()` is a thin typed facade over the
-  upstream DAG-ML `LocalImplementationRegistry<T>`. Rust callers own the
-  concrete callback type `T`; DAG-ML owns the loss/metric descriptors,
-  validation, exact resolution and attestation semantics.
 - Keep FFI handles explicit; never hide ownership transfers.
 - One exclusive Cargo feature selects how the build reaches libn4m:
   `methods-dynamic` (default; Core attests a file and loads a private snapshot) or
@@ -83,11 +75,6 @@ The answer lists the original path and the file written for each member.
   accepts only the mapped image). Both expose the same root `N4mRolePipeline`.
   See [Methods runtime](METHODS_RUNTIME.md) for commands, refused contexts and
   limits.
-- Historical portable KS/SNV/Savitzky-Golay/PLS references use a caller-supplied
-  `libn4m` path and the retained shared full-Python `nirs4all` oracle.
-- `predict_methods_archive_v2_matrix_conformal_presentation_v2(...)`
-  exposes validated named multi-target presentations.
-  Core supplies archive and predictor identity but does not recalibrate.
 
 Owner-neutral storage (`n4a-container@1`): `parse_n4a_manifest`,
 `write_n4a_bytes`, `write_n4a_update`, `OwnedN4a::{member, artifact_members,
@@ -107,14 +94,11 @@ paths. Every `n4a-*` command accepts `--memory-budget-bytes <decimal u64>`.
 - In Node.js a recipe names a module export. See [controllers and ml.js classes](../bindings/wasm/README.md)
   for models, transformations, row filters and folds. A web page cannot start a host program.
 - `run`, `load_model`, `predict` and the functions around them are the functions of Core: its
-  WebAssembly module on a page, its program in Node.js. `command` calls any other command of Core,
-  such as `portable-pipeline-run`, which gives the evidence of each candidate and the decision.
+  WebAssembly module on a page, its program in Node.js. `command` calls any other command of Core.
 - `load_pipeline_definition` retains JSON/YAML text and array / `pipeline` / `steps`
   envelopes, augmentation parsing and manifest-resolved `n4m:<method id>` roles.
-  Legacy class aliases are refused. `portable_class_names` extracts supplied names,
+  `portable_class_names` extracts supplied names,
   not supported capabilities.
-- `capability_manifest()` is the authoritative custom-host signal for the
-  supported native profiles; retirement changes none of those declarations.
 - `nirs4all-web` consumes this package; UI code does not live here.
 - Current upstream package candidates prefer the target scoped names
   `@nirs4all/formats-wasm`, `@nirs4all/io-wasm`,
@@ -151,5 +135,3 @@ Set `NIRS4ALL_CORE_CLI`, `N4M_LIBRARY_PATH` and
   A recipe can also name a function of a matrix or a class with a `controller()` method.
 - Keep Octave compatibility in the public subset unless a function is marked
   MATLAB-only.
-- The KS/SNV/Savitzky-Golay/PLS subset of the portable runner is
-  `nirs4all.command('portable-pipeline-run', ...)`.

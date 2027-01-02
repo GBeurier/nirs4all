@@ -95,6 +95,8 @@ pub fn dataset_signal(info: &Value, bytes: &[u8]) -> Result<Value, String> {
         x: bytes
             .chunks_exact(8)
             .map(|v| f64::from_le_bytes(v.try_into().expect("binary64 width")))
+            // The detector leaves NaN out, and reads the finite cells.
+            .map(|v| if v.is_finite() { v } else { f64::NAN })
             .collect(),
     };
     let operation = serde_json::from_value(request["operation"].take()).map_err(decode)?;
@@ -138,6 +140,7 @@ view_commands! {
     get_tag: "ask" => "get_tag",
     metadata: "ask" => "metadata",
     metadata_numeric: "ask" => "metadata_numeric",
+    remove_tag: "change" => "remove_tag",
     rows: "ask" => "rows",
     set_folds: "change" => "set_folds",
     set_tag: "change" => "set_tag",

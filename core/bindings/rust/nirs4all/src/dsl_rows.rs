@@ -66,6 +66,23 @@ pub(crate) fn are_numbered(record: &Value) -> bool {
     names.is_some_and(|names| names.iter().all(is_number))
 }
 
+/// The target that the `fit_inputs` of a model name.
+fn fitted_target(dsl: &Value) -> Option<&str> {
+    match dsl {
+        Value::Object(fields) => {
+            let named = fields.get("fit_inputs").and_then(|inputs| {
+                let mut read = ["y", "labels"]
+                    .iter()
+                    .map(|input| &inputs[*input]["target"]);
+                read.find_map(Value::as_str)
+            });
+            named.or_else(|| fields.values().find_map(fitted_target))
+        }
+        Value::Array(items) => items.iter().find_map(fitted_target),
+        _ => None,
+    }
+}
+
 /// `excluded` are the training rows that an `exclude` removed before, with the reason: they
 /// count in no group.
 pub(crate) fn unplaced_rows(
@@ -83,6 +100,17 @@ pub(crate) fn unplaced_rows(
         if excluded.contains_key(*id) {
             *partition = "excluded";
         }
+    }
+    let data = &record["dataset"];
+    let names = data["target_names"].as_array().into_iter().flatten();
+    let dsl = serde_json::to_value(&recipe.dsl).map_err(|e| e.to_string())?;
+    let position = fitted_target(&dsl).and_then(|read| names.clone().position(|name| name == read));
+    if let (Some(column), Some(mask)) = (position, data["target_mask"]["values"].as_array()) {
+        // The models read one of the targets, and a row without another one still teaches them.
+        let known = mask
+            .iter()
+            .map(|row| (usize::from(row[column] != false), 1));
+        rows.targets = known.collect();
     }
     let unplaced = recipe.unplaced_rows(&rows, &cells);
     let mut unplaced = unplaced.map_err(|e| e.to_string())?;

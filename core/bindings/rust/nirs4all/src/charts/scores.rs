@@ -223,7 +223,12 @@ pub(super) fn distribution(results: &Results, o: &ChartOptions) -> Result<Chart>
     let line = |name: &str, at: f64| {
         let (x, y) = (vec![at, at], vec![vec![Some(0.0), Some(top)]]);
         series(
-            Marks::Lines { x, y, dashed: true },
+            Marks::Lines {
+                x,
+                y,
+                dashed: true,
+                opacity: None,
+            },
             name,
             vec![format!("{name} {at:.4}")],
         )
@@ -296,6 +301,7 @@ pub(super) fn candlestick(results: &Results, o: &ChartOptions) -> Result<Chart> 
         x: x.to_vec(),
         y: vec![y.map(Some).to_vec()],
         dashed: false,
+        opacity: None,
     };
     let mut marks = Vec::new();
     for (place, (_, own)) in named.iter().enumerate() {

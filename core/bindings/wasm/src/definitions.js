@@ -1,10 +1,10 @@
 // Display and inspect the same portable document as the native bindings.
-import { load_archive_v2_native } from './archive-v2.js';
+import { load_core_native } from './native.js';
 import { exactJson, parseExact } from './json.js';
 import { methods_wasm } from './upstreams.js';
 
 export async function load_pipeline_definition(source, options = {}) {
-  const native = await load_archive_v2_native();
+  const native = await load_core_native();
   const text = typeof source === 'string' ? source : exactJson(source, true);
   const resolve = (id) => {
     if (!(options.methods ?? methods_wasm()).methodClass(id)) throw new Error(`Unknown method ${id}`);
@@ -14,5 +14,5 @@ export async function load_pipeline_definition(source, options = {}) {
 }
 
 export async function portable_class_names(definition) {
-  return (await load_archive_v2_native()).portable_class_names(exactJson(definition, true));
+  return (await load_core_native()).portable_class_names(exactJson(definition, true));
 }

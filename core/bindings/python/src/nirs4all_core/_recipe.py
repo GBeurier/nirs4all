@@ -30,6 +30,14 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
             if key == "renderer" and callable(item):
                 written[key] = reference(item, role="chart_renderer")
                 continue
+            if key == "loss":
+                written[key] = _write_loss(item, reference)
+                continue
+            if key == "custom_callbacks":
+                written[key] = _write_callbacks(item, reference)
+                continue
+            if key == "fit" and isinstance(item, Mapping) and "callbacks" in item:
+                item = {**item, "callbacks": _write_callbacks(item["callbacks"], reference)}
             if key in ("_or_", "_chain_") and isinstance(item, list):
                 item = [[op] if _writer(op) else op for op in _of_one_kind(item)]
             if key in ("finetune_params", "tuning") and isinstance(item, Mapping):
@@ -41,7 +49,7 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
             value = _expanded(value)
             _warn_of_two_models(value)
         return [write_recipe(step, reference, _steps=_steps, _transforms=_transforms) for step in value]
-    if isinstance(value, str) and value.startswith("n4m.") and value.count(".") > 1:  # Core knows the short names, such as `n4m.PLS`.
+    if isinstance(value, str) and value.startswith("n4m."):
         return n4m_reference(_imported(value))
     if hasattr(value, "tolist"):
         return value.tolist()
@@ -56,6 +64,20 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
     if hasattr(value, "test_fold") and is_splitter(value) and not isinstance(value, type):  # `PredefinedSplit` holds its folds.
         return {"folds": [{"train": train.tolist(), "val": held_out.tolist()} for train, held_out in value.split()]}
     return reference(value, role="transformer") if _transforms and _is_both(value) else reference(value)
+
+
+def _write_loss(value: Any, reference: Callable[..., Any]) -> Any:
+    """The loss of a network, or the losses that a search compares. A function or an object is not a step: the host keeps it."""
+    if isinstance(value, Mapping):
+        return {key: _write_loss(item, reference) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_write_loss(item, reference) for item in value]
+    return reference(value, role="loss") if callable(value) else value
+
+
+def _write_callbacks(value: Any, reference: Callable[..., Any]) -> list[Any]:
+    """The callbacks of a network, which are no steps either."""
+    return [one if isinstance(one, str) else reference(one, role="callback") for one in (value if isinstance(value, (list, tuple)) else [value])]
 
 
 def _of_one_kind(choices: list[Any]) -> list[Any]:
@@ -138,6 +160,11 @@ def n4m_reference(value: Any) -> Any:
 
 
 def _as_written(value: Any) -> Any:
+    """The space of a search. `(int, 1, 4)` and `("int", 1, 4)` are the same range."""
+    if isinstance(value, (list, tuple)) and len(value) > 2 and (value[0] is int or value[0] is float):
+        value = type(value)([value[0].__name__, *value[1:]])
+    if isinstance(value, Mapping) and (value.get("type") is int or value.get("type") is float):
+        value = {**value, "type": value["type"].__name__}
     if isinstance(value, Mapping) and all(isinstance(key, str) for key in value):
         return {key: _as_written(item) for key, item in value.items()}
     if isinstance(value, Mapping):
@@ -183,9 +210,9 @@ def is_splitter(operator: Any) -> bool:
 
 
 def _imported(name: str) -> Any:
-    """The class of `n4m.roles.RidgePLS`, or of its short name `n4m.RidgePLS`."""
+    """The class of `n4m.roles.RidgePLS`."""
     module, _, attribute = name.rpartition(".")
     try:
-        return getattr(import_module("n4m.roles" if module == "n4m" else module), attribute)
+        return getattr(import_module(module), attribute)
     except (ImportError, AttributeError) as error:
         raise ValueError(f"The recipe names `{name}`, which n4m does not have.") from error

@@ -57,8 +57,6 @@ struct Running {
     input: Option<BufWriter<ChildStdin>>,
     output: BufReader<ChildStdout>,
     errors: Receiver<String>,
-    /// Home of an installation that Core prepared.
-    _scratch: Option<tempfile::TempDir>,
 }
 
 #[derive(Deserialize)]
@@ -89,7 +87,7 @@ fn variable(language: &str) -> String {
 /// How to give the program of a language.
 pub(super) fn advice(language: &str) -> String {
     let program = match language {
-        "python" => "a Python with the package `nirs4all-core`",
+        "python" => "a Python with the package `nirs4all`",
         "r" => "the `Rscript` of an R with the package `nirs4all`",
         "octave" => "an `octave-cli` with `+nirs4all` on its path",
         "javascript" => "a Node.js",
@@ -103,8 +101,7 @@ pub(super) fn advice(language: &str) -> String {
 
 impl HostProgram {
     /// `program` is the path of the interpreter of `language`: `python`, `r` (its `Rscript`),
-    /// `octave` or `javascript` (Node.js). It can be the `executable` of an installation that
-    /// Core prepared. For another language, it is a program that answers the frames itself.
+    /// `octave` or `javascript` (Node.js). For another language, it is a program that answers the frames itself.
     pub fn new(language: impl Into<String>, program: impl Into<PathBuf>) -> Self {
         let language = language.into();
         let node = "import('nirs4all/host').then((host) => host.serve())";
@@ -130,26 +127,13 @@ impl HostProgram {
         Some(Self::new(language, program))
     }
 
-    fn command(&self) -> io::Result<(Command, Option<tempfile::TempDir>)> {
-        #[cfg(target_os = "linux")]
-        if self.language == "r" {
-            if let Some(installed) = crate::r_provider::distribution(&self.program) {
-                let scratch = tempfile::tempdir()?;
-                let command = crate::r_provider::rscript(installed, scratch.path());
-                let command = command.map_err(|error| io::Error::other(error.to_string()))?;
-                return Ok((command, Some(scratch)));
-            }
-        }
-        Ok((Command::new(&self.program), None))
-    }
-
     fn start(&self) -> Result<Running, String> {
         let (language, program) = (&self.language, self.program.display());
         let failed = |error: io::Error| {
             let advice = advice(language);
             format!("the program of `{language}`, `{program}`, does not start: {error}. {advice}")
         };
-        let (mut command, scratch) = self.command().map_err(failed)?;
+        let mut command = Command::new(&self.program);
         command
             .args(&self.arguments)
             // R translates its messages, and `HostError::is_refusal` reads the English ones.
@@ -176,7 +160,6 @@ impl HostProgram {
             input,
             output,
             errors,
-            _scratch: scratch,
         };
         let greeting =
             read_answer(&mut running.output).map_err(|_| running.ended(language, "started"))?;

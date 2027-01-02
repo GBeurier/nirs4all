@@ -60,21 +60,28 @@ pub(super) fn summary(values: &[f64]) -> Result<Option<Summary>> {
     }))
 }
 
-/// The place of each row on the first two principal components, and the share of the variance
-/// that each one explains.
-pub(super) fn principal_plane(x: &[f64], rows: usize) -> Result<(Vec<[f64; 2]>, [f64; 2])> {
+/// The place of each row on the first principal components, and the share of the variance that
+/// each one explains.
+pub(super) fn principal_places(
+    x: &[f64],
+    rows: usize,
+    components: usize,
+) -> Result<(Vec<Vec<f64>>, Vec<f64>)> {
     let cols = x.len() / rows.max(1);
-    if rows < 3 || cols < 2 {
-        return Err("this chart needs three training rows and two columns".into());
+    if rows <= components || cols < components {
+        let least = components + 1;
+        return Err(format!(
+            "this chart needs {least} training rows and {components} columns"
+        ));
     }
     let pca = n4m::Context::new().and_then(|ctx| {
         let x = n4m::MatrixRef::row_major(x, rows, cols)?;
-        n4m::preflight::pca(&ctx, x, 2)
+        n4m::preflight::pca(&ctx, x, components as i32)
     });
     let pca = pca.map_err(|error| error.to_string())?;
-    let scores = pca.scores.data.chunks(2).map(|row| [row[0], row[1]]);
+    let scores = pca.scores.data.chunks(components).map(<[f64]>::to_vec);
     let share = |at: usize| pca.eigenvalues[at] / pca.full_moments[0];
-    Ok((scores.collect(), [share(0), share(1)]))
+    Ok((scores.collect(), (0..components).map(share).collect()))
 }
 
 /// The scores of the rows on their first principal components.

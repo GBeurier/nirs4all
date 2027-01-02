@@ -2,7 +2,10 @@
 //! or of one fit, its predictions, the rows after its steps, and its
 //! training on new rows.
 use super::*;
-use crate::n4a_owner_native::{predict_request, retrain_request, transform_rows, ModelFile};
+use crate::n4a_owner_native::{
+    is_external_model, predict_external, predict_request, retrain_request, transform_rows,
+    ModelFile,
+};
 use crate::pipeline_workflow::transform;
 use crate::read_run::final_model;
 
@@ -20,6 +23,17 @@ pub(crate) fn load(path: &Path, allow_dataset: bool) -> Result<Option<Value>> {
         let mut run = crate::n4a_owner_native::recipe_record(&file)?;
         run["results"] = serde_json::to_value(experiment.native)?;
         return Ok(Some(run));
+    }
+    let reader = crate::methods::file_host::reader(&path.to_string_lossy());
+    if let Some((language, _)) = reader.and_then(|reader| reader.split_once(':')) {
+        let name = match language {
+            "python" => "Python",
+            "r" => "R",
+            _ => "",
+        };
+        if !name.is_empty() && !allow_dataset {
+            return Err(format!("{}: {name} predicts with this file alone. Every language can write its path as a step of a recipe, when it finds the program of {name}", path.display()).into());
+        }
     }
     let mut bytes = std::io::BufReader::new(File::open(path)?).bytes();
     match bytes
@@ -39,6 +53,11 @@ pub(crate) fn load(path: &Path, allow_dataset: bool) -> Result<Option<Value>> {
         }
         Some(b'P') if bytes.next().transpose()? == Some(b'K') => (),
         _ if allow_dataset => return Ok(None),
+        Some(first) if is_external_model(&[first]) => {
+            // It opens, so that a prediction can use it.
+            crate::methods::file_host::ModelBytes::open(std::fs::read(path)?)?;
+            return Ok(Some(json!({"kind": "fit"})));
+        }
         _ => (),
     }
     let file = open_n4a_file(path, N4aMemoryBudget::host_allocator())?;
@@ -46,11 +65,7 @@ pub(crate) fn load(path: &Path, allow_dataset: bool) -> Result<Option<Value>> {
 }
 
 pub(super) fn record(model: Value) -> Result<Value> {
-    if model["schema"] == "nirs4all.native-multimodal.v1" {
-        crate::multimodal_workflow::validate_multimodal(&model)?;
-    } else {
-        crate::pipeline_workflow::validate_pipeline(&model)?;
-    }
+    crate::pipeline_workflow::validate_pipeline(&model)?;
     Ok(model)
 }
 
@@ -90,9 +105,24 @@ pub(super) fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Res
     let library = Path::new(required(values, "methods-library")?);
     let run_id = text_option(values, "run-id")?;
     let archive = values.get("archive").map(Path::new);
+    let external = |path: &&Path| {
+        let mut first = [0];
+        let read = File::open(path).and_then(|mut file| file.read_exact(&mut first));
+        read.is_ok() && is_external_model(&first)
+    };
+    if let Some(path) = archive.filter(external) {
+        if command != "predict" {
+            return Err(
+                "an `.onnx` model has no steps of nirs4all: use it as a step of a recipe".into(),
+            );
+        }
+        super::read_named_dataset(&mut input, true)?;
+        return emit_json(values, &predict_external(std::fs::read(path)?, &input)?);
+    }
     let archive = archive.map(|path| open_n4a_file(path, budget)?.into_owned(budget));
     let archive = archive.transpose()?;
     if command == "predict" {
+        super::read_named_dataset(&mut input, true)?;
         return emit_json(
             values,
             &predict_request(archive.as_ref(), input, library, run_id)?,

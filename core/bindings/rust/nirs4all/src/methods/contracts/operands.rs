@@ -43,6 +43,9 @@ pub struct MethodsDatasetOperands {
     /// Target -> sorted class labels of the training rows. Empty for a regression.
     #[serde(skip)]
     pub classes: BTreeMap<String, Vec<f64>>,
+    /// Target -> the names of these classes, when they have some.
+    #[serde(skip)]
+    pub class_names: BTreeMap<String, Vec<String>>,
 }
 
 /// For a column of the rows, the rows that the user gave without it: [`NotGiven::NAMES`],
@@ -92,6 +95,9 @@ pub struct SourceColumns {
     /// cells are 0.
     pub presence: bool,
     pub form: Option<SourceForm>,
+    /// For a view that `feature_augmentation` made: its source, without a name when the step
+    /// read every column.
+    pub view_of: Option<String>,
 }
 
 impl SourceColumns {
@@ -120,6 +126,7 @@ impl SourceColumns {
             axis: None,
             presence,
             form,
+            view_of: None,
         })
     }
 

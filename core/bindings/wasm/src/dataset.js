@@ -1,6 +1,6 @@
 // The values of a user as JSON. IO makes the record of a dataset, nirs4all.dataset.v1, from them or from files.
 import { answered, exactJson, isAnswer, list, object, optional, textOf, tokens } from './json.js';
-import { load_archive_v2_native } from './archive-v2.js';
+import { load_core_native } from './native.js';
 import { ask, call, isPath, onPage, warned } from './core.js';
 
 /** The options of a function. An unknown name is refused, so that no misspelled one is lost. */
@@ -190,7 +190,7 @@ async function readDataset(request, matrices, operands, { view, supplied, said =
       if (!isFile(file)) throw new TypeError('Give a File or { name, bytes } with a Uint8Array');
       return file.bytes instanceof Uint8Array ? file.bytes : new Uint8Array(await file.arrayBuffer());
     }));
-    text = (await load_archive_v2_native()).dataset_files(object(fields), supplied.map(file => file.name), bytes);
+    text = (await load_core_native()).dataset_files(object(fields), supplied.map(file => file.name), bytes);
   } else {
     ({ text } = await ask('dataset', fields));
   }
@@ -305,6 +305,7 @@ async function spectra(data, position) {
 }
 
 export const set_tag = (data, name, sample_ids, values) => change(data, 'set_tag', { name, sample: sample_ids, values });
+export const remove_tag = (data, name) => change(data, 'remove_tag', { name });
 export const set_folds = (data, folds) => change(data, 'set_folds', { folds });
 export const declare = (data, settings) => change(data, 'declare', settings);
 export const add_metadata = (data, metadata) => change(data, 'add_metadata', { columns: columns(metadata) });

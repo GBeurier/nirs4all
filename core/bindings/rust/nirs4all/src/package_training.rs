@@ -1,11 +1,9 @@
 //! Execute the projection with the Methods registry on the host's runtime.
-#[cfg(not(target_arch = "wasm32"))]
-use crate::methods::MethodsPlsController;
-use crate::native_methods_replay::configure_methods_runtime_for_source;
+use crate::methods_library::configure_methods_runtime_for_source;
 use crate::DatasetPackageMethodsProvider;
 use dag_ml_core::{
     BundleId, InMemoryArtifactStore, RunId, RuntimeControllerRegistry, TrainingExecutionInput,
-    TrainingInfluenceManifest, TrainingOutcome, TrainingRequest,
+    TrainingOutcome, TrainingRequest,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -18,17 +16,11 @@ pub(crate) fn execute_ranked_training(
     (outcome_id, run_id, bundle_id): (&str, RunId, BundleId),
     methods_library_path: &Path,
     artifacts: &mut InMemoryArtifactStore,
-    top_k: usize,
+    refit: &[dag_ml_core::cv_refit::RefitCriterion],
 ) -> Result<(TrainingOutcome, Vec<dag_ml_core::RankedTraining>), crate::runs::RunError> {
     let projection = training_request
         .project()
         .map_err(|error| error.to_string())?;
-    let influence = TrainingInfluenceManifest::derive_for_projection(
-        &projection,
-        training_request,
-        provider.relations(),
-    )
-    .map_err(|error| error.to_string())?;
     let runtime = configure_methods_runtime_for_source(methods_library_path)
         .map_err(|error| error.to_string())?;
     let mut controllers = RuntimeControllerRegistry::new();
@@ -56,43 +48,14 @@ pub(crate) fn execute_ranked_training(
     store
         .bind_rows(&provider.run_relations())
         .map_err(|error| error.to_string())?;
-    if top_k == 1 {
+    if refit
+        .iter()
+        .all(|one| *one == dag_ml_core::cv_refit::RefitCriterion::best(1))
+    {
         store.fit_once(training_request, &projection);
     }
     let shown = provider.shown.clone().unwrap_or_default();
     store.show(&shown);
-    #[cfg(not(target_arch = "wasm32"))]
-    controllers
-        .register(Box::new(MethodsPlsController::new(runtime.clone())))
-        .map_err(|error| error.to_string())?;
-    controllers
-        .register(Box::new(crate::methods::MethodsRidgeController::new(
-            runtime.clone(),
-        )))
-        .map_err(|error| error.to_string())?;
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Some(study) = training_request
-        .campaign
-        .metadata
-        .get("native_hpo_operation")
-        .and_then(|operation| operation.get("study"))
-    {
-        controllers
-            .register(Box::new(
-                crate::methods::MethodsNativeRegressionController::new(runtime.clone()),
-            ))
-            .map_err(|error| error.to_string())?;
-        let id = study
-            .get("controller_id")
-            .and_then(serde_json::Value::as_str)
-            .ok_or("native HPO study lacks controller_id")?;
-        controllers
-            .register(Box::new(crate::methods::MethodsHpoController::new(
-                dag_ml_core::ControllerId::new(id).map_err(|error| error.to_string())?,
-                runtime.clone(),
-            )))
-            .map_err(|error| error.to_string())?;
-    }
     let input = TrainingExecutionInput {
         request: training_request,
         outcome_id: outcome_id.to_string(),
@@ -101,7 +64,7 @@ pub(crate) fn execute_ranked_training(
         controllers: &controllers,
         data_provider: provider,
         relations: provider.relations(),
-        training_influence: &influence,
+        training_influence: None,
         artifact_store: artifacts,
         warnings: provider.unused_input_warnings(),
         diagnostics: BTreeMap::new(),
@@ -110,7 +73,7 @@ pub(crate) fn execute_ranked_training(
     let search = crate::pipeline_workflow::dsl_search::ScopeSearches::new(study);
     let search: Option<&dag_ml_core::ScopeOptimizer> = Some(&search);
     let trained = crate::run_options::supported(training_request, &runtime, |support| {
-        dag_ml_core::execute_ranked_training(input, search, top_k, support)
+        dag_ml_core::execute_ranked_training(input, search, refit, support)
     });
     let (mut outcome, mut ranked) = trained?;
     // The controllers know only after the run which fits had no row of their own.
@@ -135,7 +98,6 @@ pub(crate) fn execute_ranked_training(
         member.outcome_fingerprint = member
             .compute_fingerprint()
             .map_err(|error| error.to_string())?;
-        member.validate().map_err(|error| error.to_string())?;
     }
     Ok((outcome, ranked))
 }

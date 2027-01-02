@@ -1,79 +1,31 @@
-//! Typed, callback-free Methods PREDICT replay.
-//!
-//! This is the Rust ownership boundary used by product hosts such as Core and
-//! the Studio sidecar.  Hosts supply an already attested current cohort; this
-//! module owns controller registration, raw N4MM hydration and scheduler
-//! execution.  It deliberately has no Python, callback or host-artifact path.
+//! Prediction with the package of a Methods model. It registers the controllers, loads the fitted
+//! states and runs the DAG-ML scheduler.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::methods::{
-    methods_native_controller_ids, register_methods, register_methods_for_graph,
-    validate_methods_bundle_controls, FeatureStore, MethodsDatasetOperands,
-    MethodsNativeRegressionController, MethodsOperandBindings, MethodsRuntime, NotGiven,
-    SourceColumns, SourceForm, METHODS_BROWSER_CONTROLLER, METHODS_FEATURE_JOIN_CONTROLLER,
-    METHODS_RESIDUAL_FUSION_CONTROLLER, N4M_TAG_CONTROLLERS, N4M_TARGET_CONTROLLER,
+    methods_native_controller_ids, register_host_feature_store, FeatureStore,
+    MethodsDatasetOperands, MethodsOperandBindings, MethodsRuntime, NotGiven, SourceColumns,
+    SourceForm, METHODS_FEATURE_JOIN_CONTROLLER, METHODS_RESIDUAL_FUSION_CONTROLLER,
+    N4M_TAG_CONTROLLERS, N4M_TARGET_CONTROLLER,
 };
 use dag_ml_core::data::{
     data_binding_requirement_key, ExternalDataPlanEnvelope, InMemoryDataProvider,
 };
 use dag_ml_core::replay::{
-    execute_loaded_portable_refit_replay_v3, LoadedPortableRefitReplayInputV3, OpenPredictor,
-    PortableRefitReplayOutcomeV3, PredictorAnswer, PredictorBatch, TrainingReplayOutcome,
-    TrainingReplayRequest,
+    OpenPredictor, PredictorAnswer, PredictorBatch, TrainingReplayOutcome, TrainingReplayRequest,
 };
 use dag_ml_core::runtime::{
     DataMaterializationRequest, DataViewRequest, NumericMatrix, NumericView, NumericViewData,
     NumericViewRequest, RuntimeControllerRegistry, RuntimeDataProvider,
 };
 use dag_ml_core::training::{LoadedPredictor, PortablePredictorPackage};
-use dag_ml_core::training_runtime::PortableRefitPackageV3;
 use dag_ml_core::{
-    ControllerId, DagMlError, HandleRef, Phase, Result, RunId, SampleId, SampleRelationSet,
+    ControllerId, DagMlError, HandleRef, Phase, Result, RunId, SampleId, SampleRelationSet, Shared,
 };
 
-/// Complete, callback-free input for one durable Package V2 Methods replay.
-///
-/// The caller must construct the replay request and external envelopes through
-/// DAG-ML's signed contracts.  This type accepts no positional sample IDs or
-/// host model handles; `methods_inputs` are keyed by the exact data-binding
-/// requirement key and reindexed only by scheduler-selected views.
-pub struct MethodsPortablePredictorReplayInput<'a> {
-    pub package: &'a PortablePredictorPackage,
-    pub request: &'a TrainingReplayRequest,
-    pub data_envelopes: &'a BTreeMap<String, ExternalDataPlanEnvelope>,
-    pub methods_inputs: &'a BTreeMap<String, NumericView>,
-    pub runtime: MethodsRuntime,
-    pub outcome_id: String,
-    pub run_id: RunId,
-    pub warnings: Vec<String>,
-    pub diagnostics: BTreeMap<String, serde_json::Value>,
-}
-
-/// Complete, callback-free input for one durable Package V3 Methods refit replay.
-///
-/// V3 is a target-bound full-refit package, distinct from the V2 CV/SELECT
-/// predictor package above.  The caller supplies only attested envelopes and
-/// identity-keyed numeric data. This entry point registers Methods itself;
-/// `supplemental_controllers` is an invocation-local registry for any other
-/// executable controller already represented by the portable V3 plan.  It
-/// deliberately accepts no Python callback, host handle, or positional cohort
-/// mapping.
-pub struct MethodsPortableRefitReplayInputV3<'a> {
-    pub package: &'a PortableRefitPackageV3,
-    pub request: &'a TrainingReplayRequest,
-    pub data_envelopes: &'a BTreeMap<String, ExternalDataPlanEnvelope>,
-    pub methods_inputs: &'a BTreeMap<String, NumericView>,
-    pub runtime: MethodsRuntime,
-    pub supplemental_controllers: RuntimeControllerRegistry,
-    pub outcome_id: String,
-    pub run_id: RunId,
-    pub warnings: Vec<String>,
-    pub diagnostics: BTreeMap<String, serde_json::Value>,
-}
-
-/// A Package V2 predictor of Methods that is opened once and answers for any number of
+/// The package of Methods that is opened once and answers for any number of
 /// batches. It owns its controllers and the states that they hold.
 pub(crate) struct MethodsPredictor {
     opened: OpenPredictor<Arc<LoadedPredictor<HandleRef>>, Arc<RuntimeControllerRegistry>>,
@@ -103,7 +55,6 @@ impl MethodsPredictor {
     ) -> Result<Self> {
         let predictor = LoadedPredictor::new(package, BTreeMap::new())?;
         let package = predictor.package();
-        validate_methods_bundle_controls(&package.execution_bundle)?;
         let states = &package.execution_bundle.refit_artifacts;
         let warnings = crate::methods::host::admit_host_states(states)?;
         let mut native_controllers = methods_native_controller_ids();
@@ -116,7 +67,6 @@ impl MethodsPredictor {
             native_controllers.push(ControllerId::new(id)?);
         }
         native_controllers.push(ControllerId::new(METHODS_RESIDUAL_FUSION_CONTROLLER)?);
-        native_controllers.push(ControllerId::new(METHODS_BROWSER_CONTROLLER)?);
         if package
             .effective_plan
             .node_plans
@@ -129,16 +79,15 @@ impl MethodsPredictor {
             ));
         }
         let mut controllers = RuntimeControllerRegistry::new();
-        controllers.register(Box::new(MethodsNativeRegressionController::browser_replay(
-            runtime.clone(),
-        )))?;
         let sources = SourceColumns::signed(&package.template.campaign.metadata)?;
         let graph = &package.effective_plan.graph_plan.graph;
         let labelled = reads_labels(graph)?;
-        let store = register_methods_for_graph(
+        let store = register_host_feature_store(
             &mut controllers,
             runtime,
             MethodsOperandBindings::new(),
+            None,
+            None,
             Some(graph),
         )?;
         let opened = OpenPredictor::open(
@@ -158,6 +107,10 @@ impl MethodsPredictor {
 
     pub(crate) fn package(&self) -> &PortablePredictorPackage {
         self.opened.package()
+    }
+
+    pub(crate) fn close(self) -> Result<()> {
+        self.opened.close()
     }
 
     pub(crate) fn warnings(&self) -> &[String] {
@@ -224,46 +177,12 @@ impl MethodsPredictor {
     }
 }
 
-/// Execute one Methods-only PREDICT replay without a host callback.
-///
-/// The native controller and every hydrated N4MM handle are invocation-local;
-/// callers receive only the self-validating replay outcome.
-pub fn execute_loaded_methods_predictor_replay(
-    input: MethodsPortablePredictorReplayInput<'_>,
-) -> Result<TrainingReplayOutcome> {
-    input.request.validate()?;
-    if input.request.phase != Phase::Predict {
-        return Err(DagMlError::RuntimeValidation(
-            "callback-free Methods package replay supports PREDICT only".to_string(),
-        ));
-    }
-    let mut predictor =
-        MethodsPredictor::open(input.package.clone(), input.runtime, &input.run_id)?;
-    let inputs = input.methods_inputs.iter();
-    let cohort = MethodsCohort {
-        request: input.request.clone(),
-        envelopes: input.data_envelopes.clone(),
-        inputs: inputs
-            .map(|(key, rows)| (key.clone(), Arc::new(rows.clone())))
-            .collect(),
-        numbered_rows: false,
-    };
-    let outcome = predictor.replay(
-        cohort,
-        input.run_id,
-        input.outcome_id,
-        input.warnings,
-        input.diagnostics,
-    )?;
-    predictor.opened.close()?;
-    Ok(outcome)
-}
-
 /// The relations of the rows that an envelope brings to a prediction.
 pub(crate) fn new_relations(envelope: &ExternalDataPlanEnvelope) -> Option<&SampleRelationSet> {
     let new = envelope.predict_cohort.as_ref();
     let new = new.map(|new| &new.relations);
     new.or(envelope.coordinator_relations.as_ref())
+        .map(|new| &**new)
 }
 
 /// Whether a prediction of this graph reads the groups or the metadata of its rows.
@@ -306,63 +225,11 @@ pub(crate) fn source_operands(
     envelopes.iter().map(bind).collect()
 }
 
-/// Execute one Methods-only Package V3 full-refit PREDICT replay.
-///
-/// The V3 package contains only native raw artifacts.  Each call therefore
-/// creates an invocation-local Methods controller and hands raw-N4MM hydration
-/// to the generic scheduler-owned replay path.  No process-local capability
-/// survives the call.
-pub fn execute_loaded_methods_portable_refit_replay_v3(
-    input: MethodsPortableRefitReplayInputV3<'_>,
-) -> Result<PortableRefitReplayOutcomeV3> {
-    input.package.validate()?;
-    for record in &input.package.outcome.execution_bundle.refit_artifacts {
-        crate::methods::validate_methods_artifact(&record.artifact)?;
-    }
-    input.request.validate()?;
-    if input.request.phase != Phase::Predict {
-        return Err(DagMlError::RuntimeValidation(
-            "callback-free Methods Package V3 replay supports PREDICT only".to_string(),
-        ));
-    }
-    let inputs = input.methods_inputs.iter();
-    let provider = MethodsPortableReplayProvider::new(
-        input.data_envelopes.clone(),
-        inputs
-            .map(|(key, rows)| (key.clone(), Arc::new(rows.clone())))
-            .collect(),
-    )?
-    .with_sources(&SourceColumns::signed(
-        &input.package.outcome.effective_plan.campaign.metadata,
-    )?);
-    let mut controllers = input.supplemental_controllers;
-    register_methods(&mut controllers, input.runtime)?;
-    for node in input.package.outcome.effective_plan.node_plans.values() {
-        if controllers.get(&node.controller_id).is_none() {
-            return Err(DagMlError::RuntimeValidation(format!(
-                "callback-free Methods Package V3 replay has no invocation-local controller for node `{}` (`{}`)",
-                node.node_id, node.controller_id
-            )));
-        }
-    }
-    execute_loaded_portable_refit_replay_v3(LoadedPortableRefitReplayInputV3 {
-        package: input.package,
-        request: input.request,
-        outcome_id: input.outcome_id,
-        run_id: input.run_id,
-        controllers: &controllers,
-        data_provider: &provider,
-        data_envelopes: input.data_envelopes,
-        warnings: input.warnings,
-        diagnostics: input.diagnostics,
-    })
-}
-
 pub(crate) struct MethodsPortableReplayProvider {
     inner: InMemoryDataProvider,
     inputs: BTreeMap<String, Arc<NumericView>>,
     cohort_sample_ids: BTreeMap<String, Vec<SampleId>>,
-    relations: BTreeMap<String, SampleRelationSet>,
+    relations: BTreeMap<String, Shared<SampleRelationSet>>,
     /// The sources whose columns stand side by side in each input.
     sources: Vec<SourceColumns>,
 }
@@ -390,8 +257,7 @@ impl MethodsPortableReplayProvider {
                 Some(cohort.physical_sample_ids.clone())
             } else {
                 envelope.coordinator_relations.as_ref().map(|relations| {
-                    // Legacy V1 has no separate PREDICT cohort. Preserve its
-                    // relation delivery order, deduplicating physical samples.
+                    // Without a cohort, the samples are those of the relations, in their order.
                     let mut seen = BTreeSet::new();
                     relations
                         .records
@@ -489,7 +355,7 @@ impl RuntimeDataProvider for MethodsPortableReplayProvider {
     fn coordinator_relations(
         &self,
         binding: &dag_ml_core::data::DataBinding,
-    ) -> Result<Option<SampleRelationSet>> {
+    ) -> Result<Option<Shared<SampleRelationSet>>> {
         let key = data_binding_requirement_key(&binding.node_id, &binding.input_name);
         Ok(self.relations.get(&key).cloned())
     }
@@ -571,7 +437,7 @@ mod cohort_identity_tests {
 
     fn fixture() -> (MethodsPortableReplayProvider, NumericViewRequest) {
         let node = NodeId::new("model:base").unwrap();
-        let relations = SampleRelationSet {
+        let relations = Shared::from(SampleRelationSet {
             records: vec![
                 SampleRelation::new(
                     ObservationId::new("observation:two").unwrap(),
@@ -582,7 +448,7 @@ mod cohort_identity_tests {
                     SampleId::new("sample:one").unwrap(),
                 ),
             ],
-        };
+        });
         let envelope = ExternalDataPlanEnvelope {
             schema_version: 1,
             schema_fingerprint: "a".repeat(64),

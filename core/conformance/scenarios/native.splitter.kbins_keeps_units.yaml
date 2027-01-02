@@ -1,0 +1,23 @@
+schema: nirs4all.test-scenario.v0
+id: native.splitter.kbins_keeps_units
+title: "Stratified bins keep the rows of one independent unit in one part"
+families: [T05]
+origin:
+  kind: new
+  ref: "dag-ml SampleRelationSet::split_blocks"
+route: native
+data: data/native_spectra_hidden_units_no_folds.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {split: {class: 'n4m:splitters.kbins_stratified', params: {test_size: 0.4, seed: 3}}}
+    - {model: {class: 'n4m:models.regularized.weighted_pls', params: {n_components: 4}}}
+# Each row has its own group, but the first two share u00.
+expect:
+  outcome: run
+  scores: {kind: regression, by: independent_unit_ids, atol: 1.0e-12}
+  fit_scope: {folds: recorded, groups: unit}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

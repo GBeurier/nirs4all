@@ -77,11 +77,7 @@ dag-ml ───────────┤       parity gates, release glue,
 dag-ml-data ──────┘       gated runtime delegates)
 ```
 
-The portable pipeline subset (Kennard-Stone, SNV, Savitzky-Golay, and a PLS
-component sweep) is parsed from the same JSON/YAML definition envelope used by
-the full Python `nirs4all`, then executed through `nirs4all-methods` and compared
-against the full Python `nirs4all` oracle in every binding. See
-[PARITY.md](PARITY.md) for the parity strategy and gates.
+The same recipe runs in every language. [Parity](PARITY.md) says how this is tested.
 
 ```{toctree}
 :maxdepth: 2
@@ -103,8 +99,6 @@ README
 ARCHITECTURE
 BINDINGS
 METHODS_RUNTIME
-CAPABILITIES
-EXECUTION_PROFILES
 CLASSIC_ML_JS
 NAMING
 OPERATORS
@@ -118,12 +112,9 @@ N4A_COMPATIBILITY
 
 native_pipeline_contract
 datasets_and_folds
-native_multimodal_contract
 host_programs
 browser-native-pipeline
 native_workspace
-python_provider
-r_provider
 n4a_native_actions
 WORKSPACE_BROWSER_TRANSPORT
 workspace-session-bridge
@@ -131,12 +122,9 @@ workspace-session-bridge
 
 ```{toctree}
 :maxdepth: 2
-:caption: Archive contracts
+:caption: Archive contract
 
 contracts/n4a-container-v1/README
-contracts/archive-v2/README
-contracts/archive-v2/THREAT_MODEL
-contracts/archive-v3/README
 ```
 
 ```{toctree}

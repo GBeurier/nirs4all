@@ -1,11 +1,8 @@
 // The types of the package, as a program that uses it sees them.
 import * as nirs4all from 'nirs4all';
 import {
-  capability_manifest, inspect_methods_archive_v2_predictors, inspect_n4a_bytes, load_data_io_wasm, load_pipeline_definition, open_n4a_container, portable_class_names,
-  predict_n4a_native, produce_n4a_native, read_portable_archive_v2, retrain_n4a_native, upstreams, write_n4a_stream,
-  type CapabilityManifest, type ExecutionProfiles, type Model, type N4aChunkStream, type N4aContainer, type N4aPrediction, type N4aProduction,
-  type N4aRandomAccessSource, type N4aSink, type N4aView, type NativePredictorDescriptorV1, type PipelineDefinition, type PortableArchiveV2Payloads,
-  type Prediction, type Upstream,
+  load_data_io_wasm, load_pipeline_definition, open_n4a_container, portable_class_names, upstreams, write_n4a_stream,
+  type Model, type N4aChunkStream, type N4aContainer, type N4aRandomAccessSource, type N4aSink, type PipelineDefinition, type Prediction, type Upstream,
 } from 'nirs4all';
 import { controller, serve } from 'nirs4all/host';
 
@@ -36,32 +33,8 @@ void [common, model, serve];
 
 const definition: PipelineDefinition = await load_pipeline_definition({ name: 'typed-consumer', pipeline: ['n4m:preprocessing.scatter.snv'] }, { methods: { methodClass: () => class {} } });
 const classes: string[] = await portable_class_names(definition), peers: readonly Upstream[] = upstreams;
-const manifest: CapabilityManifest = await capability_manifest(), profiles: ExecutionProfiles = manifest.execution_profiles;
 const io: Promise<{ formats: unknown; io: unknown }> = load_data_io_wasm();
-const predictors: Promise<readonly NativePredictorDescriptorV1[]> = inspect_methods_archive_v2_predictors(new Uint8Array());
-const payloads: Promise<PortableArchiveV2Payloads> = read_portable_archive_v2(new Uint8Array(), { entrypoint: 'predict-external' });
-// @ts-expect-error Archives are bytes, not JSON text.
-void read_portable_archive_v2('{}');
-void [classes, peers, profiles, io, predictors, payloads];
-
-const n4aRecipe = {
-  steps: [
-    { method_id: 'preprocessing.scaling.standard_scale', role: 'transformer' as const },
-    { method_id: 'models.regularized.ridge', role: 'regressor' as const, params: { scale_x: false } },
-  ],
-  candidates: [{ alpha: 0.1 }, { alpha: 1 }],
-};
-const n4aProduced: Promise<N4aProduction> = produce_n4a_native(new Uint8Array(), { source_id: 'spectra', recipe: n4aRecipe });
-const n4aRetrained: Promise<N4aProduction> = retrain_n4a_native(new Uint8Array(), new Uint8Array(), { embed_training_record: false });
-const n4aTransferred: Promise<N4aProduction> = retrain_n4a_native(new Uint8Array(), new Uint8Array(), {
-  mode: 'transfer', new_model: { method_id: 'models.regularized.ridge', role: 'regressor' },
-});
-const n4aInspected: Promise<N4aView> = inspect_n4a_bytes(new Uint8Array());
-const n4aPredicted: Promise<N4aPrediction> = predict_n4a_native(new Uint8Array(), {
-  entrypoint: 'predict-external', source_id: 'spectra', record: new Uint8Array(),
-});
-
-void [n4aProduced, n4aRetrained, n4aTransferred, n4aInspected, n4aPredicted];
+void [classes, peers, io];
 
 // Streaming `.n4a` storage: external random-access source, verified chunks, sink and budget.
 async function streamingStorage(): Promise<void> {
@@ -83,8 +56,7 @@ async function streamingStorage(): Promise<void> {
   const { receipt } = await write_n4a_stream('{}', [{ path: 'host/model.bin', source: new Blob([new Uint8Array(1)]) }], sink,
     { base: container, memory_budget_bytes: 4096n });
   const total: number = receipt.byte_length;
-  const budgeted = await inspect_n4a_bytes(new Uint8Array(1), { memory_budget_bytes: 1024 });
-  void kind; void size; void whole; void total; void budgeted;
+  void kind; void size; void whole; void total;
   container.close();
 }
 void streamingStorage;

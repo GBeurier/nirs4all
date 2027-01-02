@@ -92,9 +92,10 @@ impl SharedState {
         }
         if let Some(names) = self.node_sources.views.get(node) {
             let views = names.iter().map(String::as_str).zip(branches);
-            joined.sources = joined_as(
-                views.map(|(name, branch)| input(name, branch, branch.layout.source_axis())),
-            );
+            joined.sources = joined_as(views.map(|(name, branch)| SourceColumns {
+                view_of: Some(source_of(branch)),
+                ..input(name, branch, branch.layout.source_axis())
+            }));
         }
         Ok(())
     }
@@ -192,6 +193,7 @@ fn stacked(name: &str, branches: &[Arc<FeatureSet>]) -> Result<SourceColumns> {
         axis: None,
         presence: false,
         form: Some(SourceForm::Tensor(vec![widths.len(), widths[0]])),
+        view_of: None,
     })
 }
 
@@ -209,6 +211,15 @@ pub(super) fn joined(branches: &[Arc<FeatureSet>]) -> Vec<SourceColumns> {
     joined_as(named)
 }
 
+/// The source that the columns of this input come from.
+fn source_of(branch: &FeatureSet) -> String {
+    let source = match branch.layout.sources.as_slice() {
+        [source] => source.view_of.as_ref().unwrap_or(&source.name).as_str(),
+        _ => "",
+    };
+    source.to_owned()
+}
+
 /// The columns of one input of a join, under this name.
 fn input(name: &str, branch: &FeatureSet, axis: Option<Arc<(String, Vec<f64>)>>) -> SourceColumns {
     let of = match branch.layout.sources.as_slice() {
@@ -221,6 +232,7 @@ fn input(name: &str, branch: &FeatureSet, axis: Option<Arc<(String, Vec<f64>)>>)
         axis,
         presence: of.is_some_and(|source| source.presence),
         form: of.and_then(|source| source.form.clone()),
+        view_of: of.and_then(|source| source.view_of.clone()),
     }
 }
 

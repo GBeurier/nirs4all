@@ -79,6 +79,7 @@ impl StepRows {
                 axis,
                 presence: false,
                 form: None,
+                view_of: None,
             }),
             [only] => (only.axis, only.columns) = (axis, fit.x.cols),
             _ => {}

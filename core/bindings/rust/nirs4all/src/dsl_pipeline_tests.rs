@@ -89,16 +89,6 @@ fn run(dsl: Value, data: &Value) -> Result<Value, String> {
     run_with(dsl, data, json!({}))
 }
 
-fn run_steps(steps: Value, candidates: Value, data: &Value) -> Value {
-    crate::pipeline_workflow::run(
-        &json!({"dataset": data, "pipeline": {"steps": steps, "candidates": candidates}}),
-        "spectra",
-        &library(),
-        "steps-test",
-    )
-    .unwrap()
-}
-
 /// The out-of-fold rows of every variant, in declaration order.
 fn oof(record: &Value) -> Vec<BTreeMap<String, Vec<f64>>> {
     let outcome = &record["training_outcome"];
@@ -146,8 +136,7 @@ fn selected(record: &Value) -> usize {
 
 /// Load the stored text and predict three rows that training never saw.
 fn predict(record: &Value) -> Value {
-    let stored =
-        crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string()).unwrap();
+    let stored = crate::native_pipeline_contract::read_pipeline(&record.to_string()).unwrap();
     let x = (0..3)
         .map(|i| {
             (0..7)
@@ -163,72 +152,6 @@ fn predict(record: &Value) -> Value {
     )
     .unwrap();
     replay["outputs"][0]["predictions"][0]["values"].clone()
-}
-
-#[test]
-fn a_dsl_recipe_gives_the_numbers_of_the_same_steps_and_candidates() {
-    if !crate::methods::test_runtime::available() {
-        return;
-    }
-    // The sample names of `data` are not in dataset order.
-    for folds in ["declared", "default", "splitter"] {
-        let mut data = data();
-        let mut steps = vec![
-            json!({"method_id": "preprocessing.scaling.standard_scale", "role": "transformer"}),
-            json!({"method_id": "models.regularized.ridge", "role": "regressor", "params": {"scale_x": false}}),
-        ];
-        let mut dsl = json!({"pipeline": [
-            {"class": SCALE},
-            {"model": {"class": RIDGE, "params": {"scale_x": false, "alpha": {"_or_": [0.25, 4, 16.0]}}}},
-        ]});
-        if folds != "declared" {
-            data["fold_ids"] = json!(vec![Value::Null; 12]);
-        }
-        if folds == "splitter" {
-            let (method, params) = ("splitters.kennard_stone", json!({"test_size": 0.25}));
-            steps.insert(
-                0,
-                json!({"method_id": method, "role": "splitter", "params": params}),
-            );
-            // The final model of the steps never reads the held-out rows.
-            dsl["split_invocation"] = json!({"id": "split:rows", "refit_scope": "holdout_train",
-                "params": {"class": format!("n4m:{method}"), "test_size": 0.25}});
-        }
-        let old = run_steps(
-            json!(steps),
-            json!([{"alpha": 0.25}, {"alpha": 4.0}, {"alpha": 16.0}]),
-            &data,
-        );
-        let new = run(dsl, &data).unwrap();
-        let assigned = |record: &Value| {
-            let folds = &record["training_outcome"]["effective_plan"]["campaign"]
-                ["split_invocation"]["fold_set"]["folds"];
-            let rows = |rows: &Value| {
-                let rows: BTreeSet<String> = serde_json::from_value(rows.clone()).unwrap();
-                rows
-            };
-            let folds = folds.as_array().unwrap().iter();
-            folds
-                .map(|fold| {
-                    (
-                        rows(&fold["train_sample_ids"]),
-                        rows(&fold["validation_sample_ids"]),
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(assigned(&new), assigned(&old), "{folds}");
-        assert_eq!(oof(&new).len(), 3);
-        assert_eq!(oof(&new), oof(&old), "{folds}");
-        assert_eq!(selected(&new), selected(&old));
-        assert_eq!(predict(&new), predict(&old));
-        assert_eq!(
-            new["training_outcome"]["effective_plan"]["campaign"]["split_invocation"]
-                ["refit_scope"],
-            old["training_outcome"]["effective_plan"]["campaign"]["split_invocation"]
-                ["refit_scope"],
-        );
-    }
 }
 
 /// The final model learns from every row of the folds, also with a splitter that gives one
@@ -338,12 +261,12 @@ fn generated_preprocessing_equals_one_run_for_each_choice() {
         "preprocessing.scaling.standard_scale",
     ] {
         for components in 1..=3 {
-            let single = run_steps(
-                json!([{"method_id": method, "role": "transformer"},
-                    {"method_id": "models.pls.pls_regression", "role": "regressor", "params": {"n_components": components}}]),
-                json!([{}]),
+            let pls = json!({"class": PLS, "params": {"n_components": components}});
+            let single = run(
+                json!([{"class": format!("n4m:{method}")}, {"model": pls}]),
                 &data,
-            );
+            )
+            .unwrap();
             expected.extend(oof(&single));
         }
     }
@@ -760,37 +683,24 @@ fn listed(held: &[&[usize]], outside: &[usize]) -> Value {
     folds.collect::<Vec<_>>().into()
 }
 
-/// The same scaled ridge through `steps` and through a DSL recipe.
-fn run_listed(folds: &Value, data: &Value) -> [Result<Value, RunError>; 2] {
+/// Two scaled ridges on these folds.
+fn run_listed(folds: &Value, data: &Value) -> Result<Value, RunError> {
     // The rows of an independent unit need a model that takes weights.
     let units = data["dataset"]["independent_unit_ids"].is_array();
-    let mut steps = json!({
-        "steps": [
-            {"method_id": "preprocessing.scaling.standard_scale", "role": "transformer"},
-            {"method_id": "models.regularized.ridge", "role": "regressor", "params": {"scale_x": false}},
-        ],
-        "candidates": [{"alpha": 0.25}, {"alpha": 4.0}],
-    });
     let mut dsl = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [
         {"class": SCALE},
         {"model": {"class": RIDGE, "params": {"scale_x": false, "alpha": {"_or_": [0.25, 4.0]}}}},
     ]});
     if units {
-        steps = json!({
-            "steps": [{"method_id": "models.regularized.weighted_pls", "role": "regressor"}],
-            "candidates": [{"n_components": 1}, {"n_components": 2}],
-        });
         let params = json!({"n_components": {"_or_": [1, 2]}});
         dsl["dsl"] = json!([{"model": {"class": WEIGHTED_PLS, "params": params}}]);
     }
-    [steps, dsl].map(|pipeline| {
-        crate::pipeline_workflow::run(
-            &json!({"dataset": data, "pipeline": pipeline, "folds": folds}),
-            "spectra",
-            &library(),
-            "folds-test",
-        )
-    })
+    crate::pipeline_workflow::run(
+        &json!({"dataset": data, "pipeline": dsl, "folds": folds}),
+        "spectra",
+        &library(),
+        "folds-test",
+    )
 }
 
 fn no_labels(mut data: Value) -> Value {
@@ -826,12 +736,12 @@ fn listed_folds_average_the_visits_of_a_row() {
         &[1, 2, 6, 10],
         &[0, 6, 9],
     ];
-    let runs = run_listed(&listed(&held, &[11]), &data).map(Result::unwrap);
+    let run = run_listed(&listed(&held, &[11]), &data).unwrap();
     // A fold of one validation visit: a clean partition whose first fold is `held[k]`.
     let mut visits = BTreeMap::<String, Vec<f64>>::new();
     for validation in held {
         let rest: Vec<usize> = (0..11).filter(|i| !validation.contains(i)).collect();
-        let [alone, _] = run_listed(&listed(&[validation, &rest], &[11]), &data);
+        let alone = run_listed(&listed(&[validation, &rest], &[11]), &data);
         let values = average(&alone.unwrap()).0;
         for &i in validation {
             visits.entry(row(i)).or_default().push(values[&row(i)][0]);
@@ -841,8 +751,8 @@ fn listed_folds_average_the_visits_of_a_row() {
     let truth: BTreeMap<_, _> = (0..12)
         .map(|i| (row(i), data["dataset"]["y"]["values"][i].as_f64().unwrap()))
         .collect();
-    for run in &runs {
-        let (values, rmse) = average(run);
+    {
+        let (values, rmse) = average(&run);
         assert!(values.keys().eq(visits.keys()));
         assert!(!values.contains_key(&row(3)) && !values.contains_key(&row(11)));
         let mut squares = 0.0;
@@ -857,21 +767,15 @@ fn listed_folds_average_the_visits_of_a_row() {
             json!(["1 of 12 training rows are in no fold, so the final model does not learn from them either"])
         );
     }
-    assert_eq!(oof(&runs[0]), oof(&runs[1]));
-    assert_eq!(predict(&runs[0]), predict(&runs[1]));
 
     // The row outside the folds changes no value and no final model.
     let mut other = data.clone();
     other["dataset"]["sources"][0]["array"]["values"][11] =
         json!([1e3, -1e3, 3.0, 9.0, 1e2, 2.0, 0.0]);
     other["dataset"]["y"]["values"][11] = json!(-1e4);
-    for (run, other) in runs
-        .iter()
-        .zip(run_listed(&listed(&held, &[11]), &other).map(Result::unwrap))
-    {
-        assert_eq!(oof(run), oof(&other));
-        assert_eq!(predict(run), predict(&other));
-    }
+    let other = run_listed(&listed(&held, &[11]), &other).unwrap();
+    assert_eq!(oof(&run), oof(&other));
+    assert_eq!(predict(&run), predict(&other));
 }
 
 #[test]
@@ -881,8 +785,8 @@ fn listed_folds_of_one_visit_equal_the_fold_labels() {
     }
     let labelled = data();
     let folds = listed(&[&[0, 3, 6, 9], &[1, 4, 7, 10], &[2, 5, 8, 11]], &[]);
-    for run in run_listed(&folds, &no_labels(data())) {
-        let run = run.unwrap();
+    {
+        let run = run_listed(&folds, &no_labels(data())).unwrap();
         let same = crate::pipeline_workflow::run(
             &json!({"dataset": labelled, "pipeline": run["config"]["pipeline"]}),
             "spectra",
@@ -904,19 +808,19 @@ fn one_listed_fold_scores_its_validation_rows_and_refits_on_every_row() {
     }
     let data = no_labels(data());
     let folds = listed(&[&[1, 4, 7], &[0, 2, 3, 5, 6, 8, 9, 10, 11]], &[]);
-    let both = run_listed(&folds, &data).map(Result::unwrap);
-    let single = run_listed(&json!([folds[0]]), &data).map(Result::unwrap);
-    for (run, both) in single.iter().zip(&both) {
+    let both = run_listed(&folds, &data).unwrap();
+    let run = run_listed(&json!([folds[0]]), &data).unwrap();
+    {
         let outcome = &run["training_outcome"];
         let set = &outcome["effective_plan"]["fold_set"];
         assert_eq!(set["folds"][0]["fold_id"], "visit0");
         assert_eq!(set["partition_mode"], "resampled");
-        let (values, rmse) = average(run);
+        let (values, rmse) = average(&run);
         assert!(values.keys().eq(&BTreeSet::from([1, 4, 7].map(row))));
         let mut squares = 0.0;
         for i in [1, 4, 7] {
             // The same fold beside another one gives the same predictions.
-            assert_eq!(values[&row(i)], average(both).0[&row(i)]);
+            assert_eq!(values[&row(i)], average(&both).0[&row(i)]);
             let truth = data["dataset"]["y"]["values"][i].as_f64().unwrap();
             squares += (values[&row(i)][0] - truth).powi(2);
         }
@@ -924,8 +828,6 @@ fn one_listed_fold_scores_its_validation_rows_and_refits_on_every_row() {
         let reports = outcome["score_set"]["reports"].as_array().unwrap();
         assert!(reports.iter().any(|report| report["fold_id"] == "visit0"));
     }
-    assert_eq!(oof(&single[0]), oof(&single[1]));
-    assert_eq!(predict(&single[0]), predict(&single[1]));
 }
 
 #[test]
@@ -934,10 +836,8 @@ fn listed_folds_that_break_a_rule_are_refused() {
         return;
     }
     let refused = |folds: &Value, data: &Value, expected: &str| {
-        for run in run_listed(folds, data) {
-            let error = run.unwrap_err();
-            assert!(error.message.contains(expected), "{error} lacks {expected}");
-        }
+        let error = run_listed(folds, data).unwrap_err();
+        assert!(error.message.contains(expected), "{error} lacks {expected}");
     };
     let clean = no_labels(data());
     let folds = listed(&[&[0, 1, 2, 3], &[4, 5, 6, 7], &[8, 9, 10, 11]], &[]);
@@ -986,46 +886,15 @@ fn listed_folds_that_break_a_rule_are_refused() {
         if label != "group" {
             refused(&folds, &data, "across train/validation");
         }
-        for run in run_listed(&together, &data) {
-            assert_eq!(average(&run.unwrap()).0.len(), 8, "{label}");
-        }
-    }
-
-    // The splitter of `steps` or a stack cannot share the request with a fold list.
-    let split = json!({"method_id": "splitters.kennard_stone", "role": "splitter", "params": {"test_size": 0.25}});
-    let model = json!({"method_id": "models.regularized.ridge", "role": "regressor"});
-    for (key, recipe, expected) in [
-        (
-            "pipeline",
-            json!({"steps": [split, model], "candidates": [{}]}),
-            "splitter conflicts",
-        ),
-        (
-            "stack",
-            json!({"method_id": "aom_pop.linear_ridge_stack", "bases": [model, model], "inner_folds": 2, "ridge_lambda": 1}),
-            "folds",
-        ),
-    ] {
-        let record = json!({"dataset": clean, key: recipe, "folds": folds});
-        let error = crate::pipeline_workflow::run(&record, "spectra", &library(), "folds-refused")
-            .unwrap_err();
-        assert!(error.message.contains(expected), "{error} lacks {expected}");
+        let run = run_listed(&together, &data).unwrap();
+        assert_eq!(average(&run).0.len(), 8, "{label}");
     }
 
     // One fold label validates every row and trains on none.
     let mut label = clean;
     label["fold_ids"] = json!(vec!["only"; 12]);
-    let stack = json!({"method_id": "aom_pop.linear_ridge_stack", "bases": [model, model], "inner_folds": 2, "ridge_lambda": 1});
-    let steps = json!({"steps": [model], "candidates": [{}]});
-    for (key, recipe, expected) in [
-        ("pipeline", steps, "has no training rows"),
-        ("stack", stack, "a stack needs at least two folds"),
-    ] {
-        let record = json!({"dataset": label, key: recipe});
-        let error = crate::pipeline_workflow::run(&record, "spectra", &library(), "label-refused")
-            .unwrap_err();
-        assert!(error.message.contains(expected), "{error} lacks {expected}");
-    }
+    let error = run(json!([{"model": {"class": RIDGE}}]), &label).unwrap_err();
+    assert!(error.contains("has no training samples"), "{error}");
 }
 
 const MSC: &str = "n4m:preprocessing.scatter.msc";

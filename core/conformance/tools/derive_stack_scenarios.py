@@ -385,6 +385,10 @@ def main() -> None:
     three = [make_pipeline(Snv(), pls(1)), make_pipeline(Snv(), pls(3)), make_pipeline(Msc(), pls(2))]
     ends = [three[1], three[2]]
     plain_anchor(out / "anchors" / "native.stack.choice.json", spectra, query, [Stack(ends, Ridge(alpha)) for alpha in (0.1, 1000.0)])
+    # One model after the branch: each list has its own, and the stack reads both.
+    shared = [make_pipeline(Snv(), pls(2)), make_pipeline(Msc(), pls(2))]
+    anchor(out / "anchors" / "native.stack.shared_model.json", spectra, query, Stack(shared, Ridge(0.5)),
+           others={"first_branch": shared[0], "second_branch": shared[1]})
     one_level = Stack(ends, Ridge(0.5), [AsIs()])
     anchor(out / "anchors" / "native.merge.all.json", spectra, query, Stack(ends, Ridge(0.5), [Snv(), Msc()]), one_level,
            {"predictions_only": Stack(ends, Ridge(0.5)), "features_before_the_branch": one_level})

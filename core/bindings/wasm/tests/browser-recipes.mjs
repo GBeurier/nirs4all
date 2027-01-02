@@ -4,9 +4,6 @@
 const X = Array.from({ length: 24 }, (_, i) => Array.from({ length: 9 }, (_, j) => (((i + 3) * (j + 2) * 7919) % 101) / 101 + i * 0.11 + j * 0.2));
 const Y = X.map((row, i) => 2 * row[0] - row[2] + (i % 5) * 0.13);
 const train = Array.from(X.keys()).slice(0, 18), query = Array.from(X.keys()).slice(18);
-const record = async ({ dataset }, rows, y, options) =>
-  new TextEncoder().encode((await dataset({ spectra: rowsOf(rows) }, y, { sample_ids: ids(rows), ...options })).record);
-const step = (method_id, role, params = {}) => ({ method_id, role, params });
 const scale = { class: 'n4m:preprocessing.scaling.standard_scale' }, folds = { split: 'n4m:splitters.spxy_fold', params: { n_splits: 3 } };
 const ridge = (alpha) => ({ model: { class: 'n4m:models.regularized.ridge', params: { alpha } } });
 
@@ -33,21 +30,4 @@ export const recipes = {
   stack: pipeline([folds, { branch: [[ridge(0.25)], [scale, ridge(16)]] }, { merge: 'predictions' }, ridge(0.75)]),
   classification: pipeline([{ class: 'n4m:preprocessing.scatter.snv' }, folds, { model: { class: 'n4m:models.classification.pls_logistic', params: { n_components: 2 } } }],
     X.map((_, i) => 'ab'[Math.floor(i / 3) % 2])),
-  // The actions that nirs4all-ui reads.
-  n4a: {
-    async train(peers, nirs4all) {
-      const { produce_n4a_native, predict_n4a_native } = nirs4all;
-      const dataset = await record(nirs4all, train, train.map((row) => Y[row]), { target_names: ['y'] });
-      const rows = await record(nirs4all, query, undefined, { partition: 'predict' });
-      const recipe = { steps: [step('preprocessing.scatter.snv', 'transformer'), step('models.pls.pls_regression', 'regressor')], candidates: [{ n_components: 1 }, { n_components: 2 }] };
-      const { archive_bytes } = await produce_n4a_native(dataset, { ...peers, source_id: 'spectra', recipe });
-      const { replay } = await predict_n4a_native(archive_bytes, { ...peers, source_id: 'spectra', entrypoint: 'predict-external', record: rows });
-      return { predictions: values(replay), saved: archive_bytes };
-    },
-    async reload(saved, peers, nirs4all) {
-      const rows = await record(nirs4all, query, undefined, { partition: 'predict' });
-      const { replay } = await nirs4all.predict_n4a_native(saved, { ...peers, source_id: 'spectra', entrypoint: 'predict-external', record: rows });
-      return values(replay);
-    },
-  },
 };

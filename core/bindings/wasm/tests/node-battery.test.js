@@ -76,9 +76,7 @@ async function runCase({ node, item }, prefix) {
   else writeFileSync(`${prefix}.pipeline.json`, n4a.native_json(model));
   let archive;
   try {
-    const { archive_bytes } = await n4a.produce_n4a_native(new TextEncoder().encode(JSON.stringify(training)),
-      { ...runtime, recipe, source_id: 'spectra', prediction_names: options.prediction_names });
-    writeFileSync(`${prefix}.n4a`, archive_bytes);
+    writeFileSync(`${prefix}.n4a`, await n4a.export(model));
   } catch (error) { archive = message(error); }
   return { ...failure, expected, prefix, archive };
 }

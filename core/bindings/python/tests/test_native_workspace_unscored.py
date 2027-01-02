@@ -4,8 +4,6 @@ import copy
 import hashlib
 import json
 import os
-import shutil
-import sys
 from pathlib import Path
 
 import dag_ml
@@ -41,34 +39,11 @@ def _digest(artifact):
     return hashlib.sha256((artifact / "experiment.json").read_bytes()).hexdigest()
 
 
-def _host_state(workspace, root, results, producer):
-    """Declare in the results the model of a host, and return its bytes."""
-    state = b"the model of a host"
-    program = root / "controller"
-    program.write_bytes(state)
-    installation = {
-        "runtime": "python",
-        "executable": os.path.realpath(sys.executable),
-        "components": [{"id": "controller", "path": str(program)}],
-    }
-    lock = native_workspace(workspace, "runtime_inventory", installation=installation)["result"]
-    manifest = json.loads((results / "manifest.json").read_bytes())
-    manifest["host_refit"] = {
-        "sha256": hashlib.sha256(state).hexdigest(),
-        "codec": "fixture",
-        "controller_id": "fixture:controller",
-        "controller_version": "1.0.0",
-        "requirement": {"node": producer, "runtime": "python", "lock_sha256": lock["lock_sha256"]},
-    }
-    (results / "manifest.json").write_text(json.dumps(manifest))
-    return state
-
-
 @pytest.fixture(scope="module", params=[False, True], ids=["results-only", "retained"])
 def experiment(request, tmp_path_factory):
     root = tmp_path_factory.mktemp("unscored-experiment")
     original, artifact = root / "original", root / "experiment"
-    workspace_id = native_workspace(original, "create", project_id="unscored-original")["workspace_id"]
+    native_workspace(original, "create", project_id="unscored-original")
     results = _results(root, [{"split": "kfold", "params": {"n_splits": 3}}, _ridge()])
     view = dag_ml.read_native_results_v2(results)
     run_id = view["manifest"]["run_id"]
@@ -79,14 +54,9 @@ def experiment(request, tmp_path_factory):
     ]
     report = refit["score_links"]["train"]["report"]
     assert report["partition"] == "final"
-    if request.param:
-        state = _host_state(original, root, results, report["producer_node"])
-    save_experiment(results, artifact, run_id=run_id, winner_variant_id=refit["variant_id"])
-    if request.param:
-        (artifact / "host_state").write_bytes(state)
-        native_workspace(original, "import_host_experiment", artifact=str(artifact), workspace_id=workspace_id)
-    else:
-        native_workspace(original, "import_experiment", artifact=str(artifact))
+    model = str(results.parent / "model.n4a") if request.param else None
+    save_experiment(results, artifact, run_id=run_id, winner_variant_id=refit["variant_id"], model_archive=model)
+    native_workspace(original, "import_experiment", artifact=str(artifact))
     (entry,) = native_workspace(original, "list", read_only=True)["result"]["runs"]
     assert entry["model_retained"] is request.param
     measured = native_workspace(original, "query", read_only=True, run_id=run_id)[
@@ -135,16 +105,10 @@ def _list(project):
 
 
 def _import(project, experiment, supplement, *, revision=0, **preconditions):
-    operation = (
-        "import_host_experiment" if experiment["retained"] else "import_experiment"
-    )
-    workspace_id = _list(project)["workspace_id"]
-    preconditions.setdefault("expected_workspace_id", workspace_id)
-    if experiment["retained"]:
-        preconditions.setdefault("workspace_id", workspace_id)
+    preconditions.setdefault("expected_workspace_id", _list(project)["workspace_id"])
     return native_workspace(
         project,
-        operation,
+        "import_experiment",
         artifact=experiment["artifact"],
         companion={
             "profile": "fixture.unscored.v1",
@@ -247,7 +211,6 @@ def test_atomic_import_refuses_invalid_unscored_binding_and_rolls_back(
         )
     assert _list(project) == before
 
-
     objects = set((project / "objects").iterdir())
     for malformed in (
         {**supplement, "profile": "unknown"},
@@ -333,11 +296,10 @@ def _rewrite_experiment(tmp_path, experiment, view):
         triple, view["manifest"], view["score_set"], view["predictions"]
     )
     artifact = tmp_path / "rewritten"
+    model = str(Path(experiment["artifact"]) / "model.n4a") if experiment["retained"] else None
     save_experiment(
-        triple, artifact, run_id=experiment["run_id"], winner_variant_id=experiment["variant_id"]
+        triple, artifact, run_id=experiment["run_id"], winner_variant_id=experiment["variant_id"], model_archive=model
     )
-    if experiment["retained"]:
-        shutil.copyfile(Path(experiment["artifact"]) / "host_state", artifact / "host_state")
     return {
         **experiment,
         "artifact": str(artifact),

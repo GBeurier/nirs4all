@@ -65,8 +65,29 @@ def test_the_model_of_the_host_leaves_alone(tmp_path):
     result = RunResult(run([Ridge(alpha=0.5)]))
     model = joblib.load(result.export_model(tmp_path / "model.joblib"))
     np.testing.assert_allclose(np.ravel(model.predict(X)), values(result.pipeline, X))
-    with pytest.raises(ValueError, match="a model of Methods.*`export`"):
-        RunResult(run([NATIVE])).export_model(tmp_path / "native.joblib")
+
+
+def test_the_model_leaves_without_the_steps_before_it(tmp_path):
+    import joblib
+
+    result = RunResult(run([StandardScaler(), Ridge(alpha=0.5)]))
+    with pytest.warns(UserWarning, match="last model alone: it reads the rows that the steps before it give"):
+        path = result.export_model(tmp_path / "model.joblib")
+    rows = StandardScaler().fit_transform(X)
+    np.testing.assert_allclose(np.ravel(joblib.load(path).predict(rows)), values(result.pipeline, X), rtol=1e-9)
+    with pytest.raises(ValueError, match="cannot hold a Ridge"):
+        result.export_model(tmp_path / "model.keras")
+
+
+@pytest.mark.parametrize("name", ["model.joblib", "model.pkl", "model.n4me"])
+def test_a_model_of_methods_leaves_as_an_estimator_of_n4m(tmp_path, name):
+    import joblib
+    from n4m.roles import NativeEstimator
+
+    result = RunResult(run([NATIVE]))
+    path = result.export_model(tmp_path / name)
+    model = NativeEstimator.from_n4me(path.read_bytes()) if name.endswith("n4me") else joblib.load(path)
+    np.testing.assert_allclose(np.ravel(model.predict(X)), values(result.pipeline, X))
 
 
 def test_a_base_model_of_a_stack_among_several_runs_is_exported_alone(tmp_path):

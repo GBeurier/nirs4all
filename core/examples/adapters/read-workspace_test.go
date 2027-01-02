@@ -17,12 +17,11 @@ func TestWorkspaceExperimentRevision(t *testing.T) {
 	}
 	var projection struct {
 		Manifest struct {
-			RunID     string          `json:"run_id"`
-			HostRefit json.RawMessage `json:"host_refit"`
+			RunID string `json:"run_id"`
 		}
 	}
 	opened := filepath.Join(t.TempDir(), "results.json")
-	err := exec.Command(os.Getenv("NIRS4ALL_CORE_CLI"), "experiment-open", "--input", fixture, "--output", opened).Run()
+	err := exec.Command(os.Getenv("NIRS4ALL_CORE_CLI"), "open_experiment", "--input", fixture, "--output", opened).Run()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,10 +60,6 @@ func TestWorkspaceExperimentRevision(t *testing.T) {
 	decode(call(project, map[string]any{"name": "create", "project_id": "experiment"}, false, nil), &catalog)
 	initial := catalog.Revision
 	operation := map[string]any{"name": "import_experiment", "artifact": fixture}
-	if len(projection.Manifest.HostRefit) != 0 && string(projection.Manifest.HostRefit) != "null" {
-		operation["name"] = "import_host_experiment"
-		operation["workspace_id"] = catalog.WorkspaceID
-	}
 	call(project, operation, false, &initial)
 	decode(call(project, map[string]any{"name": "list"}, true, nil), &catalog)
 	if len(catalog.Result.Runs) != 1 {
@@ -75,10 +70,7 @@ func TestWorkspaceExperimentRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	members := catalog.Result.Runs[0].Members
-	model, exists := members["host_state"]
-	if !exists {
-		model = members["model.n4a"]
-	}
+	model := members["model.n4a"]
 	if model.SHA256 == "" {
 		t.Fatal("fixture must retain a fitted model")
 	}

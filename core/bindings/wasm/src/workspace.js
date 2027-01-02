@@ -13,7 +13,7 @@ export async function workspace(path, operation, fields) {
   for (const [name, value] of Object.entries(given)) {
     const into = ['expected_revision', 'expected_workspace_id', 'at_revision'].includes(name) ? root : members;
     into[name] = ['destination', 'source', 'artifact', 'archive'].includes(name) ? optional(await fullPath(value))
-      : name === 'pipeline' ? await recipeText(value) : name === 'source_policies' ? exactJson([value].flat(), true) : optional(value);
+      : name === 'pipeline' ? await recipeText(value) : optional(value);
   }
   const { text } = await ask('workspace', { schema: '"nirs4all.native-workspace.v1"', read_only: String(Boolean(read_only)), operation: object(members), ...root },
     { flags: { workspace: await fullPath(typeof path === 'string' ? path : path.path), methods_library: process.env.N4M_LIBRARY_PATH || process.env.N4M_LIB_PATH } });

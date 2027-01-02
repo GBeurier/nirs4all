@@ -234,7 +234,7 @@ impl Model<'_> {
             let labels = block.target_names.iter().cloned().map(Some).collect();
             (&block.sample_ids, &block.values, labels, "target")
         };
-        let width = values.first().map_or(0, Vec::len);
+        let width = values.width();
         let mut ordered = vec![None; count];
         for (id, row) in ids.iter().zip(values) {
             let slot = places.get(id.as_str()).map(|row| &mut ordered[*row]);
@@ -1231,7 +1231,7 @@ fn importance(
     use dag_ml_core::NodeKind;
     use n4m::roles::{Estimator, FitInputs, RolePipeline};
 
-    let ids = crate::native_methods_replay::matrix_sample_ids(rows.sample_ids, rows.x.rows)
+    let ids = crate::methods_library::matrix_sample_ids(rows.sample_ids, rows.x.rows)
         .map_err(|error| error.to_string())?;
     let plan = &package.effective_plan.graph_plan;
     let nodes = &plan.graph.nodes;

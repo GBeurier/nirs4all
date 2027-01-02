@@ -249,8 +249,6 @@ fn a_transfer_keeps_the_bands_of_its_first_training() {
     assert!(made.warnings.contains(&LEFT_OUT.to_owned()));
     let (rows, _) = replayed(&made.container, &one(2, &TURNED)).unwrap();
     assert_known(&rows, 2);
-    // The archive holds the rows as the model read them.
-    assert_known(&stored_rows(&made.container).unwrap().0, 1);
     let other = one(1, &[1000, 1200, 1300, 1400]);
     let error = again(&archive, &other, transfer());
     let error = error.err().unwrap();

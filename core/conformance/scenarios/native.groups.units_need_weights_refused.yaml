@@ -9,11 +9,10 @@ route: native
 data: data/native_spectra_hidden_units_folds.json
 operations: [fit]
 recipe:
-  steps:
-    - {method_id: preprocessing.scatter.snv, role: transformer}
-    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: false}}
-  candidates:
-    - {}
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: 'n4m:preprocessing.scatter.snv'}
+    - {model: {class: 'n4m:models.regularized.ridge', params: {alpha: 1.0, scale_x: false}}}
 # SNV learns nothing from the rows. The Ridge would count a unit of four rows four times.
 expect:
   outcome: {refused: "`models.regularized.ridge` takes no sample weights, and `independent_unit_ids` gives 4 rows to"}

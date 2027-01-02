@@ -154,8 +154,6 @@ fn a_summary_replaces_the_series_in_a_run_and_in_its_file() {
         close(&replayed(&archive, &data).unwrap().0, &rows);
         let made = again(&archive, &data, RetrainMode::Full).unwrap();
         close(&replayed(&made.container, &data).unwrap().0, &rows);
-        // This file holds its rows, whose series are summed when they predict.
-        close(&stored_rows(&made.container).unwrap().0, &rows);
         let transfer = RetrainMode::Transfer { new_model: None };
         let made = again(&archive, &data, transfer).unwrap();
         close(&replayed(&made.container, &data).unwrap().0, &rows);
@@ -194,7 +192,6 @@ fn a_series_that_nothing_reads_needs_no_step() {
     for mode in [RetrainMode::Full, transfer] {
         let made = again(&archive, &data, mode).unwrap();
         close(&replayed(&made.container, &data).unwrap().0, &rows);
-        close(&stored_rows(&made.container).unwrap().0, &rows);
     }
     // No number is computed for it.
     let (made, ..) = summarized(&data, &steps, "").unwrap().unwrap();

@@ -9,15 +9,11 @@ route: native
 data: data/native_spectra_hidden_units.json
 operations: [fit]
 recipe:
-  steps:
-    - method_id: splitters.spxy_g_fold
-      role: splitter
-      params: {n_splits: 3}
-      fit_inputs: {groups: {relations: true}}
-    - {method_id: preprocessing.scatter.snv, role: transformer}
-    - {method_id: models.regularized.weighted_pls, role: regressor, params: {n_components: 4}}
-  candidates:
-    - {}
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {split: {class: 'n4m:splitters.spxy_g_fold', params: {n_splits: 3, fit_inputs: {groups: {relations: true}}}}}
+    - {class: 'n4m:preprocessing.scatter.snv'}
+    - {model: {class: 'n4m:models.regularized.weighted_pls', params: {n_components: 4}}}
 # The splitter reads the declared groups only, and separates two rows of one unit.
 expect:
   outcome: {refused: "leaks independent unit `u"}

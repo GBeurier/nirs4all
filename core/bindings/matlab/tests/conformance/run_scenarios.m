@@ -19,15 +19,14 @@ function answer = given(plan, name)
 answer = isfield(plan, name) && ~isempty(plan.(name));
 end
 
-function id = digest(), id = getenv('N4M_EXPECTED_LIBRARY_SHA256'); end
 function path = methods_library(), path = getenv('N4M_LIBRARY_PATH'); end
 
-% A file of an earlier release: each operation answers with JSON text or refuses.
-function fit = saved_file(plan, work)
+% A file that another host wrote: each operation answers with JSON text or refuses.
+function fit = saved_file(plan)
 answers = {};
 for name = cells(plan.operations)
     try
-        answer = ['{"status":"ok","value":' saved_operation(name{1}, plan, work) '}'];
+        answer = ['{"status":"ok","value":' saved_operation(name{1}, plan) '}'];
     catch err
         answer = ['{"status":"refused","message":' jsonencode(err.message) '}'];
     end
@@ -36,70 +35,20 @@ end
 fit = object(answers{:});
 end
 
-function value = saved_operation(name, plan, work)
-file = plan.file; opening = strcmp(name, 'open'); retrain = strcmp(name, 'retrain'); model = 'null';
-path = @(suffix) fullfile(work, ['octave.' suffix]);
-switch plan.kind
-    case {'recipe', 'canonical'}
-        if opening, value = owner(nirs4all.inspect_n4a(file)); return; end
-        if strcmp(plan.kind, 'recipe')
-            nirs4all.command('n4a-read', struct('archive', file, 'directory', path('members'), 'artifact', 'recipe'));
-            found = glob(fullfile(path('members'), 'member*')); value = portable(read(found{1}), read(plan.data));
-            return
-        end
-        native = struct('methods_library', methods_library(), 'methods_library_sha256', digest(), 'expected_archive_sha256', plan.sha256);
-        if retrain
-            flags = native; flags.archive = file; flags.input = plan.data; flags.destination = path('retrained.n4a');
-            flags.run_id = 'run:retrain'; flags.container_id = 'retrain';
-            fresh = nirs4all.command('n4a-retrain', flags); model = owner(fresh);
-            file = flags.destination; native.expected_archive_sha256 = fresh.archive_sha256;
-        end
-        flags = native; flags.archive = file; flags.entrypoint = 'predict-external'; flags.input = plan.query;
-        flags.source_id = 'spectra'; flags.partition = 'test'; flags.request_id = 'request'; flags.run_id = 'run:predict';
-        prediction = nirs4all.command('n4a-predict', flags);
-    case {'pipeline', 'multimodal', 'host', 'workspace', 'experiment'}
-        if opening && strcmp(plan.kind, 'host'), value = owner(nirs4all.inspect_n4a(file)); return; end
-        if opening && strcmp(plan.kind, 'experiment'), value = owner(nirs4all.open_experiment(file)); return; end
-        if strcmp(plan.kind, 'workspace')
-            if opening, value = stored(file); return; end
-            loaded = nirs4all.model(nirs4all.open_workspace(file), plan.run_id);
-        else
-            loaded = nirs4all.load_model(file);
-        end
-        if opening, value = owner(loaded); return; end
-        if retrain, loaded = nirs4all.retrain(loaded, read(plan.data)); end
-        model = owner(loaded);
-        rows = read(plan.query); query = json(plan.query);
-        if isfield(query, 'x'), rows = struct('X', query.x, 'sample_ids', {query.sample_ids}); end
-        prediction = nirs4all.predict(loaded, rows);
-    case 'roles'
-        fitted = read(file);
-        if opening
-            [~, loaded] = nirs4all.command('role-apply', library_only(), object('fitted', fitted));
-            value = object('envelope', fitted, 'loaded', loaded); return
-        end
-        query = read(plan.query);
-        if retrain
-            data = read(plan.data);
-            [~, fitted] = nirs4all.command('role-fit', library_only(), object('recipe', member(fitted, 'recipe'), ...
-                'sample_ids', member(data, 'sample_ids'), 'x', member(data, 'x'), 'labels', member(data, 'y')));
-        end
-        [~, applied] = nirs4all.command('role-apply', library_only(), object('fitted', fitted, 'x', member(query, 'x')));
-        value = object('model', model, 'prediction', object('sample_ids', member(query, 'sample_ids'), 'values', member(applied, 'values')));
-        return
-    otherwise
-        error('this file is of an engine that Octave does not have any more');
+function value = saved_operation(name, plan)
+file = plan.file;
+if strcmp(name, 'open')
+    switch plan.kind
+        case 'host', value = owner(nirs4all.inspect_n4a(file));
+        case 'experiment', value = owner(nirs4all.open_experiment(file));
+        case 'workspace', value = stored(file);
+        otherwise, value = owner(nirs4all.load_model(file));
+    end
+    return
 end
-value = object('model', model, 'prediction', owner(prediction));
-end
-
-function flags = library_only(), flags = struct('methods_library', methods_library()); end
-
-% A holdout recipe goes to its own command of Core, as in the other languages.
-function text = portable(recipe, dataset)
-plan = nirs4all.command('portable-pipeline-plan', struct(), object('schema_version', '1', 'definition', recipe));
-request = object('schema_version', '1', 'definition', recipe, 'profile', jsonencode(plan.profile), 'dataset', dataset);
-text = owner(nirs4all.command('portable-pipeline-run', library_only(), request));
+rows = read(plan.query); query = json(plan.query);
+if isfield(query, 'x'), rows = struct('X', query.x, 'sample_ids', {query.sample_ids}); end
+value = object('prediction', owner(nirs4all.predict(nirs4all.load_model(file), rows)));
 end
 
 % The rows of a document {x, y, sample_ids}, with the partition of each one.
@@ -240,7 +189,7 @@ end
 
 function [fit, replay, retrain, dataset] = observe(plan, plan_text, work)
 replay = 'null'; retrain = 'null'; dataset = ''; recipe = member(plan_text, 'recipe');
-if strcmp(plan.route, 'archive'), fit = saved_file(plan, work); return; end
+if strcmp(plan.route, 'archive'), fit = saved_file(plan); return; end
 if any(strcmp(plan.route, {'host', 'fold-cv'})), [fit, replay] = user_run(plan, recipe, work); return; end
 if strcmp(plan.route, 'dataset-calls'), [fit, replay] = dataset_calls(recipe); return; end
 if strcmp(plan.route, 'importance')
@@ -344,10 +293,6 @@ if strcmp(plan.route, 'workspace-record')
     id = nirs4all.save_workspace_calibrated_result(folder, saved, 'metadata', plan.recipe.metadata);
     fit = owner(nirs4all.load_workspace_calibrated_result(folder, id)); return
 end
-if strcmp(plan.route, 'portable')
-    if given(plan, 'recipe_file'), [~, recipe] = nirs4all.command('recipe-read', struct('input', plan.recipe_file)); end
-    fit = portable(recipe, data); return
-end
 if strcmp(plan.route, 'dataset') % A file of a user: the recipe holds the options.
     options = jsondecode(recipe); options = [fieldnames(options).'; struct2cell(options).']; %#ok<NASGU>
     said = evalc('table = nirs4all.dataset(plan.data, [], options{:});');
@@ -430,23 +375,18 @@ if given(plan.recipe, 'datasets')
     else, fit = owner(runs); end
     return
 end
-if strcmp(plan.route, 'native-multimodal')
-    model = nirs4all.run_multimodal(data, member(recipe, 'pipeline'), jsondecode(member(recipe, 'source_policies'))); more = {};
-elseif any(strcmp(plan.route, {'native', 'native-stack'}))
-    more = {}; own = fullfile(work, 'octave.workspace'); saved = {'save_artifacts', false};
-    if given(plan, 'operands'), more = {'operands', json(plan.operands)}; end
-    if given(plan, 'folds'), more = [more {'folds', getfield(json(plan.folds), 'folds')}]; end %#ok<GFLD>
-    if asks(plan, 'workspace'), saved = {'workspace_path', own}; end
-    if given(plan, 'dataset_files'), data = plan.dataset_files; end
-    if given(plan, 'recipe_file'), recipe = plan.recipe_file; end
-    if asks(plan, 'preview')
-        replay = owner(nirs4all.chart('folds', 'dataset', data, 'pipeline', recipe));
-    end
-    data = nirs4all.dataset(data, [], more{:}); model = nirs4all.run(recipe, data, 'save_charts', false, saved{:});
-    if given(plan, 'dataset_files'), dataset = data.record; end
-else
-    error('unknown route %s', plan.route);
+if ~strcmp(plan.route, 'native'), error('unknown route %s', plan.route); end
+more = {}; own = fullfile(work, 'octave.workspace'); saved = {'save_artifacts', false};
+if given(plan, 'operands'), more = {'operands', json(plan.operands)}; end
+if given(plan, 'folds'), more = [more {'folds', getfield(json(plan.folds), 'folds')}]; end %#ok<GFLD>
+if asks(plan, 'workspace'), saved = {'workspace_path', own}; end
+if given(plan, 'dataset_files'), data = plan.dataset_files; end
+if given(plan, 'recipe_file'), recipe = plan.recipe_file; end
+if asks(plan, 'preview')
+    replay = owner(nirs4all.chart('folds', 'dataset', data, 'pipeline', recipe));
 end
+data = nirs4all.dataset(data, [], more{:}); model = nirs4all.run(recipe, data, 'save_charts', false, saved{:});
+if given(plan, 'dataset_files'), dataset = data.record; end
 fit = owner(model);
 if asks(plan, 'second_names'), nirs4all.transform(model, data, '', 'sample_ids', {'extra'}); end
 if asks(plan, 'replacement'), nirs4all.retrain(model, data, 'new_model', plan.recipe.dsl(1)); end

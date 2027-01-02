@@ -756,6 +756,122 @@ fn a_chart_shows_the_rows_removed_up_to_its_place() {
     }
 }
 
+/// The points of a chart: their colour, their names, and whether they are crosses.
+fn points(chart: &Chart, panel: usize) -> Vec<(Color, Vec<String>, bool)> {
+    let series = chart.panels[panel].series.iter();
+    let points = series.map(|series| {
+        let Marks::Points { crossed, .. } = series.marks else {
+            panic!("points")
+        };
+        let mut names = series.names.clone();
+        names.sort();
+        (series.color.clone(), names, crossed)
+    });
+    points.collect()
+}
+
+#[test]
+fn the_chart_of_the_removed_rows_has_its_options() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    let parts = Vec::from_iter((0..12).map(|row| if row < 9 { "train" } else { "test" }));
+    data["dataset"]["partitions"]["values"] = json!(parts);
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    let mut y = Vec::from_iter((0..12).map(f64::from));
+    y[5] = 1000.0;
+    data["dataset"]["y"]["values"] = json!(y);
+    let ids = ids(&data);
+    let named = |rows: &[usize]| {
+        let mut names = Vec::from_iter(rows.iter().map(|row| ids[*row].clone()));
+        names.sort();
+        names
+    };
+    let chart = |options: Value| json!({"exclusion_chart": options});
+    let steps = json!([
+        {"split": "kfold", "n_splits": 3}, {"exclude": {"class": Y_OUTLIER}},
+        chart(json!({"color_by": "y", "title": "Out", "show_legend": false})),
+        chart(json!({"color_by": "reason", "partition": "all"})),
+        chart(json!({"n_components": 3})),
+        model()
+    ]);
+    let run = drawn(steps, &data);
+    let charts = charts(&run);
+    assert_eq!(charts.len(), 3, "{}", notices(&run));
+    let (kept, removed) = (named(&[0, 1, 2, 3, 4, 6, 7, 8]), named(&[5]));
+
+    let by_target = &charts[0];
+    assert_eq!(
+        (by_target.title.as_str(), by_target.hide_legend),
+        ("Out", true)
+    );
+    let title = &by_target.panels[0].title;
+    assert_eq!(title, "1 of 9 rows removed (11.1 %), shown as crosses");
+    assert!(by_target.panels[0].color_scale.is_some());
+    let shown = points(by_target, 0);
+    assert_eq!((&shown[0].1, shown[0].2), (&kept, false));
+    assert_eq!(
+        shown[1],
+        (Color::Values(vec![Some(1000.0)]), removed.clone(), true)
+    );
+
+    let category = |name: &str| Color::Category(name.into());
+    let expected = [
+        (category("included"), kept.clone(), false),
+        (category("y_outlier"), removed.clone(), false),
+        (category("test"), named(&[9, 10, 11]), false),
+    ];
+    assert_eq!(points(&charts[1], 0), expected);
+    let title = &charts[1].panels[0].title;
+    assert_eq!(title, "1 of 9 rows removed (11.1 %), 3 test rows");
+    assert!(!charts[1].hide_legend);
+
+    let axes = charts[2].panels.iter().map(|panel| {
+        let label = |axis: &crate::charts::Axis| axis.label[..3].to_owned();
+        [label(&panel.x), label(&panel.y)]
+    });
+    let planes = [["PC1", "PC2"], ["PC1", "PC3"], ["PC2", "PC3"]];
+    assert_eq!(Vec::from_iter(axes), planes);
+    for panel in 0..3 {
+        let shown = points(&charts[2], panel);
+        assert_eq!(shown[0], (category("included"), kept.clone(), false));
+        assert_eq!(shown[1], (category("excluded"), removed.clone(), false));
+    }
+}
+
+/// The chart shows the same rows each time, at equal distances, and says how many there are.
+#[test]
+fn the_charts_of_the_copies_have_their_options() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let options = json!({"max_samples": 5, "alpha_original": 0.9, "alpha_augmented": 0.25});
+    let steps = json!([
+        {"sample_augmentation": {"transformers": [NOISE], "count": 2}},
+        {"augment_chart": options}, {"augment_details_chart": options}, model()
+    ]);
+    let charts = charts(&drawn(steps.clone(), &data()));
+    assert_eq!(charts, self::charts(&drawn(steps, &data())));
+    let titles = charts.iter().flat_map(|chart| &chart.panels);
+    let titles = titles.map(|panel| panel.title.as_str());
+    assert_eq!(
+        Vec::from_iter(titles),
+        [
+            "spectra (5 of 12 originals shown, 5 of 24 copies shown)",
+            "spectra originals (5 of 12 samples shown)",
+            "spectra multiplicative_noise (5 of 24 copies shown)",
+        ]
+    );
+    let shown = charts[0].panels[0].series.iter().map(|series| {
+        let Marks::Lines { y, opacity, .. } = &series.marks else {
+            panic!("lines")
+        };
+        (y.len(), *opacity)
+    });
+    assert_eq!(Vec::from_iter(shown), [(5, Some(0.9)), (5, Some(0.25))]);
+}
+
 /// The copies of each operator have their own panel, beside the rows that they come from.
 #[test]
 fn the_details_of_an_augmentation_keep_each_operator_apart() {

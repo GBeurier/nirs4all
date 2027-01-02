@@ -1,5 +1,5 @@
 // The commands of Core on a page: Core compiled to WebAssembly, which calls the loaded Methods module.
-import { load_archive_v2_native } from './archive-v2.js';
+import { load_core_native } from './native.js';
 import { page_controllers } from './host.js';
 import { load_methods_wasm } from './upstreams.js';
 import { N4mWasmEstimatorControllers } from './methods/n4m_estimator_controller.mjs';
@@ -12,7 +12,7 @@ export async function methodsHost(native, settings = {}) {
 }
 
 export async function pageCommand(command, request, { archive, run, source, numeric, settings, follow }) {
-  const native = await load_archive_v2_native();
+  const native = await load_core_native();
   if (command === 'expand_recipe') return { text: native.expand_recipe_json(request) };
   if (command === 'get_keyword_registry') return { text: native.recipe_keywords_json() };
   const names = numeric && request.includes('"javascript:') ? native.javascript_operators(request) : [];
@@ -43,5 +43,5 @@ export async function pageResults(files) {
   const names = ['experiment.json', 'results/manifest.json', 'results/score_set.json', 'results/predictions.parquet'];
   const read = names.map((name) => files[name]);
   if (!read.every((bytes) => bytes instanceof Uint8Array)) throw new TypeError(`An experiment has the files ${names.join(', ')}`);
-  return (await load_archive_v2_native()).read_native_results_json(...read, files['model.n4a']);
+  return (await load_core_native()).read_native_results_json(...read, files['model.n4a']);
 }

@@ -35,7 +35,6 @@ release workflows and the Makefile specify the checks for each distribution.
 Local artifact commands:
 
 ```bash
-make test-v1-surfaces
 make test
 make build-python
 make build-npm
@@ -43,8 +42,7 @@ make build-matlab
 cargo package -p nirs4all
 ```
 
-`make test-v1-surfaces` covers the core-owned Python, WASM, Rust, and
-MATLAB/Octave surfaces. R checks run in the repository’s `r/` directory.
+`make test` covers the Rust, Python, JavaScript and MATLAB/Octave packages. R checks run in the repository’s `r/` directory.
 
 Run the owner and affected binding/parity checks for the candidate cohort and
 retain their actual commands, exits, dependency identities and limits. Native

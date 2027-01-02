@@ -19,7 +19,7 @@ use crate::run_options::{at_place, RUN_OPTIONS};
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::run_watch::RunEvent;
 pub use crate::run_watch::{watch, RunWatcher};
-use crate::written_recipe::{self, is_native, RECIPE_OPTIONS};
+use crate::written_recipe::{self, RECIPE_OPTIONS};
 
 /// Schema of the records of several runs.
 pub const RUNS_SCHEMA: &str = "nirs4all.pipeline-runs.v1";
@@ -105,9 +105,7 @@ pub fn is_recipe_list(items: &[Value]) -> bool {
                 })
                 || (!has("class")
                     && !has("method_id")
-                    && ["pipeline", "steps", "schema", "dsl", "candidates", "bases"]
-                        .into_iter()
-                        .any(has))
+                    && ["pipeline", "steps", "schema", "dsl"].into_iter().any(has))
         })
 }
 
@@ -117,7 +115,7 @@ pub(crate) fn recipe_item(item: &Value) -> Result<Cow<'_, Value>, String> {
         return Ok(Cow::Borrowed(item));
     };
     if text.trim_start().starts_with(['[', '{']) {
-        return crate::portable_execution::decode_definition(text).map(Cow::Owned);
+        return crate::pipeline_definition::decode_definition(text).map(Cow::Owned);
     }
     #[cfg(not(target_arch = "wasm32"))]
     return written_recipe::document(Path::new(text)).map(Cow::Owned);
@@ -126,8 +124,9 @@ pub(crate) fn recipe_item(item: &Value) -> Result<Cow<'_, Value>, String> {
 }
 
 /// Run each recipe of `pipelines` on each dataset of `datasets`. The failure of an operator in
-/// cross-validation leaves out its pair, as it does for a variant of one recipe. Every other
-/// error stops the call, and so does the first one when no pair worked.
+/// cross-validation leaves out its pair, as it does for a variant of one recipe. Recipes with a
+/// model and recipes without one have no common result. Every other error stops the call, and so
+/// does the first one when no pair worked.
 pub(crate) fn run_pairs(
     record: &Value,
     source_id: &str,
@@ -175,8 +174,7 @@ pub(crate) fn run_pairs(
     let charts = record["plots_visible"] == true
         || (record["save_charts"] == true && !record["workspace"].is_null());
     for (d, dataset) in datasets.iter().enumerate() {
-        if let Some(key) = keys(dataset).find(|key| key.starts_with("pipeline") || *key == "stack")
-        {
+        if let Some(key) = keys(dataset).find(|key| key.starts_with("pipeline")) {
             return Err(format!("datasets[{d}]: write `{key}` in `pipelines`").into());
         }
         if let Some(key) = keys(dataset).find(|key| is_option(key)) {
@@ -207,27 +205,11 @@ pub(crate) fn run_pairs(
             let run = || {
                 let written =
                     written_recipe::read(pipeline, record).map_err(RunError::unsupported)?;
-                if !is_native(pipeline) {
-                    written_recipe::place(written, &mut one)?;
-                    if let Some(name) = &names[d] {
-                        one.insert("dataset_name".into(), json!(name));
-                    }
-                    return run_dsl_fields(numbers, one.into(), source_id, library, &run_id);
-                }
-                if single {
-                    for key in ["workspace", "results_path"] {
-                        if let Some(path) = record.get(key) {
-                            one.insert(key.into(), path.clone());
-                        }
-                    }
-                }
-                let mut numbers = numbers.clone();
+                written_recipe::place(written, &mut one)?;
                 if let Some(name) = &names[d] {
-                    numbers["dataset"]["name"] = json!(name);
+                    one.insert("dataset_name".into(), json!(name));
                 }
-                one.insert("pipeline".into(), written.record);
-                one.insert("dataset".into(), numbers);
-                crate::pipeline_workflow::run(&one.into(), source_id, library, &run_id)
+                run_dsl_fields(numbers, one.into(), source_id, library, &run_id)
             };
             if single {
                 return run();
@@ -237,6 +219,18 @@ pub(crate) fn run_pairs(
             });
             let error = match run {
                 Ok(run) => {
+                    let scored = |run: &Value| run.get("results").is_some();
+                    if runs
+                        .first()
+                        .is_some_and(|first| scored(first) != scored(&run))
+                    {
+                        let (own, other) = if scored(&run) {
+                            ("a model", "none")
+                        } else {
+                            ("no model", "one")
+                        };
+                        return Err(RunError::unsupported(format!("{pair}: each list inside the list is a complete recipe. This one has {own}, and a recipe before it has {other}. For one recipe write all its steps in one list, as `[scaler, splitter, model]`. To compare recipes give a model to each of them")));
+                    }
                     runs.push(run);
                     continue;
                 }

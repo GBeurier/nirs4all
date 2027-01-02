@@ -19,8 +19,6 @@ def _holders(record: dict[str, Any]) -> Iterator[dict[str, Any]]:
         yield record
     for inner in (*record.get("runs", ()), *record.get("other_refits", ())):
         yield from _holders(inner)
-    for target in record.get("target_models", ()):
-        yield from _holders(target["model"])
 
 
 def dumps(record: Any, beside: list[bytes] | None = None, default: Callable[[Any], Any] | None = None, allow_nan: bool = True) -> str:

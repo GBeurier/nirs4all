@@ -37,8 +37,9 @@ def pipeline_robustness(model: NativePipeline | RunResult | str | Path | Callabl
     A scenario is ``{"kind": ..., "severity": ..., "random_state": ...}``. The kinds are ``spectral_noise``
     (``severity`` times the standard deviation of each spectrum), ``spectral_offset`` (added),
     ``spectral_slope`` (from ``-severity / 2`` to ``severity / 2``), ``spectral_scale`` (times
-    ``1 + severity``) and ``spectral_shift`` (in columns, toward the last one). A scenario can name another
-    augmentation instead: ``{"operator": {"class": "n4m:augmentation...", "params": {...}}}``.
+    ``1 + severity``) and ``spectral_shift`` (in columns, toward the last one). ``prediction_noise`` (``severity``
+    times the standard deviation of the predictions) and ``prediction_bias`` (added) change the predictions alone.
+    A scenario can name another augmentation instead: ``{"operator": {"class": "n4m:augmentation...", "params": {...}}}``.
 
     ``calibration`` is ``{"dataset": ..., "coverages": ..., "unit": ...}`` with the options of
     ``calibrate_pipeline``, also ``selector`` and ``repetition``. In the mode ``clean_frozen`` it is made once, on unchanged spectra, and

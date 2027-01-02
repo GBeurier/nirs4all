@@ -71,7 +71,7 @@ export interface RunOptions {
   progress?: (task: Answer) => void;
 }
 export interface Model {
-  readonly kind: 'run' | 'runs' | 'fit' | 'multimodal'; readonly run_id: string | string[] | undefined; readonly charts: string[];
+  readonly kind: 'run' | 'runs' | 'fit'; readonly run_id: string | string[] | undefined; readonly charts: string[];
   readonly config: Answer | undefined; readonly outcome: Answer; readonly run: Answer | undefined; readonly blocks: Answer[] | Answer[][] | undefined;
   readonly failed: Answer[] | undefined; toJSON(): Answer;
 }
@@ -82,7 +82,6 @@ export interface Session {
 /** A result, a session, or the path or the bytes of a `.n4a` file. */
 export type ModelSource = Model | Session | string | Uint8Array;
 export function run(pipeline: Recipe | readonly Recipe[], dataset: Data | readonly Data[], options?: RunOptions): Promise<Model>;
-export function run_multimodal(data: Data, pipeline: Recipe, source_policies: unknown): Promise<Model>;
 export function session(pipeline?: Recipe, options?: RunOptions): Session;
 /** Which rows were predicted, when their names alone do not say it. Give it back as it is. */
 export interface RowIdentity { dataset: unknown; numbered_rows: string[] }
@@ -203,12 +202,6 @@ export function compare_preprocessings(raw: Record<string, Matrix>, preprocessed
 ): Promise<{ measures: Answer[]; distances: Answer[]; planes: Answer[]; pairs: Answer[]; summary: Answer[] }>;
 export function chart(name: 'folds', options: { dataset: Data; pipeline: Recipe; random_state?: number | bigint; file?: never; format?: never }): Promise<Answer & { folds: Fold[] }>;
 export function chart(name: string | Answer, options?: RepetitionOptions & { pipeline?: Recipe; random_state?: number | bigint; aggregate?: 'mean' | 'median' | 'best' | 'worst'; result?: unknown; dataset?: Data; file?: string; renderer?: string | Step; [option: string]: unknown }): Promise<any>;
-export function resolve_python_runtime(requirements: unknown, python: string, uv: string, wheelhouse: string): Promise<Answer>;
-export function resolve_r_runtime(requirements: unknown, bundle: string): Promise<Answer>;
-export function prepare_python_runtime(lock: unknown, destination: string, python: string, uv: string, wheelhouse: string, restore_inventory_sha256?: string): Promise<Answer>;
-export function prepare_r_runtime(lock: unknown, destination: string, bundle: string, restore_inventory_sha256?: string): Promise<Answer>;
-export function bind_training_runtimes(training_request: string, request: unknown): Promise<Answer>;
-export function restore_runtimes(workspace: string, request: unknown, destination: string): Promise<Answer>;
 /** Use Core and Methods compiled to WebAssembly also in Node.js, as a page does. */
 export function use_wasm(settings?: false | { methods?: unknown; operators?: Record<string, ControllerFunctions | Function>; on_training_augmentation?: (receipt: Answer) => void }): void;
 
@@ -222,99 +215,6 @@ export interface PipelineDefinition {
   description: string;
   random_state?: number | bigint;
   pipeline: unknown[];
-}
-
-export type RuntimeSurface = 'python' | 'javascript_wasm' | 'rust' | 'matlab_octave';
-
-export type ProfileOperation =
-  | 'compile' | 'fit' | 'predict' | 'import' | 'export'
-  | 'produce' | 'inspect' | 'calibrate' | 'retrain'
-  | 'read' | 'write' | 'update';
-
-export interface ProfileEntrypoint {
-  symbol: string;
-  source: string;
-}
-
-export type ProfileOperationEntry =
-  | { status: 'supported'; entrypoints: readonly ProfileEntrypoint[] }
-  | { status: 'unsupported'; reason: string };
-
-export interface ProfileContentType {
-  schema: string;
-  owner: string;
-  carried_in: string;
-}
-
-export interface ProfileContentRoute {
-  operation: ProfileOperation;
-  surface: RuntimeSurface;
-  route: 'public_return' | 'cli_response' | 'archive_transfer';
-  entrypoint: string;
-  carries: 'host_object' | 'wrapper_json' | 'native_archive_v2';
-  /** Present only when the route really emits this schema id. */
-  schema?: string;
-  fields?: readonly string[];
-  cli_command?: string;
-  mechanism?: string;
-  archive_schema_version?: 2;
-  calibration_in_archive?: string;
-}
-
-export interface ExecutionProfile {
-  id: 'native-workflow' | 'native-conformal' | 'native-methods-package'
-    | 'native-n4a-canonical' | 'n4a-container' | 'onnx-linear-regression' | 'onnx-neural-regression';
-  version: 1;
-  title: string;
-  surfaces: readonly RuntimeSurface[];
-  dependencies: readonly string[];
-  runtime_requirements: Readonly<Record<Exclude<RuntimeSurface, 'matlab_octave'>, readonly string[]>
-    & { matlab_octave?: readonly string[] }>;
-  content_types: readonly ProfileContentType[];
-  content_routes: readonly ProfileContentRoute[];
-  operations: Readonly<Record<ProfileOperation, Readonly<Record<RuntimeSurface, ProfileOperationEntry>>>>;
-  limits: readonly string[];
-}
-
-export interface ExternalFederation {
-  surface: string;
-  repository: string;
-  package: string;
-  core_runtime_surface: false;
-  status: 'externally-federated';
-  profiles: readonly string[];
-  contracts: readonly string[];
-  evidence: readonly string[];
-  entrypoints: readonly { profile: string; operation: ProfileOperation; symbol: string }[];
-  note: string;
-}
-
-export interface ExecutionProfiles {
-  schema: 'nirs4all-core.execution-profiles.v1';
-  version: number;
-  generated_from: string;
-  runtime_surfaces: readonly RuntimeSurface[];
-  operations: readonly ProfileOperation[];
-  statuses: readonly ('supported' | 'unsupported')[];
-  limits: readonly string[];
-  profiles: readonly ExecutionProfile[];
-  external_federation: readonly ExternalFederation[];
-}
-
-export interface CapabilityManifest {
-  schema: 'nirs4all-core.capabilities.v1';
-  aggregate: 'nirs4all-core';
-  runtime_surfaces: readonly RuntimeSurface[];
-  execution_profiles: ExecutionProfiles;
-}
-
-export interface ArchiveV2ReplayDataset {
-  X: Float64Array | readonly number[] | readonly (readonly number[])[];
-  rows?: number;
-  cols?: number;
-  n_samples?: number;
-  n_features?: number;
-  sample_ids?: readonly string[];
 }
 
 export interface JsEstimatorDataset {
@@ -409,57 +309,7 @@ export function create_dag_ml_model_manifest(options: {
 export function create_js_estimator_controller(options: JsEstimatorControllerOptions): JsEstimatorController;
 /** Host async phase adapter; not accepted by DAG-ML's synchronous WASM callback. */
 export function create_async_js_estimator_controller(options: AsyncJsEstimatorControllerOptions): AsyncJsEstimatorController;
-export interface NativePredictorDescriptorV1 {
-  descriptor_type: 'dagml.native_predictor_descriptor.v1';
-  schema_version: 1;
-  artifact_sha256: string;
-  owner_controller: 'controller:methods.pls' | 'controller:methods.ridge';
-  format: 'N4MM';
-  /** Format 3 requires an attested writer/runtime ABI of at least 2.20. */
-  format_version: 1 | 2 | 3;
-  writer_abi: Readonly<{ major: number; minor: number; patch: number }>;
-  storage_algorithm: number;
-  capabilities: number;
-  dimensions: Readonly<{
-    training_samples: number;
-    n_features: number;
-    n_targets: number;
-    n_components: number;
-  }>;
-  pipeline?: Readonly<{
-    pipeline_type: 'n4m.snv_savgol_smooth.v1';
-    schema_version: 1;
-    operator_count: 2;
-    raw_n_features: number;
-    model_n_features: number;
-    fingerprint_algorithm: 'fnv1a64.v1';
-    native_fingerprint: string;
-    savgol_window: number;
-    savgol_poly_degree: number;
-  }>;
-  descriptor_fingerprint: string;
-}
-
-export interface ArchiveV2ReplayResult {
-  schema: 'nirs4all.core.archive-v2-replay.v1';
-  engine: 'nirs4all-methods-wasm';
-  fallback: false;
-  archive_id: string;
-  archive_sha256: string;
-  artifact_id: string;
-  binding_id: string;
-  node_id: string;
-  port_name: string;
-  native_predictor_descriptor: NativePredictorDescriptorV1;
-  sample_ids: readonly string[];
-  target_names: readonly string[];
-  data: readonly number[];
-  rows: number;
-  cols: number;
-}
-
 export const upstreams: readonly Upstream[];
-export function capability_manifest(): Promise<CapabilityManifest>;
 export function load_methods_wasm(): Promise<unknown>;
 export function methods_wasm(): unknown;
 export function load_dag_ml_wasm(): Promise<unknown>;
@@ -473,69 +323,14 @@ export function load_pipeline_definition(
 ): Promise<PipelineDefinition>;
 /** Class names occurring in the supplied definition, not a supported-operator list. */
 export function portable_class_names(definition: PipelineDefinition | unknown[] | Record<string, unknown>): Promise<string[]>;
-export function load_archive_v2_native(): Promise<{
-  n4m_host_controller_specs_json(manifest: string): string;
-  n4m_terminal_procedure_refs_json(manifest: string): string;
-  n4m_terminal_procedure_role_refs_json(manifest: string): string;
-}>;
-/** Host-authorized call options; the optional memory budget is the only bound on a call. */
-export interface NativePackageReadOptions {
-  entrypoint?: string;
-  memory_budget_bytes?: number | bigint;
-}
-/** Core's native view of the selected Package V2/V3 closure. */
-export interface NativePackageView {
-  archive_id: string;
-  archive_sha256: string;
-  schema_version: 1;
-  profile: 'native-methods-package';
-  package_schema_version: 2 | 3;
-  entrypoint: string;
-  operation: string;
-  root_artifact: string;
-  package_member: string;
-  receipt: Record<string, unknown>;
-  manifest: Record<string, unknown>;
-}
-/**
- * A native Package V2/V3 container validated by Core. `package` is the exact root
- * package bytes and `members` only the selected verified physical closure;
- * `manifest` is the neutral Core V1 manifest (no physical replay map).
- * `training_outcome` is null for a standalone Package V3.
- */
-export interface PortableArchiveV2Payloads {
-  archive_id: string;
-  archive_sha256: string;
-  manifest: Record<string, unknown>;
-  members: Readonly<Record<string, Uint8Array>>;
-  package: Uint8Array;
-  training_outcome: Uint8Array | null;
-  view: Readonly<NativePackageView>;
-}
-export function read_portable_archive_v2(
-  archive_bytes: ArrayBuffer | ArrayBufferView,
-  options?: NativePackageReadOptions,
-): Promise<PortableArchiveV2Payloads>;
-/** Calibration by immutable-base carry through Core (`calibrate-external`); never a fresh writer. */
-export function inspect_methods_archive_v2_predictors(
-  archive_bytes: ArrayBuffer | ArrayBufferView,
-  options?: NativePackageReadOptions,
-): Promise<readonly NativePredictorDescriptorV1[]>;
-export function replay_methods_archive_v2(
-  archive_bytes: ArrayBuffer | ArrayBufferView,
-  dataset: ArchiveV2ReplayDataset,
-  options?: { methods?: unknown } & NativePackageReadOptions,
-): Promise<ArchiveV2ReplayResult>;
-
-/** Prefix of the language-neutral n4m role step token `n4m:<catalog method id>`. */
-export { N4aContainer, inspect_n4a_bytes, open_n4a_container, predict_n4a_native, produce_n4a_native, retrain_n4a_native, write_n4a_container, write_n4a_stream } from './n4a.js';
+export { N4aContainer, open_n4a_container, write_n4a_container, write_n4a_stream } from './n4a.js';
 export { inspect_n4a_container, N4aInspectionSession } from './n4a-inspection.js';
 export { write_onnx_linear, inspect_onnx_linear, predict_onnx_linear } from './onnx-linear.js';
 export type { OnnxLinearAxes, OnnxLinearInput, OnnxLinearInspection, OnnxLinearOrt, OnnxLinearPrediction } from './onnx-linear.js';
 export { write_onnx_neural, inspect_onnx_neural, predict_onnx_neural } from './onnx-neural.js';
 export type { OnnxNeuralAxes, OnnxNeuralInput, OnnxNeuralInspection, OnnxNeuralOrt, OnnxNeuralPrediction } from './onnx-neural.js';
 export type { N4aInspectionDocument, N4aInspectionPort, N4aInspectionArtifact, N4aOwnerPreview } from './n4a-inspection.js';
-export type { N4aBytes, N4aChunkStream, N4aContainerView, N4aMemberBytes, N4aMemoryOptions, N4aOpenOptions, N4aPrediction, N4aProduction, N4aRuntimeOptions, N4aRandomAccessSource, N4aSink, N4aSource, N4aTrainOptions, N4aView, N4aWriteOptions, N4aWriteReceipt, N4aWriteResult, PredictN4aOptions, ProduceN4aOptions } from './n4a.js';
+export type { N4aBytes, N4aChunkStream, N4aContainerView, N4aMemberBytes, N4aMemoryOptions, N4aOpenOptions, N4aRandomAccessSource, N4aSink, N4aSource, N4aWriteOptions, N4aWriteReceipt, N4aWriteResult } from './n4a.js';
 
 /** Partition, sample ids, tags and metadata conditions. */
 export type Selector = Record<string, unknown>;
@@ -552,6 +347,7 @@ export function metadata(data: Dataset, selector?: Selector, include_augmented?:
 export function metadata_numeric(data: Dataset, column: string, selector?: Selector, method?: 'label' | 'onehot', include_augmented?: boolean): Promise<Answer>;
 export function get_tag(data: Dataset, name: string, selector?: Selector): Promise<unknown[]>;
 export function set_tag(data: Dataset, name: string, sample_ids: Names, values: unknown): Promise<Dataset>;
+export function remove_tag(data: Dataset, name: string): Promise<Dataset>;
 export function set_folds(data: Dataset, folds: Fold[]): Promise<Dataset>;
 export function declare(data: Dataset, settings: Record<string, unknown>): Promise<Dataset>;
 export function add_metadata(data: Dataset, metadata: Metadata): Promise<Dataset>;

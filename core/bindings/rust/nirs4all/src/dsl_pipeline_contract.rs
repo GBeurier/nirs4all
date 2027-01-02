@@ -27,7 +27,9 @@ pub(crate) fn validate(value: &Value, package: &PortablePredictorPackage) -> Res
         .map_err(|e: serde_json::Error| format!("invalid DSL pipeline configuration: {e}"))?;
     if config.pipeline.schema != DSL_TRAINING_RECIPE_SCHEMA {
         let schema = config.pipeline.schema;
-        return Err(format!("recipe `{schema}` comes from a later version"));
+        return Err(format!(
+            "this version of nirs4all does not read a recipe `{schema}`"
+        ));
     }
     let campaign = &package.template.campaign;
     let recipe = config.pipeline.signed_value().map_err(|e| e.to_string())?;

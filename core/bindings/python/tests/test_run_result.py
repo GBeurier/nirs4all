@@ -67,15 +67,6 @@ class RunResultTest(unittest.TestCase):
         self.assertEqual(len(models("test", "test")), 1)
         self.assertEqual(models("test", "test"), models("val", "validation"))
 
-    def test_a_recipe_with_candidates_has_no_table_of_scores(self):
-        x = np.random.default_rng(4).normal(size=(12, 3))
-        ids = [f"s{row}" for row in range(12)]
-        folds = [{"fold_id": f"f{fold}", "train_sample_ids": [name for name in ids if name not in held], "validation_sample_ids": held} for fold, held in enumerate((ids[::2], ids[1::2]))]
-        recipe = {"steps": [{"method_id": "models.regularized.ridge", "role": "regressor", "params": {}}], "candidates": [{"alpha": 1.0}]}
-        run = run_pipeline(dataset({"spectra": x}, y=x[:, 0], sample_ids=ids), recipe, folds=folds)
-        with self.assertRaisesRegex(ValueError, "`candidates` or `bases` has no table of scores"):
-            RunResult(run)
-
     def test_a_dataset_of_io_runs_as_its_record(self):
         record = data()
         x = np.array(record["dataset"]["sources"][0]["array"]["values"])

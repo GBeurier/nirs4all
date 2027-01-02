@@ -11,7 +11,7 @@ const features = data.feature_names;
 const classId = (name) => [2, 5, 8][data.classification.class_names.indexOf(name)];
 
 for (const task of ['regression', 'classification']) {
-  test(`browser role transport retains every ${task} step and checks imported state`, async (t) => {
+  test(`a page opens the states of a fitted ${task} recipe and checks them`, async (t) => {
     const artifact = requireMethodsArtifact(t);
     if (!artifact) return;
     const methods = await import(artifact.indexUrl.href);
@@ -28,18 +28,10 @@ for (const task of ['regression', 'classification']) {
     const recipe = JSON.stringify(steps);
     const model = call('rolePipeline', recipe);
     t.after(() => call('dispose', model));
-    const classifier = task === 'classification';
-    const train = matrix(data.x_train), testRows = matrix(data.x_test);
-    const target = classifier
-      ? { labels: BigInt64Array.from(data.labels_train, (name) => BigInt(classId(name))) }
-      : { y: matrix(data.y_train) };
-    if (classifier) {
-      const labels = target.labels.slice();
-      labels[0] = 9007199254740993n;
-      assert.throws(() => call('roleFit', model, train, { labels }, features), /safe integer/);
-    }
-    call('roleFit', model, train, target, features);
-    const states = call('roleExport', model, false);
+    const classifier = task === 'classification', testRows = matrix(data.x_test);
+    const target = classifier ? data.labels_train.map(classId) : matrix(data.y_train);
+    model.fit(matrix(data.x_train), target, { featureNames: features });
+    const states = model.exportStates().map(({ n4me }) => n4me);
     // The sample filter in the four-step regression recipe has no state.
     assert.equal(states.length, expected.states.length);
     assert.ok(states.every((bytes) => bytes instanceof Uint8Array && bytes.length > 0));
@@ -51,18 +43,13 @@ for (const task of ['regression', 'classification']) {
     assert.throws(() => call('rolePipeline', JSON.stringify(changed)), /n_components|parameter/i);
     const restored = call('roleImport', recipe, states, features);
     t.after(() => call('dispose', restored));
-    const operation = classifier ? 'roleLabels' : 'rolePredict';
-    for (const pipeline of [model, restored]) {
-      assert.throws(() => call(operation, pipeline, testRows, [...features].reverse()), /reordered/);
-      const prediction = call(operation, pipeline, testRows, features);
-      if (classifier) {
-        assert.deepEqual(JSON.parse(call('classes', pipeline)), [2, 5, 8]);
-        assert.deepEqual(JSON.parse(prediction), expected.predict.map(classId));
-      } else {
-        assert.equal(prediction.rows, testRows.rows);
-        assert.equal(prediction.cols, 1);
-        expected.predict.forEach((value, i) => assert.ok(Math.abs(prediction.data[i] - value) <= 1e-12));
-      }
+    assert.throws(() => restored.predict(testRows, [...features].reverse()), /reordered/);
+    if (classifier) {
+      assert.deepEqual(JSON.parse(call('classes', restored)), [2, 5, 8]);
+      assert.deepEqual([...restored.predictLabels(testRows, features)].map(Number), expected.predict.map(classId));
+    } else {
+      const { data: values } = restored.predict(testRows, features);
+      expected.predict.forEach((value, i) => assert.ok(Math.abs(values[i] - value) <= 1e-12));
     }
   });
 }

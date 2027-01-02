@@ -3,7 +3,8 @@
 use super::*;
 use dag_ml_core::StateBytes;
 use nirs4all::n4a_owner_native::{
-    host_model, host_step, model_steps, predict_rows, retrain_model, transform_rows, ModelSource,
+    host_model, host_step, is_external_model, model_steps, predict_external, predict_rows,
+    retrain_model, transform_rows, ModelSource,
 };
 use pyo3::pybacked::PyBackedBytes;
 
@@ -70,8 +71,12 @@ fn predict_model_json(
     run_id: &str,
     hosts: Vec<Bound<'_, PyAny>>,
 ) -> PyResult<String> {
-    let archive = open_caller_bytes(archive, memory_budget(None)).map_err(core_error)?;
     let rows = serde_json::from_str(rows).map_err(refused)?;
+    if is_external_model(archive) {
+        let answer = py.detach(|| predict_external(archive.to_vec(), &rows));
+        return answer.map(|answer| answer.to_string()).map_err(refused);
+    }
+    let archive = open_caller_bytes(archive, memory_budget(None)).map_err(core_error)?;
     host::attempt(py, hosts, || {
         let answer = predict_rows(&archive, &rows, library.as_ref(), run_id);
         answer.map_err(|error| error.to_string())

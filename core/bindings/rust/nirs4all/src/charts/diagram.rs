@@ -32,6 +32,10 @@ fn title(node: &NodeSpec) -> String {
         _ => None,
     };
     let short = operator.and_then(|name| name.rsplit(['.', ':']).next());
+    // A trained operator has the name of its file.
+    let trained = short == Some(crate::methods::host::TRAINED_OPERATOR);
+    let file = node.params.get("name").and_then(Value::as_str);
+    let short = file.filter(|_| trained).or(short);
     let given = node.metadata.get("dsl_name").and_then(Value::as_str);
     let name = given.or(short).unwrap_or(match node.kind {
         NodeKind::FeatureJoin | NodeKind::SourceJoin => "join of the columns",
@@ -84,6 +88,37 @@ pub(super) fn pipeline(results: &Results, result: &Value, o: &ChartOptions) -> R
         .map_err(|_| "this chart needs the `result` of a run with its pipeline")?;
     let (metric, facts) = (results.metric(o), &results.view.manifest["run"]);
     let variant = outcome["selected_variant_id"].as_str().unwrap_or_default();
+    let folds = items(&plan["fold_set"]["folds"]).len();
+    let samples = items(&plan["fold_set"]["sample_ids"]).len();
+    let mut data = vec![facts["dataset"].as_str().unwrap_or("dataset").to_owned()];
+    if let Some(columns) = facts["feature_count"].as_u64() {
+        data.push(format!("{samples} rows × {columns} columns"));
+    }
+    data.push(format!("{folds} folds"));
+    let more = |step: &NodeSpec| {
+        let shape = &facts["shapes"][step.id.as_str()];
+        let shape = shape[0].as_u64().zip(shape[1].as_u64());
+        let shape = shape.map(|(rows, columns)| format!("{rows} rows × {columns} columns"));
+        let scores = scores(results, step.id.as_str(), variant, &metric);
+        shape.into_iter().chain(scores).collect()
+    };
+    let title = "The pipeline, with its final fit";
+    Ok(boxes(&graph, title, data, &more))
+}
+
+/// The steps of a recipe before its run.
+pub(crate) fn preview(graph: &GraphSpec, rows: usize) -> Chart {
+    let data = vec!["dataset".to_owned(), format!("{rows} rows")];
+    boxes(graph, "The pipeline, before its run", data, &|_| Vec::new())
+}
+
+/// The dataset with its lines `data`, and each step with its name and the lines that `more` gives.
+fn boxes(
+    graph: &GraphSpec,
+    name: &str,
+    data: Vec<String>,
+    more: &dyn Fn(&NodeSpec) -> Vec<String>,
+) -> Chart {
     // Box 0 is the dataset. The steps that read nothing else start from it.
     let at: HashMap<_, _> = graph
         .nodes
@@ -127,22 +162,11 @@ pub(super) fn pipeline(results: &Results, result: &Value, o: &ChartOptions) -> R
             x[at] = (first + place as f64) * 1.15;
         }
     }
-    let folds = items(&plan["fold_set"]["folds"]).len();
-    let samples = items(&plan["fold_set"]["sample_ids"]).len();
-    let mut data = vec![facts["dataset"].as_str().unwrap_or("dataset").to_owned()];
-    if let Some(columns) = facts["feature_count"].as_u64() {
-        data.push(format!("{samples} rows × {columns} columns"));
-    }
-    data.push(format!("{folds} folds"));
     let mut texts = vec![data];
     let mut kinds = vec!["data".to_owned()];
     for step in &graph.nodes {
         let mut lines = vec![title(step)];
-        let shape = &facts["shapes"][step.id.as_str()];
-        if let (Some(rows), Some(columns)) = (shape[0].as_u64(), shape[1].as_u64()) {
-            lines.push(format!("{rows} rows × {columns} columns"));
-        }
-        lines.extend(scores(results, step.id.as_str(), variant, &metric));
+        lines.extend(more(step));
         texts.push(lines);
         kinds.push(kind(step).to_owned());
     }
@@ -167,9 +191,5 @@ pub(super) fn pipeline(results: &Results, result: &Value, o: &ChartOptions) -> R
                 .collect(),
         }],
     };
-    Ok(figure(
-        "The pipeline, with its final fit".into(),
-        1,
-        vec![panel],
-    ))
+    figure(name.into(), 1, vec![panel])
 }

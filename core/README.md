@@ -87,31 +87,23 @@ See [native project history](docs/native_workspace.md) for the local Core
 workspace catalog and CLI. The [workspace client guide](docs/workspace-session-bridge.md)
 covers opening a pinned project, reading its results, replaying retained
 Methods models and exchanging a complete project revision as a
-`.n4w` archive. Open earlier SDK workspaces with their original software.
+`.n4w` archive.
 
 The [browser transport guide](docs/WORKSPACE_BROWSER_TRANSPORT.md) covers
 inspection of native snapshot bytes and the separate browser tuning and
 calibration profiles. See also the separate contracts for
-[native CPU pipelines](docs/native_pipeline_contract.md),
-[native multimodal workflows](docs/native_multimodal_contract.md) and
-[browser pipelines](docs/browser-native-pipeline.md). The [capability matrix](docs/CAPABILITIES.md) and
-[cross-language results](docs/PARITY.md#cross-language-results-for-core-09)
-identify the operations and boundaries of each qualified path.
+[native CPU pipelines](docs/native_pipeline_contract.md) and
+[browser pipelines](docs/browser-native-pipeline.md). [Parity](docs/PARITY.md) says what is
+tested between the languages.
 
 ## Pipeline definitions
 
 The JavaScript `load_pipeline_definition` loader accepts JSON/YAML text, direct
 step arrays and `pipeline` / `steps` envelopes for manifest-resolved
 `n4m:<method id>` role recipes. Pass `{methods}` or first await
-`load_methods_wasm()`. Legacy Python class aliases are refused. `portable_class_names`
+`load_methods_wasm()`. `portable_class_names`
 only extracts names from supplied content; it does not list executable operators.
 `run` trains a recipe, on a page and in Node.js.
-
-The Core portable runner is the command `portable-pipeline-run` of the program, which
-`nirs4all.command` calls in MATLAB/Octave and in JavaScript.
-Its KS/SNV/Savitzky-Golay/PLS fixtures and full-Python oracle remain unchanged,
-including Savitzky-Golay boundary modes and the training-count refusal.
-See [`docs/PARITY.md`](docs/PARITY.md).
 
 ## Repository layout
 
@@ -128,68 +120,22 @@ tests/parity/  # Cross-runtime parity fixture plan
 
 ## Current status
 
-This repository is a buildable aggregate with a bounded native Archive V2
-slice. Rust, Python, and JavaScript/WASM can validate and replay portable
-Methods archives according to their documented binding limits: raw PLS uses
-N4MM format 1, while the embedded
-`SNV(ddof=0) -> Savitzky-Golay(mode=interp) -> PLS` pipeline uses format 2 and
-ABI 2.5. Rust can also train one selected dense IO `DatasetPackage` source into
-Archive V2 and produce a calibrated archive from a disjoint package; Rust and
-Python expose the identity-bound multi-target conformal presentation V2 without
-recalculating calibration in the host.
-
-Runtime execution is limited to upstream bindings
-that actually exist in each host; numerical and parsing behavior stays
-delegated to those upstream packages, and `nirs4all-core` does not vendor or
-reimplement their engines.
-
-Archive V2 also transports DAG-owned RAW multimodal and role classifier
-references, with distinct closed semantic profiles and the same member hashes,
-content-addressed paths and reference closure as regression pipelines. Core
-treats these bytes as opaque: DAG validates the recipe, native state and class
-metadata before an available host controller replays them. Storage support
-does not imply classifier replay in a host without that controller.
+`run` trains a recipe with the operators of Methods, or with those of the host, and DAG-ML
+schedules it. A `.n4a` file keeps the trained model for the other languages. Core connects
+its owners: it has no parser, no scheduler and no numerical method of its own.
 
 ## Local checks
 
 ```bash
-make test-v1-surfaces
 make test
-cargo test --workspace
-PYTHONPATH=bindings/python/src python -m unittest discover -s bindings/python/tests
-npm test --prefix bindings/wasm
 ```
 
-`make test-v1-surfaces` covers the core-owned Python, Rust, JavaScript/WASM,
-and MATLAB/Octave surfaces. The R product runs its checks in [r/](../r/).
-
-Historical Python-vs-full-`nirs4all` reference command (not a JS runner gate), using local
-`nirs4all-methods` Python bindings and libn4m:
-
-```bash
-PYTHONPATH=bindings/python/src:/path/to/nirs4all-methods/bindings/python/src \
-PLS4ALL_LIB_PATH=/path/to/libn4m.so \
-NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1 \
-python -m unittest bindings/python/tests/test_execution_parity.py -v
-```
-
-Historical Rust-vs-full-`nirs4all` reference command, using a local libn4m build:
-
-```bash
-NIRS4ALL_METHODS_LIB=/path/to/libn4m.so \
-LD_LIBRARY_PATH=/path/to/libn4m-directory \
-NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1 \
-cargo test -p nirs4all rust_binding_execution_matches_full_python_nirs4all_oracle -- --nocapture
-```
+`make test` covers the Rust, Python, JavaScript and MATLAB/Octave packages. The R
+product runs its checks in [r/](../r/).
 
 The shared JSON and YAML recipes live in [conformance/scenarios/data](conformance/scenarios/data).
 
-Strict MATLAB/Octave-vs-full-`nirs4all` execution parity needs
-`NIRS4ALL_CORE_CLI` and `N4M_LIBRARY_PATH`:
-
-```bash
-make test-matlab-parity
-```
+`make test-matlab` runs the tests of the MATLAB/Octave package alone.
 
 `make build` produces core-owned language artifacts when the required toolchains
 are installed. R checks and publication run in [r/](../r/).
@@ -213,13 +159,3 @@ The owner parity refs and intended versions are recorded in
 [`compat/upstreams.toml`](compat/upstreams.toml). Train PLS by including
 `n4m:models.pls.pls_regression` in a recipe. The native archive readers also
 check Methods descriptors and the integrity of packaged states.
-
-`scripts/stage_local_format3.py` stages unpublished owner sources for local
-candidate work: it copies the source unchanged and records every local
-override; it never rewrites dependency versions. Supply `--dag-root`,
-`--methods-root`, `--formats-root` and `--io-root` explicitly. Direct worktree
-commands use the same declared versions with a local `.cargo/config.toml`,
-which is ignored and must never be published as a registry substitute.
-
-The separate DAG-owned current/historical reader oracles retain their exact
-version identities; the immutable Core 0.4.3 oracle is never relabelled.

@@ -39,9 +39,9 @@
 //! The controller signs the Methods runtime this process executes (see
 //! [`crate::methods_runtime_attestation`]):
 //! `n4m-abi-<abi>+methods-<version>+rev.<git revision>+lib-sha256.<file digest>`,
-//! the Python and R host form. A `methods-dynamic` build must first attest its
-//! library with [`crate::preflight_methods_archive_v2_library`]; a
-//! `methods-linked` build reports the image the system loader mapped.
+//! the Python and R host form. A `methods-dynamic` build first gives its library
+//! to [`crate::methods::MethodsRuntime`]; a `methods-linked` build reports the
+//! image the system loader mapped.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -1353,7 +1353,7 @@ fn run_charts(
     let sample_ids = ids
         .iter()
         .map(|id| dag::SampleId::new(id.as_str()))
-        .collect::<dag::Result<Vec<_>>>()
+        .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(owner)?;
     let plan = dag::build_explicit_phase_plan(
         &spec,

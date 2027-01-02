@@ -10,8 +10,8 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Self
 
-from ._native_workspace import native_workspace
 from ._native_pipeline import _cells, _library, _rows
+from ._native_workspace import native_workspace
 from ._results import Experiment, open_experiment
 from ._run_result import Predictions, _model_row
 from .host import installed_host

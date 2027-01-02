@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { load_archive_v2_native, load_dag_ml_wasm } from '../src/index.js';
+import { load_dag_ml_wasm } from '../src/index.js';
+import { load_core_native } from '../src/native.js';
 import { N4mWasmEstimatorControllers } from '../src/methods/n4m_estimator_controller.mjs';
 
 test('Core derives estimator roles before DAG-ML builds generic manifests', async () => {
-  const coreNative = await load_archive_v2_native();
+  const coreNative = await load_core_native();
   const { derive_controller_manifest_list_json } = await load_dag_ml_wasm();
   const manifest = {
     abi: '2.13.0',

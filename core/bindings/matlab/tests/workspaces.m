@@ -66,19 +66,13 @@ picture = nirs4all.chart('observed_predicted', 'result', run, 'file', fullfile(p
 picture = dir(nirs4all.chart('spectra', 'dataset', data, 'file', fullfile(place, 's.png'))); assert(picture.bytes > 1000);
 refused(@() nirs4all.chart('no_such_chart', 'result', run), 'no_such_chart');
 
-% Several sources, with a policy for a missing one: the ridge of the sources side by side.
-several = @(X, varargin) nirs4all.dataset(struct('nir', X(:, 1:3), 'vis', X(:, 4:5)), varargin{:}); policy = @(name) struct('source_id', name, 'encoder', 'identity', 'missing_policy', 'reject');
-recipe = struct('steps', {{struct('method_id', 'models.regularized.ridge', 'role', 'regressor')}}, 'candidates', {{struct('alpha', 0.1)}});
-model = nirs4all.run_multimodal(several(X, y), recipe, {policy('nir'), policy('vis')}); found = nirs4all.predict(model, several(new));
-again = nirs4all.predict(nirs4all.load_model(nirs4all.export(model, fullfile(place, 'several.json'))), several(new)); assert(isequal(again.y_pred, found.y_pred));
+% Several sources: the ridge of the sources side by side.
+several = @(X, varargin) nirs4all.dataset(struct('nir', X(:, 1:3), 'vis', X(:, 4:5)), varargin{:});
+model = nirs4all.run({struct('model', nirs4all.operator('n4m:models.regularized.ridge', 'alpha', 0.1))}, several(X, y), 'save_artifacts', false); found = nirs4all.predict(model, several(new));
+again = nirs4all.predict(nirs4all.load_model(nirs4all.export(model, fullfile(place, 'several.n4a'))), several(new)); assert(isequal(again.y_pred, found.y_pred));
 expected = nirs4all.predict(run, new); assert(all(abs(found.y_pred - expected.y_pred) < 1e-10));
 again = nirs4all.predict(nirs4all.retrain(model, several(X, -y)), several(new)); assert(all(abs(again.y_pred + found.y_pred) < 1e-10));
-
-% The runtimes of a training answer from Core, which names what is missing.
-absent = fullfile(place, 'absent');
-refused(@() nirs4all.resolve_r_runtime(struct(), absent), ''); refused(@() nirs4all.prepare_r_runtime(struct(), absent, absent), '');
-refused(@() nirs4all.bind_training_runtimes(absent, struct()), ''); refused(@() nirs4all.restore_runtimes(absent, struct(), absent), '');
-disp('workspaces: runs, records, experiments, charts, several sources and runtimes.');
+disp('workspaces: runs, records, experiments, charts, and several sources.');
 end
 
 function same(model, X, expected), found = nirs4all.predict(model, X); assert(isequal(found.y_pred, expected.y_pred)); end

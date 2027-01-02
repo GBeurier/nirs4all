@@ -1,5 +1,5 @@
 //! One row for each run of a workspace, finished or failed.
-use super::{is_experiment, query_run, Catalog, Result};
+use super::{known_run, query_run, Catalog, Result};
 use crate::results_read::read_results;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -9,14 +9,8 @@ use std::path::Path;
 pub(super) fn find(root: &Path, view: &Catalog, dataset: Option<&str>) -> Result<Value> {
     let mut found = Vec::new();
     for run in &view.runs {
-        if is_experiment(run).unwrap_or(false) {
+        if known_run(run).is_ok() {
             found.extend(measured(&query_run(root, run, false, false)?, dataset)?);
-        } else if dataset.is_none_or(|name| run["dataset_id"] == name) {
-            // A multimodal run and a training of DAG-ML have no results to read here.
-            found.push(json!({
-                "run_id": run["run_id"], "name": run["recipe_id"], "status": "finished",
-                "datasets": run["dataset_id"].as_str().as_slice(),
-            }));
         }
     }
     let failed = view.failed_runs.iter();
@@ -29,7 +23,7 @@ pub(super) fn find(root: &Path, view: &Catalog, dataset: Option<&str>) -> Result
             "trials": run["trials"],
         })
     }));
-    // The dates are text that sorts by time. A multimodal run has no date.
+    // The dates are text that sorts by time.
     let date = |run: &Value| run["completed_at"].as_str().map(String::from);
     found.sort_by_cached_key(date);
     Ok(found.into())

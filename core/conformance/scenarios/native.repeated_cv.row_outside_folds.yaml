@@ -11,14 +11,13 @@ folds: data/repeated_cv.row_outside_folds.folds.json
 query: data/native_dense_14x3.query.json
 operations: [fit, export, load, predict]
 recipe:
-  steps:
-    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}
-  candidates:
-    - {}
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {model: {class: 'n4m:models.pls.pls_regression', params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}}
 expect:
   outcome: run
   anchor: anchors/repeated_cv.row_outside_folds.json
-  warnings: ["1 of 12 training rows are in no fold, so the final model does not learn from them either", "not predicted during training: 2 rows of the `test` partition"]
+  warnings: ["1 of 12 training rows are in no fold, so the final model does not learn from them either"]
   selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-12}
   oof: {atol: 1.0e-12}
   scores: {kind: regression, atol: 1.0e-12}

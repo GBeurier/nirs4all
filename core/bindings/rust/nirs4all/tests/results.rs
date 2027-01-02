@@ -28,25 +28,10 @@ fn result_fixture() -> (
         "run:results:qualification",
     )
     .unwrap();
-    let native = root.path().join("results");
-    let archive = root.path().join("model.n4a");
-    let model = nirs4all::n4a_owner_native::recipe_archive(&run, Default::default()).unwrap();
-    std::fs::write(&archive, model.archive_bytes()).unwrap();
-    let package = nirs4all::n4a_native_package::load_native_predictor_package(&archive).unwrap();
-    let dataset = nirs4all_io_crate::core::public_dataset::dense_dataset_package(
-        &request["dataset"],
-        "spectra",
-    )
-    .unwrap();
-    nirs4all::results::write_training_results(
-        package.training_outcome().unwrap(),
-        &dataset,
-        "spectra",
-        &native,
-    )
-    .unwrap();
     let experiment = root.path().join("experiment");
-    save_experiment_results(&native, &experiment, Some(&archive), None).unwrap();
+    nirs4all::results::save_run(&run, &experiment).unwrap();
+    let native = experiment.join("results");
+    let archive = experiment.join("model.n4a");
     (root, native, archive, experiment)
 }
 
@@ -124,6 +109,8 @@ fn a_workspace_answers_with_the_rows_of_the_owner_and_refuses_a_changed_byte() {
     assert_eq!(bare(query(false).unwrap()), expected);
     let several = json!({"name": "query", "run_id": [run, run], "arrays": false});
     for view in call(several).unwrap().as_array_mut().unwrap() {
+        let summaries = view.as_object_mut().unwrap().remove("score_summaries");
+        assert!(summaries.is_some());
         assert_eq!(bare(view.take()), expected);
     }
     assert!(call(json!({"name": "query", "run_id": [run, "absent"]})).is_err());
@@ -230,57 +217,6 @@ fn native_model_closure_rejects_another_training_fingerprint() {
     );
 }
 
-#[test]
-fn model_closure_rejects_rewritten_native_prediction_arrays_and_identities() {
-    use dag_ml_results::{read_native_results, write_native_results, NativePredictionRow};
-    use serde_json::Value;
-    let (_fixture_root, source, archive, _experiment) = result_fixture();
-    let original = read_native_results(&source).unwrap();
-    let root = tempfile::tempdir().unwrap();
-    for field in [
-        "y_pred",
-        "y_true",
-        "sample_ids",
-        "sample_indices",
-        "target_names",
-        "refit_context",
-    ] {
-        let mut rows: Value = serde_json::to_value(&original.predictions).unwrap();
-        let row = &mut rows.as_array_mut().unwrap()[0];
-        match field {
-            "y_pred" | "y_true" => {
-                row[field][0] = serde_json::json!(row[field][0].as_f64().unwrap() + 1000.0)
-            }
-            "sample_ids" | "sample_indices" => row[field].as_array_mut().unwrap().swap(0, 1),
-            "target_names" => row[field][0] = "forged-target".into(),
-            _ => row[field] = "forged-context".into(),
-        }
-        let rows: Vec<NativePredictionRow> = serde_json::from_value(rows).unwrap();
-        let forged = root.path().join(field);
-        std::fs::create_dir(&forged).unwrap();
-        write_native_results(
-            &forged,
-            original.manifest.clone(),
-            original.score_set.clone(),
-            rows,
-        )
-        .unwrap();
-        let rejected = root.path().join(format!("{field}-experiment"));
-        let error = match save_experiment_results(
-            &forged,
-            &rejected,
-            Some(std::path::Path::new(&archive)),
-            None,
-        ) {
-            Err(error) => error,
-            Ok(_) => panic!("forged {field} accepted by model closure"),
-        };
-        assert!(error.contains("predictions differ"), "{field}: {error}");
-        assert!(!rejected.exists());
-        eprintln!("native signed prediction closure rejects forged {field}");
-    }
-}
-
 fn thirty_rows(ids: &[String]) -> serde_json::Value {
     let x: Vec<[f64; 3]> = (0..30)
         .map(f64::from)
@@ -311,8 +247,8 @@ fn sample_names_change_neither_the_default_folds_nor_the_scores() {
         (0..30).map(|i| format!("s{}", i * 7 % 30)).collect(),
         (0..30).map(|i| format!("s{i:02}")).collect(),
     ];
-    let recipe = serde_json::json!({"steps":[{"method_id":"models.regularized.ridge","role":"regressor",
-        "params":{"alpha":0.5,"scale_x":false}}],"candidates":[{}]});
+    let recipe = serde_json::json!([{"model":{"class":"n4m:models.regularized.ridge",
+        "params":{"alpha":0.5,"scale_x":false}}}]);
     let mut scores = Vec::new();
     for ids in &names {
         let record = thirty_rows(ids);
@@ -360,7 +296,7 @@ fn charts_of_an_opened_experiment_show_its_stored_scores() {
     let mut series = chart.panels[0].series.iter();
     let validation = nirs4all::charts::Color::Category("validation".into());
     let points = &series.find(|part| part.color == validation).unwrap().marks;
-    let nirs4all::charts::Marks::Points { x, y } = points else {
+    let nirs4all::charts::Marks::Points { x, y, .. } = points else {
         panic!("the validation points");
     };
     let squares: f64 = x.iter().zip(y).map(|(x, y)| (x - y).powi(2)).sum();

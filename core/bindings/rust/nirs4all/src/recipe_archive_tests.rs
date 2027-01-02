@@ -30,19 +30,7 @@ fn runtime<T>(call: impl FnOnce(NativeRuntime<'_>) -> T) -> T {
 /// The values of the training rows by sample, and the warnings.
 fn replayed(archive: &OwnedN4a, data: &Value) -> Result<(Rows, Vec<String>), String> {
     let bytes = serde_json::to_vec(data).unwrap();
-    values(predicted(
-        archive,
-        "predict-external",
-        NativeInput::External(&bytes),
-    )?)
-}
-
-/// The same for the rows that the archive holds.
-fn stored_rows(archive: &OwnedN4a) -> Result<(Rows, Vec<String>), String> {
-    values(predicted(archive, "predict", NativeInput::Stored)?)
-}
-
-fn values(prediction: ModelPrediction) -> Result<(Rows, Vec<String>), String> {
+    let prediction = predicted(archive, &bytes)?;
     let (block, warnings) = match prediction.replay {
         FacetMethodsReplayOutcome::Predictor(mut replay) => {
             (replay.outputs[0].predictions.remove(0), replay.warnings)
@@ -50,26 +38,20 @@ fn values(prediction: ModelPrediction) -> Result<(Rows, Vec<String>), String> {
         FacetMethodsReplayOutcome::InitialRefit(mut replay, _, warnings) => {
             (replay.outputs.remove(0).prediction, warnings)
         }
-        _ => panic!("a model of a run or of a transfer"),
     };
     let ids = block.sample_ids.iter().map(ToString::to_string);
-    Ok((ids.zip(block.values).collect(), warnings))
+    Ok((ids.zip(block.values.to_rows()).collect(), warnings))
 }
 
-fn predicted(
-    archive: &OwnedN4a,
-    entrypoint: &str,
-    input: NativeInput<'_>,
-) -> Result<ModelPrediction, String> {
+fn predicted(archive: &OwnedN4a, record: &[u8]) -> Result<ModelPrediction, String> {
     let stored = crate::n4a_owner_portable::read_stored_training(archive, Default::default());
     let stored = stored.map_err(|error| error.to_string())?;
     let prediction = runtime(|runtime| {
         let request = NativeActionRequest {
-            entrypoint,
-            input,
+            entrypoint: "predict-external",
+            record,
             source_id: &stored.source_id,
             partition: "train",
-            schema_policy: NativeSchemaPolicy::RequireTrainingSchema,
             request_id: "request:recipe",
             run_id: "run:recipe",
             memory_budget: N4aMemoryBudget::default(),
@@ -117,7 +99,6 @@ fn again(archive: &OwnedN4a, data: &Value, mode: RetrainMode) -> Result<NativeRe
             runtime,
             run_id: "run:again",
             container_id: "again",
-            embed_training_record: true,
             memory_budget: N4aMemoryBudget::default(),
         };
         retrain_n4a_native(archive, request).map_err(|error| error.to_string())
@@ -151,28 +132,21 @@ fn an_archive_predicts_and_retrains_as_the_run() {
             assert_eq!(values, in_the_run(&record), "{steps}");
         }
         assert!(warnings.is_empty());
-        // No row of the dataset is in the file.
-        assert!(archive.member("io/training.json").is_none());
 
         if index % 2 == 1 {
             continue;
         }
         let made = again(&archive, &data, RetrainMode::Full);
         let made = made.unwrap_or_else(|e| panic!("{steps}: {e}"));
-        assert!(made.container.member("io/training.json").is_some());
         assert_eq!(
             replayed(&made.container, &data).unwrap().0,
             values,
             "{steps}"
         );
-        // The stored rows predict without an input.
-        let stored = stored_rows(&made.container);
-        let stored = stored.unwrap_or_else(|e| panic!("{steps}: {e}"));
-        assert_eq!(stored.0, values, "{steps}");
     }
 }
 
-/// The file with its training record is the file of the run also when the training changed the
+/// A full training on the same record gives the model of the run when the training changed the
 /// record: rows left out, a target cut into classes, a task that the models decided.
 #[test]
 fn an_archive_reads_its_record_as_the_training_did() {
@@ -226,7 +200,6 @@ fn an_archive_reads_its_record_as_the_training_did() {
         let trained = with_toys(&[&toy], || run(steps.clone(), record));
         let archive = sealed(&trained.unwrap_or_else(|e| panic!("{steps}: {e}")));
         let made = with_toys(&[&toy], || again(&archive, record, RetrainMode::Full)).unwrap();
-        assert!(made.container.member("io/training.json").is_some());
         // Without the host: the file has the points that it learned and the rows that it left out.
         let read = |file| {
             let answer = replayed(file, rows);
@@ -712,9 +685,9 @@ fn without_the_host_the_archive_can_be_read_and_names_what_it_needs() {
         .push("nirs4all-web-host@1".into());
     let (_, bytes) = crate::n4a::write_n4a_update(&archive, manifest, vec![], budget).unwrap();
     let web = crate::n4a::open_n4a_bytes(&bytes, budget).unwrap();
-    let view = read_n4a_training_view(&web).unwrap();
+    let stored = crate::n4a_owner_portable::read_stored_training(&web, budget).unwrap();
     assert_eq!(
-        serde_json::to_value(&view.outcome.score_set).unwrap(),
+        serde_json::to_value(&stored.fit.scored().unwrap().0.score_set).unwrap(),
         record["results"]["score_set"]
     );
     // The record comes back, with the recipe.
@@ -781,13 +754,6 @@ fn another_schema_or_a_changed_member_is_refused() {
     let error = replayed(&archive, &other).unwrap_err();
     let text = "the source `spectra` lacks 1 band(s) of the training data: f0";
     assert!(error.contains(text), "{error}");
-    let linear = run_steps(
-        json!([{"method_id": "models.regularized.ridge", "role": "regressor"}]),
-        json!([{}]),
-        &data,
-    );
-    let error = recipe_archive(&linear, N4aMemoryBudget::default());
-    assert!(error.err().unwrap().to_string().contains("n4a-produce"));
 }
 
 #[test]
@@ -1229,12 +1195,6 @@ fn final_choices_survive_the_file_experiment_and_workspace() {
     );
     assert!(row["entries"].get("coefficients").is_none());
     assert!(row["entries"].get("predictions").is_none());
-    let step = json!({"method_id":"aom_pop.aom_pls","role":"regressor","params":model["params"]});
-    let pipeline = json!({"steps":[step],"candidates":[{}]});
-    let native = run_with(Value::Null, &data(), json!({"pipeline":pipeline})).unwrap();
-    let native_rows = read_run(&native, &request).unwrap();
-    assert_eq!(native_rows.len(), 1);
-    assert_eq!(native_rows[0]["entries"], row["entries"]);
     let folder = tempfile::tempdir().unwrap();
     let call = saved(&record, folder.path());
     let place = folder.path().join("experiment");

@@ -27,7 +27,7 @@ use crate::pipeline_workflow::{
 use crate::runs::{watch, RunError, RunWatcher};
 use crate::{charts, conformal, robustness_page};
 use crate::{dataset_read, procedure_charts, procedure_page, read_run};
-use crate::{pipeline_robustness, pipeline_uncertainty, portable_execution};
+use crate::{pipeline_robustness, pipeline_uncertainty};
 
 /// The files of a page cross as byte arrays, beside the usual dataset request.
 #[wasm_bindgen]
@@ -261,13 +261,6 @@ fn execute(
                     .insert("model".into(), model);
             }
             explain(&input, library, run)?
-        }
-        "portable-pipeline-plan" | "portable-pipeline-run" => {
-            portable_execution::check_json_keys(request)?;
-            match command {
-                "portable-pipeline-plan" => portable_execution::plan(&input)?,
-                _ => portable_execution::run(&input, library)?,
-            }
         }
         "numerical-procedure-run" => {
             let request = serde_json::from_value(input).map_err(text)?;

@@ -304,8 +304,12 @@ fn a_search_that_cannot_run_says_what_to_change() {
             &data,
             "not a transformer",
         ),
-        (search(json!({"preset": "fast"})), &data, "preset"),
-        (search(json!({"top_k": 0})), &data, "`top_k` starts at 1"),
+        (search(json!({"run_stage2": true})), &data, "run_stage2"),
+        (
+            search(json!({"top_k": 0})),
+            &data,
+            "`top_k` and `side_by_side` start at 1",
+        ),
         (
             json!([{"_or_": [step, {"class": SNV}]}, model]),
             &data,
@@ -354,6 +358,74 @@ fn ranked(record: &Value) -> Vec<Value> {
 }
 
 #[test]
+fn sets_of_chains_side_by_side_are_ranked_with_the_others() {
+    let (data, step) = (two_instruments(), "concat_transform");
+    let alone = listed(json!({"top_k": 1, "depth": 2}));
+    let sets = listed(json!({"top_k": 1, "depth": 2, "side_by_side": 3}));
+    let [alone, sets] = [alone, sets].map(|steps| choice(&run(steps, &data).unwrap()));
+    let ranking = |choice: &Value| choice["ranking"].as_array().unwrap().clone();
+    let (chains, every) = (ranking(&alone), ranking(&sets));
+    let (pairs, others): (Vec<_>, Vec<_>) = every
+        .iter()
+        .cloned()
+        .partition(|one| !one["steps"][0][step].is_null());
+    assert_eq!(others, chains);
+    // The four chains that have a step give six pairs and four sets of three.
+    assert_eq!((chains.len(), pairs.len()), (5, 10));
+    let scores = every.iter().map(|one| one["score"].as_f64().unwrap());
+    assert!(Vec::from_iter(scores).is_sorted_by(|a, b| a >= b));
+    // The recipe can have the same set as a candidate, with the same score.
+    let pair = pairs[0]["steps"].clone();
+    let options = json!({"preprocessing_spec": [pair], "n_components": 3});
+    let written = ranking(&choice(&run(search(options), &data).unwrap()));
+    let same = written.iter().find(|one| one["steps"] == pairs[0]["steps"]);
+    assert_eq!(same.unwrap(), &pairs[0]);
+}
+
+#[test]
+fn a_preset_gives_the_options_that_the_recipe_does_not() {
+    let data = two_instruments();
+    let ranking = |options| choice(&run(listed(options), &data).unwrap());
+    for (preset, options) in [
+        ("fast", json!({"depth": 1, "top_k": 1})),
+        ("balanced", json!({"depth": 2, "keep": 5, "top_k": 1})),
+        (
+            "thorough",
+            json!({"depth": 2, "side_by_side": 2, "top_k": 1}),
+        ),
+        (
+            "full",
+            json!({"depth": 2, "keep": 10, "side_by_side": 2, "top_k": 10}),
+        ),
+        (
+            "exhaustive",
+            json!({"depth": 3, "keep": 2, "side_by_side": 3, "top_k": 50}),
+        ),
+    ] {
+        assert_eq!(
+            ranking(json!({"preset": preset})),
+            ranking(options),
+            "{preset}"
+        );
+    }
+    let changed = ranking(json!({"preset": "thorough", "side_by_side": 1, "depth": 1}));
+    assert_eq!(changed, ranking(json!({"preset": "fast"})));
+    // A text is a preset, and `true` takes every default.
+    for (short, long) in [
+        (json!("balanced"), json!({"preset": "balanced"})),
+        (json!(true), json!({})),
+    ] {
+        let of = |options| run(search(options), &data).map(|record| choice(&record));
+        assert_eq!(of(short), of(long));
+    }
+    let error = run(listed(json!({"preset": "best"})), &data).unwrap_err();
+    assert!(
+        error.contains("`fast`, `balanced`, `thorough`, `full`, `exhaustive`"),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_generator_gives_its_candidates_and_no_other() {
     let data = two_instruments();
     let step = |class: &str| json!({"class": class});
@@ -380,6 +452,39 @@ fn a_generator_gives_its_candidates_and_no_other() {
         let expected = expected.as_array().unwrap();
         assert_eq!(found.len(), expected.len(), "{found:?}");
         assert!(expected.iter().all(|one| found.contains(one)), "{found:?}");
+    }
+}
+
+#[test]
+fn short_names_are_candidates() {
+    let data = two_instruments();
+    let found = |spec: Value| {
+        let options = json!({"preprocessing_spec": spec, "depth": 1});
+        run(listed(options), &data).map(|record| ranked(&record))
+    };
+    let (snv, first) = (json!({"class": SNV}), json!({"class": FIRST}));
+    let short = found(json!(["snv", "identity", "snv>d1", ["d1", "snv"]])).unwrap();
+    let written = json!([[snv], [], [snv, first], [first, snv]]);
+    assert_eq!(short, found(written).unwrap());
+    let error = found(json!(["snv", "wav_sym5"])).unwrap_err();
+    assert!(error.contains("unknown candidate `wav_sym5`"), "{error}");
+}
+
+/// The advice of each refusal names a word that the step reads.
+#[test]
+fn an_option_of_an_older_version_is_refused_with_the_new_word() {
+    let data = two_instruments();
+    for (given, advice) in [
+        (json!({"run_stage2": true}), "write `depth: 2`"),
+        (json!({"stage2_top_k": 5}), "write `keep`"),
+        (json!({"stage3_max_order": 2}), "write `side_by_side`"),
+        (json!({"stage4_top_k": 5}), "write `top_k`"),
+        (json!({"metric_weights": {"cka": 1}}), "write `weights`"),
+        (json!({"weights": {"cka": 1}}), "write `covariance`"),
+        (json!({"use_augmentation": true}), "write `merge: true`"),
+    ] {
+        let error = run(listed(given), &data).unwrap_err();
+        assert!(error.contains(advice), "{error}");
     }
 }
 

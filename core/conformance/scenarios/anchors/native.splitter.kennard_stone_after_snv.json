@@ -1,0 +1,60 @@
+{
+ "provenance": {
+  "kind": "independent-reference",
+  "source": "tools/derive_splitter_scenarios.py",
+  "numpy": "2.4.6",
+  "scikit_learn": "1.10.0"
+ },
+ "selection": {
+  "ranked_scores": [
+   0.16010644443832037
+  ]
+ },
+ "oof": {
+  "nir-30": 1.029938833361571,
+  "nir-13": 1.025847759195282,
+  "nir-19": 1.2381890367148438,
+  "nir-25": 1.1377941833204495,
+  "nir-08": 1.123958786766842,
+  "nir-32": 0.27018633335770087,
+  "nir-04": 0.30803252502278355,
+  "nir-27": 0.295314715541504,
+  "nir-33": 0.3297095475142767,
+  "nir-39": 0.3373759151527395,
+  "nir-18": 1.1148384538909906
+ },
+ "folds": [
+  [
+   "nir-30",
+   "nir-13",
+   "nir-19",
+   "nir-25",
+   "nir-08",
+   "nir-32",
+   "nir-04",
+   "nir-27",
+   "nir-33",
+   "nir-39",
+   "nir-18"
+  ]
+ ],
+ "other_scores": {
+  "the splitter reads the raw spectra": 0.1532794700267835,
+  "the splitter reads every step": 0.18168769584204966,
+  "a step learns from the held rows": 0.15894199860249322
+ },
+ "replay": {
+  "sample_ids": [
+   "nir-17",
+   "nir-02",
+   "nir-13",
+   "unseen"
+  ],
+  "values": [
+   0.8390214250736625,
+   1.1792735321415035,
+   0.983066910769402,
+   0.21215756030521327
+  ]
+ }
+}

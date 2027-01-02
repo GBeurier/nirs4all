@@ -86,22 +86,8 @@ class ReleaseMetadataTests(unittest.TestCase):
         wasm_package = _load_wasm_package()
         makefile = (ROOT / "Makefile").read_text()
         self.assertEqual(
-            _makefile_target_dependencies(makefile, "test-v1-surfaces"),
-            [
-                "test-rust",
-                "test-python-v1-surfaces",
-                "test-wasm-v1-surfaces",
-                "test-matlab-parity-if-available",
-            ],
-        )
-        self.assertIn("bindings/python/tests/test_release_topology.py", makefile)
-        self.assertIn("bindings/python/tests/test_cross_language_surface.py", makefile)
-        self.assertIn("bindings/python/tests/test_capability_matrix.py", makefile)
-        self.assertIn("test:v1-surface", makefile)
-        self.assertIn("command -v octave >/dev/null 2>&1", makefile)
-        self.assertIn(
-            "SKIP/RISK: MATLAB/Octave execution parity not checked: octave is not installed",
-            makefile,
+            _makefile_target_dependencies(makefile, "test"),
+            ["test-rust", "test-python", "test-wasm", "test-matlab-if-available"],
         )
 
         matlab_builder = (ROOT / "scripts/build-matlab-package.sh").read_text()
@@ -253,7 +239,7 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertNotIn("cargo test --workspace", _job_run_text(ci["jobs"]["rust"]))
         self.assertNotIn("npm test --prefix bindings/wasm", _job_run_text(ci["jobs"]["npm"]))
         makefile = (ROOT / "Makefile").read_text()
-        for target in ("test-rust-parity:", "test-python-parity:", "test-wasm-parity-strict:", "test-matlab-parity:", "test-cross-language-e2e:"):
+        for target in ("test-rust:", "test-python:", "test-wasm-strict:", "test-matlab:", "test-cross-language-e2e:"):
             self.assertIn(target, makefile)
         npm = _load_workflow_yaml("release-npm.yml")["jobs"]
         self.assertEqual(npm["build-and-publish"]["needs"], "release-preflight")
@@ -336,11 +322,6 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertTrue(tsconfig["compilerOptions"]["strict"])
         consumer = (ROOT / "bindings/wasm/tests/types/consumer.ts").read_text()
         self.assertIn("from 'nirs4all'", consumer)
-        self.assertIn("produce_n4a_native", consumer)
-        self.assertIn("predict_n4a_native", consumer)
-        self.assertIn("retrain_n4a_native", consumer)
-        self.assertNotIn("runPortablePipeline", consumer)
-        self.assertNotIn("predictPortablePipeline", consumer)
 
     def test_optional_upstreams_are_explicit_and_match_python_extras(self) -> None:
         pyproject = _load_pyproject()

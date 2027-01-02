@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, before } from 'node:test';
 import * as n4a from '../src/index.js';
+import { load_core_native } from '../src/native.js';
 import { explained, finetuned, same, tuned } from './browser-search.mjs';
 
 const methods = await import('@nirs4all/methods').catch(() => null);
@@ -57,8 +58,7 @@ test('a page trains again, transfers, calibrates and measures robustness', { ski
 test('a page reads all the scaled spectra with their bands', { skip }, async () => {
   const wavelengths = [1100, 1200, 1300, 1400, 1500, 1600], sample_ids = X.map((_, i) => `row${i}`);
   const data = await n4a.dataset(X, y, { sample_ids, wavelengths, unit: 'nm', partition: X.map((_, i) => i < 20 ? 'train' : 'test') });
-  const pipeline = { steps: [{ method_id: 'preprocessing.scaling.standard_scale', role: 'transformer' }], candidates: [{}] };
-  const last = (await n4a.run(pipeline, data)).blocks.at(-1);
+  const last = (await n4a.run(['n4m:preprocessing.scaling.standard_scale'], data)).blocks.at(-1);
   assert.deepEqual(last.coordinates, wavelengths);
   assert.equal(last.unit, 'nm');
   const mean = X.slice(0, 20).reduce((sum, row) => sum + row[0], 0) / 20;
@@ -176,7 +176,7 @@ test('SHAP values add up to the predictions of a linear model and of a fitted pi
 
   const rows = [0, 0, 0, 1, 1, 0, 1, 1], pipeline = [{ class: 'n4m:models.regularized.ridge', params: {} }];
   const model = methods.RolePipeline.fromSteps(pipeline).fit({ data: Float64Array.from(rows), rows: 4, cols: 2 }, { data: Float64Array.of(0, 1, 2, 6), rows: 4, cols: 1 });
-  const { n4me, methodId } = model.exportStates({ allow_training_rows: false })[0], { sha256_bytes: digest } = await n4a.load_archive_v2_native();
+  const { n4me, methodId } = model.exportStates({ allow_training_rows: false })[0], { sha256_bytes: digest } = await load_core_native();
   const fitted = { schema: 'nirs4all.n4m.trained_pipeline.v8', recipe: { pipeline }, n_features: 2,
     states: [{ method_id: methodId, n4me_base64: Buffer.from(n4me).toString('base64'), sha256: digest(n4me), contains_training_rows: false }] };
   const background = { sample_ids: ['b0', 'b1', 'b2', 'b3'], x: rows, cols: 2 };
@@ -193,14 +193,12 @@ test('SHAP values add up to the predictions of a linear model and of a fitted pi
   model.dispose();
 });
 
-test('a changed descriptor of a fitted state is refused', { skip }, async () => {
-  const fixtures = new URL('../../rust/nirs4all/tests/fixtures/methods/', import.meta.url), text = (name) => readFileSync(new URL(name, fixtures), 'utf8');
-  const pipeline = text('estimator_pipeline.json'), changes = JSON.parse(text('estimator_mutations.json'));
-  assert.deepEqual(JSON.parse(n4a.native_json(await n4a.load_model(pipeline))), JSON.parse(pipeline));
-  for (const [name, message] of [['role', /cannot be owned/], ['format', /unsupported native estimator descriptor/], ['missing', /must carry a native estimator descriptor/]]) {
-    // Rust checks these exact substitutions against freshly signed artifacts.
-    const edited = changes[name].reduce((whole, [from, to]) => whole.replaceAll(from, to), pipeline);
-    await assert.rejects(n4a.load_model(edited), message);
+test('a changed fitted state is refused', { skip }, async () => {
+  const text = n4a.native_json(await n4a.run([{ model: n4a.operator('n4m:models.pls.pls_regression', { n_components: 2 }) }], { X, y }));
+  await n4a.load_model(text);
+  for (const [written, changed] of [['"roles":["transformer","regressor"]', '"roles":["transformer"]'], ['"format":"N4ME"', '"format":"other"']]) {
+    assert.ok(text.includes(written));
+    await assert.rejects(n4a.load_model(text.replaceAll(written, changed)), /fingerprint does not match/);
   }
 });
 

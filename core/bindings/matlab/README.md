@@ -161,7 +161,6 @@ With non-affine preprocessing, `coefficients` gives standardized slopes.
 | keep runs, experiments, intervals and reports | `create_workspace`, `open_workspace`, `workspace`, `save_experiment`, `open_experiment`, `import_workspace` |
 | compare preprocessings | `nirs4all.compare_preprocessings(raw, preprocessed, 'neighbors', 5)` |
 | draw a chart | `chart(name, 'result', result, 'file', 'chart.svg')` |
-| train on sources that some samples do not have | `run_multimodal` |
 | call any command of Core | `command(name, options, record)`; `disp(nirs4all.command('help'))` lists them |
 
 In `compare_preprocessings`, `raw` holds one matrix per dataset name and `preprocessed` holds one such

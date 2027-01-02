@@ -165,27 +165,6 @@ fn another_version_of_the_frames_and_a_missing_program_are_refused() {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
-fn an_installation_that_core_prepared_runs_with_its_own_packages() {
-    use std::os::unix::fs::PermissionsExt;
-    let folder = tempfile::tempdir().unwrap();
-    let installed = folder.path().join("distribution");
-    std::fs::create_dir_all(installed.join("R/bin")).unwrap();
-    std::fs::create_dir(installed.join("packages")).unwrap();
-    let rscript = installed.join("R/bin/Rscript");
-    std::fs::write(
-        &rscript,
-        "#!/bin/sh\necho \"$1 $2 $R_LIBS_USER\" >&2\nexit 1\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&rscript, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let error = ask(&HostProgram::new("r", &rscript), "adds", None).unwrap_err();
-    let packages = installed.join("packages");
-    let expected = format!("--vanilla -e {}", packages.display());
-    assert!(error.message.ends_with(&expected), "{}", error.message);
-}
-
-#[test]
 #[cfg(unix)]
 fn chart_renderer_runs_only_for_a_picture() {
     use crate::charts::chart_json;

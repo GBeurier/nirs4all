@@ -40,8 +40,6 @@
     "prepack": "npm run build:native && node scripts/prepare-native-package.mjs",
     "test": "npm run build:native && npm run test:js && npm run typecheck",
     "test:js": "node --test tests/*.test.js tests/test_n4m_*.mjs",
-    "qualify:archive-v2": "node scripts/qualify-archive-v2.mjs",
-    "test:v1-surface": "npm run build:native && node --test tests/values.test.js tests/products.test.js tests/archive-v2.test.js && npm run typecheck",
     "typecheck": "tsc --project tsconfig.typecheck.json"
   },
   "license": "(CECILL-2.1 OR AGPL-3.0-or-later)",

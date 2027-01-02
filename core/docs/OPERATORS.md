@@ -35,14 +35,6 @@ Bindings should classify each external operator with one of these states:
 Releases should not market an operator as available unless it is at least
 `execute-local` or `execute-remote`.
 
-The per-language capability level of the portable operator subset is recorded,
-honestly and machine-readably, in [`compat/capabilities.toml`](../compat/capabilities.toml)
-and summarized in [`CAPABILITIES.md`](CAPABILITIES.md). Those claims are enforced
-against the binding sources and parity gate files by
-`bindings/python/tests/test_capability_matrix.py`, which parses this ladder as
-its vocabulary — so a binding cannot claim `execute-local` (or better) without a
-real run symbol, nor `parity-validated` without a real parity gate.
-
 ## Language Idioms
 
 These are target shapes for future/gated operator adapters. They do not imply

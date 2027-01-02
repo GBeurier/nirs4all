@@ -2,17 +2,55 @@
 
 ## [Unreleased]
 
+- A step of a recipe can name the file of a trained model or transformer, as `{"model": "network.onnx"}` or `{"preprocessing": "scaler.joblib"}`. The run uses it without training it, and the exported `.n4a` holds it. Core reads `.onnx` and `.n4a` for every language that uses the command line or the Python package. Python reads joblib, pickle, Keras and PyTorch files, and R reads `.rds`.
+- `predict` accepts any `.onnx` file. ONNX Runtime support is now in the default build: set `ORT_DYLIB_PATH` to its shared library.
+- A recipe without a model runs on spectra alone. Each step learns from the training rows and the answer has the rows after each step. Only a model, or a method that reads the targets, needs them.
+- `refit` takes the criteria of its rank, `{"top_k": 2, "ranking": "mean_val", "metric": "mae"}`, or a list of them. A refit that fails leaves the cross-validation and the other refits. When it is the refit of the best pipeline, the next one that has a refit predicts, and a warning names it.
+- `prediction_names` names the outputs of a model that no target scores, as the risk of PLS-Cox, in a recipe of steps. The answer has the predictions of each fold, and the run predicts, exports and trains again.
+- A network of a host reads the views of `feature_augmentation` as channels. It declares `reads_views` and receives the widths of the views in `views`. `force_layout` beside it chooses another input.
+- The answer of a host to a `fit` can have a `note`, which becomes a warning of the run.
+- Recipes with a model and recipes without one do not run in one call. The message says what to write.
+- `{"merge": "mean"}` before a model does the same as the mapping with `aggregate`.
+- The steps between a branch and its merge, or the end of the recipe, run on every branch: transforms, `y_processing`, `exclude`, `sample_augmentation` and several models, with `finetune_params` or a generator. Only plain models could follow a branch.
+- The list of a group of `by_metadata` holds several models, `exclude`, `sample_augmentation`, `feature_augmentation`, `concat_transform` and other branches, which learn from the rows of the group. A model after the groups, without a merge, gives one model for each group.
+- `{"branch": {"_or_": [...]}}` before a model gives one branch for each choice, with the name of the choice.
+- `null` is a choice of `y_processing` and of the other steps that can be absent, and `y_processing_params` holds the parameters beside the class.
+- An augmenter of `transformers` can have its own scope, `{"transformer": ..., "variation_scope": "batch"}`.
+- `concat_transform` takes a `name`, and another `concat_transform` in its list or in the list of `feature_augmentation`.
+- `proba` beside `"predictions"` in a merge holds for every branch, `na_policy: ignore` leaves the missing values to the operator, and `auto_transfer_preproc` takes `true` or the name of a preset.
+- `auto_transfer_preproc` takes `preset` and `side_by_side`.
+- `auto_transfer_preproc` takes short names as candidates, such as `snv`, `msc` and `snv>d1`. An option of nirs4all 1.6 is refused with the new word.
+- `exclusion_chart` takes `color_by`, `n_components`, `title`, `partition` and `show_legend`, and `augment_chart` takes `max_samples`, `alpha_original` and `alpha_augmented`. The title says how many rows of how many are drawn.
+- `run` on the command line says what is missing: `--run-id`, `--methods-library`, or the prefix `python:` and the variable `NIRS4ALL_HOST_PYTHON` for an operator of Python. [Command line](docs/command_line.md) has a complete example.
+- A model can follow the mean of the branches: `{"merge": {"predictions": "all", "aggregate": "mean"}}`, then the model.
+- `pipeline_diagram` also draws a recipe before its run, from `pipeline` and `dataset`.
+- `robustness` takes `prediction_noise` and `prediction_bias`, which change the predictions alone.
+- The Python `export_model` also writes a model of n4m, and the formats of Keras, PyTorch, n4m, XGBoost and CatBoost. It says when the recipe has steps that the file does not hold.
 - Every language reads datasets with IO 0.9. A fold file that names samples is joined by name, and no longer by position.
 - Calibration accepts repeated scans named by their sample, and `predict_calibrated` accepts the same names. The model keeps the names of its repeated training samples, so that an overlap with the calibration is found.
+- `remove_tag` removes a tag of a dataset in every language, and the signal type of spectra with missing cells is found on the other cells.
+- The numeric column names of a table have no unit, as those of a file. Declare `unit`.
 - The intervals stay `not checked` when the training does not know the unit of the scans.
 - A workspace session finds the installed Methods library as the other functions do, and `N4M_LIB_PATH` can name a folder everywhere.
 - A neural ONNX archive accepts a model trained on wavelengths.
 - The Python `onnx` extra accepts ONNX Runtime 1.23.2 or later in the 1.x series.
 - The Python host gives XGBoost the classes 0 to n - 1, and returns those of the dataset.
+- On the command line, the `dataset` of `run`, `retrain`, `predict` and `pipeline_columns` can name a file or hold a configuration, as in the other languages.
+
+### Removed
+
+Each format now has one version, and this release reads its own files only. Train the models again, and keep the earlier installation for the earlier files.
+
+- `run_multimodal` and its recipe with `source_policies`. `run` accepts several sources.
+- The recipe forms with `candidates`, `bases` or `steps` beside the list of steps, and the commands `n4a-produce`, `n4a-predict`, `n4a-retrain`, `portable-pipeline-run` and `stack-export-affine`. Use `run`, `export`, `predict` and `retrain`.
+- The short names `n4m.PLS`, `n4m.SNV` and the others. Write the method, such as `n4m:models.pls.pls_regression`.
+- The readers of the DAG-ML Packages V2 and V3, `capability_manifest`, and the workspace operations `append` and `predict`.
+- `inspect_n4a` gives the list of members in `readability.manifest` for every file.
+- The functions that install Python and R environments: `resolve_python_runtime`, `resolve_r_runtime`, `prepare_python_runtime`, `prepare_r_runtime`, `bind_training_runtimes` and `restore_runtimes`, with the workspace operations `import_training`, `export_training`, `import_host_experiment`, `query_observations`, `runtime_inventory`, `plan_installations` and `verify_installations`. Install the other language yourself and name its program in `NIRS4ALL_HOST_PYTHON` or `NIRS4ALL_HOST_R`.
 
 ## [0.11.3] - 2026-12-31
 
-- Exchange one fitted dense ReLU regressor across Python, Rust, R, JavaScript/WASM and MATLAB/Octave with the [neural prediction profile](docs/EXECUTION_PROFILES.md#onnx-neural-regression-archive). The archive binds the graph to named inputs, targets and representations. Optional fitted standardization preserves double precision up to the network input.
+- Exchange one fitted dense ReLU regressor across Python, Rust, R, JavaScript/WASM and MATLAB/Octave with the [neural prediction profile](conformance/README.md#neural-models-in-onnx). The archive binds the graph to named inputs, targets and representations. Optional fitted standardization preserves double precision up to the network input.
 - For prediction in Rust, R and MATLAB/Octave, install the CLI with `cargo install nirs4all --version 0.11.3 --locked --features onnx-runtime --bin nirs4all-core-archive` and set `ORT_DYLIB_PATH` to a trusted ONNX Runtime 1.23.2 shared library. Python uses the `onnx` extra and browser clients supply ONNX Runtime Web.
 - Existing linear archives keep their original profile. Neural archives support prediction only.
 
@@ -479,7 +517,6 @@ Core 0.11 refuses earlier `.n4a` training archives and workspaces, including tho
   Formats 0.2.11 and the Methods ABI 2.17.
 
 See [native pipeline](docs/native_pipeline_contract.md),
-[native multimodal](docs/native_multimodal_contract.md),
 [browser pipeline](docs/browser-native-pipeline.md) and
 [workspace transport](docs/WORKSPACE_BROWSER_TRANSPORT.md) for the finite
 supported profiles and explicit refusals.

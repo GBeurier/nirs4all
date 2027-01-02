@@ -240,17 +240,4 @@ impl MethodsRuntime {
             METHODS_N4ME_MIN_ABI_MINOR,
         )
     }
-
-    pub(crate) fn ensure_n4mm_compatible(
-        &self,
-        artifact: &dag_ml_core::runtime::ArtifactRef,
-    ) -> dag_ml_core::Result<()> {
-        let (required_major, required_min_minor) = methods_n4mm_abi_requirement(artifact)?;
-        validate_methods_abi_compatibility(
-            self.abi_major,
-            self.abi_minor,
-            required_major,
-            required_min_minor,
-        )
-    }
 }

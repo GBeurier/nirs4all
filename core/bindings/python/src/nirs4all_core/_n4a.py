@@ -1,26 +1,8 @@
-"""Thin Python translation over Core's native n4a bridge.
+"""Read and write `.n4a` files through Core.
 
-Core's Rust crate owns every decision here: the strict recipe parser, the
-single native fit, container parsing and validation, owner admission, the
-closed native-produced model profile, identities and replay. This module only
-forwards bytes, strings and file paths to the native extension and decodes the
-JSON text it returns. It contains no ZIP or JSON-schema parser, no fingerprint
-or hash arithmetic, no numerics and no fallback to another archive path.
-
-Core imposes no content-size cap on a ``.n4a``. The only bound is the optional
-``memory_budget_bytes`` of a call: the working memory the caller authorizes for
-Core's own allocations (never the payload that stays on disk). Native model
-inspection and prediction accept exact bytes or a real open
-``N4aFile``. They materialize file bytes under the request budget, verify those
-bytes against the opening receipt and reuse validated metadata without reopening
-or reparsing. The original handle stays usable. For these calls, ``None``
-inherits a file's opening budget; for bytes it means only allocator and host
-constraints. An explicit budget overrides the file's budget for that call.
-Elsewhere ``None`` means only allocator and host constraints, unless documented
-as inheriting the handle's budget. It is not a claim about machine
-RAM. A refusal for the budget, for corruption or for a changed file is a
-``ValueError``. Results typed ``bytes`` are materialized by Python on request,
-so their size is the caller's choice; file handles and streams avoid that.
+`memory_budget_bytes` is the working memory that a call authorizes, and `None` leaves the limits of
+the host. It is not a limit on the size of a file. A refusal for the budget, for corruption or for a
+changed file is a ``ValueError``.
 """
 
 from __future__ import annotations
@@ -40,122 +22,6 @@ def _budget(value: int | None) -> int | None:
     if value < 0:
         raise ValueError("memory_budget_bytes must be a non-negative int or None")
     return value
-
-
-def produce_n4a_native(
-    record: bytes,
-    source_id: str,
-    recipe_json: str,
-    *,
-    methods_library_path: str,
-    methods_library_sha256: str,
-    run_id: str,
-    container_id: str,
-    embed_training_record: bool = True,
-    memory_budget_bytes: int | None = None,
-) -> dict[str, Any]:
-    """Train once natively and return ``{"archive_bytes", "view"}``.
-
-    ``record`` is the exact IO record bytes and ``recipe_json`` the native
-    pipeline recipe text; Core parses both. The sealed bytes and the training
-    view come from the same single fit, so the archive is never reopened to
-    build the view. Every recipe parameter is preserved or the call is refused.
-    ``archive_bytes`` is materialized once from Core's sealed buffer and admitted
-    against ``memory_budget_bytes``.
-    """
-    from . import _native
-
-    archive, view = _native.produce_n4a_native_with_view(
-        record,
-        source_id,
-        recipe_json,
-        methods_library_path=methods_library_path,
-        methods_library_sha256=methods_library_sha256,
-        run_id=run_id,
-        container_id=container_id,
-        embed_training_record=embed_training_record,
-        memory_budget_bytes=_budget(memory_budget_bytes),
-    )
-    return {"archive_bytes": archive, "view": json.loads(view)}
-
-
-def inspect_n4a_bytes(
-    archive_bytes: bytes | N4aFile, *, memory_budget_bytes: int | None = None
-) -> dict[str, Any]:
-    """Return the native view of a closed native-produced model archive.
-
-    The view has exactly three keys: the full typed manifest, the container
-    receipt and the actual owner training outcome with its source id. Any other
-    archive shape is refused explicitly by Core; there is no fallback.
-
-    Accepts bytes or a real open Core ``N4aFile``. File reads verify the
-    materialized bytes and reuse validated metadata without consuming the
-    handle. ``None`` inherits the opening budget; an explicit request overrides
-    it for the whole call. Closed or changed files raise ``ValueError``; other
-    archive argument types raise ``TypeError``.
-    """
-    from . import _native
-
-    view = _native.inspect_n4a_bytes(
-        archive_bytes, memory_budget_bytes=_budget(memory_budget_bytes)
-    )
-    return json.loads(view)
-
-
-def predict_n4a_native(
-    archive_bytes: bytes | N4aFile,
-    *,
-    record: bytes | None,
-    entrypoint: str,
-    source_id: str,
-    partition: str,
-    request_id: str,
-    run_id: str,
-    methods_library_path: str,
-    methods_library_sha256: str,
-    require_training_schema: bool = True,
-    memory_budget_bytes: int | None = None,
-    host: Any = None,
-) -> dict[str, Any]:
-    """Replay an n4a entrypoint: ``{"replay", "receipt", "sample_ids", "class_labels"}``.
-
-    ``host`` loads and runs the fitted objects of its language, and loading a Python
-    object runs code: open no file from a source that you do not trust. ``replay["warnings"]`` names a library with another major version.
-
-    ``sample_ids`` lists the selected partition's sample IDs in the IO record's
-    physical order. The signed ``replay`` keeps the owner's own order and is
-    returned unchanged, so a caller aligns predictions to record order by ID.
-    ``class_labels`` holds the name of each class number. It is empty when the
-    numbers are the classes and for a regression.
-
-    ``record=None`` selects the archive's stored input; bytes select an external
-    record. ``require_training_schema=False`` only allows an unavailable schema
-    anchor; a present anchor that disagrees is always refused by Core.
-
-    ``archive_bytes`` accepts bytes or a real open Core ``N4aFile``. File reads
-    verify the materialized bytes and reuse validated metadata; the handle stays
-    open. ``None`` inherits its opening budget; an explicit request overrides it
-    for the whole call. Closed or changed files raise ``ValueError``; other
-    archive argument types raise ``TypeError``.
-    """
-    from . import _native
-    from ._native_pipeline import _hosts
-
-    result = _native.predict_n4a_native_json(
-        archive_bytes,
-        record=record,
-        entrypoint=entrypoint,
-        source_id=source_id,
-        partition=partition,
-        request_id=request_id,
-        run_id=run_id,
-        methods_library_path=methods_library_path,
-        methods_library_sha256=methods_library_sha256,
-        require_training_schema=require_training_schema,
-        memory_budget_bytes=_budget(memory_budget_bytes),
-        hosts=_hosts(host),
-    )
-    return json.loads(result)
 
 
 class N4aMemberStream(Protocol):

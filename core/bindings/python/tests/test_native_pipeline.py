@@ -30,21 +30,10 @@ def fixture(prefix=""):
 
 
 def recipe():
-    return {
-        "steps": [
-            {
-                "method_id": "preprocessing.scaling.standard_scale",
-                "role": "transformer",
-                "params": {},
-            },
-            {
-                "method_id": "models.regularized.ridge",
-                "role": "regressor",
-                "params": {"scale_x": False},
-            },
-        ],
-        "candidates": [{"alpha": 0.1}, {"alpha": 1.0}],
-    }
+    return [
+        {"class": "n4m:preprocessing.scaling.standard_scale"},
+        {"model": {"class": "n4m:models.regularized.ridge", "params": {"scale_x": False, "alpha": {"_or_": [0.1, 1.0]}}}},
+    ]
 
 
 def pls_recipe():
@@ -93,33 +82,6 @@ class MethodsLookupTest(unittest.TestCase):
     "real native runtime required",
 )
 class NativePipelineTest(unittest.TestCase):
-    def test_stack_fit_roundtrip_and_retrain(self):
-        case = json.loads(
-            (Path(__file__).resolve().parents[3] / "tests/parity/fixtures/native_stack.json").read_bytes()
-        )
-        data, stack = case["dataset"], case["stack"]
-        with self.assertRaisesRegex(ValueError, "exactly one"):
-            run_pipeline(data, recipe(), stack=stack)
-        with self.assertRaisesRegex(ValueError, "exactly one"):
-            run_pipeline(data)
-        with self.assertRaisesRegex(RuntimeError, "two or more bases"):
-            run_pipeline(data, stack={**stack, "bases": stack["bases"][:1]})
-
-        model = run_pipeline(data, stack=stack, operands={})
-        self.assertEqual(model.config["stack"], stack)
-        self.assertEqual(len(model.outcome["execution_bundle"]["refit_artifacts"]), 3)
-        with tempfile.TemporaryDirectory() as directory:
-            loaded = NativePipeline.load(model.export(Path(directory) / "stack.json"))
-            retrained = loaded.retrain(data, operands={})
-            for candidate in (loaded, retrained):
-                query = case["query"]
-                replay = candidate.predict(query["x"], sample_ids=query["sample_ids"])
-                block, = replay["outputs"][0]["predictions"]
-                self.assertEqual(block["sample_ids"], query["sample_ids"])
-                np.testing.assert_allclose(
-                    np.ravel(block["values"]), case["cold_predictions"], atol=1e-10, rtol=0
-                )
-
     def test_a_branch_by_metadata_predicts_from_the_columns_of_the_new_rows(self):
         case = json.loads(
             (Path(__file__).resolve().parents[3] / "tests/parity/fixtures/native_stack.json").read_bytes()
@@ -200,7 +162,7 @@ class NativePipelineTest(unittest.TestCase):
             self.assertEqual(cold.returncode, 0, cold.stderr)
             np.testing.assert_equal(json.loads(cold.stdout), values)
         bad = model.to_dict()
-        bad["config"]["pipeline"]["candidates"][0]["alpha"] = 100
+        bad["config"]["pipeline"]["dsl"]["pipeline"][-1]["model"]["params"]["alpha"] = 100
         with self.assertRaisesRegex(RuntimeError, "signed training recipe"):
             NativePipeline.load(bad)
         bad = model.to_dict()
@@ -297,16 +259,7 @@ class NativePipelineTest(unittest.TestCase):
             "shape": [12],
             "values": labels.tolist(),
         }
-        pipeline = {
-            "steps": [
-                {
-                    "method_id": "models.classification.pls_lda",
-                    "role": "classifier",
-                    "params": {"n_components": 1},
-                }
-            ],
-            "candidates": [{"n_components": 1}],
-        }
+        pipeline = [{"model": {"class": "n4m:models.classification.pls_lda", "params": {"n_components": 1}}}]
         model = run_pipeline(data, pipeline)
         x = np.asarray(
             data["dataset"]["sources"][0]["array"]["values"], dtype=np.float64
@@ -349,88 +302,6 @@ class NativePipelineTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "class label 9007199254740992 is not exact"):
             run_pipeline(bad, pipeline)
 
-    def test_partial_targets_fit_observed_rows_preserve_oof_and_cold_replay(self):
-        data = fixture()
-        data["schema"] = "nirs4all.dataset.v2"
-        data["schema_version"] = 2
-        # IO materializes the record in float64, so the oracle reads it there.
-        x = np.asarray(
-            data["dataset"]["sources"][0]["array"]["values"], dtype=np.float64
-        )
-        y = np.asarray(data["dataset"]["y"]["values"], dtype=np.float64)
-        observed = np.ones((12, 2), dtype=bool)
-        observed[[2, 5, 8], 0] = False
-        observed[[1, 6, 9], 1] = False
-        truth = np.column_stack([y, 2 * y + 1])
-        data["dataset"]["y"] = {
-            "dtype": "float64",
-            "shape": [12, 2],
-            "values": [
-                [float(truth[i, t]) if observed[i, t] else None for t in range(2)]
-                for i in range(12)
-            ],
-        }
-        data["dataset"]["target_names"] = ["protein", "moisture"]
-        data["dataset"]["target_mask"] = {
-            "dtype": "bool",
-            "shape": [12, 2],
-            "values": observed.tolist(),
-        }
-        positions = {sample: i for i, sample in enumerate(data["origin_ids"])}
-        for target in range(2):
-            selected = recipe()
-            selected["steps"][-1]["params"]["native_target_index"] = target
-            model = run_pipeline(data, selected)
-            errors = []
-            for alpha in [0.1, 1.0]:
-                predicted = np.zeros(12)
-                for fold in model.outcome["effective_plan"]["fold_set"]["folds"]:
-                    train = np.array([positions[s] for s in fold["train_sample_ids"]])
-                    val = np.array(
-                        [positions[s] for s in fold["validation_sample_ids"]]
-                    )
-                    scaler = StandardScaler().fit(x[train])
-                    rows = train[observed[train, target]]
-                    oracle = Ridge(alpha=alpha).fit(
-                        scaler.transform(x[rows]), truth[rows, target]
-                    )
-                    predicted[val] = oracle.predict(scaler.transform(x[val]))
-                errors.append(
-                    np.mean(
-                        (
-                            predicted[observed[:, target]]
-                            - truth[observed[:, target], target]
-                        )
-                        ** 2
-                    )
-                )
-            alpha = [0.1, 1.0][int(errors[1] < errors[0])]
-            scaler = StandardScaler().fit(x)
-            oracle = Ridge(alpha=alpha).fit(
-                scaler.transform(x[observed[:, target]]),
-                truth[observed[:, target], target],
-            )
-            replay = model.predict(x, sample_ids=data["origin_ids"])
-            block = replay["outputs"][0]["predictions"][0]
-            self.assertEqual(
-                block["target_names"], [data["dataset"]["target_names"][target]]
-            )
-            np.testing.assert_allclose(
-                np.asarray(block["values"]).ravel(),
-                oracle.predict(scaler.transform(x)),
-                atol=2e-8,
-                rtol=2e-8,
-            )
-            self.assertEqual({item["phase"] for item in replay["lineage"]}, {"PREDICT"})
-        bad = copy.deepcopy(data)
-        bad["dataset"]["target_mask"]["values"] = [
-            [False, row[1]] for row in data["dataset"]["target_mask"]["values"]
-        ]
-        selected = recipe()
-        selected["steps"][-1]["params"]["native_target_index"] = 0
-        with self.assertRaisesRegex(RuntimeError, "no observed training target"):
-            run_pipeline(bad, selected)
-
     def test_splitters_get_the_dataset_row_order(self):
         """Every splitter returns the folds of a direct Methods call.
 
@@ -453,7 +324,7 @@ class NativePipelineTest(unittest.TestCase):
                 del wanted["test_size"]
             params = {name: value for name, value in wanted.items() if name in names}
             grouped = method["inputs"]["groups"] == "required"
-            step = {"method_id": method["method_id"], "role": "splitter", "params": params}
+            step = {"class": f"n4m:{method['method_id']}", "params": params}
             data = fixture()
             data["origin_ids"], data["fold_ids"] = ids, [None] * rows
             data["dataset"].update(
@@ -465,12 +336,12 @@ class NativePipelineTest(unittest.TestCase):
                 sample_ids=ids, array={"dtype": "float64", "shape": [rows, 5], "values": x.tolist()}
             )
             if grouped:
-                step["fit_inputs"] = {"groups": {"relations": True}}
+                step["params"] = {**params, "fit_inputs": {"groups": {"relations": True}}}
                 data["dataset"]["groups"] = {
                     "dtype": "<U2", "shape": [rows], "values": [f"g{group}" for group in groups]
                 }
             with self.subTest(method["method_id"]):
-                fitted = run_pipeline(data, {"steps": [step, *recipe()["steps"]], "candidates": [{}]})
+                fitted = run_pipeline(data, [{"split": step}, *recipe()])
                 direct = roles.method_class(method["method_id"])(**params)
                 target = y if method["inputs"]["y"] != "none" else None
                 expected = [

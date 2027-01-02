@@ -190,24 +190,8 @@ fn a_unit_with_several_rows_counts_once_in_the_fits_the_scores_and_the_choice() 
     let folder = tempfile::tempdir().unwrap();
     crate::results::save_run(&run, folder.path().join("run")).unwrap();
 
-    // A list of steps gives the same model.
-    let step = json!({"method_id": "models.regularized.weighted_pls", "role": "regressor", "params": {
-        "n_components": 1, "center_x": centred, "center_y": centred, "scale_x": false, "scale_y": false}});
-    let record = json!({"dataset": data(), "pipeline": {"steps": [step], "candidates": [{}]}});
-    let run = crate::pipeline_workflow::run(&record, "spectra", &library(), "steps").unwrap();
-    let average = &run["training_outcome"]["oof_averages"][0]["predictions"];
-    for (at, unit) in average["unit_ids"].as_array().unwrap().iter().enumerate() {
-        close(&average["values"][at][0], predicted[row_of(&unit["id"])]);
-    }
-    let reports = run["training_outcome"]["score_set"]["reports"].as_array();
-    let mut reports = reports.unwrap().iter();
-    let report = reports.find(|one| one["level"] == "group" && one["fold_id"] == "avg");
-    close(
-        &report.unwrap()["metrics"]["rmse"],
-        scores[usize::from(centred)],
-    );
-
-    // The recipe learns again from other rows, with units or without them.
+    // A recipe without a choice learns again from other rows, with units or without them.
+    let run = run_with(json!([model(json!(centred))]), &data(), json!({})).unwrap();
     let mut alone = data();
     let fields = alone["dataset"].as_object_mut().unwrap();
     fields.retain(|name, _| name != "independent_unit_ids" && name != "repetition_ids");
@@ -277,11 +261,6 @@ fn a_step_that_takes_no_weights_is_refused_by_its_name() {
     let mut weighted = model(json!(true));
     weighted["model"]["params"]["fit_inputs"] = json!({"sample_weight": {"metadata": "w"}});
     refused(json!([weighted]), &["remove `sample_weight`"]);
-    let steps = json!([{"method_id": "models.regularized.ridge", "role": "regressor"}]);
-    let record = json!({"dataset": data(), "pipeline": {"steps": steps, "candidates": [{}]}});
-    let error = crate::pipeline_workflow::run(&record, "spectra", &library(), "steps").unwrap_err();
-    assert!(error.to_string().contains(choices[0]), "{error}");
-
     // `aggregate` learns from every row, and adds the scores by unit.
     let run = run_with(json!([ridge]), &data(), json!({"aggregate": {}})).unwrap();
     assert!(run["results"]["manifest"]["independent_units"].is_null());

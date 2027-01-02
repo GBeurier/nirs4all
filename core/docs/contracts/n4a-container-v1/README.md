@@ -48,8 +48,7 @@ can be inspected and copied. Inspection reports verified storage and unverified
 semantics, regardless of producer owner strings. Core calls no owner serializer,
 JSON payload parser, model loader, callback, fitting or numerical code.
 Payload binary, uint64/decimal JSON tokens and Unicode text retain their exact
-bytes. Old JSON or ZIP container manifests and future versions are refused;
-there is no historical reader dispatch in this API.
+bytes. Any other container format or version is refused.
 
 `open_owned_n4a_bytes` uses the same validation path and retains the supplied
 `Box<[u8]>` allocation in `OwnedN4a`. Its immutable views borrow that handle;
@@ -112,8 +111,7 @@ The canonical writer emits the deterministic DOS timestamp
 `1980-01-01 00:00:00` (time `0`, date `0x0021`) in every local and central header,
 including the manifest. Timestamp selection is independent of UTF-8 flags.
 Canonical readers require this exact time/date on every local and central
-header, in addition to checking their agreement. Interim wrappers retain their
-historical zero time/date fields for byte parity until atomic removal.
+header, in addition to checking their agreement.
 The first local header starts at 0; all local records are contiguous; the
 central directory immediately follows the final payload; EOCD ends the file.
 Prefixes, gaps, comments and trailers are refused. ZIP version-needed is 10
@@ -163,19 +161,9 @@ scanner is not recursive, and the typed schema is closed, so an unknown field
 refuses before its value is decoded. The four container discriminator fields
 (schema, schema version, minimum reader version, physical profile) are probed
 first, but only after canonical physical and CRC guards have passed.
-`UnsupportedFormat` is reachable only at that stage: a stored legacy-shaped ZIP
-with a valid physical shape can return it, while compressed legacy ZIPs
-and raw JSON return `Physical` before their claimed format is considered. Core
-does not inflate a compressed archive to identify it. Once the probe is reached,
-unsupported old/future headers return `UnsupportedFormat` even when they carry
-extra fields or historical zero dates. Hosts must not route migration solely by
-error category. Refusal never activates a legacy decoder or migration fallback.
-Only timestamp admission is deferred
-for this refusal ordering; canonical path/UTF-8/layout/header-consistency and CRC
-checks stay in force. A current V1 header must then pass strict epoch
-timestamp admission and the full typed closed manifest contract. Unknown fields
-under a supported header return `Manifest`. There is no historical decoder,
-dispatch, permissive profile fallback or scientific payload interpretation.
+A file with another format or version returns `UnsupportedFormat`, and one with an unknown field
+returns `Manifest`. A compressed ZIP or a plain JSON file returns `Physical`: Core does not inflate
+it to see what it is.
 
 Paths are NFC, relative, case-sensitive UTF-8 identifiers. Empty, dot and
 dot-dot segments, slash-absolute paths, drive prefixes in any segment,
@@ -259,46 +247,3 @@ compute residuals or metrics, reinterpret coefficients, or add identity
 algorithms. Storage-only synthetic hostile-byte tests have no executable-model
 claim. Owner fixture qualification is tracked separately with actual producer
 and runtime identities; unavailable owners remain unverified.
-
-Historical wrappers retain their 256-entry, flag-0 behavior and inherited
-on-disk guard in this batch. Canonical host exports, product cutover and old
-reader deletion belong to later reviewed work.
-
-## Compile and qualification evidence
-
-The tracked WASM-native crate unconditionally includes the same `n4a.rs` Rust
-module and shared neutral codec. A `wasm32-unknown-unknown` target check therefore
-compiles canonical transport on a 32-bit target. This is Rust compile wiring;
-it adds no wasm-bindgen or JavaScript canonical host exports by itself. Earlier target
-checks covered only the shared codec and old V2 bridge and did not compile
-`n4a.rs`; their retained receipts must be read with that scope.
-
-The retained Opus adversarial evidence separately records actual Rust 1.96
-WASI 32-bit execution. That runtime proof is distinct from the tracked
-`wasm32-unknown-unknown` compile and from the native scientific qualification described below.
-The Node 22 WASI 128 MiB benchmark host segfault is a host benchmark limitation;
-Node 24 completed it. It is not an observed transport correctness failure.
-No large benchmark rerun is claimed. Current frozen-source joint scientific
-execution passed in immutable workspace receipt
-`_implementation/2026-11-03-ecosystem-consolidation/phase2a-c-qualification/runs/final-cohort-03/receipt.json`;
-final joint Core/DAG adversarial review remains pending. The published corpus
-pins exact producer container lengths/SHAs and original owner raw bytes; its
-provenance points to the actual Rust 1.88 producer and fresh OS-process replay.
-Run02 uses the frozen DAG D1/D2/D3 guards and validates every known embedded DAG
-facet in both producer and reader; all six complete containers and owner raw
-members were separately compared byte-identical to preserved Run01 output.
-Actual Cargo patches select local Core 0.4.7 and DAG `dag-ml`/`dag-ml-core`/
-`dag-ml-results` 0.3.44 only. IO 0.2.14, DMD 0.2.16, Formats 0.2.14 and n4m Rust
-0.4.1 resolve to locked registry packages. The selected native C++ Methods
-library is ABI 2.20, SHA-256
-`05ae1a2e82491439f0e71ada0ea500ed79d03af227a11c4a2dbb317a99558529`.
-The run's resolved owner source inventory and archived inputs record actual
-linked sources; local sibling HEADs alone do not establish compiled provenance.
-
-Replay is in-sample native state roundtrip with targets absent, not independent
-test/generalization evidence. Dataset byte identity and unverified
-`dataset_of`/`evaluates` remain explicit. The six Python stdlib ZIP/schema/date
-checks do not establish canonical Python/WASM/R/MATLAB host-facade execution,
-SDK/Python full pipeline or full cross-language pipeline parity. Those host
-facades remain unsupported until B; compilation and scratch WASI transport
-execution are distinct from the actual native replay qualification.

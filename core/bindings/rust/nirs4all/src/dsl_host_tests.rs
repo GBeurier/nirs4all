@@ -102,7 +102,7 @@ fn operator(name: &str) -> Option<Value> {
         "lib.Net" => {
             return Some(json!({
                 "roles": ["regressor", "classifier"],
-                "capabilities": ["open_params", "watched_training"], "inputs": {"y": "required"},
+                "capabilities": ["open_params", "reads_views", "watched_training"], "inputs": {"y": "required"},
             }))
         }
         "lib.Halves" => ("splitter", json!([]), json!({"x": "none", "y": "optional"})),
@@ -215,6 +215,7 @@ impl Toy {
             asked: 2,
             found: 1,
         });
+        answer.note = (!call.rows.views.is_empty()).then(|| "Net reads views.".into());
         let mut models = self.models.lock().unwrap();
         // A handle stays unique after a release.
         let handle = self.calls.lock().unwrap().len() as u64;
@@ -442,7 +443,7 @@ fn hosted(toy: &Arc<Toy>, dsl: Value, data: &Value, extra: Value) -> Result<Valu
 
 /// Predict one new row with the model of the refit.
 fn later(toys: &[&Arc<Toy>], record: &Value) -> Result<f64, String> {
-    let stored = crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string());
+    let stored = crate::native_pipeline_contract::read_pipeline(&record.to_string());
     let request = json!({"model": stored.unwrap(), "sample_ids": ["new"],
         "x": [[1., 2., 3., 4., 5., 6., 7.]]});
     let answer = with_toys(toys, || {
@@ -1764,7 +1765,7 @@ fn a_host_step_reads_each_source_alone() {
 }
 
 /// The table after `merge: all`: the columns of each branch in the written order, then the
-/// predictions in the same order. The models of published 1.10.0 read them so.
+/// predictions in the same order.
 #[test]
 fn merge_all_keeps_the_written_order_of_the_branches() {
     if !crate::methods::test_runtime::available() {
@@ -1901,6 +1902,70 @@ fn a_merge_stacks_or_chooses_the_sources() {
     assert!(
         native.message.contains("an array of 2 x 3 values"),
         "{native}"
+    );
+}
+
+/// The views of `feature_augmentation` reach the fit of a network with their widths, source by
+/// source. The columns that a merge or `concat_transform` joins are one view.
+#[test]
+fn a_network_receives_the_widths_of_the_views_of_each_source() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let (one, two) = (data(), two_sources(0..3, 3..7));
+    let (snv, center) = (json!({"class": SNV}), json!({"class": CENTER}));
+    let views = |action| json!({"feature_augmentation": [snv, center], "action": action});
+    let join = json!({"concat_transform": [snv, center]});
+    let merge = json!({"merge": {"sources": "concat"}});
+    let branch = json!({"branch": [[snv], [center]]});
+    for (data, steps, widths) in [
+        (&one, json!([views("extend")]), json!([[7, 7, 7]])),
+        (&one, json!([views("extend"), center]), json!([[7, 7, 7]])),
+        (&one, json!([views("replace")]), json!([[7, 7]])),
+        (&one, json!([views("extend"), join]), json!([[14, 14, 14]])),
+        (
+            &two,
+            json!([views("extend")]),
+            json!([[3, 3, 3], [4, 4, 4]]),
+        ),
+        (&two, json!([views("extend"), views("add")]), {
+            json!([[3, 3, 3, 3, 3, 3, 3, 3, 3], [4, 4, 4, 4, 4, 4, 4, 4, 4]])
+        }),
+        (&two, json!([merge, views("extend")]), json!([[7, 7, 7]])),
+        (&one, json!([join]), Value::Null),
+        (&one, json!([branch, {"merge": "features"}]), Value::Null),
+        (&two, json!([]), Value::Null),
+        (&two, json!([merge]), Value::Null),
+    ] {
+        let host = toy("toy");
+        let mut dsl = steps.as_array().unwrap().clone();
+        dsl.push(json!({"model": "toy:lib.Net"}));
+        let record = json!({"dataset": data,
+            "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl}});
+        let run = || crate::pipeline_workflow::run(&record, "", &library(), "host-views");
+        let record = with_toys(&[&host], run).unwrap();
+        let fits = calls(&host, "fit").into_iter();
+        let fits = Vec::from_iter(fits.filter(|call| call["operator"] == "lib.Net"));
+        assert_eq!(fits.len(), 4, "the folds and the refit");
+        for fit in fits {
+            assert_eq!(fit["rows"]["views"], widths, "{steps}");
+        }
+        let said = warnings(&record)
+            .iter()
+            .filter(|text| *text == "Net reads views.")
+            .count();
+        assert_eq!(said, usize::from(!widths.is_null()), "{steps}");
+    }
+}
+
+/// A model of numbers has no layout to choose.
+#[test]
+fn only_a_network_reads_another_layout_than_a_table() {
+    let model = |class: &str| json!([{"model": class, "force_layout": "3d"}]);
+    let refused = hosted(&toy("toy"), model("toy:lib.Line"), &data(), json!({})).unwrap_err();
+    assert!(
+        refused.contains("`force_layout: \"3d\"` is for a network"),
+        "{refused}"
     );
 }
 

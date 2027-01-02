@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::archive_storage::ArchiveStoreError;
+use crate::n4a::N4aError;
 
 const MANIFEST: &str = "manifest.json";
 
@@ -18,20 +18,12 @@ const JSON_NODE_BYTES: usize = 32;
 /// input and also stands for the size of the decoded document.
 pub(crate) fn scan_json_structure_charged(
     bytes: &[u8],
-    max_nesting: usize,
     charge: &mut dyn FnMut(usize) -> bool,
-) -> Result<(), ArchiveStoreError> {
+) -> Result<(), N4aError> {
     let mut at = 0;
     let mut frames = Vec::new();
     let mut root_complete = false;
-    scan_json_value_iterative(
-        bytes,
-        &mut at,
-        &mut frames,
-        &mut root_complete,
-        max_nesting,
-        charge,
-    )?;
+    scan_json_value_iterative(bytes, &mut at, &mut frames, &mut root_complete, charge)?;
     while !root_complete {
         let frame = frames
             .pop()
@@ -74,7 +66,6 @@ pub(crate) fn scan_json_structure_charged(
                         &mut at,
                         &mut frames,
                         &mut root_complete,
-                        max_nesting,
                         charge,
                     )?;
                 }
@@ -110,7 +101,6 @@ pub(crate) fn scan_json_structure_charged(
                             &mut at,
                             &mut frames,
                             &mut root_complete,
-                            max_nesting,
                             charge,
                         )?;
                     }
@@ -170,31 +160,22 @@ fn scan_json_value_iterative(
     at: &mut usize,
     frames: &mut Vec<JsonScanFrame>,
     root_complete: &mut bool,
-    max_nesting: usize,
     charge: &mut dyn FnMut(usize) -> bool,
-) -> Result<(), ArchiveStoreError> {
+) -> Result<(), N4aError> {
     skip_json_whitespace(bytes, at);
     match bytes.get(*at) {
         Some(b'{') => {
             charge_json_node(charge, 0)?;
-            push_json_frame(
-                frames,
-                JsonScanFrame::Object {
-                    keys: BTreeSet::new(),
-                    state: JsonObjectState::KeyOrEnd,
-                },
-                max_nesting,
-            )?;
+            frames.push(JsonScanFrame::Object {
+                keys: BTreeSet::new(),
+                state: JsonObjectState::KeyOrEnd,
+            });
             *at += 1;
             Ok(())
         }
         Some(b'[') => {
             charge_json_node(charge, 0)?;
-            push_json_frame(
-                frames,
-                JsonScanFrame::Array(JsonArrayState::ValueOrEnd),
-                max_nesting,
-            )?;
+            frames.push(JsonScanFrame::Array(JsonArrayState::ValueOrEnd));
             *at += 1;
             Ok(())
         }
@@ -221,29 +202,17 @@ fn scan_json_value_iterative(
 fn charge_json_node(
     charge: &mut dyn FnMut(usize) -> bool,
     token_bytes: usize,
-) -> Result<(), ArchiveStoreError> {
+) -> Result<(), N4aError> {
     if !charge(JSON_NODE_BYTES.saturating_add(token_bytes)) {
         return refuse("JSON working memory budget refused the document");
     }
     Ok(())
 }
 
-fn push_json_frame(
-    frames: &mut Vec<JsonScanFrame>,
-    frame: JsonScanFrame,
-    max_nesting: usize,
-) -> Result<(), ArchiveStoreError> {
-    if frames.len() >= max_nesting {
-        return refuse("manifest nesting exceeds the V2 structural limit");
-    }
-    frames.push(frame);
-    Ok(())
-}
-
 fn complete_scanned_json_value(
     frames: &mut [JsonScanFrame],
     root_complete: &mut bool,
-) -> Result<(), ArchiveStoreError> {
+) -> Result<(), N4aError> {
     let Some(parent) = frames.last_mut() else {
         *root_complete = true;
         return Ok(());
@@ -261,7 +230,7 @@ fn complete_scanned_json_value(
     }
 }
 
-fn scan_json_string(bytes: &[u8], at: &mut usize) -> Result<(usize, usize), ArchiveStoreError> {
+fn scan_json_string(bytes: &[u8], at: &mut usize) -> Result<(usize, usize), N4aError> {
     let start = *at;
     *at += 1;
     loop {
@@ -341,7 +310,7 @@ fn valid_json_atom(token: &[u8]) -> bool {
 }
 
 /// Refuse every path shape unsafe for any archive family, independent of length.
-pub(crate) fn path_shape_ok(path: &str) -> Result<(), ArchiveStoreError> {
+pub(crate) fn path_shape_ok(path: &str) -> Result<(), N4aError> {
     if path.is_empty()
         || path == MANIFEST
         || path.starts_with('/')
@@ -360,29 +329,26 @@ pub(crate) fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn refuse<T>(detail: &str) -> Result<T, ArchiveStoreError> {
+fn refuse<T>(detail: &str) -> Result<T, N4aError> {
     Err(fmt_err(detail))
 }
-fn fmt_err(detail: &str) -> ArchiveStoreError {
-    ArchiveStoreError::Format(format!("archive V2 format refusal: {detail}"))
+fn fmt_err(detail: &str) -> N4aError {
+    N4aError::Physical(detail.into())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn neutral_manifest_preflight_retains_duplicate_and_depth_guards() {
+    fn the_scan_charges_each_node_and_refuses_a_repeated_key() {
         let mut charged = 0;
-        assert!(
-            scan_json_structure_charged(br#"{"a":[0]}"#, 2, &mut |bytes| {
-                charged += bytes;
-                true
-            })
-            .is_ok()
-        );
+        assert!(scan_json_structure_charged(br#"{"a":[0]}"#, &mut |bytes| {
+            charged += bytes;
+            true
+        })
+        .is_ok());
         assert!(charged > 0);
-        assert!(scan_json_structure_charged(br#"{"a":[[0]]}"#, 2, &mut |_| true).is_err());
-        assert!(scan_json_structure_charged(br#"{"a":0,"\u0061":1}"#, 2, &mut |_| true).is_err());
-        assert!(scan_json_structure_charged(b"{}", usize::MAX, &mut |_| false).is_err());
+        assert!(scan_json_structure_charged(br#"{"a":0,"\u0061":1}"#, &mut |_| true).is_err());
+        assert!(scan_json_structure_charged(b"{}", &mut |_| false).is_err());
     }
 }

@@ -5,7 +5,7 @@ use super::*;
 use crate::methods::{
     configure_methods_runtime_for_source, MethodsCohort, MethodsPredictor, MethodsRuntime,
 };
-use crate::native_methods_replay::{matrix_cohort, MatrixRows};
+use crate::methods_library::{matrix_cohort, MatrixRows};
 use dag_ml_core::{PredictorAnswer, RunId, TrainingReplayOutcome};
 
 /// A stored model whose record was validated, and whose fitted states are loaded.

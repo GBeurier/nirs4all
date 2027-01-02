@@ -179,51 +179,6 @@ fn opaque_entrypoint_grants_no_operation() {
     );
 }
 
-/// The public CLI refuses prediction on the opaque host entrypoint with the OWNER
-/// refusal. The Methods library is a deliberately missing sentinel, so reaching
-/// the runtime would surface a different error and fail this test.
-#[test]
-fn cli_predict_on_the_opaque_entrypoint_is_an_owner_refusal_not_a_runtime_error() {
-    let work = tempfile::tempdir().unwrap();
-    let (bytes, _) = write_fixture();
-    let archive = work.path().join("host.n4a");
-    std::fs::write(&archive, &bytes).unwrap();
-    let sentinel = "/missing/n4a-exchange/libn4m.so";
-    let message = run(&[
-        "n4a-predict",
-        "--archive",
-        s(&archive),
-        "--expected-archive-sha256",
-        &sha(&bytes),
-        "--entrypoint",
-        "host-predict",
-        "--source-id",
-        "source",
-        "--partition",
-        "test",
-        "--request-id",
-        "opaque-request",
-        "--run-id",
-        "opaque-run",
-        "--methods-library",
-        sentinel,
-        "--methods-library-sha256",
-        &"0".repeat(64),
-        "--output",
-        s(&work.path().join("predict.json")),
-    ])
-    .expect_err("an opaque host entrypoint must be refused");
-    assert!(
-        message.contains("owner content for `model` is unresolved"),
-        "expected the owner refusal, got: {message}"
-    );
-    assert!(
-        !message.contains("Methods owner runtime is unavailable") && !message.contains(sentinel),
-        "the refusal must precede the Methods runtime, got: {message}"
-    );
-    assert!(!work.path().join("predict.json").exists());
-}
-
 #[test]
 fn update_creates_a_new_container_and_never_touches_the_base() {
     let (base_bytes, files) = write_fixture();

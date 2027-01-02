@@ -1,6 +1,0 @@
-# A recipe file without a model.
-pipeline:
-  - class: nirs4all.operators.splitters.KennardStoneSplitter
-    params:
-      test_size: 0.3
-  - class: nirs4all.operators.transforms.StandardNormalVariate

@@ -7,15 +7,42 @@ pub fn n4m_role_method_id(class_name: &str) -> Option<&str> {
     class_name.strip_prefix(N4M_ROLE_PREFIX)
 }
 
+// A Value alone cannot distinguish competing split parameters or dataset
+// fields. Check the original JSON once at the native transport boundary.
+pub(crate) fn check_json_keys(input: &str) -> Result<(), String> {
+    crate::archive_codec::scan_json_structure_charged(input.as_bytes(), &mut |_| true).map_err(
+        |error| {
+            error
+                .to_string()
+                .replacen("manifest", "portable document", 1)
+        },
+    )
+}
+
+/// The source of a recipe, before a run resolves its operators.
+pub fn decode_definition(input: &str) -> Result<Value, String> {
+    match serde_json::from_str(input) {
+        Ok(value) => {
+            check_json_keys(input)?;
+            Ok(value)
+        }
+        Err(_) => serde_yaml::from_str::<serde_yaml::Value>(input)
+            .map_err(|e| e.to_string())
+            .and_then(|mut v| {
+                v.apply_merge().map_err(|e| e.to_string())?;
+                serde_json::to_value(v).map_err(|e| e.to_string())
+            }),
+    }
+}
+
 pub(crate) fn read(
     input: &str,
     resolve: impl Fn(&str) -> Result<(), String>,
 ) -> Result<(Value, Value), String> {
-    let source = crate::portable_execution::decode_definition(input)?;
+    let source = decode_definition(input)?;
     let mut value = root(&source).clone();
     normalize_pipeline_root(&mut value)?;
-    crate::methods_contracts::portable_seed(value.as_object().unwrap())
-        .map_err(|e| e.to_string())?;
+    portable_seed(value.as_object().unwrap()).map_err(|e| e.to_string())?;
     let pipeline = &mut value["pipeline"];
     if !pipeline.is_array() {
         return Err(
@@ -29,6 +56,14 @@ pub(crate) fn read(
         }
     }
     Ok((source, value))
+}
+
+fn portable_seed(root: &serde_json::Map<String, Value>) -> Result<Option<u64>, String> {
+    let seed = root.get("random_state").map(|seed| {
+        let whole = seed.as_u64();
+        whole.ok_or_else(|| "random_state: nonnegative integer required".to_string())
+    });
+    seed.transpose()
 }
 
 fn root(mut value: &Value) -> &Value {
@@ -107,7 +142,7 @@ mod tests {
     fn portable_source_keeps_comments_and_root_controls() {
         let steps = serde_json::json!([
             {"_comment": "Keep this position"},
-            {"class": "n4m.SNV", "params": {"with_std": false, "ddof": 3}},
+            {"class": "n4m:preprocessing.scatter.snv", "params": {"with_std": false, "ddof": 3}},
             {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"scale": false, "n_components": 5}},
              "param": "n_components", "_range_": [1, 3, 1]}
         ]);
@@ -132,12 +167,15 @@ mod tests {
             assert!(read(&format!(r#"{{"pipeline":[],"random_state":{seed}}}"#)).is_err());
         }
         let (source, view) =
-            read(r#"{"dsl":{"random_state":7,"steps":[{"_comment":"x"},{"class":"n4m.Ridge"}]}}"#)
+            read(r#"{"dsl":{"random_state":7,"steps":[{"_comment":"x"},{"class":"n4m:models.regularized.ridge"}]}}"#)
                 .unwrap();
         assert_eq!(source["dsl"]["steps"].as_array().unwrap().len(), 2);
         assert_eq!(view["pipeline"].as_array().unwrap().len(), 1);
         assert_eq!(view["random_state"], 7);
-        assert_eq!(portable_class_names(&source), ["n4m.Ridge"]);
+        assert_eq!(
+            portable_class_names(&source),
+            ["n4m:models.regularized.ridge"]
+        );
         assert!(
             read(r#"{"pipeline":[{"params":{"test_size":0,"test_\u0073ize":0.25}}]}"#).is_err()
         );

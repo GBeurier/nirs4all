@@ -1,0 +1,33 @@
+schema: nirs4all.test-scenario.v0
+id: native.branch.shared_steps
+title: "The steps and the two models after a branch run on each of its lists"
+families: [T02, T07]
+origin:
+  kind: new
+  ref: "tools/derive_composition_scenarios.py"
+route: native
+data: data/native_spectra_40x28.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - branch:
+        snv: [{class: "n4m:preprocessing.scatter.snv"}]
+        msc: [{class: "n4m:preprocessing.scatter.msc"}]
+    - {class: "n4m:preprocessing.baselines.detrend", params: {polyorder: 1}}
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 0.1, scale_x: false}}}
+    - {class: "n4m:preprocessing.derivatives.first_derivative", params: {delta: 1.0, edge_order: 2}}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}}
+expect:
+  outcome: run
+  anchor: anchors/native.branch.shared_steps.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

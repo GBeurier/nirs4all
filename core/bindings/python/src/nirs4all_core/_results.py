@@ -1,8 +1,7 @@
 """Persist and query a native DAG result with an optional Core model archive.
 
 The experiment directory is an index over two distinct native products: a
-dag-ml results V2 directory and, when available, a Core Archive V2 model.
-Neither a checkpoint nor a legacy SDK workspace is interpreted here.
+directory of DAG-ML results and, when available, the `.n4a` file of the model.
 """
 
 from __future__ import annotations

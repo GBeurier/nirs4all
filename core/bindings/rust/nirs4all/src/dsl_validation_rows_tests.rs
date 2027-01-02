@@ -829,8 +829,14 @@ fn transformations_show_held_rows_and_bands_after_fitting_on_train() {
     let source = &mut data["dataset"]["sources"][0];
     source["axis_coordinates"]["wavelength"] = bands.clone();
     source["axis_units"]["wavelength"] = json!("nm");
-    let scale = json!({"method_id":"preprocessing.scaling.standard_scale", "role":"transformer"});
-    let made = run_steps(json!([scale]), json!([{}]), &data);
+    let chart = json!([{"class": SCALE}, "chart_2d"]);
+    let made = run_with(chart, &data, json!({"charts": true})).unwrap();
+    assert_eq!(
+        made["charts"][0]["keyword"], "chart_2d",
+        "{}",
+        made["notices"]
+    );
+    assert!(made.get("results").is_none());
     let block = made["blocks"].as_array().unwrap().last().unwrap();
     assert_eq!(block["sample_ids"].as_array().unwrap().len(), TRAIN.len());
     let held = &block["held_out"];
@@ -849,7 +855,7 @@ fn transformations_show_held_rows_and_bands_after_fitting_on_train() {
     assert_eq!(block["unit"], "nm");
     data["dataset"]["y"] = Value::Null;
     data["dataset"]["partitions"]["values"][1] = json!("predict");
-    let other = run_steps(json!([scale]), json!([{}]), &data);
+    let other = run(json!([{"class": SCALE}]), &data).unwrap();
     assert_eq!(other["blocks"].as_array().unwrap().last().unwrap(), block);
 }
 
@@ -878,11 +884,10 @@ fn fold_chart_previews_fixed_native_steps() {
         return;
     }
     let data = mixed(None, Some("test"));
-    let steps = json!([{"method_id":"splitters.spxy_fold","role":"splitter","params":{"n_splits":3}},
-                       {"method_id":"models.regularized.ridge","role":"regressor"}]);
-    let pipeline = json!({"steps":steps,"candidates":[{}]});
+    let pipeline = json!([{"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}}},
+                          {"model": {"class": RIDGE}}]);
     let preview = json!({"chart":"folds", "dataset":data, "options":{"pipeline":pipeline}});
     let chart = crate::charts::describe(&serde_json::from_value(preview).unwrap()).unwrap();
-    let trained = run_steps(steps, json!([{}]), &data);
+    let trained = run(pipeline, &data).unwrap();
     assert_eq!(chart.folds, shown_folds(&trained));
 }

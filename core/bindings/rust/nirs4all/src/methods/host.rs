@@ -29,6 +29,13 @@ pub const HOST_ESTIMATOR_ARTIFACT_KIND: &str = "host_estimator";
 /// An operator whose training is watched by some of its rows.
 pub(crate) const WATCHED_TRAINING: &str = "watched_training";
 pub(crate) const LABELLED_ROWS: &str = "labelled_rows";
+/// An operator that can read each view of `feature_augmentation` as one channel.
+pub(crate) const READS_VIEWS: &str = "reads_views";
+/// An operator that was trained before the run, and that no fit trains again.
+pub(crate) const TRAINED: &str = "trained";
+/// The class that every host gives to these operators. Its parameter `name` is the one of the file,
+/// which the results show.
+pub(crate) const TRAINED_OPERATOR: &str = "TrainedOperator";
 /// `kind` of a host operator beside the methods of Methods.
 pub(crate) const HOST_METHOD_KIND: &str = "host";
 /// Seed of the run, that Core writes for a host splitter.
@@ -62,6 +69,8 @@ pub enum HostAction {
     Explain,
     /// Answers `handle`, and `classes` for a classifier. With a `state`, only for an operator
     /// with the capability `warm_start`: the fit starts from the weights of this fitted model.
+    /// An operator with the capability `trained` learns nothing: it checks that it can read these
+    /// rows. Its `state`, when there is one, is the operator itself, as `Export` gave it.
     /// A transformer that gives the rows of its own fit another form than `Transform`, as one
     /// that learns from the target and leaves each row out of its own code, also answers these
     /// rows as a block.
@@ -138,6 +147,10 @@ pub struct HostRows<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub numbered_rows: bool,
     pub target_names: &'a [String],
+    /// For a classifier whose classes have names: for each target, the name of the class 0, of the
+    /// class 1...
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub class_names: Vec<&'a [String]>,
     pub groups: Option<Vec<i64>>,
     /// The groups under the names of the dataset: for a fit, and for an operator with `labelled_rows`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -150,6 +163,10 @@ pub struct HostRows<'a> {
     /// capability `reads_sources` and for a source that is not a row of numbers.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<HostSource<'a>>,
+    /// For the fit of an operator with `reads_views`, when `feature_augmentation` made views: for
+    /// each source, the numbers of columns of its views, in the order of the columns of `x`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<Vec<usize>>,
     /// The positions of the rows that watch the training and teach nothing, for an operator
     /// with `watched_training`. None: every row trains the model.
     pub watch: Option<Vec<usize>>,
@@ -198,6 +215,8 @@ pub struct HostAnswer {
     pub seeded: Vec<String>,
     /// For the `Fit` of a model of components, when its rows have fewer than it was asked for.
     pub components: Option<FewerComponents>,
+    /// What the user must know of this fit. The run says each text once.
+    pub note: Option<String>,
     /// Rows and columns of the block, when it holds numbers.
     pub shape: Option<[usize; 2]>,
     /// Block of numbers.
@@ -252,7 +271,9 @@ pub struct HostOperator {
     /// `validation_split` and `patience`, and the default of the parameter `validation_split`
     /// is the part of a fit without them. `reads_sources`: the operator takes each source
     /// apart, in the form that it has. `stateless`: a fit learns nothing from the rows.
+    /// `trained`: the operator was trained before the run, and its fits learn nothing.
     /// `labelled_rows`: the transforms or the predictions read the groups or the metadata of their rows.
+    /// `reads_views`: a fit receives the widths of the views that `feature_augmentation` made.
     #[serde(default)]
     pub capabilities: BTreeSet<String>,
     /// `required`, `optional` or `none`, for `x`, `y`, `sample_weight`, `groups` and
@@ -413,7 +434,12 @@ pub(crate) struct HostSession {
     /// Seed of the run, and whether the user gave it.
     pub(crate) run_seed: OnceLock<(u64, bool)>,
     seeds: Mutex<BTreeSet<ReceivedSeed>>,
+    trained: TrainedOperators,
 }
+
+/// The operators with the capability `trained` of a stored model, for its training on other rows:
+/// the reference, the parameters and the state of each one.
+type TrainedOperators = Arc<Mutex<Vec<(String, BTreeMap<String, Value>, StateBytes)>>>;
 
 impl HostSession {
     fn new(caller: Option<String>, hosts: Hosts) -> Arc<Self> {
@@ -422,6 +448,7 @@ impl HostSession {
             hosts,
             run_seed: OnceLock::new(),
             seeds: Mutex::default(),
+            trained: TrainedOperators::default(),
         })
     }
 
@@ -446,8 +473,10 @@ impl HostSession {
         let known = hosts.iter().find(|host| host.language() == language);
         #[cfg(not(target_arch = "wasm32"))]
         if known.is_none() {
-            let program = super::host_process::HostProgram::of_environment(language)?;
-            let program: Arc<dyn Host> = Arc::new(program);
+            let program: Arc<dyn Host> = match language {
+                super::file_host::LANGUAGE => Arc::new(super::file_host::FileHost::default()),
+                _ => Arc::new(super::host_process::HostProgram::of_environment(language)?),
+            };
             let mut hosts = hosts;
             hosts.push(Arc::clone(&program));
             return Some(program);
@@ -495,8 +524,21 @@ impl HostSession {
 
     /// Why no host runs this reference.
     pub(crate) fn refusal(&self, reference: &str) -> String {
+        #[cfg(not(target_arch = "wasm32"))]
+        let advice = super::host_process::advice;
+        #[cfg(target_arch = "wasm32")]
+        let advice = |language: &str| format!("a web page starts no program of `{language}`");
         let Some(language) = language(reference).or(self.caller.as_deref()) else {
-            return "this session has no host for the operators of another library: write its language before its name, as in `python:sklearn.linear_model.Ridge`".into();
+            // A name of R has the package before `::`.
+            let language = if reference.contains("::") {
+                "r"
+            } else {
+                "python"
+            };
+            return format!(
+                "this session has no host for the operators of another library: write its language before its name, as in `{language}:{reference}`, and {}",
+                advice(language)
+            );
         };
         if self.host(&format!("{language}:")).is_some() {
             return format!(
@@ -509,12 +551,9 @@ impl HostSession {
         if !hosts.is_empty() {
             hosts.insert_str(0, ", only ");
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        let advice = super::host_process::advice(language);
-        #[cfg(target_arch = "wasm32")]
-        let advice = "a web page starts no other program";
         format!(
-            "needs a `{language}` host: this session has no host of its language{hosts}: {advice}"
+            "needs a `{language}` host: this session has no host of its language{hosts}: {}",
+            advice(language)
         )
     }
 
@@ -530,7 +569,37 @@ impl HostSession {
 
     /// Run a part of this session on these hosts, with its own seeds.
     pub(crate) fn with<T>(&self, hosts: Hosts, run: impl FnOnce() -> T) -> T {
-        during(Self::new(self.caller.clone(), hosts), run)
+        let part = Self {
+            caller: self.caller.clone(),
+            hosts,
+            run_seed: OnceLock::new(),
+            seeds: Mutex::default(),
+            trained: Arc::clone(&self.trained),
+        };
+        during(Arc::new(part), run)
+    }
+
+    /// Keep the state of a stored operator, for the fits that name it again.
+    pub(crate) fn keep_trained(
+        &self,
+        reference: &str,
+        params: &BTreeMap<String, Value>,
+        state: &StateBytes,
+    ) {
+        let mut trained = self.trained.lock().unwrap_or_else(PoisonError::into_inner);
+        trained.push((reference.into(), host_params(params), state.clone()));
+    }
+
+    /// The stored state of this operator. `params` are those of [`host_params`].
+    pub(crate) fn trained(
+        &self,
+        reference: &str,
+        params: &BTreeMap<String, Value>,
+    ) -> Option<StateBytes> {
+        let trained = self.trained.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut trained = trained.iter();
+        let same = trained.find(|(id, own, _)| id == reference && own == params);
+        same.map(|(_, _, state)| state.clone())
     }
 
     pub(crate) fn note_seed(&self, seed: ReceivedSeed) {
@@ -685,6 +754,13 @@ pub(crate) fn operator_params(params: &BTreeMap<String, Value>) -> BTreeMap<Stri
         params.remove(reserved);
     }
     params.retain(|_, value| *value != not_given());
+    params
+}
+
+/// The same without the seed that Core writes beside them.
+fn host_params(params: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+    let mut params = operator_params(params);
+    params.remove(HOST_SEED_PARAM);
     params
 }
 

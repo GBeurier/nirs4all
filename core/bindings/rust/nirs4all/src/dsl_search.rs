@@ -2,7 +2,7 @@
 //! trials. This module gives it the Methods optimiser, or the one of a host, and the
 //! controllers.
 use super::*;
-use crate::methods::controllers::hpo::{create_options, create_space};
+use crate::methods::controllers::optimizer::{create_options, create_space};
 use crate::methods::host::{self, HostAction, HostCall, HostRows, HostTask};
 use crate::methods_contracts::{N4mManifest, N4mManifestMethod};
 use dag_ml_core::hpo::{

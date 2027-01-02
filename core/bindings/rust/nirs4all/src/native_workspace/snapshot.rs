@@ -2,8 +2,8 @@
 //! Members are stored without compression, so owner bytes stay addressable.
 //! The index repeats the catalog view for readers that do not open SQLite.
 use super::{
-    checked_revision, is_digest, later, list, outside_workspace, parent_directory, publish_file,
-    visit_objects, Result, CATALOG,
+    checked_revision, is_digest, list, outside_workspace, parent_directory, publish_file,
+    unsupported, visit_objects, Result, CATALOG,
 };
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
@@ -100,7 +100,7 @@ fn describe(
     let view = if importing { view } else { view.complete()? };
     if importing {
         for run in &view.runs {
-            if let Ok(true) = super::is_experiment(run) {
+            if super::known_run(run).is_ok() {
                 super::experiment::admit_snapshot(workspace, &db, run, false)?;
             }
         }
@@ -169,7 +169,7 @@ pub(super) fn unpack(archive: &Path, destination: &Path) -> Result<()> {
     copy_member(&mut archive.by_name(INDEX)?, &mut index)?;
     let index: Value = serde_json::from_slice(&index)?;
     if index["schema"] != SCHEMA {
-        return Err(later("unsupported_snapshot_schema", &index["schema"]));
+        return Err(unsupported("unsupported_snapshot_schema", &index["schema"]));
     }
 
     let parent = parent_directory(destination);
@@ -485,13 +485,61 @@ mod tests {
         }
     }
 
+    /// The members of a workspace with one run and one record that refers to it.
+    fn with_a_run(folder: &Path) -> Result<Members> {
+        let root = folder.join("project");
+        call(&root, json!({"name":"create","project_id":"snapshots"}))?;
+        let model =
+            json!({"class": "n4m:models.pls.pls_regression", "params": {"n_components": 1}});
+        let request = json!({"dataset": crate::run_result::tests::data(),
+            "pipeline": [{"model": model}], "workspace": root});
+        let library = std::env::var("NIRS4ALL_METHODS_LIB")?;
+        crate::pipeline_workflow::run(&request, "spectra", library.as_ref(), "run:snapshot")?;
+        let listed = call(&root, json!({"name":"list"}))?;
+        let run = &listed["result"]["runs"][0];
+        call(
+            &root,
+            json!({"name":"append_record","profile":"study.v1","record_id":"one",
+                "fingerprint":"score:1","payload_json":"{\"score\":0.1}",
+                "references":[{"kind":"run","run_id":"run:snapshot","sha256":run["sha256"]}]}),
+        )?;
+        let archive = folder.join("project.n4w");
+        export(&root, &archive)?;
+        read(&archive)
+    }
+
     #[test]
     fn shared_cases_are_accepted_or_refused() -> Result<()> {
+        if !crate::methods::test_runtime::available() {
+            return Ok(());
+        }
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/parity/fixtures/workspace_snapshot_v2");
-        let shared: Value = serde_json::from_slice(&fs::read(fixtures.join("cases.json"))?)?;
-        let original = read(&fixtures.join(shared["archive"].as_str().unwrap()))?;
         let temp = tempfile::tempdir()?;
+        let original = with_a_run(temp.path())?;
+        let index = original.iter().find(|(name, _)| name == INDEX).unwrap();
+        let index: Value = serde_json::from_slice(&index.1)?;
+        let run = &index["catalog"]["runs"][0];
+        let record = &index["catalog"]["records"][0];
+        let mut cases = fs::read_to_string(fixtures.join("cases.json"))?;
+        for (name, entry) in [
+            ("{experiment}", run),
+            ("{model}", &run["members"]["model.n4a"]),
+            ("{scores}", &run["members"]["results/score_set.json"]),
+            ("{record}", record),
+        ] {
+            cases = cases.replace(name, entry["sha256"].as_str().unwrap());
+        }
+        let scores = format!(
+            "objects/{}",
+            run["members"]["results/score_set.json"]["sha256"]
+                .as_str()
+                .unwrap()
+        );
+        let (_, scores) = original.iter().find(|(name, _)| *name == scores).unwrap();
+        let scores: Value = serde_json::from_slice(scores)?;
+        let score = scores["reports"][0]["metrics"]["rmse"].to_string();
+        let shared: Value = serde_json::from_str(&cases.replace("{score}", &score))?;
         for (position, case) in shared["cases"].as_array().unwrap().iter().enumerate() {
             let changed = temp.path().join(format!("{position}.n4w"));
             let restored = temp.path().join(position.to_string());

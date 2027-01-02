@@ -1,20 +1,15 @@
 // One battery case per node family crosses the hosts as a .n4a file, in both directions.
 //
-// Set NIRS4ALL_NODE_BATTERY, NIRS4ALL_CORE_CLI and N4M_LIBRARY_PATH to run it. The native CLI
+// Set NIRS4ALL_NODE_BATTERY, NIRS4ALL_CORE_CLI and N4M_LIBRARY_PATH to run it. The program of Core
 // and this package must come from the same Core sources and Methods version.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import test from 'node:test';
-import { command, predict_n4a_native, produce_n4a_native } from '../src/index.js';
+import * as n4a from '../src/index.js';
 import { byId, pack, pipelineCase, read, record } from './node-battery-cases.mjs';
 import { batteryRuntime } from './node-battery-runtime.mjs';
 
-const library = process.env.N4M_LIBRARY_PATH;
-const skip = !(pack && library && process.env.NIRS4ALL_CORE_CLI) && 'the battery, the native CLI and the Methods library are required';
-// The limits of tests/n4a_wasm_exchange.rs: one saved state read by two hosts, and two fits.
+const skip = !(pack && process.env.N4M_LIBRARY_PATH && process.env.NIRS4ALL_CORE_CLI) && 'the battery, the program of Core and the Methods library are required';
+// One saved state read by two hosts, and two fits.
 const REPLAY = 1e-12, REFIT = 1e-9;
 
 /** The first case of each family that a .n4a archive can hold: one record, one output per target. */
@@ -39,41 +34,29 @@ function largestDifference(left, right) {
   }));
 }
 
-test('Node and the native host read the archives of each other', { skip }, async (t) => {
-  const runtime = await batteryRuntime(), directory = await mkdtemp(join(tmpdir(), 'n4a-exchange-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-  const native = { methods_library: library, methods_library_sha256: sha256(await readFile(library)), source_id: 'spectra' };
-  const nodePredict = async (bytes, query) => {
-    const { replay } = await predict_n4a_native(bytes, { ...runtime, record: query, entrypoint: 'predict-external', source_id: 'spectra' });
-    const [block] = replay.outputs[0].predictions;
-    return byId(block.sample_ids, block.values);
-  };
-  const nativePredict = async (path, query) => {
-    const { sample_ids: ids, values } = await command('n4a-predict', { ...native, archive: path,
-      expected_archive_sha256: sha256(await readFile(path)), entrypoint: 'predict-external', partition: 'predict',
-      request_id: 'req:exchange', run_id: 'run:exchange' }, query);
-    return byId(ids, values);
-  };
-  const largest = { replay: 0, refit: 0 };
+test('a page and the program of Core read the files of each other', { skip }, async (t) => {
+  const { methods } = await batteryRuntime(), hosts = { page: { methods }, program: false }, largest = { replay: 0, refit: 0 };
+  t.after(() => n4a.use_wasm(false));
   for (const [family, { item, recipe }] of familyCases()) {
     await t.test(`${family}: ${item.id}`, async () => {
-      const name = join(directory, family), train = JSON.stringify(record(item, 'train')), query = JSON.stringify(record(item, 'test'));
-      const queryBytes = new TextEncoder().encode(query);
-      const { archive_bytes } = await produce_n4a_native(new TextEncoder().encode(train), { ...runtime, recipe, source_id: 'spectra' });
-      await writeFile(`${name}.node.n4a`, archive_bytes);
-      await writeFile(`${name}.recipe.json`, JSON.stringify(recipe));
-      await command('n4a-produce', { ...native, recipe: `${name}.recipe.json`, run_id: 'run:exchange:produce',
-        container_id: 'exchange', archive: `${name}.native.n4a`, embed_training_record: true }, train);
-      const nativeBytes = new Uint8Array(await readFile(`${name}.native.n4a`));
-      const answers = { node: [await nodePredict(archive_bytes, queryBytes), await nativePredict(`${name}.node.n4a`, query)],
-        native: [await nativePredict(`${name}.native.n4a`, query), await nodePredict(nativeBytes, queryBytes)] };
-      for (const [writer, [own, other]] of Object.entries(answers)) {
-        const difference = largestDifference(own, other);
-        largest.replay = Math.max(largest.replay, difference);
-        assert.ok(difference <= REPLAY, `the archive written by ${writer} differs by ${difference} in the other host`);
+      const files = {}, answers = { page: {}, program: {} };
+      for (const [writer, settings] of Object.entries(hosts)) {
+        n4a.use_wasm(settings);
+        files[writer] = await n4a.export(await n4a.run(recipe, await n4a.dataset(record(item, 'train')), { save_artifacts: false }));
       }
-      const difference = largestDifference(answers.node[0], answers.native[0]);
+      for (const [reader, settings] of Object.entries(hosts)) {
+        n4a.use_wasm(settings);
+        for (const writer of Object.keys(hosts)) {
+          const [{ sample_ids, values }] = (await n4a.predict(files[writer], record(item, 'test'))).outputs[0].predictions;
+          answers[writer][reader] = byId(sample_ids, values);
+        }
+      }
+      for (const [writer, { page, program }] of Object.entries(answers)) {
+        const difference = largestDifference(page, program);
+        largest.replay = Math.max(largest.replay, difference);
+        assert.ok(difference <= REPLAY, `the file written by the ${writer} differs by ${difference} in the other host`);
+      }
+      const difference = largestDifference(answers.page.page, answers.program.program);
       largest.refit = Math.max(largest.refit, difference);
       assert.ok(difference <= REFIT, `the two fits differ by ${difference}`);
     });

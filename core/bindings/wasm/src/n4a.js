@@ -1,10 +1,24 @@
-// Canonical V1 `.n4a` actions for JavaScript/WASM.
+// The `.n4a` container: open, inventory, read, stream and write any V1 container.
 //
-// Core's Rust runs every action, with the controllers and the scheduler of the
-// native hosts. This module passes exact bytes and text to it and binds the
-// loaded Methods module. It reads no recipe, row, score or package.
-import { load_archive_v2_native } from './archive-v2.js';
-import { methodsHost as pageHost } from './page.js';
+// Storage only. Core's Rust bridge owns every ZIP, CRC, SHA-256, manifest and
+// budget decision; this file parses no ZIP, computes no hash and holds no
+// maximum. No Methods or DAG-ML runtime is loaded and no owner payload is
+// deserialized or executed. Readability is not executability.
+//
+// Sources. A container is opened from exact bytes (held in WASM memory, with
+// the full owner semantic view) or from an external random-access source: a
+// Blob/File or `{ size, read(offset, length) }` with BigInt offsets and lengths.
+// An external container keeps only validated metadata in WASM; every later read
+// goes back to the source, is hashed by Core while it streams and is compared
+// with the receipt before the final chunk is delivered. Core's metadata view
+// reports `semantics` and `training_view` as `not_evaluated` for it, because no
+// member bytes were read to evaluate them.
+//
+// Real host limits remain and are reported as `n4a host limit` errors rather
+// than as format limits: JavaScript safe integers (2^53 - 1) for Blob offsets
+// and array sizes, the engine's typed-array length, and wasm32 linear memory
+// (an allocation that fails inside WASM traps instead of returning a refusal).
+import { load_core_native } from './native.js';
 
 const requireValue = (ok, message) => { if (!ok) throw new TypeError(message); };
 
@@ -55,112 +69,6 @@ function admit(native, budget, ...lengths) {
   owner(() => native.n4a_admit(budget, total));
 }
 
-// The callback through which Core reaches the loaded Methods module.
-const methodsHost = ({ methods }, native) => pageHost(native, { methods });
-
-const identity = (options) => [options.run_id ?? `run:wasm-n4a:${globalThis.crypto.randomUUID()}`,
-  options.container_id ?? `container:${globalThis.crypto.randomUUID()}`, options.embed_training_record ?? true];
-function production(sealed) {
-  try {
-    const view = JSON.parse(sealed.view_json());
-    return { archive_bytes: sealed.take_bytes(), view, warnings: sealed.warnings() };
-  } finally { sealed.free(); }
-}
-
-/**
- * Train once in WASM and seal a canonical V1 `.n4a`. `record` is the exact IO
- * record bytes; `recipe` is the native pipeline recipe (object or JSON text),
- * parsed and refused or preserved completely by Core.
- */
-export async function produce_n4a_native(record, options) {
-  const bytes = bytesOf(record, 'record'), settings = objectOf(options);
-  const source_id = text(settings.source_id, 'source_id');
-  requireValue(typeof settings.recipe === 'string' || (settings.recipe !== null && typeof settings.recipe === 'object'),
-    'recipe must be a native pipeline recipe object or its JSON text.');
-  const recipe = typeof settings.recipe === 'string' ? settings.recipe : JSON.stringify(settings.recipe);
-  const budget = budgetOf(settings), native = await load_archive_v2_native();
-  const host = await methodsHost(settings, native);
-  admit(native, budget, bytes.byteLength);
-  return production(owner(() => native.n4a_produce(bytes, source_id, recipe, ...identity(settings), budget, host,
-    settings.prediction_names ?? undefined)));
-}
-
-/**
- * Retrain from the recipe stored in the archive: the caller supplies a training
- * record and no recipe. Core reads and validates the stored recipe and source.
- * `mode: 'transfer'` keeps the fitted steps and fits the model alone, or `new_model`,
- * a recipe step (object or JSON text).
- */
-export async function retrain_n4a_native(archive_bytes, record, options = {}) {
-  const archive = bytesOf(archive_bytes, 'archive_bytes'), bytes = bytesOf(record, 'record'), settings = objectOf(options);
-  const budget = budgetOf(settings);
-  // Core validates the archive before Methods loads: an unsupported one is refused here.
-  const native = await load_archive_v2_native();
-  admit(native, budget, archive.byteLength);
-  const facts = owner(() => new native.N4aRetrainFacts(archive, budget));
-  try {
-    const host = await methodsHost(settings, native);
-    admit(native, budget, bytes.byteLength);
-    const step = settings.new_model ?? undefined;
-    return production(owner(() => facts.retrain(bytes, ...identity(settings), budget, host, settings.mode ?? 'full',
-      typeof step === 'string' ? step : JSON.stringify(step))));
-  } finally { facts.free(); }
-}
-
-/** Core-validated closed native-produced model view. Inspection is not executability. */
-export async function inspect_n4a_bytes(archive_bytes, options = {}) {
-  const bytes = bytesOf(archive_bytes, 'archive_bytes'), budget = budgetOf(objectOf(options));
-  const native = await load_archive_v2_native();
-  requireValue(typeof native.inspect_n4a_bytes === 'function', 'The loaded Core WASM bridge does not expose inspect_n4a_bytes.');
-  admit(native, budget, bytes.byteLength);
-  return JSON.parse(owner(() => native.inspect_n4a_bytes(bytes, budget)));
-}
-
-/**
- * Replay an `.n4a` entrypoint in WASM. `record` is `undefined` for the stored
- * input or exact external IO bytes. `sample_ids` lists the selected partition in
- * the record's physical order; `replay` keeps the owner's own order, so align
- * predictions to rows by sample ID and target name.
- */
-export async function predict_n4a_native(archive_bytes, options) {
-  const settings = objectOf(options), archive = bytesOf(archive_bytes, 'archive_bytes');
-  const record = settings.record === undefined || settings.record === null ? undefined : bytesOf(settings.record, 'record');
-  const entrypoint = text(settings.entrypoint, 'entrypoint'), source_id = text(settings.source_id, 'source_id');
-  const budget = budgetOf(settings);
-  // Core checks the archive and the record before Methods loads.
-  const native = await load_archive_v2_native();
-  admit(native, budget, archive.byteLength, record?.byteLength ?? 0);
-  const plan = owner(() => new native.N4aPredictPlan(archive, entrypoint, record, source_id,
-    settings.partition ?? 'predict', settings.require_training_schema ?? true, settings.request_id ?? 'request:wasm-n4a', budget));
-  try {
-    const host = await methodsHost(settings, native);
-    const { replay, receipt, sample_ids } = JSON.parse(owner(() => plan.predict(settings.run_id ?? 'run:wasm-n4a:predict', host)));
-    return { replay, receipt, sample_ids };
-  } finally { plan.free(); }
-}
-
-// ---------------------------------------------------------------------------
-// Generic `.n4a` storage: open, inventory, read, stream and write any V1 container.
-//
-// Storage only. Core's Rust bridge owns every ZIP, CRC, SHA-256, manifest and
-// budget decision; this file parses no ZIP, computes no hash and holds no
-// maximum. No Methods or DAG-ML runtime is loaded and no owner payload is
-// deserialized or executed. Readability is not executability.
-//
-// Sources. A container is opened from exact bytes (held in WASM memory, with
-// the full owner semantic view) or from an external random-access source: a
-// Blob/File or `{ size, read(offset, length) }` with BigInt offsets and lengths.
-// An external container keeps only validated metadata in WASM; every later read
-// goes back to the source, is hashed by Core while it streams and is compared
-// with the receipt before the final chunk is delivered. Core's metadata view
-// reports `semantics` and `training_view` as `not_evaluated` for it, because no
-// member bytes were read to evaluate them.
-//
-// Real host limits remain and are reported as `n4a host limit` errors rather
-// than as format limits: JavaScript safe integers (2^53 - 1) for Blob offsets
-// and array sizes, the engine's typed-array length, and wasm32 linear memory
-// (an allocation that fails inside WASM traps instead of returning a refusal).
-// ---------------------------------------------------------------------------
 const STORAGE_OPEN = Symbol('n4a.storage.open');
 // Native handles live here so a closed container drops its handle for good.
 const storageHandles = new WeakMap();
@@ -169,7 +77,7 @@ const hostError = (message) => new Error(`n4a host source: ${message}`);
 const hostLimit = (message) => new RangeError(`n4a host limit: ${message}`);
 
 async function storageBridge() {
-  const native = await load_archive_v2_native();
+  const native = await load_core_native();
   requireValue(['N4aContainerHandle', 'N4aWriter', 'N4aSourceScan', 'N4aSourceHandle', 'N4aStreamVerifier', 'N4aStreamWriter']
     .every((name) => typeof native?.[name] === 'function') && typeof native?.n4a_admit === 'function'
     && typeof native?.n4a_chunk_bytes === 'function',

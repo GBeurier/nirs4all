@@ -210,3 +210,38 @@ fn a_step_after_new_views_has_its_own_columns() {
     expected.sort();
     assert_eq!(lines, expected);
 }
+
+/// A `concat_transform` in `feature_augmentation` is one view: the next step learns from all its
+/// columns together. In another `concat_transform`, its columns stand in their place.
+#[test]
+fn a_concat_transform_is_one_view_or_columns_of_another() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let pca = json!({"class": PCA, "params": {"n_components": 2}});
+    let (snv, scale) = (json!({"class": SNV}), json!({"class": SCALE}));
+    let block = json!({"concat_transform": {"operations": [pca, [scale, snv]], "name": "block"}});
+    let merge = json!({"merge": "features"});
+    for (short, long) in [
+        // SNV reads a whole row of the view.
+        (
+            json!([{"feature_augmentation": [scale, block]}, snv, pls(2)]),
+            json!([{"branch": [[snv], [scale, snv], [block, snv]]}, merge, pls(2)]),
+        ),
+        (
+            json!([{"feature_augmentation": [block], "action": "replace"}, snv, pls(2)]),
+            json!([block, snv, pls(2)]),
+        ),
+        (
+            json!([{"concat_transform": [snv, block, null]}, pls(2)]),
+            json!([{"concat_transform": [snv, pca, [scale, snv], null]}, pls(2)]),
+        ),
+    ] {
+        let [short, long] = [short, long].map(|dsl| run(dsl, &data()).unwrap());
+        let [short, long] = [oof(&short), oof(&long)].map(|mut variants| variants.remove(0));
+        assert!(short.keys().eq(long.keys()));
+        for (left, right) in short.values().flatten().zip(long.values().flatten()) {
+            assert!((left - right).abs() < 1e-9, "{left} {right}");
+        }
+    }
+}

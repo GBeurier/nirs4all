@@ -172,10 +172,10 @@ fn table(
         let mut values = Vec::with_capacity(sources.len());
         for (source, input) in &sources {
             let row = source.row_indices.get(first).copied().unwrap_or(first);
-            let predicted = input.values.get(row)?;
-            if input.sample_ids.get(row)? != id {
+            if input.sample_ids.get(row)? != id || row >= input.values.len() {
                 return None;
             }
+            let predicted = &input.values[row];
             match source.column {
                 Some(column) => values.push(*predicted.get(column)?),
                 None => values.extend(predicted),

@@ -11,11 +11,10 @@ data: data/native_spectra_40x28.json
 query: data/native_spectra_40x28.query.json
 operations: [fit, export, load, predict]
 recipe:
-  steps:
-    - {method_id: preprocessing.scatter.snv, role: transformer}
-    - {method_id: models.specialized.missing_aware_nipals, role: regressor, params: {n_components: 3, max_iter: 10000, preset: mixomics}}
-  candidates:
-    - {}
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: 'n4m:preprocessing.scatter.snv'}
+    - {model: {class: 'n4m:models.specialized.missing_aware_nipals', params: {n_components: 3, max_iter: 10000, preset: mixomics}}}
 expect:
   outcome: run
   scores: {kind: regression, atol: 1.0e-12}

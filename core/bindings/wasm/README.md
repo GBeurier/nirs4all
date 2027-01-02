@@ -4,9 +4,6 @@
 It has the same functions as in Python, R and MATLAB. Core reads the recipe, makes the folds, chooses the best
 variant, computes the scores and writes the files. JavaScript gives it the data and runs your own models.
 
-Use `await read_portable_archive_v2(bytes)` to read a native package. Its `view.package_schema_version`
-identifies a predictor (2) or a refit (3).
-
 ## Install
 
 ```sh
@@ -78,7 +75,7 @@ Use `metadata_numeric` for label or one-hot encoding,
 
 Each edit returns a dataset you can pass to `run` or `predict`. Append rows with `add_samples`,
 `add_targets` and `add_metadata`, mark copies with `augment_samples`, or use `update_metadata`,
-`set_tag` and `set_folds`. With `declare` you can set `repetition`, `aggregate`, `groups`,
+`set_tag`, `remove_tag` and `set_folds`. With `declare` you can set `repetition`, `aggregate`, `groups`,
 `independent_unit_ids`, `identity`, `task_type`, `signal_type` and `header_unit`.
 
 Use `{ by_repetition: true }` in `results` or `chart` to join the scans of each declared sample.
@@ -224,7 +221,6 @@ Only a model with a recipe can use `structural_refit`.
 | compare preprocessings | `await compare_preprocessings(raw, preprocessed, { neighbors: 5 })` |
 | preview the fold assignments before training | `(await chart('folds', { dataset: data, pipeline: recipe, random_state: 7 })).folds` |
 | draw a chart | `chart(name, { result, file: 'chart.svg' })` |
-| train on sources that some samples do not have | `run_multimodal` |
 | call any command of Core | `command(name, options, record)`; `await command('help')` lists them |
 
 In `compare_preprocessings`, `raw` holds one matrix per dataset name and `preprocessed` holds one such
@@ -328,7 +324,7 @@ Give the same operators to the page that predicts with `await load_model(bytes)`
 The fitted state holds finite numbers, text, full lists and plain objects: a page refuses a `Map`, a typed array or a
 function, which JSON would change. A Node.js controller can save them with the serializer of Node.js, which only Node.js reads.
 
-Workspaces, paths of data files and `run_multimodal` need Node.js. `chart(name, { result, format: 'svg' })` gives the
+Workspaces and paths of data files need Node.js. `chart(name, { result, format: 'svg' })` gives the
 text of a picture. A page refuses custom renderers. Pass the description from `await chart(name, { result })` to a function in the page.
 [Pipelines in a web page](https://github.com/GBeurier/nirs4all/blob/main/core/docs/browser-native-pipeline.md)
 has more.
@@ -340,10 +336,8 @@ The products of nirs4all also use these functions:
 | To | Functions |
 | --- | --- |
 | read and write the members of a `.n4a` file, whole or in parts | `open_n4a_container`, `write_n4a_container`, `write_n4a_stream` |
-| train, predict and train again from dataset records | `inspect_n4a_bytes`, `produce_n4a_native`, `predict_n4a_native`, `retrain_n4a_native` |
 | load the WebAssembly packages | `load_methods_wasm`, `load_dag_ml_wasm`, `load_dag_ml_data_wasm`, `load_data_io_wasm`, `load_datasets_wasm` |
 | give a model of JavaScript to DAG-ML in a page | `create_js_estimator_controller`, `create_dag_ml_model_manifest`, `create_dag_ml_node_result` |
-| know what each language can do | `capability_manifest` |
 
 This writes a file that holds the model of another program, and reads it:
 

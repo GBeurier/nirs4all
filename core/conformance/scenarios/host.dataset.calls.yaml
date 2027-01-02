@@ -72,6 +72,10 @@ recipe:
     - call: get_tag
       args: {name: grade, selector: {partition: train, sample: [pine, oak, ash, zed]}}
       answer: grades
+    - call: set_tag
+      args: {name: draft, sample_ids: [oak], values: [checked]}
+    - call: remove_tag
+      args: {name: draft}
     - call: bands
       args: {unit: cm-1}
       answer: bands

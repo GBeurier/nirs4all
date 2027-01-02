@@ -1,0 +1,19 @@
+schema: nirs4all.test-scenario.v0
+id: native.transfer.renamed_option_refused
+title: "An option of nirs4all 1.6 is refused with the word to write"
+families: [T04]
+origin:
+  kind: legacy
+  ref: "nirs4all 1.6.1, AutoTransferPreprocessingController"
+route: native
+data: data/native_instruments_40x28.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - auto_transfer_preproc:
+        run_stage2: true
+    - {model: {class: "n4m:models.regularized.ridge"}}
+expect:
+  outcome: {refused: "has no option `run_stage2`: write `depth: 2`"}

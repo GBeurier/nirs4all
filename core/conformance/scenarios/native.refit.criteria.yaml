@@ -1,0 +1,24 @@
+schema: nirs4all.test-scenario.v0
+id: native.refit.criteria
+title: "A list of criteria refits the best variant of each one"
+families: [T07]
+origin:
+  kind: new
+  ref: "the ranks that tools/derive_recipe_scenarios.py computes with scikit-learn"
+route: native
+data: data/native_dense_14x3.json
+operations: [fit]
+recipe:
+  datasets: 1
+  run:
+    refit: [{top_k: 1}, {top_k: 1, ranking: mean_val, metric: mae}]
+  pipeline:
+    name: criteria
+    pipeline:
+      - {class: "n4m:preprocessing.scaling.standard_scale"}
+      - model: {class: "n4m:models.regularized.ridge", params: {alpha: {_or_: [32.0, 0.5, 0.4]}, scale_x: true}}
+expect:
+  outcome: run
+  batch:
+    pipelines: [criteria]
+    refits: [1, 2]

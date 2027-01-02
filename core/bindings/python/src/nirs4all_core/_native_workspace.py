@@ -30,7 +30,6 @@ def native_workspace(
 
     Supply the local Methods library only for explicit native prediction, and ``host``
     for a model with the operators of a host: see ``run_pipeline``.
-    The append operation takes the path to a native multimodal export.
     Pass expected_workspace_id and expected_revision to pin a project at
     a directory. A stale precondition fails even on an identical retry.
     A read can pass at_revision instead, to see the project as it was at that
@@ -40,7 +39,7 @@ def native_workspace(
     For a named output set include the selected ``output_binding_id`` in
     ``source_run``. Omit this field for a single fitted model.
     This records the host's declaration. It does not certify execution.
-    The historical reference survives removal of the experiment.
+    The reference survives removal of the experiment.
     """
     from ._workspace import Workspace
 

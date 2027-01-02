@@ -4,6 +4,7 @@ use std::sync::Arc;
 use kuva::backend::svg::SvgBackend;
 use kuva::plot::legend::{LegendEntry, LegendShape};
 use kuva::plot::{ColorMap, Heatmap};
+use kuva::render::color::Color as Ink;
 use kuva::render::layout::{ComputedLayout, Layout, TickFormat};
 use kuva::render::plots::Plot;
 use kuva::render::render::{render_multiple, PathData, Primitive, Scene, TextAnchor};
@@ -182,7 +183,7 @@ fn limits(axis: &Axis, values: Vec<f64>, pad: f64) -> (f64, f64) {
 fn extent(series: &Series) -> (Vec<f64>, Vec<f64>) {
     match &series.marks {
         Marks::Lines { x, y, .. } => (x.clone(), y.iter().flatten().flatten().copied().collect()),
-        Marks::Points { x, y } | Marks::Boxes { x, y, .. } => (x.clone(), y.clone()),
+        Marks::Points { x, y, .. } | Marks::Boxes { x, y, .. } => (x.clone(), y.clone()),
         Marks::Band { x, low, high } => {
             let ends = low.iter().chain(high).flatten().copied();
             (x.clone(), ends.collect())
@@ -278,7 +279,7 @@ fn draw_panel(panel: &Panel, chart: &Chart, size: (f64, f64)) -> Vec<Primitive> 
             });
         }
     }
-    layout.show_legend = !entries.is_empty();
+    layout.show_legend = !entries.is_empty() && !chart.hide_legend;
     layout = layout.with_legend_entries(entries);
     let ends = panel.color_scale.as_ref();
     let ends = ends.and_then(|scale| range([scale.low, scale.high]));
@@ -351,6 +352,15 @@ fn draw_panel(panel: &Panel, chart: &Chart, size: (f64, f64)) -> Vec<Primitive> 
     elements
 }
 
+/// A line of kuva has no opacity: mix its colour with the white of the page.
+fn faded(color: &str, opacity: f64) -> Ink {
+    let mix = |part: u8| (f64::from(part) * opacity + 255.0 * (1.0 - opacity)).round() as u8;
+    match Ink::from(color) {
+        Ink::Rgb(r, g, b) => Ink::Rgb(mix(r), mix(g), mix(b)),
+        other => other,
+    }
+}
+
 fn draw_marks(
     elements: &mut Vec<Primitive>,
     series: &Series,
@@ -374,6 +384,7 @@ fn draw_marks(
             x: at,
             y: lines,
             dashed,
+            opacity,
         } => {
             for (row, line) in lines.iter().enumerate() {
                 let points: Vec<_> = at.iter().zip(line).collect();
@@ -383,14 +394,34 @@ fn draw_marks(
                         .filter_map(|(at, value)| Some((x(**at), y((**value)?))));
                     elements.push(Primitive::PolyLine {
                         points: run.collect(),
-                        stroke: fill(row).into(),
+                        stroke: faded(&fill(row), opacity.unwrap_or(1.0)),
                         stroke_width: if lines.len() > 20 { 0.6 } else { 1.5 },
                         stroke_dasharray: dashed.then(|| "6 4".into()),
                     });
                 }
             }
         }
-        Marks::Points { x: at, y: values } => {
+        Marks::Points {
+            x: at,
+            y: values,
+            crossed: true,
+        } => {
+            for (row, (at, value)) in at.iter().zip(values).enumerate() {
+                let (x, y) = (x(*at), y(*value));
+                elements.extend([-4.0, 4.0].map(|rise| Primitive::Line {
+                    x1: x - 4.0,
+                    y1: y - rise,
+                    x2: x + 4.0,
+                    y2: y + rise,
+                    stroke: fill(row).into(),
+                    stroke_width: 1.8,
+                    stroke_dasharray: None,
+                }));
+            }
+        }
+        Marks::Points {
+            x: at, y: values, ..
+        } => {
             elements.extend(at.iter().zip(values).enumerate().map(|(row, (at, value))| {
                 Primitive::Circle {
                     cx: x(*at),

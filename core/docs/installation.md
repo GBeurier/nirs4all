@@ -43,7 +43,7 @@ datasets API (it pulls in no extra compiled dependency):
 nirs4all = { version = "0.11", features = ["datasets"] }
 ```
 
-For attested native Archive V2 prediction, supply a canonical absolute regular
+For a prediction from a `.n4a` file, supply a canonical absolute regular
 libn4m path and its SHA-256. Core loads a protected private snapshot of these
 bytes and preserves its process identity checks. A library extracted from a
 Python wheel is not a standalone runtime: the wheel may place Fortran/BLAS

@@ -5,8 +5,8 @@ import { answered, exactJson, isAnswer, list, object, optional, textOf, tokens }
 import { recipeText } from './recipe.js';
 import { predict_onnx_neural } from './onnx-neural.js';
 
-/** What `run`, `retrain`, `run_multimodal` and `load_model` give. `kind` is `run`, `runs` for several
- * recipes or datasets, `fit` for the model of a transfer, or `multimodal`. */
+/** What `run`, `retrain` and `load_model` give. `kind` is `run`, `runs` for several
+ * recipes or datasets, or `fit` for the model of a transfer. */
 export class Model {
   #text; #parsed;
   constructor(kind, { text, archive }) {
@@ -17,7 +17,7 @@ export class Model {
   get run_id() { const one = (run) => run.results?.manifest.run_id; return this.kind === 'runs' ? this.#answer.runs.map(one) : one(this.#answer); }
   get config() { return this.#answer.config; }
   /** The training: folds, predictions, scores, choices and warnings. */
-  get outcome() { return this.kind === 'multimodal' ? this.#answer.target_models.map(({ model }) => model.training_outcome) : this.#answer.training_outcome; }
+  get outcome() { return this.#answer.training_outcome; }
   /** The warnings, the notices, the seeds and the searches of the run. */
   get run() { return this.#answer.results?.manifest.run; }
   /** The rows after the steps of a recipe without a model. */
@@ -117,13 +117,6 @@ async function draw(answer, workspace) {
     }
   }
   return pictures;
-}
-
-/** Train several sources, each one after its own steps. A source policy says what a missing source does. */
-export async function run_multimodal(data, pipeline, source_policies) {
-  needsNode('a multimodal model');
-  return new Model('multimodal', await ask('run_multimodal', {
-    dataset: await datasetText(data), pipeline: await recipeText(pipeline), source_policies: exactJson([source_policies].flat(), true) }));
 }
 
 const rowsOf = async (data, options) => {
@@ -264,10 +257,7 @@ export async function explain(model, data, options) {
  * `path`, the bytes of the `.n4a` file. */
 export async function export_model(object, path) {
   const { kind, model: text, archive } = await source(object);
-  if (path === undefined) {
-    if (kind === 'multimodal') throw new TypeError('A multimodal model has no .n4a file: give the path of a .json file');
-    return archive?.slice() ?? (await ask('export', text, { makes: true })).made;
-  }
+  if (path === undefined) return archive?.slice() ?? (await ask('export', text, { makes: true })).made;
   needsNode('a path');
   const destination = await fullPath(path);
   if (kind === 'fit') { await (await import('node:fs/promises')).writeFile(destination, archive); return destination; }
@@ -290,7 +280,7 @@ async function modelAnswer(answer, archive) {
     const bytes = typeof archive === 'string' ? await (await import('node:fs/promises')).readFile(archive) : archive;
     return new Model('fit', { archive: new Uint8Array(bytes) });
   }
-  return new Model(record.target_models ? 'multimodal' : 'run', answer);
+  return new Model('run', answer);
 }
 
 /** A session with the model of a `.n4a` file. */

@@ -718,25 +718,18 @@ pub fn n4m_terminal_procedure_refs(manifest_json: &str) -> Result<Vec<String>> {
     Ok(refs)
 }
 
-/// Controller ids of every callback-free native Methods controller: the
-/// Methods models plus the training-only augmenter and one estimator per
-/// executable role.
+/// Controller ids of every native Methods controller: the training-only augmenter and one
+/// estimator per executable role.
 pub fn methods_native_controller_ids() -> Vec<dag_ml_core::ControllerId> {
-    [
-        super::METHODS_PLS_CONTROLLER_ID,
-        super::METHODS_RIDGE_CONTROLLER_ID,
-        super::METHODS_NATIVE_REGRESSION_CONTROLLER,
-    ]
-    .into_iter()
-    .chain(
-        super::METHODS_ESTIMATOR_EXECUTABLE_ROLES
-            .iter()
-            .copied()
-            .chain([N4mRole::Augmenter])
-            .filter_map(n4m_controller_id),
-    )
-    .map(|id| dag_ml_core::ControllerId::new(id).expect("fixed Methods controller ids are valid"))
-    .collect()
+    super::METHODS_ESTIMATOR_EXECUTABLE_ROLES
+        .iter()
+        .copied()
+        .chain([N4mRole::Augmenter])
+        .filter_map(n4m_controller_id)
+        .map(|id| {
+            dag_ml_core::ControllerId::new(id).expect("fixed Methods controller ids are valid")
+        })
+        .collect()
 }
 
 #[cfg(test)]

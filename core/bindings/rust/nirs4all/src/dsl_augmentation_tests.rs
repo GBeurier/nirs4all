@@ -466,6 +466,14 @@ fn the_scope_of_a_step_is_the_one_of_every_augmenter() {
         values(&written("sample"), batch).unwrap(),
         values(&noise, json!({})).unwrap()
     );
+    // The scope beside an augmenter, also one without a parameter of this name.
+    for augmenter in [&drift, &noise] {
+        let own = json!({"transformer": augmenter, "variation_scope": "batch"});
+        assert_eq!(
+            values(&own, json!({"variation_scope": "sample"})).unwrap(),
+            values(augmenter, json!({"variation_scope": "batch"})).unwrap()
+        );
+    }
     let error = values(&json!(MIXUP), json!({"variation_scope": "sample"})).unwrap_err();
     assert!(
         error.contains("leave `variation_scope: sample` out"),
@@ -498,16 +506,6 @@ fn a_second_step_copies_the_originals_only() {
         }
         predict(&record);
     }
-    // The registry form follows the same rule, with one copy for each original.
-    let policy = json!({"sample_scope": "train_only", "feature_scope": "none"});
-    let noise = |id: &str, seed: u64| json!({"method_id": id, "role": "augmenter", "params": {"seed": seed}, "augmentation_policy": policy});
-    let steps = json!([
-        noise("augmentation.noise.gaussian_noise", 1),
-        noise("augmentation.noise.multiplicative_noise", 2),
-        {"method_id": "models.regularized.ridge", "role": "regressor"},
-    ]);
-    let record = run_steps(steps, json!([{}]), &data);
-    assert_eq!(made(&record).1["refit"], 36.0);
 }
 
 /// Classes 7 and 5, sites 8 and 4: each fit counts its own rows.

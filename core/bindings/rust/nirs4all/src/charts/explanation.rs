@@ -312,6 +312,7 @@ fn profile(record: &Value) -> Result<Chart> {
                 x,
                 y: vec![y],
                 dashed: false,
+                opacity: None,
             },
             &title,
             vec![],
@@ -374,6 +375,7 @@ fn spectral(record: &Value, bins: &Bins, data: &[Vec<Option<f64>>]) -> Result<Ch
                     x,
                     y: vec![spectrum],
                     dashed: false,
+                    opacity: None,
                 },
                 "Mean spectrum",
                 vec![],
@@ -504,7 +506,11 @@ fn swarm(regions: Vec<Region>, layout: &str) -> Result<Chart> {
             high: 1.,
         }),
         series: vec![Series {
-            marks: Marks::Points { x, y },
+            marks: Marks::Points {
+                x,
+                y,
+                crossed: false,
+            },
             color: Color::Values(colors),
             names: vec![],
         }],

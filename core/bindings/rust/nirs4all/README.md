@@ -25,50 +25,10 @@ and it only delegates runtime work where an upstream Rust crate or dynamic
 runtime exists. Those capabilities remain owned by the upstream crates and
 bindings.
 
-For DAG-ML local criteria, use
-`local_implementation_registry::<T>()`. It returns the upstream typed
-`dag_ml::LocalImplementationRegistry<T>` so Rust callbacks stay process-local
-while DAG-ML owns loss/metric descriptors and validation.
-
-For the shared portable parity subset, call
-`run_portable_pipeline_with_library()` with a `libn4m` path. The Rust binding
-loads the C ABI dynamically and compares against the same full Python
-`nirs4all` oracle as the Python, R, and JavaScript/WASM bindings. The three
-exported-model routes (`run_portable_pipeline_with_exported_model`,
-`predict_exported_portable_model_with_library`,
-`validate_exported_portable_model_with_library`) and the `PortableSession`
-methods that call them open libn4m by path through Core's C-ABI table. They
-exist only in a `methods-dynamic` build; a `methods-linked` build refuses them
-by name.
-
-`PortableSession::run_with_library()` saves a session with schema
-`nirs4all-core.portable-session.v2` (public constant `PORTABLE_SESSION_SCHEMA`).
-A stored v1 session loads with the Savitzky-Golay defaults it was trained with.
-The export retains the full normalized definition string and its SHA-256,
-dataset SHA-256, and selected native `N4MM` bytes. Load it with an explicit
-compatible `libn4m` path through `PortableSession::load_with_library()`.
-The required `preprocessing_owner` determines the content-inspected contract:
-`core_external` replays every owner-admitted preprocessing parameter in Core,
-with no input-domain or pipeline-fingerprint fields; `embedded_methods`
-requires `input_domain: "raw"` and fingerprint fields equal to the inspected
-Methods SNV/Savitzky-Golay pipeline. Contradictory ownership is refused.
-The retired `nirs4all-core.portable-session-export.v1` and `.v2` tags are refused
-before any native library load; re-run to export the new schema. Session/model
-bytes have no intrinsic size ceiling; available host RAM bounds the operation.
-This session contract covers the linear PLS export surface on Linux native.
-It never falls back to Python or a host executor.
-
-The raw export, prediction and validation APIs interpret definitions under
-current owner admission, including non-default SNV flags. Unversioned
-definition/N4MM pairs from earlier Core versions that ignored SNV parameters
-cannot be detected and are unsupported. Use the versioned session for persisted
-exchange. Methods N4MM wire formats and ABI remain unchanged.
-
 ## Generic n4m role recipes (trained envelope v8)
 
 Pipeline definitions accept the language-neutral token `"n4m:<catalog method
-id>"` (a step string, or `{"class": "n4m:<id>", "params": {...}}`) wherever
-the portable subset is checked; `load_pipeline_definition_str()` resolves it
+id>"` (a step string, or `{"class": "n4m:<id>", "params": {...}}`) in a recipe; `load_pipeline_definition_str()` resolves it
 through the native n4m manifest (`n4m::roles`), and `n4m_role_capabilities()`
 lists the manifest methods usable as recipe steps. `N4mRolePipeline` fits such
 a recipe (sample filters, transformers and selectors, then one regressor or
@@ -161,9 +121,8 @@ results-only record); Methods computes every output through the public n4m
 typed procedure call. `run_procedure_charts`, `replay_procedure_charts`,
 `seal_procedure_chart_results`, `open_procedure_chart_results` and
 `reproduce_procedure_chart_results` mirror the Core JS/WASM functions. A
-`methods-dynamic` process first attests its library with
-`preflight_methods_archive_v2_library`; a `methods-linked` process uses the
-mapped image.
+`methods-dynamic` process reads its library from `N4M_LIBRARY_PATH`; a
+`methods-linked` process uses the mapped image.
 
 For one method, `procedure-charts-run` takes the row-major little-endian binary64
 matrix in `--matrix` and a JSON request with `package_id`, `cols`, optional
@@ -200,19 +159,6 @@ binary64 bytes of their rows as every chart sent them to Methods.
 `reproduce_procedure_chart_results` refuses rows with another digest before it
 runs, so identical outputs on other data are never reported as a
 reproduction; the same rows in another source order reproduce.
-
-## Native package replay and conformal presentation
-
-Open the file with `n4a_native_package::load_native_predictor_package`.
-For a JSON request, pass the verified package to `replay_methods_archive_v2_loaded_json`.
-
-`replay_methods_archive_v2()` combines an integrity-checked Archive V2 with a
-typed current-cohort request and an explicit absolute `libn4m` path. Core
-supplies validated package bytes; DAG-ML owns package validation, scheduling,
-N4MM hydration and prediction.
-
-Use `predict_methods_archive_v2_matrix_conformal_presentation_v2` for validated
-intervals on named outputs.
 
 ## License
 

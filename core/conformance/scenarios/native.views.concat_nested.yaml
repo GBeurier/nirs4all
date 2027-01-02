@@ -1,0 +1,34 @@
+schema: nirs4all.test-scenario.v0
+id: native.views.concat_nested
+title: "A named `concat_transform` inside another one, as one view of `feature_augmentation`"
+families: [T07]
+origin:
+  kind: new
+  ref: "tools/derive_composition_scenarios.py"
+route: native
+data: data/native_dense_14x3.json
+query: data/native_dense_14x3.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - feature_augmentation:
+        - concat_transform:
+            name: block
+            operations:
+              - {class: "n4m:preprocessing.scaling.standard_scale"}
+              - concat_transform: [{class: "n4m:preprocessing.baselines.detrend", params: {polyorder: 1}}, {class: "n4m:preprocessing.derivatives.first_derivative", params: {delta: 1.0, edge_order: 2}}]
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
+expect:
+  outcome: run
+  anchor: anchors/native.views.concat_nested.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: declared_folds
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

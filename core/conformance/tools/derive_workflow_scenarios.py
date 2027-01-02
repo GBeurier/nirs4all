@@ -19,11 +19,8 @@ NIRS4ALL_SDK locates the nirs4all checkout, whose sample data it reads
 from __future__ import annotations
 
 import copy
-import gzip
-import hashlib
 import json
 import math
-import os
 import sys
 from importlib.metadata import version
 from pathlib import Path
@@ -65,13 +62,6 @@ def max_abs(a, b) -> float:
 # ---------------------------------------------------------------- portable data
 
 
-def dense(x, y, ids=None) -> dict:
-    out = {"X": x.ravel().tolist(), "y": y.tolist(), "rows": len(x), "cols": x.shape[1]}
-    if ids is not None:
-        out["sample_ids"] = list(ids)
-    return out
-
-
 def record(x, y, ids, *, reverse_source=False, name="portable-split") -> dict:
     """IO dataset record with declared IDs (the R public path for declared identities)."""
     ids = list(ids)
@@ -107,227 +97,8 @@ def record(x, y, ids, *, reverse_source=False, name="portable-split") -> dict:
     }
 
 
-def split_hash(ids, train, valid) -> str:
-    ids = np.asarray(ids)
-    return hashlib.sha256(json.dumps([ids[train].tolist(), ids[valid].tolist()]).encode()).hexdigest()
-
-
-def portable_anchor(prov, train, valid, n_components, predicted, y) -> dict:
-    rmse = float(np.sqrt(np.mean((np.asarray(predicted) - y[valid]) ** 2)))
-    return {
-        "provenance": prov,
-        "split": {"train": [int(i) for i in train], "validation": [int(i) for i in valid]},
-        "variants": [{"n_components": n_components, "rmse": rmse, "predictions": list(map(float, predicted))}],
-        "selected_index": 0,
-    }
-
-
-def snv64(x):
-    return np.asarray(roles.SNV().fit(x).transform(x))
-
-
 def pls(n, scale):
     return roles.PLSRegression(n_components=n, scale_x=scale, scale_y=scale)
-
-
-def fit_predict(model, features, y, train, valid):
-    return np.asarray(model.fit(features[train], y[train]).predict(features[valid])).ravel()
-
-
-def scaled_on(features, rows):
-    return np.asarray(roles.StandardScale().fit(features[rows]).transform(features))
-
-
-def oracle_dataset(core: Path):
-    return json.loads((core / "bindings/rust/nirs4all/tests/parity/expected/portable_python_oracle.json").read_bytes())
-
-
-def permuted_calibration(core: Path):
-    """As `kennard_stone.permuted_calibration`: identities follow each spectrum."""
-    data = oracle_dataset(core)["dataset"]
-    order = (np.arange(data["rows"]) * 17 + 13) % data["rows"]
-    x = np.asarray(data["X"], dtype=np.float32).reshape(data["rows"], data["cols"])[order]
-    y = np.asarray(data["y"], dtype=np.float32)[order]
-    ids = [f"spectrum-{i:02}" for i in order]
-    return x, y, ids
-
-
-def kennard_stone_130(root: Path, sdk: Path) -> None:
-    """`ks_snv_pls10` and `snv_ks_pls10` on the SDK regression corpus (130 x 2151)."""
-    from sklearn.cross_decomposition import PLSRegression
-
-    folder = sdk / "examples/sample_data/regression"
-    # The SDK loader reads the first CSV row as a header: 130 calibration rows.
-    with gzip.open(folder / "Xcal.csv.gz", "rt") as file:
-        x = np.loadtxt(file, delimiter=";")[1:].astype(np.float32)
-    with gzip.open(folder / "Ycal.csv.gz", "rt") as file:
-        y = np.loadtxt(file, delimiter=";")[1:].astype(np.float64)
-    assert x.shape == (130, 2151) and y.shape == (130,)
-    write_data(root / "data/ks_regression_130x2151.json", dense(x, y))
-    x64 = x.astype(np.float64)
-    ids = list(range(len(x)))  # the driver hashes the SDK's integer sample indices
-    frozen = {
-        True: "572fcf7f326bba9705bc170390fba479144e0889cf818ece19ed7f4aeede2a7d",
-        False: "eab54f2e39f5a2d94b835ed369cc806abb7f63d73b86ab292a289654cd767d0b",
-    }
-    for snv_first, name in ((True, "snv_ks_pls10"), (False, "ks_snv_pls10")):
-        coordinates = snv64(x64) if snv_first else x64
-        ((train, valid),) = roles.KennardStone(test_size=0.3).split(coordinates)
-        assert split_hash(ids, train, valid) == frozen[snv_first], name
-        features = snv64(x64)
-        predicted = fit_predict(pls(10, True), features, y, train, valid)
-        sklearn = PLSRegression(n_components=10).fit(features[train], y[train]).predict(features[valid]).ravel()
-        prov = provenance(
-            "owner-composition",
-            f"nirs4all-core/tests/parity/workflows/kennard_stone.py::run_order ({name})",
-            frozen_split_sha256=frozen[snv_first],
-            sklearn_pls_max_abs=max_abs(predicted, sklearn),
-        )
-        write(root / f"anchors/portable.ks.{name}.json", portable_anchor(prov, train, valid, 10, predicted, y))
-
-
-def kennard_stone_40(root: Path, core: Path) -> None:
-    from sklearn.cross_decomposition import PLSRegression
-    from sklearn.preprocessing import StandardScaler
-
-    def sklearn_reference(features, y, train, valid):
-        z = StandardScaler().fit(features[train]).transform(features)
-        return PLSRegression(n_components=3, scale=False).fit(z[train], y[train]).predict(z[valid]).ravel()
-
-    # scaler_ks_pls3: float32 catalogue rows, positional identities.
-    data = oracle_dataset(core)["dataset"]
-    x = np.asarray(data["X"], dtype=np.float32).reshape(data["rows"], data["cols"])
-    y = np.asarray(data["y"], dtype=np.float32)
-    write_data(root / "data/ks_catalogue_40x28_f32.json", dense(x, y))
-    x64, y64 = x.astype(np.float64), y.astype(np.float64)
-    ((train, valid),) = roles.KennardStone(test_size=0.3).split(scaled_on(x64, slice(None)))
-    assert valid.tolist() == [1, 2, 5, 6, 9, 19, 21, 23, 33, 35, 37, 38]
-    features = scaled_on(x64, train)
-    predicted = fit_predict(pls(3, False), features, y64, train, valid)
-    leaked = fit_predict(pls(3, False), scaled_on(x64, slice(None)), y64, train, valid)
-    prov = provenance(
-        "owner-composition",
-        "nirs4all-core/tests/parity/workflows/kennard_stone.py::run_scaler",
-        frozen_validation_indices=valid.tolist(),
-        sklearn_max_abs=max_abs(predicted, sklearn_reference(x64, y64, train, valid)),
-        leaked_scaler_min_shift=max_abs(predicted, leaked),
-    )
-    write(root / "anchors/portable.ks.scaler_ks_pls3.json", portable_anchor(prov, train, valid, 3, predicted, y64))
-
-    # snv_ks_scaler_pls3 and its validation-label intervention: declared IDs.
-    x, y, ids = permuted_calibration(core)
-    x64 = x.astype(np.float64)
-    coordinates = snv64(x64)
-    ((train, valid),) = roles.KennardStone(test_size=0.3).split(coordinates)
-    frozen = "d8eae641a7e7f8a25b0a25cdb01a7fb64facf9158b379c136e86cfdc13514615"
-    assert split_hash(ids, train, valid) == frozen
-    changed = y.copy()
-    changed[valid] += np.linspace(-2, 3, len(valid), dtype=y.dtype)
-    features = scaled_on(coordinates, train)
-    for name, labels in (("snv_ks_scaler_pls3", y), ("snv_ks_scaler_pls3_validation_labels", changed)):
-        y64 = labels.astype(np.float64)
-        predicted = fit_predict(pls(3, False), features, y64, train, valid)
-        write_data(root / f"data/{name}.record.json", record(x, labels, ids))
-        prov = provenance(
-            "owner-composition",
-            "nirs4all-core/tests/parity/workflows/kennard_stone.py::run_split_between",
-            frozen_split_sha256=frozen,
-            sklearn_max_abs=max_abs(predicted, sklearn_reference(coordinates, y64, train, valid)),
-            leaked_scaler_min_shift=max_abs(
-                predicted, fit_predict(pls(3, False), scaled_on(coordinates, slice(None)), y64, train, valid)
-            ),
-        )
-        write(root / f"anchors/portable.ks.{name}.json", portable_anchor(prov, train, valid, 3, predicted, y64))
-
-
-def spxy_reference(x, y, test_size):
-    """NumPy reference of `kennard_stone.spxy_reference` (joint maximin distance)."""
-    dx = np.linalg.norm(x[:, None] - x[None, :], axis=2)
-    dy = np.abs(y[:, None] - y[None, :])
-    distance = dx / dx.max() + dy / dy.max()
-    train = list(np.unravel_index(distance.argmax(), distance.shape))
-    available = np.ones(len(x), dtype=bool)
-    available[train] = False
-    while len(train) < len(x) - int(np.ceil(test_size * len(x))):
-        remaining = np.flatnonzero(available)
-        next_row = remaining[distance[np.ix_(train, remaining)].min(axis=0).argmax()]
-        train.append(next_row)
-        available[next_row] = False
-    return np.asarray(train), np.flatnonzero(available)
-
-
-def spxy(root: Path, core: Path) -> None:
-    from sklearn.cross_decomposition import PLSRegression
-    from sklearn.preprocessing import StandardScaler
-
-    x, y, ids = permuted_calibration(core)
-    write_data(root / "data/spxy_permuted.record.json", record(x, y, ids, reverse_source=True))
-    x64, y64 = x.astype(np.float64), y.astype(np.float64)
-    for snv_first, scaler_first, name, frozen in (
-        (False, False, "spxy_scaler_pls3", "553c9526e2edd43590fd2b004af0680a5df452038a1a6c852be4def389d7e88d"),
-        (False, True, "scaler_spxy_pls3", "996651df7bb8a4a7a5dbd5897347c5c57810c6b4cdc13b3c647189fa5b05e2bc"),
-        (True, False, "snv_spxy_scaler_pls3", "6b778e3c90f1eab395ee0dda0fe3aab1ff7270b3ec16623e63a9e5b94a86828c"),
-    ):
-        features = snv64(x64) if snv_first else x64
-        coordinates = scaled_on(features, slice(None)) if scaler_first else features
-        ((train, valid),) = roles.SPXY(test_size=0.3).split(coordinates, y64)
-        ref_train, ref_valid = spxy_reference(coordinates, y64, 0.3)
-        assert sorted(train) == sorted(ref_train) and list(valid) == list(ref_valid), name
-        assert split_hash(ids, train, valid) == frozen, name
-        model_features = scaled_on(features, train)
-        predicted = fit_predict(pls(3, False), model_features, y64, train, valid)
-        z = StandardScaler().fit(features[train]).transform(features)
-        sklearn = PLSRegression(n_components=3, scale=False).fit(z[train], y64[train]).predict(z[valid]).ravel()
-        prov = provenance(
-            "owner-composition",
-            f"nirs4all-core/tests/parity/workflows/kennard_stone.py::run_spxy ({name})",
-            frozen_split_sha256=frozen,
-            numpy_spxy_reference="identical membership and validation order",
-            sklearn_max_abs=max_abs(predicted, sklearn),
-        )
-        write(root / f"anchors/portable.spxy.{name}.json", portable_anchor(prov, train, valid, 3, predicted, y64))
-
-
-def portable_selection(root: Path, core: Path) -> None:
-    """Same composition as `derive_anchors.pls_range`, checked against the stored oracle."""
-    data = json.loads((root / "data/portable_dense_40x28.json").read_bytes())
-    oracle = oracle_dataset(core)
-    assert data == oracle["dataset"]
-    (case,) = [c for c in oracle["cases"] if c["name"] == "portable_methods_pipeline"]
-    x = np.asarray(data["X"], dtype=float).reshape(data["rows"], data["cols"])
-    y = np.asarray(data["y"], dtype=float)
-    ((train, valid),) = roles.KennardStone(test_size=0.3).split(x)
-    assert train.tolist() == case["split"]["trainIndices"] and valid.tolist() == case["split"]["testIndices"]
-    snv = snv64(x)
-    features = np.asarray(
-        roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=0, mode="interp").fit(snv).transform(snv)
-    )
-    variants, worst, in_sample = [], 0.0, []
-    for count, frozen in zip((2, 4, 6, 8, 10), case["variants"], strict=True):
-        model = pls(count, True).fit(features[train], y[train])
-        predicted = np.asarray(model.predict(features[valid])).ravel()
-        rmse = float(np.sqrt(np.mean((predicted - y[valid]) ** 2)))
-        worst = max(worst, max_abs(predicted, frozen["predictions"]), abs(rmse - frozen["rmse"]))
-        residual = np.asarray(model.predict(features[train])).ravel() - y[train]
-        in_sample.append(float(np.sqrt(np.mean(residual**2))))
-        variants.append({"n_components": count, "rmse": rmse, "predictions": predicted.tolist()})
-    winner = min(range(len(variants)), key=lambda i: variants[i]["rmse"])
-    assert variants[winner]["n_components"] == case["selected"]["n_components"] == 6
-    assert (2, 4, 6, 8, 10)[int(np.argmin(in_sample))] == 10
-    prov = provenance(
-        "owner-composition",
-        "nirs4all-core/tests/parity/workflows/kennard_stone.py::run_portable_selection",
-        stored_python_oracle="nirs4all-core/bindings/rust/nirs4all/tests/parity/expected/portable_python_oracle.json",
-        stored_oracle_max_abs=worst,
-        in_sample_winner_n_components=10,
-    )
-    anchor = {
-        "provenance": prov,
-        "split": {"train": train.tolist(), "validation": valid.tolist()},
-        "variants": variants,
-        "selected_index": winner,
-    }
-    write(root / "anchors/portable.selection.methods_pipeline.json", anchor)
 
 
 # ------------------------------------------------------------------ native data
@@ -340,90 +111,6 @@ def native_case(record):
     y = np.asarray(data["y"]["values"], dtype=float).reshape(len(ids), -1)[:, 0]
     train = [i for i, part in enumerate(data["partitions"]["values"]) if part == "train"]
     return ids, x, y, train, record["fold_ids"]
-
-
-def stacking(root: Path, core: Path) -> None:
-    """Nested OOF moment stack: per-node OOF, final refit outputs and cold replay."""
-    from sklearn.linear_model import Ridge
-    from sklearn.pipeline import make_pipeline
-    from sklearn.preprocessing import StandardScaler
-
-    case = json.loads((core / "tests/parity/fixtures/native_stack.json").read_bytes())
-    ids, x, y, train, folds = native_case(case["dataset"])
-    row = {sample: i for i, sample in enumerate(ids)}
-    alphas = [base["params"]["alpha"] for base in case["stack"]["bases"]]
-    penalty = case["stack"]["ridge_lambda"]
-    nodes = [f"model:base:{i:020d}" for i in range(len(alphas))]
-
-    def fitter(kind):
-        if kind == "n4m":
-            return lambda f, t, a: roles.Ridge(alpha=a).fit(f, t)
-        return lambda f, t, a: make_pipeline(StandardScaler(), Ridge(alpha=a)).fit(f, t)
-
-    def derive(fit):
-        def base(fit_ids, query):
-            ix = [row[s] for s in fit_ids]
-            return np.column_stack([np.asarray(fit(x[ix], y[ix], a).predict(query)).ravel() for a in alphas])
-
-        def meta_fit(samples):
-            # DAG's unshuffled inner KFold sorts IDs, then interleaves two folds.
-            samples = sorted(samples)
-            features = np.empty((len(samples), len(alphas)))
-            for k in (0, 1):
-                valid = samples[k::2]
-                features[k::2] = base(samples[1 - k :: 2], x[[row[s] for s in valid]])
-            return fit(features, y[[row[s] for s in samples]], penalty), features
-
-        train_ids = [ids[i] for i in train]
-        by_fold = {ids[i]: folds[i] for i in train}
-        oof = {node: {} for node in [*nodes, "model:ridge"]}
-        for fold in sorted(set(by_fold.values())):
-            fit_ids = [s for s in train_ids if by_fold[s] != fold]
-            val_ids = [s for s in train_ids if by_fold[s] == fold]
-            meta, _ = meta_fit(fit_ids)
-            features = base(fit_ids, x[[row[s] for s in val_ids]])
-            for col, node in enumerate(nodes):
-                oof[node].update(zip(val_ids, map(float, features[:, col]), strict=True))
-            oof["model:ridge"].update(zip(val_ids, map(float, np.ravel(meta.predict(features))), strict=True))
-        meta, features = meta_fit(train_ids)
-        final = dict(zip(sorted(train_ids), map(float, np.ravel(meta.predict(features))), strict=True))
-        held = [s for s in ids if s not in by_fold]
-        final.update(zip(held, map(float, np.ravel(meta.predict(base(train_ids, x[[row[s] for s in held]])))), strict=True))
-        query = np.asarray(case["query"]["x"], dtype=float)
-        cold = np.ravel(meta.predict(base(train_ids, query)))
-        return oof, final, cold
-
-    oof, final, cold = derive(fitter("n4m"))
-    sk_oof, sk_final, sk_cold = derive(fitter("sklearn"))
-    worst = max(
-        max(abs(oof[n][s] - sk_oof[n][s]) for n in oof for s in oof[n]),
-        max(abs(final[s] - sk_final[s]) for s in final),
-        max_abs(cold, sk_cold),
-    )
-    prov = provenance(
-        "owner-composition",
-        "nirs4all-core/tests/parity/workflows/stacking.py::oracle",
-        sklearn_standard_scaler_ridge_max_abs=worst,
-        stored_cold_predictions_max_abs=max_abs(cold, case["cold_predictions"]),
-    )
-    anchor = {
-        "provenance": prov,
-        "oof_by_node": oof,
-        "final": final,
-        "replay": {"sample_ids": case["query"]["sample_ids"], "values": cold.tolist()},
-    }
-    write(root / "anchors/native.stack.moment_ridge.oof.json", anchor)
-
-    # Interventions on the retained Test rows (labels only; spectra and labels).
-    labels = copy.deepcopy(case["dataset"])
-    altered = copy.deepcopy(case["dataset"])
-    for i, role in enumerate(labels["dataset"]["partitions"]["values"]):
-        if role == "test":
-            labels["dataset"]["y"]["values"][i] = -50000 - i
-            altered["dataset"]["y"]["values"][i] = -50000 - i
-            altered["dataset"]["sources"][0]["array"]["values"][i] = [1000 + i, -2000, 3000]
-    write_data(root / "data/native_dense_14x3.test_labels.json", labels)
-    write_data(root / "data/native_dense_14x3.test_rows.json", altered)
 
 
 def weighted_pls(root: Path, core: Path) -> None:
@@ -663,12 +350,6 @@ def conformal(root: Path, core: Path) -> None:
 def main() -> None:
     core = PACK.parent
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else PACK / "scenarios"
-    sdk = Path(os.environ.get("NIRS4ALL_SDK", core.parent))
-    kennard_stone_130(root, sdk)
-    kennard_stone_40(root, core)
-    spxy(root, core)
-    portable_selection(root, core)
-    stacking(root, core)
     weighted_pls(root, core)
     tuning(root, core)
     conformal(root, core)

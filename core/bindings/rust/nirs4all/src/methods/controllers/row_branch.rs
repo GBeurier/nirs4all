@@ -60,6 +60,39 @@ impl RowUse {
         }
     }
 
+    /// Whether these are the rows of a chain that has no training row.
+    pub(super) fn is_borrowed(&self) -> bool {
+        matches!(self, Self::Part(part) if part.borrowed)
+    }
+
+    /// The rows after a filter. Those that it removed from a chain leave the input of the
+    /// branch too, which the steps on the target learn from.
+    pub(super) fn without(&self, removed: &BTreeSet<&SampleId>) -> Self {
+        let Self::Part(part) = self else {
+            return Self::Every;
+        };
+        let keep = |rows: &NumericView| {
+            let ids = rows.sample_ids.iter();
+            keep_rows(
+                rows,
+                &ids.map(|id| !removed.contains(id)).collect::<Vec<_>>(),
+            )
+        };
+        let whole = &part.whole;
+        Self::Part(Part {
+            whole: Arc::new(FeatureSet {
+                layout: whole.layout.clone(),
+                fit: keep(&whole.fit),
+                validation: whole.validation.clone(),
+                test: whole.test.clone(),
+                fit_scoring: whole.fit_scoring.as_ref().map(keep),
+                mixed_targets: whole.mixed_targets,
+                rows: whole.rows.clone(),
+            }),
+            ..part.clone()
+        })
+    }
+
     /// Marks reach the next node only. The rows of a chain stay its rows.
     pub(super) fn after_transform(&self) -> Self {
         match self {
@@ -429,7 +462,10 @@ impl FeatureStore {
             let most = (*found).max(1);
             format!("{name}(n_components={asked}) finds only {found} component{} in its training rows: {places}. The others are rounding errors, so its predictions can be very wrong. Use n_components={most} or less. For example, SNV leaves one component less than there are bands.", if *found == 1 { "" } else { "s" })
         });
+        let notes = self.0.host_notes.lock();
+        let notes = notes.map_err(|_| lock_poisoned("notes of the host"))?;
         let warnings = warnings.chain(left_out).chain(components);
+        let warnings = warnings.chain(notes.iter().cloned());
         Ok(warnings.collect::<BTreeSet<_>>().into_iter().collect())
     }
 }

@@ -284,8 +284,6 @@ class RunResult:
         #: The recipes that failed in cross-validation, whose scores are absent: see `PipelineRuns.failed`.
         self.failed_recipes = pipelines.failed if isinstance(pipelines, PipelineRuns) else []
         self._failures = pipelines.warnings if isinstance(pipelines, PipelineRuns) else []
-        if any("results" not in run._record for run in self.pipelines):
-            raise ValueError("a recipe with `candidates` or `bases` has no table of scores: write its steps as a list")
         # `_record` and not `to_dict`: a copy of every array would serve nothing.
         self._runs = {run._record["results"]["manifest"]["run_id"]: run for run in self.pipelines}
         self.predictions = Predictions([run._record["results"] for run in self.pipelines], self.pipelines[0]._cli, self._runs)
@@ -528,15 +526,15 @@ class RunResult:
         return model.export(path)
 
     def export_model(self, path: str | Path, source: Mapping[str, Any] | None = None) -> Path:
-        """Write the fitted model of `source`, else of `best`, alone: the object of its Python library, with joblib.
+        """Write the fitted model of `source`, else of `best`, alone: without the steps before it.
 
-        It has no other step of the recipe, so it reads the rows as the last step left them. A model of
-        Methods is refused: `export` writes the complete pipeline, which every language reads.
+        The name of the file gives the format: ``.joblib`` or ``.pkl`` for any model, ``.keras`` or ``.h5`` for Keras,
+        ``.pt`` for PyTorch, ``.n4me`` for n4m, ``.json`` for XGBoost and ``.cbm`` for CatBoost. A warning says when the
+        recipe has other steps: `transform` gives the rows that the model reads. `export` writes the whole recipe.
         """
-        import joblib
+        from ._exported_model import write_model
 
-        model = self.pipeline if source is None else self.model_of(source)
-        joblib.dump(self._host_model(model), path)
+        write_model(self.pipeline if source is None else self.model_of(source), Path(path))
         return Path(path)
 
     @staticmethod

@@ -1,5 +1,4 @@
 fn main() {
-    println!("cargo:rustc-check-cfg=cfg(nirs4all_archive_v2_source_consumer)");
     println!("cargo:rerun-if-env-changed=DEP_N4M_LINKAGE");
     println!("cargo:rerun-if-env-changed=DEP_N4M_RUNTIME_RPATH");
 

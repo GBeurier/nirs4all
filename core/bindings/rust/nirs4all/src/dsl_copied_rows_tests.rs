@@ -133,24 +133,6 @@ fn a_filter_judges_the_measured_rows_and_their_copies_follow() {
     close_rows(&run(half, &data()).unwrap(), &given);
 }
 
-#[test]
-fn copies_that_no_step_can_read_are_refused() {
-    if !crate::methods::test_runtime::available() {
-        return;
-    }
-    let data = copied(&[0], 0.1);
-    let steps = json!([{"role": "regressor", "method_id": "models.regularized.ridge"}]);
-    let record = json!({"dataset": data, "pipeline": {"steps": steps, "candidates": [{}]}});
-    let error =
-        crate::pipeline_workflow::run(&record, "spectra", &library(), "copies").unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("1 rows of the dataset are copies"),
-        "{error}"
-    );
-}
-
 /// The user reads how many copies train, whoever made them.
 #[test]
 fn a_notice_counts_the_copies() {

@@ -32,7 +32,6 @@ const BUDGET: N4aMemoryBudget = N4aMemoryBudget::host_allocator();
 fn select_runtime() -> bool {
     #[cfg(feature = "methods-dynamic")]
     {
-        use sha2::{Digest, Sha256};
         let Some(library) = std::env::var_os("N4M_LIBRARY_PATH") else {
             if std::env::var("NIRS4ALL_CORE_REQUIRE_METHODS_PARITY").as_deref() == Ok("1") {
                 panic!("strict Methods procedure charts require N4M_LIBRARY_PATH");
@@ -41,8 +40,7 @@ fn select_runtime() -> bool {
             return false;
         };
         let library = std::path::PathBuf::from(library);
-        let sha = format!("{:x}", Sha256::digest(std::fs::read(&library).unwrap()));
-        nirs4all::preflight_methods_archive_v2_library(&library, &sha).unwrap();
+        nirs4all::methods::configure_methods_runtime_for_source(&library).unwrap();
     }
     let runtime = procedure_chart_runtime().unwrap();
     assert_eq!(

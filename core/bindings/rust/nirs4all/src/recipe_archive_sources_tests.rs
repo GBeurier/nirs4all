@@ -101,8 +101,6 @@ fn an_archive_of_several_sources_predicts_and_retrains() {
         let made = with_toys(&[&host], || again(&archive, &turned, RetrainMode::Full)).unwrap();
         assert_eq!(made.source_id, "");
         assert_eq!(replay(&made.container, &data).unwrap().0, values);
-        let stored = with_toys(&[&host], || stored_rows(&made.container)).unwrap();
-        assert_eq!(stored.0, values, "{steps}");
 
         let transfer = || RetrainMode::Transfer { new_model: None };
         let mut new = turned.clone();
@@ -273,12 +271,6 @@ fn an_archive_keeps_the_repetitions_of_a_sample() {
                 for (id, row) in &values {
                     assert!((new[id][0] - row[0]).abs() < 1e-9, "{steps}: {id}");
                 }
-                assert_eq!(
-                    with_toys(&[&host], || stored_rows(&made.container))
-                        .unwrap()
-                        .0,
-                    new
-                );
             }
         }
     }

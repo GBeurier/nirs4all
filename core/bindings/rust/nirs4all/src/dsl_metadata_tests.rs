@@ -462,8 +462,7 @@ fn joined_oof(record: &Value) -> BTreeMap<String, f64> {
 
 /// The final predictions of the stored model for `rows`, each with its group.
 fn ask_groups(record: &Value, rows: &[usize]) -> BTreeMap<usize, f64> {
-    let stored =
-        crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string()).unwrap();
+    let stored = crate::native_pipeline_contract::read_pipeline(&record.to_string()).unwrap();
     let names = rows.iter().map(|row| format!("q{row}")).collect::<Vec<_>>();
     let x = rows.iter().map(|row| residual::spectrum(*row));
     let request = json!({"model": stored, "sample_ids": names, "x": x.collect::<Vec<_>>(),
@@ -557,6 +556,163 @@ fn one_model_for_each_group_is_the_model_of_the_rows_of_the_group() {
         });
         let score = average.unwrap()["metrics"]["rmse"].as_f64().unwrap();
         assert!((score - rmse).abs() < 1e-9, "{score} {rmse}");
+    }
+}
+
+/// The same steps with the target `y`, trained on the rows of one group alone.
+fn alone(steps: &[Value], site: &str, y: &dyn Fn(usize) -> f64) -> Value {
+    let rows = residual::everything().into_iter();
+    let rows = rows.filter(|row| group(*row) == site).collect::<Vec<_>>();
+    let y = rows.iter().map(|row| y(*row)).collect::<Vec<_>>();
+    let folds = rows.iter().map(|row| format!("f{}", row % 3)).collect();
+    run(json!(steps), &residual::table(&rows, &y, Some(folds))).unwrap()
+}
+
+/// The out-of-fold rows of the join of each pipeline of a run.
+fn joined_oofs(record: &Value) -> Vec<BTreeMap<String, f64>> {
+    let outcome = &record["training_outcome"];
+    let others = outcome["variant_oof_averages"].as_array();
+    let variants = outcome["effective_plan"]["variants"].as_array().unwrap();
+    let of = |variant: &Value| {
+        let mut others = others.into_iter().flatten();
+        let other = others.find(|other| other["variant_id"] == variant["variant_id"]);
+        let blocks = other.map_or(&outcome["oof_averages"], |other| &other["oof_averages"]);
+        let mut blocks = blocks.as_array().unwrap().iter();
+        let joins = |block: &&Value| {
+            let node = block["predictions"]["producer_node"].as_str().unwrap();
+            node.contains("merge") && block["predictions"]["fold_id"] == "avg"
+        };
+        let block = &blocks.find(joins).unwrap()["predictions"];
+        let ids = block["unit_ids"].as_array().unwrap().iter();
+        let ids = ids.map(|unit| unit["id"].as_str().unwrap().to_string());
+        let values: Vec<Vec<f64>> = serde_json::from_value(block["values"].clone()).unwrap();
+        ids.zip(values.into_iter().map(|row| row[0])).collect()
+    };
+    variants.iter().map(of).collect()
+}
+
+/// A row that `exclude` removes trains neither the model of its group nor another one, a copy
+/// is a row of the group of its original, and a step learns from the rows of its group: each
+/// list gives what it gives on a table with the rows of the group alone.
+#[test]
+fn every_step_of_a_list_reads_the_rows_of_its_group() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    // Without an intercept, the origin of the target matters to this model.
+    let bare = json!({"model": {"class": RIDGE, "params":
+        {"alpha": 0.3, "center_x": false, "scale_x": false, "center_y": false}}});
+    let (snv, scale) = (json!({"class": SNV}), json!({"class": SCALE}));
+    let exclude = json!({"exclude": {"class": "n4m:filters.y_outlier",
+        "params": {"method": "zscore", "threshold": 1.25}}});
+    let copies = json!({"sample_augmentation": {"transformers":
+        ["n4m:augmentation.noise.gaussian_noise"], "count": 2, "random_state": 3}});
+    let features = json!({"merge": "features"});
+    // The groups have other levels of the target.
+    let level = |row: usize| match group(row) {
+        "A 1" => residual::target(row),
+        "B" => 40.0 + 3.0 * residual::target(row),
+        _ => -25.0 + residual::target(row),
+    };
+    let mut data = grouped();
+    let y = residual::everything().into_iter().map(level);
+    data["dataset"]["y"]["values"] = json!(y.collect::<Vec<_>>());
+    let new = (100..106).collect::<Vec<_>>();
+    let mut plain = None;
+    for steps in [
+        vec![scale.clone(), bare.clone()],
+        vec![exclude.clone(), scale.clone(), bare.clone()],
+        vec![copies.clone(), scale.clone(), bare.clone()],
+        vec![exclude.clone(), copies.clone(), scale.clone(), bare.clone()],
+        vec![scale.clone(), copies.clone(), exclude.clone(), bare.clone()],
+        vec![json!({"y_processing": scale}), scale.clone(), bare.clone()],
+        vec![
+            exclude.clone(),
+            json!({"y_processing": scale}),
+            copies.clone(),
+            bare.clone(),
+        ],
+        vec![
+            json!({"branch": [[snv], [scale]]}),
+            features.clone(),
+            bare.clone(),
+        ],
+        vec![
+            exclude.clone(),
+            json!({"branch": [[snv], []]}),
+            features.clone(),
+            bare.clone(),
+        ],
+        // The first step of a list reads the dataset itself.
+        vec![
+            json!({"branch": [[], [scale]]}),
+            features.clone(),
+            bare.clone(),
+        ],
+        vec![json!({"feature_augmentation": [snv, scale]}), bare.clone()],
+        vec![json!({"concat_transform": [snv, scale]}), bare.clone()],
+    ] {
+        let dsl = json!([{"branch": {"by_metadata": "site", "steps": steps}}]);
+        let record = run(dsl, &data).unwrap_or_else(|error| panic!("{steps:?}: {error}"));
+        let oof = joined_oof(&record);
+        assert_eq!(oof.len(), residual::ROWS);
+        let asked = ask_groups(&record, &new);
+        for site in ["A 1", "B", "Lot é"] {
+            let alone = alone(&steps, site, &level);
+            for (id, value) in super::oof(&alone).remove(0) {
+                let gap = (oof[&id] - value[0]).abs();
+                assert!(gap < 1e-8, "{steps:?}: {site} {id}: {gap}");
+            }
+            let own = new.iter().copied().filter(|row| group(*row) == site);
+            for (row, value) in residual::predict_rows(&alone, &own.collect::<Vec<_>>()) {
+                let gap = (asked[&row] - value).abs();
+                assert!(gap < 1e-8, "{steps:?}: {site} {row}: {gap}");
+            }
+        }
+        // The first list is the one that the other ones change.
+        let plain = plain.get_or_insert_with(|| oof.clone());
+        assert!(
+            steps.len() == 2 && steps[0] == scale || *plain != oof,
+            "{steps:?}"
+        );
+    }
+}
+
+/// A list with two models gives two pipelines, each with one model for each group.
+#[test]
+fn a_list_with_two_models_is_two_pipelines() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let (ridge, scale) = (ridge(), json!({"class": SCALE}));
+    let exclude = json!({"exclude": {"class": "n4m:filters.y_outlier",
+        "params": {"method": "zscore", "threshold": 1.25}}});
+    let branch = |steps: &[Value]| json!({"branch": {"by_metadata": "site", "steps": steps}});
+    let (first, second) = (
+        vec![ridge.clone()],
+        vec![exclude.clone(), scale.clone(), ridge.clone()],
+    );
+    let data = grouped();
+    for dsl in [
+        json!([branch(&[
+            ridge.clone(),
+            exclude.clone(),
+            scale.clone(),
+            ridge.clone()
+        ])]),
+        // The steps after the branch run in each group.
+        json!([branch(std::slice::from_ref(&ridge)), exclude, scale, ridge]),
+    ] {
+        let record = run(dsl, &data).unwrap();
+        let [one, two] = joined_oofs(&record).try_into().unwrap();
+        for (oof, steps) in [(one, &first), (two, &second)] {
+            assert_eq!(oof.len(), residual::ROWS);
+            for site in ["A 1", "B", "Lot é"] {
+                for (id, value) in super::oof(&alone(steps, site, &residual::target)).remove(0) {
+                    assert!((oof[&id] - value[0]).abs() < 1e-8, "{site} {id}");
+                }
+            }
+        }
     }
 }
 

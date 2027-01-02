@@ -1,0 +1,24 @@
+schema: nirs4all.test-scenario.v0
+id: native.splitter.groups_keep_origins
+title: "Group folds join the groups that share an origin sample"
+families: [T05]
+origin:
+  kind: new
+  ref: "dag-ml SampleRelationSet::split_blocks"
+route: native
+data: data/native_spectra_hidden_origins.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {split: {class: 'n4m:splitters.spxy_g_fold', params: {n_splits: 3, fit_inputs: {groups: {relations: true}}}}}
+    - {class: 'n4m:preprocessing.scatter.snv'}
+    - {model: {class: 'n4m:models.pls.pls_regression', params: {n_components: 4}}}
+# Every row has its own group. Only the origin shows that two rows are repetitions.
+expect:
+  outcome: run
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: recorded, groups: joined}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0
