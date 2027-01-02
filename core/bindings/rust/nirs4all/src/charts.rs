@@ -7,10 +7,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dag_ml_core::DslChartRenderer;
+use nirs4all_io_core::dataset::CheckedDataset;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::ask::Results;
+use crate::request::Request;
 
 #[path = "charts/data.rs"]
 pub(crate) mod data;
@@ -190,20 +192,67 @@ pub struct ChartOptions {
 }
 
 /// A chart name with its options and its source. `result` is an explanation or the answer of
-/// [`compare_preprocessings`]. `dataset` is a dataset item or its public record.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// [`compare_preprocessings`].
+#[derive(Clone, Debug)]
 pub struct ChartRequest {
     pub chart: String,
-    #[serde(default)]
     pub options: ChartOptions,
-    #[serde(default)]
     pub result: Value,
-    /// A folder of results, for a program that does not hold them.
-    #[serde(default)]
+    /// A folder of results, for a program that does not hold them. They are those of a run on the
+    /// dataset, or of several with the name of one dataset in the options.
     pub results: Option<std::path::PathBuf>,
-    #[serde(default)]
-    pub dataset: Value,
+    pub dataset: Option<CheckedDataset>,
+}
+
+impl ChartRequest {
+    /// The field `dataset` is a dataset, the path of its file, or the name of one of the results.
+    ///
+    /// # Errors
+    /// For an unknown field, and for a dataset that cannot be read.
+    pub fn read(request: &Request) -> Result<Self> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Asked {
+            chart: String,
+            #[serde(default)]
+            options: Option<Value>,
+            #[serde(default)]
+            result: Value,
+            #[serde(default)]
+            results: Option<std::path::PathBuf>,
+            #[serde(default)]
+            dataset: Value,
+        }
+        let json = |error: serde_json::Error| error.to_string();
+        let asked = Asked::deserialize(&request.fields).map_err(json)?;
+        let mut options = ChartOptions::default();
+        if let Some(mut given) = asked.options {
+            if matches!(&*asked.chart, "spectral" | "beeswarm" | "waterfall") {
+                explanation::layout(&asked.chart, &mut given, false);
+            }
+            options = serde_json::from_value(given).map_err(json)?;
+        }
+        let mut dataset = None;
+        match asked.dataset.as_str() {
+            Some(name) if std::path::Path::new(name).exists() => {
+                let input = serde_json::json!({"input": name});
+                let (read, warnings) = crate::dataset_read::read_dataset(input)?;
+                for warning in warnings {
+                    eprintln!("{warning}");
+                }
+                dataset = Some(read);
+            }
+            Some(name) => options.dataset = Some(name.into()),
+            None => dataset = request.datasets.given(&asked.dataset)?.cloned(),
+        }
+        Ok(Self {
+            chart: asked.chart,
+            options,
+            result: asked.result,
+            results: asked.results,
+            dataset,
+        })
+    }
 }
 
 /// Describe one chart of a dataset, of a recipe or of an explanation. `results` are those of a run
@@ -214,7 +263,7 @@ pub fn describe(request: &ChartRequest, results: Option<&Results>) -> Result<Cha
     let result = &request.result;
     if options.pipeline.is_some() {
         let previews = ["folds", "pipeline_diagram"].contains(&request.chart.as_str());
-        if !previews || !result.is_null() || request.dataset.is_null() {
+        if !previews || !result.is_null() || request.dataset.is_none() {
             return Err(
                 "give `pipeline` to `folds` or `pipeline_diagram`, with a `dataset` and without a `result`".into(),
             );
@@ -222,16 +271,15 @@ pub fn describe(request: &ChartRequest, results: Option<&Results>) -> Result<Cha
     } else if options.random_state.is_some() {
         return Err("`random_state` needs a `pipeline`".into());
     }
-    let dataset = &request.dataset;
-    let record = if dataset.get("schema").is_some() {
-        dataset
-    } else {
-        &dataset["dataset"]
-    };
+    let dataset = request.dataset.as_ref();
+    let needed = || dataset.ok_or_else(|| "this chart needs a `dataset`".to_owned());
     let run = results.map(|results| of_run::run_of(results, options.dataset.as_deref()));
     let run = run.transpose()?;
-    let of_run = run.map(of_run::folds);
-    let folds = of_run.as_ref().unwrap_or(&dataset["folds"]);
+    let folds = match (run, dataset) {
+        (Some(run), _) => of_run::folds(run),
+        (None, Some(dataset)) => data::Fold::of_dataset(dataset),
+        (None, None) => Vec::new(),
+    };
     let mut chart = match request.chart.as_str() {
         name @ ("spectral" | "beeswarm" | "waterfall") => {
             explanation::check(name, result["additive"] != false)?;
@@ -239,13 +287,13 @@ pub fn describe(request: &ChartRequest, results: Option<&Results>) -> Result<Cha
             explanation::chart(name, result, options)
         }
         "spectra" => {
-            let table = data::read(record, None, &request.chart)?;
+            let table = data::read(needed()?, None, &request.chart)?;
             data::spectra(&[table], options.partition.as_deref(), false)
         }
         "spectral_distribution" => {
-            let mut table = data::read(record, None, &request.chart)?;
-            table.samples.place_validation(folds);
-            data::spectral_distribution(&[table], folds)
+            let mut table = data::read(needed()?, None, &request.chart)?;
+            table.samples.place_validation(&folds);
+            data::spectral_distribution(&[table], &folds)
         }
         name @ ("folds" | "targets" | "pipeline_diagram") => {
             if let Some(pipeline) = &options.pipeline {
@@ -258,7 +306,7 @@ pub fn describe(request: &ChartRequest, results: Option<&Results>) -> Result<Cha
                 let pipeline = crate::runs::recipe_item(pipeline)?;
                 crate::pipeline_workflow::recipe_chart(
                     name == "folds",
-                    dataset,
+                    &Request::on(Map::new(), needed()?),
                     &pipeline,
                     options.random_state,
                     &library,
@@ -268,11 +316,11 @@ pub fn describe(request: &ChartRequest, results: Option<&Results>) -> Result<Cha
                     "give the recipe as `pipeline`, or ask the result of a run for this chart";
                 return Err(text.into());
             } else {
-                let mut samples = data::read(record, None, &request.chart)?.samples;
-                samples.place_validation(folds);
+                let mut samples = data::samples(needed()?, None, &request.chart)?;
+                samples.place_validation(&folds);
                 match name {
-                    "folds" => data::folds(samples, folds),
-                    _ => data::targets(samples, folds, false),
+                    "folds" => data::folds(samples, &folds),
+                    _ => data::targets(samples, &folds, false),
                 }
             }
         }
@@ -287,8 +335,10 @@ pub fn describe(request: &ChartRequest, results: Option<&Results>) -> Result<Cha
             }
         }
         "exclusion_chart" => {
-            let run = run.ok_or("this chart needs the result of a run beside its `dataset`")?;
-            steps::exclusion(record, run)
+            let both = dataset.zip(run);
+            let (dataset, run) =
+                both.ok_or("this chart needs the result of a run beside its `dataset`")?;
+            steps::exclusion(dataset, run)
         }
         name @ ("augment_chart" | "augment_details_chart") => Err(format!(
             "`{name}` shows the copies that a run makes, and no result keeps their spectra: write \
@@ -308,7 +358,7 @@ pub(crate) use diagram::preview as recipe_diagram;
 
 /// Draw the rows as the recipe reads them, after its changes of partition and repetitions.
 pub(crate) fn preview(
-    dataset: &Value,
+    dataset: &CheckedDataset,
     folds: dag_ml_core::FoldSet,
     unused: &BTreeMap<String, String>,
 ) -> Result<Chart> {
@@ -318,56 +368,36 @@ pub(crate) fn preview(
             part.clear();
         }
     }
+    let mut chart = data::folds(samples, &data::Fold::of_set(&folds))?;
     let mut folds = serde_json::json!(folds.folds);
     for fold in folds.as_array_mut().into_iter().flatten() {
         // The names of the results of a run.
         let name = fold["fold_id"].as_str().unwrap_or_default();
         fold["fold_id"] = crate::run_store::fold_name(name).into();
     }
-    let mut chart = data::folds(samples, &folds)?;
     chart.folds = folds;
     Ok(chart)
 }
 
-/// A chart from JSON: a [`ChartRequest`], or a description to draw.
-pub fn chart_json(input: &str, format: &str) -> Result<Vec<u8>> {
-    chart_output(input, None, format).map(|(_, bytes)| bytes)
+/// The chart of a [`ChartRequest`], or the one that a description tells.
+pub fn chart_json(request: &Request, format: &str) -> Result<Vec<u8>> {
+    chart_output(request, None, format).map(|(_, bytes)| bytes)
 }
 
 /// The file type and its content. With `auto`, use the renderer's format, PNG by default.
 pub fn chart_output(
-    input: &str,
+    request: &Request,
     results: Option<&Results>,
     format: &str,
 ) -> Result<(String, Vec<u8>)> {
     let json = |error: serde_json::Error| error.to_string();
-    let mut input: Value = serde_json::from_str(input).map_err(json)?;
-    let chart = if input["schema"] == CHART_SCHEMA {
-        serde_json::from_value(input).map_err(json)?
+    let chart = if request.fields["schema"] == CHART_SCHEMA {
+        Chart::deserialize(&request.fields).map_err(json)?
     } else {
-        if let Some(name @ ("spectral" | "beeswarm" | "waterfall")) = input["chart"].as_str() {
-            let name = name.to_owned();
-            if let Some(options) = input.get_mut("options") {
-                explanation::layout(&name, options, false);
-            }
-        }
-        let mut request: ChartRequest = serde_json::from_value(input).map_err(json)?;
-        if let Some(name) = request.dataset.as_str() {
-            if std::path::Path::new(name).exists() {
-                let (item, warnings) =
-                    crate::dataset_read::read_dataset(serde_json::json!({"input":name}))?;
-                for warning in warnings {
-                    eprintln!("{warning}");
-                }
-                request.dataset = item;
-            } else {
-                request.options.dataset = Some(name.into());
-                request.dataset = Value::Null;
-            }
-        }
-        let stored = request.results.as_deref().map(crate::run_folder::open);
+        let asked = ChartRequest::read(request)?;
+        let stored = asked.results.as_deref().map(crate::run_folder::open);
         let stored = stored.transpose()?;
-        describe(&request, results.or(stored.as_ref()))?
+        describe(&asked, results.or(stored.as_ref()))?
     };
     if format == "description" {
         return Ok((format.into(), serde_json::to_vec(&chart).map_err(json)?));
@@ -495,15 +525,6 @@ pub(crate) fn series(marks: Marks, color: &str, names: Vec<String>) -> Series {
 
 fn items(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
-}
-
-fn strings(value: &Value) -> Vec<String> {
-    let text = |value: &Value| {
-        value
-            .as_str()
-            .map_or_else(|| value.to_string(), str::to_owned)
-    };
-    items(value).iter().map(text).collect()
 }
 
 pub(crate) fn range(values: impl IntoIterator<Item = f64>) -> Option<(f64, f64)> {

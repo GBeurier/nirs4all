@@ -35,6 +35,7 @@ pub(super) fn ask(
     if !metadata.is_null() {
         request["metadata"] = metadata;
     }
+    let request = crate::test_fixture::request(request);
     let replay = crate::pipeline_workflow::predict(&request, &library(), "dsl-replay")?;
     Ok(replay["outputs"][0]["predictions"][0]["values"].clone())
 }
@@ -477,7 +478,8 @@ fn ask_groups(record: &Value, rows: &[usize]) -> BTreeMap<usize, f64> {
     let x = rows.iter().map(|row| residual::spectrum(*row));
     let request = json!({"model": stored, "sample_ids": names, "x": x.collect::<Vec<_>>(),
         "metadata": {"site": rows.iter().map(|row| group(*row)).collect::<Vec<_>>()}});
-    let replay = crate::pipeline_workflow::predict(&request, &library(), "groups-replay").unwrap();
+    let asked = crate::test_fixture::request(request.clone());
+    let replay = crate::pipeline_workflow::predict(&asked, &library(), "groups-replay").unwrap();
     let blocks = replay["outputs"][0]["predictions"].as_array().unwrap();
     assert_eq!(blocks.len(), 1);
     // Like one model, the join answers in the order of the request.

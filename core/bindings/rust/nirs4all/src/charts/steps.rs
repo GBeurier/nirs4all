@@ -6,10 +6,11 @@ use dag_ml_core::{
     NodeKind, NodeSpec, Phase, TrainingOutcome, VariantId,
 };
 use dag_ml_results::store::RunStore;
+use nirs4all_io_core::dataset::CheckedDataset;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::data::{Block, Change, Table};
+use super::data::{Block, Change, Fold, Table};
 use super::*;
 use crate::methods::{ShownSteps, StepRows};
 use crate::pipeline_workflow::dsl_rows::EXCLUDED_ROWS;
@@ -18,13 +19,13 @@ use crate::run_models::described;
 /// What a run reads: the dataset as the user gave it, the one after its repetitions are joined,
 /// and the training rows that an `exclude` step on the metadata removed before the folds.
 pub(crate) struct Rows {
-    given: Value,
-    read: Option<Value>,
+    given: CheckedDataset,
+    read: Option<CheckedDataset>,
     pub(crate) excluded: Vec<(Value, Vec<String>)>,
 }
 
 impl Rows {
-    pub(crate) fn new(given: &Value, read: Option<&Value>) -> Self {
+    pub(crate) fn new(given: &CheckedDataset, read: Option<&CheckedDataset>) -> Self {
         Self {
             given: given.clone(),
             read: read.cloned(),
@@ -34,22 +35,14 @@ impl Rows {
 
     /// The targets of every row, where a missing one is NaN.
     pub(crate) fn targets(&self) -> dag_ml_core::NumericMatrix {
-        let data = &self.read.as_ref().unwrap_or(&self.given)["dataset"];
-        let list = |of: &Value| of.as_array().cloned().unwrap_or_else(|| vec![of.clone()]);
-        let [rows, known] = [&data["y"], &data["target_mask"]].map(|of| list(&of["values"]));
-        let mut values = Vec::new();
-        for (row, cells) in rows.iter().enumerate() {
-            let known = known.get(row).map(list).unwrap_or_default();
-            for (column, cell) in list(cells).iter().enumerate() {
-                let hidden = known.get(column) == Some(&json!(false));
-                let cell = cell.as_f64().filter(|_| !hidden);
-                values.push(cell.unwrap_or(f64::NAN));
-            }
-        }
+        let data = self.read.as_ref().unwrap_or(&self.given);
+        let columns = data.target.iter().flat_map(|target| &target.columns);
+        let columns = columns.map(|cells| cells.measured()).collect::<Vec<_>>();
+        let rows = (0..data.len()).flat_map(|row| columns.iter().map(move |cells| cells[row]));
         dag_ml_core::NumericMatrix {
-            rows: rows.len(),
-            cols: values.len() / rows.len().max(1),
-            values: values.into(),
+            rows: data.len(),
+            cols: columns.len(),
+            values: rows.collect::<Vec<_>>().into(),
         }
     }
 }
@@ -151,8 +144,8 @@ impl StepCharts<'_> {
         // Before the splitter of the recipe there is no fold yet.
         let splits = |steps: &[Value]| steps.iter().any(|step| step.get("split").is_some());
         let shown_folds = match splits(self.steps) && !splits(steps) {
-            true => Value::Null,
-            false => json!(self.folds.map(|set| &set.folds)),
+            true => Vec::new(),
+            false => self.folds.map_or_else(Vec::new, Fold::of_set),
         };
         let mut chart = if matches!(step.chart, "folds" | "targets") {
             let own = self.lineage.iter().filter(|record| {
@@ -440,7 +433,7 @@ pub(crate) fn removed_rows(outcome: &TrainingOutcome) -> BTreeSet<String> {
 }
 
 /// The rows that a run removed, on the spectra of its dataset.
-pub(super) fn exclusion(dataset: &Value, store: &RunStore) -> Result<Chart> {
+pub(super) fn exclusion(dataset: &CheckedDataset, store: &RunStore) -> Result<Chart> {
     let removed = store.run.extra.get(super::of_run::REMOVED_ROWS);
     let removed = removed.and_then(|rows| BTreeSet::<String>::deserialize(rows).ok());
     let removed = removed.unwrap_or_default();

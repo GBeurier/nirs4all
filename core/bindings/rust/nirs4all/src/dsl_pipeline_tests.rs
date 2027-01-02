@@ -1,5 +1,10 @@
+use std::collections::BTreeMap;
+
+use dag_ml_core::{FoldPartitionMode, OofAverageBlock, PredictionUnitId, VariantId};
+
 use super::*;
-use crate::test_fixture::dense_training_record;
+use crate::native_pipeline_contract::validate_package;
+use crate::test_fixture::{dense_training_record, request};
 use crate::test_results::{score_of, Run};
 
 #[path = "dsl_augmentation_tests.rs"]
@@ -86,54 +91,57 @@ fn run(dsl: Value, data: &Value) -> Result<Run, String> {
     run_with(dsl, data, json!({}))
 }
 
-/// The out-of-fold rows of every variant, in declaration order.
-fn oof(record: &Value) -> Vec<BTreeMap<String, Vec<f64>>> {
-    let outcome = &record["training_outcome"];
-    let averages = |blocks: &Value| {
-        let block = &blocks[0]["predictions"];
-        block["unit_ids"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|unit| unit["id"].as_str().unwrap().to_string())
-            .zip(serde_json::from_value::<Vec<Vec<f64>>>(block["values"].clone()).unwrap())
-            .collect()
-    };
-    outcome["effective_plan"]["variants"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|variant| {
-            // A single variant is only in `oof_averages`.
-            outcome["variant_oof_averages"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|entry| entry["variant_id"] == variant["variant_id"])
-                .map_or_else(
-                    || {
-                        assert_eq!(variant["variant_id"], outcome["selected_variant_id"]);
-                        averages(&outcome["oof_averages"])
-                    },
-                    |entry| averages(&entry["oof_averages"]),
-                )
-        })
+/// How the training of a model went.
+fn outcome(model: &Trained) -> &TrainingOutcome {
+    model.outcome.as_ref().unwrap()
+}
+
+/// The predictions of the first output, by the names of its rows.
+fn averages(blocks: &[OofAverageBlock]) -> BTreeMap<String, Vec<f64>> {
+    let block = &blocks[0].predictions;
+    let names = block.unit_ids.iter().map(|unit| match unit {
+        PredictionUnitId::Sample(id) => id.to_string(),
+        PredictionUnitId::Target(id) => id.to_string(),
+        PredictionUnitId::Group(id) => id.to_string(),
+    });
+    names
+        .zip(block.values.iter().map(<[f64]>::to_vec))
         .collect()
 }
 
-fn selected(record: &Value) -> usize {
-    let outcome = &record["training_outcome"];
-    outcome["effective_plan"]["variants"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .position(|variant| variant["variant_id"] == outcome["selected_variant_id"])
+/// The out-of-fold rows of every variant, in declaration order.
+fn oof(model: &Trained) -> Vec<BTreeMap<String, Vec<f64>>> {
+    let outcome = outcome(model);
+    let variants = outcome.effective_plan.variants.iter();
+    let rows = variants.map(|variant| {
+        // A single variant is only in `oof_averages`.
+        let mut others = outcome.variant_oof_averages.iter();
+        match others.find(|entry| entry.variant_id == variant.variant_id) {
+            Some(entry) => averages(&entry.oof_averages),
+            None => {
+                assert_eq!(variant.variant_id, outcome.selected_variant_id);
+                averages(&outcome.oof_averages)
+            }
+        }
+    });
+    rows.collect()
+}
+
+/// The place of a variant in the plan.
+fn place_of(model: &Trained, id: &VariantId) -> usize {
+    let mut variants = outcome(model).effective_plan.variants.iter();
+    variants
+        .position(|variant| variant.variant_id == *id)
         .unwrap()
 }
 
-/// Load the stored text and predict three rows that training never saw.
-fn predict(record: &Value) -> Value {
-    let stored = crate::native_pipeline_contract::read_pipeline(&record.to_string()).unwrap();
+fn selected(model: &Trained) -> usize {
+    place_of(model, &outcome(model).selected_variant_id)
+}
+
+/// Read the file of the model and predict three rows that training never saw.
+fn predict(model: &Trained) -> Value {
+    let stored = crate::native_pipeline_contract::read_pipeline(model).unwrap();
     let x = (0..3)
         .map(|i| {
             (0..7)
@@ -141,14 +149,16 @@ fn predict(record: &Value) -> Value {
                 .collect()
         })
         .collect::<Vec<Vec<f64>>>();
-    let replay = crate::pipeline_workflow::predict(
-        &json!({"model": stored, "sample_ids": ["q2", "q0", "q1"], "x": x,
-            "metadata": {"site": ["A", "B", "A"]}}),
-        &library(),
-        "dsl-replay",
-    )
-    .unwrap();
+    let rows = request(json!({"sample_ids": ["q2", "q0", "q1"], "x": x,
+        "metadata": {"site": ["A", "B", "A"]}}));
+    let replay =
+        crate::pipeline_workflow::predict(&stored, &rows, &library(), "dsl-replay").unwrap();
     replay["outputs"][0]["predictions"][0]["values"].clone()
+}
+
+/// What the training of a model told.
+fn warnings(model: &Trained) -> Vec<String> {
+    outcome(model).warnings.clone()
 }
 
 /// The final model learns from every row of the folds, also with a splitter that gives one
@@ -177,24 +187,19 @@ fn a_declared_refit_scope_is_followed() {
         )
     };
     // The number of folds, the rows of the only refit and the training rows of the first fold.
-    let refit = |record: &Value| {
-        let outcome = &record["training_outcome"];
-        let rows =
-            |rows: &Value| -> BTreeSet<String> { serde_json::from_value(rows.clone()).unwrap() };
-        let refits = outcome["training_influence"]["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|entry| entry["scope_id"].as_str().unwrap().starts_with("refit"))
-            .map(|entry| rows(&entry["physical_sample_ids"]))
+    let refit = |model: &Trained| {
+        let outcome = outcome(model);
+        let rows = |rows: &[SampleId]| rows.iter().cloned().collect::<BTreeSet<_>>();
+        let entries = outcome.training_influence.entries.iter();
+        let refits = entries
+            .filter(|entry| entry.scope_id.starts_with("refit"))
+            .map(|entry| rows(&entry.physical_sample_ids))
             .collect::<Vec<_>>();
         assert_eq!(refits.len(), 1);
-        let folds = &outcome["effective_plan"]["campaign"]["split_invocation"]["fold_set"]["folds"];
-        (
-            folds.as_array().unwrap().len(),
-            refits[0].clone(),
-            rows(&folds[0]["train_sample_ids"]),
-        )
+        let split = outcome.effective_plan.campaign.split_invocation.as_ref();
+        let folds = &split.unwrap().fold_set.as_ref().unwrap().folds;
+        let first = rows(&folds[0].train_sample_ids);
+        (folds.len(), refits[0].clone(), first)
     };
 
     let held = train(split(&holdout, json!("holdout_train"))).unwrap();
@@ -202,9 +207,14 @@ fn a_declared_refit_scope_is_followed() {
     assert_eq!((folds, fitted.len()), (1, 9));
     assert_eq!(fitted, fold_train);
     // A list of one fold says the same beside `folds`.
-    let plan = &held["training_outcome"]["effective_plan"];
+    let folds = &outcome(&held)
+        .effective_plan
+        .fold_set
+        .as_ref()
+        .unwrap()
+        .folds;
     let steps = json!([{"model": {"class": RIDGE, "params": {"alpha": 0.5}}}]);
-    let listed = json!({"folds": plan["fold_set"]["folds"], "refit_scope": "holdout_train"});
+    let listed = json!({"folds": folds, "refit_scope": "holdout_train"});
     let listed = run_with(steps.clone(), &data, listed).unwrap();
     assert_eq!(refit(&listed), refit(&held));
     assert_eq!(predict(&listed), predict(&held));
@@ -312,31 +322,30 @@ fn a_range_of_components_beyond_the_bands_gives_the_best_possible_model() {
         run(json!([{"class": SCALE}, {"model": model}]), &data)
     };
     let (all, possible) = (range(11).unwrap(), range(5).unwrap());
-    let chosen = |record: &Value| {
-        let outcome = &record["training_outcome"];
-        outcome["effective_plan"]["variants"][selected(record)]["choices"].clone()
+    let chosen = |model: &Trained| {
+        let variants = &outcome(model).effective_plan.variants;
+        variants[selected(model)].choices.clone()
     };
     assert_eq!(chosen(&all), chosen(&possible));
     assert_eq!(predict(&all), predict(&possible));
 
-    let outcome = &all["training_outcome"];
-    let failed = outcome["score_set"]["failed_variants"].as_array().unwrap();
+    let scores = &outcome(&all).score_set;
+    let failed = &scores.failed_variants;
     assert_eq!(failed.len(), 2);
     for (variant, components) in failed.iter().zip([8, 11]) {
-        let error = variant["error"].as_str().unwrap();
+        let error = &variant.error;
         assert!(
             error.contains(&format!("got {components}, fold ")),
             "{error}"
         );
-        for report in outcome["score_set"]["reports"].as_array().unwrap() {
-            assert_ne!(report["variant_id"], variant["variant_id"]);
+        for report in &scores.reports {
+            assert_ne!(report.variant_id.as_ref(), Some(&variant.variant_id));
         }
     }
-    let warning = outcome["warnings"][0].as_str().unwrap();
+    let warning = &warnings(&all)[0];
     assert!(warning.starts_with("2 of 4 variants failed"), "{warning}");
-    let other = &possible["training_outcome"];
-    assert_eq!(other["warnings"], json!([]));
-    assert!(other["score_set"].get("failed_variants").is_none());
+    assert_eq!(warnings(&possible), Vec::<String>::new());
+    assert!(outcome(&possible).score_set.failed_variants.is_empty());
 
     let error = run(
         json!([{"model": {"class": PLS, "params": {"n_components": {"_range_": [8, 9]}}}}]),
@@ -360,7 +369,7 @@ fn a_branched_pipeline_predicts_and_retrains_from_its_stored_record() {
     let record = run(dsl, &data).unwrap();
     let predicted = predict(&record);
     let retrained = crate::test_results::run(
-        &json!({"dataset": data, "pipeline": record["config"]["pipeline"]}),
+        &json!({"dataset": data, "pipeline": record.config["pipeline"]}),
         "spectra",
         &library(),
         "dsl-retrain",
@@ -369,12 +378,15 @@ fn a_branched_pipeline_predicts_and_retrains_from_its_stored_record() {
     assert_eq!(predict(&retrained), predicted);
     assert_eq!(oof(&retrained), oof(&record));
 
-    let mut forged = (*record).clone();
-    forged["config"]["pipeline"]["dsl"][2]["model"]["params"]["alpha"]["_or_"][0] = json!(0.75);
-    assert!(validate_pipeline(&forged).unwrap_err().contains("signed"));
-    let mut forged = (*record).clone();
-    forged["config"]["source_id"] = json!("other");
-    assert!(validate_pipeline(&forged).unwrap_err().contains("source"));
+    let refused = |path: &str, value: Value| {
+        let mut forged = Value::clone(&record.config);
+        *forged.pointer_mut(path).unwrap() = value;
+        validate_package(&forged, record.package().unwrap()).unwrap_err()
+    };
+    let error = refused("/pipeline/dsl/2/model/params/alpha/_or_/0", json!(0.75));
+    assert!(error.contains("signed"), "{error}");
+    let error = refused("/source_id", json!("other"));
+    assert!(error.contains("source"), "{error}");
 }
 
 /// Several variants with a join: DAG-ML compiles the signed recipe again and
@@ -394,10 +406,9 @@ fn a_choice_selects_between_a_chain_and_merged_branches() {
         &data,
     )
     .unwrap();
-    let variants = &record["training_outcome"]["effective_plan"]["variants"];
-    assert_eq!(variants.as_array().unwrap().len(), 2);
+    assert_eq!(outcome(&record).effective_plan.variants.len(), 2);
     let retrained = crate::test_results::run(
-        &json!({"dataset": data, "pipeline": record["config"]["pipeline"]}),
+        &json!({"dataset": data, "pipeline": record.config["pipeline"]}),
         "spectra",
         &library(),
         "dsl-retrain",
@@ -484,7 +495,8 @@ fn the_number_tokens_of_the_host_do_not_change_the_request() {
             &data(),
         )
         .unwrap();
-        record["package"]["training_request_fingerprint"].clone()
+        let package = record.package().unwrap();
+        package.training_request_fingerprint.clone()
     };
     assert_eq!(
         fingerprint(json!(3), json!(4)),
@@ -493,7 +505,7 @@ fn the_number_tokens_of_the_host_do_not_change_the_request() {
 }
 
 #[test]
-fn raw_and_normalized_records_agree_on_unnamed_targets() {
+fn a_dataset_written_again_keeps_its_unnamed_targets() {
     if !crate::methods::test_runtime::available() {
         return;
     }
@@ -504,18 +516,14 @@ fn raw_and_normalized_records_agree_on_unnamed_targets() {
         .remove("target_names");
     let fit = |rows: &Value| {
         let record = run(json!([{"model": {"class": RIDGE}}]), rows).unwrap();
-        record["training_outcome"]["effective_plan"].clone()
+        outcome(&record).effective_plan.clone()
     };
     let plan = fit(&raw);
-    assert_eq!(plan["campaign"]["metadata"]["unnamed_targets"], true);
-    assert_eq!(
-        plan,
-        fit(&nirs4all_io_core::public_dataset::normalize_dataset(&raw).unwrap())
-    );
+    assert_eq!(plan.campaign.metadata["unnamed_targets"], true);
+    assert_eq!(plan, fit(&crate::test_fixture::dataset(&raw).record()));
     raw["dataset"]["target_names"] = json!(["y"]);
-    assert!(fit(&raw)["campaign"]["metadata"]
-        .get("unnamed_targets")
-        .is_none());
+    let named = fit(&raw);
+    assert!(!named.campaign.metadata.contains_key("unnamed_targets"));
 }
 
 #[test]
@@ -537,10 +545,8 @@ fn a_named_target_is_the_predicted_one() {
     let alone = run(model(json!({})), &single).unwrap();
     assert_eq!(oof(&named), oof(&alone));
     assert_eq!(predict(&named), predict(&alone));
-    assert_eq!(
-        named["package"]["output_bindings"][0]["target_names"],
-        json!(["response"])
-    );
+    let outputs = &named.package().unwrap().output_bindings;
+    assert_eq!(outputs[0].target_names, ["response"]);
     let error = run(model(json!({"y": {"target": "absent"}})), &double).unwrap_err();
     assert!(error.contains("absent"), "{error}");
 }
@@ -756,8 +762,8 @@ fn listed_folds_average_the_visits_of_a_row() {
         }
         assert!((rmse - (squares / values.len() as f64).sqrt()).abs() < 1e-12);
         assert_eq!(
-            run["training_outcome"]["warnings"],
-            json!(["1 of 12 training rows are in no fold, so the final model does not learn from them either"])
+            warnings(&run),
+            ["1 of 12 training rows are in no fold, so the final model does not learn from them either"]
         );
     }
 
@@ -804,13 +810,13 @@ fn listed_folds_of_one_visit_equal_the_fold_labels() {
     {
         let run = run_listed(&folds, &no_labels(data())).unwrap();
         let same = crate::test_results::run(
-            &json!({"dataset": labelled, "pipeline": run["config"]["pipeline"]}),
+            &json!({"dataset": labelled, "pipeline": run.config["pipeline"]}),
             "spectra",
             &library(),
             "labels-test",
         )
         .unwrap();
-        assert_eq!(run["training_outcome"]["warnings"], json!([]));
+        assert_eq!(warnings(&run), Vec::<String>::new());
         assert_eq!(oof(&run), oof(&same));
         assert_eq!(selected(&run), selected(&same));
         assert_eq!(predict(&run), predict(&same));
@@ -827,10 +833,9 @@ fn one_listed_fold_scores_its_validation_rows_and_refits_on_every_row() {
     let both = run_listed(&folds, &data).unwrap();
     let run = run_listed(&json!([folds[0]]), &data).unwrap();
     {
-        let outcome = &run["training_outcome"];
-        let set = &outcome["effective_plan"]["fold_set"];
-        assert_eq!(set["folds"][0]["fold_id"], "visit0");
-        assert_eq!(set["partition_mode"], "resampled");
+        let set = outcome(&run).effective_plan.fold_set.as_ref().unwrap();
+        assert_eq!(set.folds[0].fold_id.as_str(), "visit0");
+        assert_eq!(set.partition_mode, FoldPartitionMode::Resampled);
         let (values, rmse) = average(&run);
         assert!(values.keys().eq(&BTreeSet::from([1, 4, 7].map(row))));
         let mut squares = 0.0;
@@ -867,7 +872,9 @@ fn listed_folds_that_break_a_rule_are_refused() {
     let train = "train_sample_ids";
     refused(&edited(train, &row(0)), &clean, "train/validation overlap");
     refused(&edited(train, &row(5)), &clean, "duplicate");
-    refused(&edited(train, "s99"), &clean, "a fold names `s99`");
+    let unknown =
+        "The fold 0 attached to the dataset has 1 rows that the dataset does not have, as s99";
+    refused(&edited(train, "s99"), &clean, unknown);
     refused(&folds, &data(), "given twice");
     refused(&json!([]), &clean, "no folds");
     let mut untrained = json!([folds[0]]);
@@ -956,20 +963,14 @@ fn by_filter(filter: Value, kept: Value, flagged: Value) -> Value {
     ])
 }
 
-fn warnings(record: &Value) -> Vec<String> {
-    serde_json::from_value(record["training_outcome"]["warnings"].clone()).unwrap()
-}
-
 /// Rows that a filter flagged in each fold and in the refit.
-fn flagged(record: &Value) -> BTreeMap<String, f64> {
-    let lineage = record["training_outcome"]["lineage"].as_array().unwrap();
-    lineage
-        .iter()
-        .filter_map(|node| {
-            let count = node["metrics"]["native_flagged_rows"].as_f64()?;
-            Some((node["fold_id"].as_str().unwrap_or("refit").into(), count))
-        })
-        .collect()
+fn flagged(model: &Trained) -> BTreeMap<String, f64> {
+    let nodes = outcome(model).lineage.iter().filter_map(|node| {
+        let count = *node.metrics.get("native_flagged_rows")?;
+        let fold = node.fold_id.as_ref().map_or("refit", |fold| fold.as_str());
+        Some((fold.to_owned(), count))
+    });
+    nodes.collect()
 }
 
 /// The values of row `i` of `data()`.
@@ -1004,7 +1005,7 @@ fn a_row_branch_puts_every_row_back_in_its_place() {
     let routed = run(by_filter(leverage(), snv, json!([{"class": MSC}])), &data).unwrap();
     assert_ne!(oof(&routed), oof(&plain));
     let retrained = crate::test_results::run(
-        &json!({"dataset": data, "pipeline": routed["config"]["pipeline"]}),
+        &json!({"dataset": data, "pipeline": routed.config["pipeline"]}),
         "spectra",
         &library(),
         "dsl-retrain",
@@ -1092,11 +1093,9 @@ fn a_tag_routes_rows_or_only_counts_them() {
                 BTreeSet::from(["far".into(), "odd".into()])
             );
         }
-        let lineage = counted["training_outcome"]["lineage"].as_array().unwrap();
-        let counts = lineage
-            .iter()
-            .map(|node| &node["metrics"]["native_flagged_rows"]);
-        assert_eq!(counts.filter(|count| count.is_number()).count(), 8);
+        let nodes = outcome(&counted).lineage.iter();
+        let counts = nodes.filter(|node| node.metrics.contains_key("native_flagged_rows"));
+        assert_eq!(counts.count(), 8);
     }
 }
 
@@ -1221,12 +1220,9 @@ fn new_rows_do_not_depend_on_the_rows_beside_them() {
     let ask = |rows: &[usize]| {
         let names = rows.iter().map(|i| format!("q{i}")).collect::<Vec<_>>();
         let x = rows.iter().map(|i| values(&data, *i)).collect::<Vec<_>>();
-        let replay = crate::pipeline_workflow::predict(
-            &json!({"model": record, "sample_ids": names, "x": x}),
-            &library(),
-            "dsl-replay",
-        )
-        .unwrap();
+        let asked = request(json!({"sample_ids": names, "x": x}));
+        let replay = crate::pipeline_workflow::predict(&record, &asked, &library(), "dsl-replay");
+        let replay = replay.unwrap();
         let rows = &replay["outputs"][0]["predictions"][0]["values"];
         serde_json::from_value::<Vec<Vec<f64>>>(rows.clone()).unwrap()
     };

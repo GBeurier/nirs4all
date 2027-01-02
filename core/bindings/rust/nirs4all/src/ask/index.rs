@@ -6,8 +6,6 @@ use dag_ml_results::store::{
     Evaluation, Fit, FitState, Labels, Metric, Partition, RowRole, RunStore, Score,
 };
 
-use super::{JoinBy, Scans};
-
 pub struct Index {
     /// The models that read each model.
     pub read_by: Vec<Vec<u32>>,
@@ -73,15 +71,10 @@ impl Index {
 }
 
 /// The partitions where a sample has scans on both sides, with what to tell: the model learned
-/// some of them, so the score of the others is too good. The samples are those that `scans` join,
-/// else those of the dataset.
-pub fn not_independent(store: &RunStore, scans: &Scans) -> BTreeMap<Partition, String> {
+/// some of them, so the score of the others is too good.
+pub fn not_independent(store: &RunStore) -> BTreeMap<Partition, String> {
     let mut found = BTreeMap::new();
-    let by = match scans {
-        Scans::Joined(joining) => &joining.by,
-        Scans::Apart => &JoinBy::Sample,
-    };
-    let Ok(samples) = by.names(&store.samples) else {
+    let Some(samples) = &store.samples.sample else {
         return found;
     };
     let named = |rows: &mut dyn Iterator<Item = usize>| {

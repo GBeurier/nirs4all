@@ -1,7 +1,8 @@
 //! The chart steps of a recipe: each one shows the rows that its next step receives in the
 //! final fit, and changes nothing. The expected numbers are computed here from the dataset.
 use super::*;
-use crate::charts::{Chart, Color, Marks};
+use crate::charts::{Chart, ChartRequest, Color, Marks};
+use crate::test_fixture::request;
 use crate::test_results::{line_score, numbers};
 
 const NOISE: &str = "n4m:augmentation.noise.multiplicative_noise";
@@ -17,10 +18,9 @@ fn drawn(steps: Value, data: &Value) -> Run {
     crate::test_results::run(&record, source, &library(), "dsl-test").unwrap()
 }
 
-fn charts(run: &Value) -> Vec<Chart> {
-    let charts = run["charts"].as_array().expect("the charts of the run");
+fn charts(run: &Run) -> Vec<Chart> {
     let read = |chart: &Value| serde_json::from_value(chart["description"].clone()).unwrap();
-    charts.iter().map(read).collect()
+    run.0.runs[0].charts.iter().map(read).collect()
 }
 
 fn notices(run: &Run) -> String {
@@ -111,12 +111,15 @@ fn model() -> Value {
 
 /// The training did the same with and without the charts.
 fn same_training(drawn: &Run, plain: &Run) {
-    assert_eq!(drawn["config"], plain["config"]);
+    assert_eq!(drawn.config, plain.config);
     assert_eq!(oof(drawn), oof(plain));
-    let (a, b) = (&drawn["training_outcome"], &plain["training_outcome"]);
-    for key in ["score_set", "outcome_fingerprint", "lineage"] {
-        assert_eq!(a[key], b[key], "{key}");
-    }
+    let (a, b) = (
+        drawn.outcome.as_ref().unwrap(),
+        plain.outcome.as_ref().unwrap(),
+    );
+    assert_eq!(json!(a.score_set), json!(b.score_set));
+    assert_eq!(a.outcome_fingerprint, b.outcome_fingerprint);
+    assert_eq!(a.lineage, b.lineage);
     assert_eq!(drawn.lines(json!({})), plain.lines(json!({})));
     assert_eq!(predict(drawn), predict(plain));
 }
@@ -145,7 +148,7 @@ fn a_chart_shows_the_rows_of_the_step_before_it_in_the_final_fit() {
     let run_drawn = drawn(steps, &data);
     let plain = run(json!([SNV, SCALE, model()]), &data).unwrap();
     same_training(&run_drawn, &plain);
-    assert!(plain["charts"].is_null());
+    assert!(plain.0.runs[0].charts.is_empty());
     let (charts, ids, raw) = (charts(&run_drawn), ids(&data), rows(&data, 0));
     assert_eq!(charts.len(), 4);
     let (after_snv, scaled) = (snv(&raw), scale(&snv(&raw), &trains));
@@ -398,12 +401,21 @@ fn a_run_gives_its_diagram_its_branches_and_its_removed_rows() {
     )
     .unwrap();
 
-    let request = json!({"chart": "exclusion_chart", "dataset": data});
-    let request = serde_json::from_value(request).unwrap();
-    let shown = crate::charts::describe(&request, Some(&made.0.results())).unwrap();
+    let asked = request(json!({"chart": "exclusion_chart", "dataset": data}));
+    let alone = crate::charts::chart_json(&asked, "description").unwrap_err();
+    assert!(alone.contains("the result of a run beside"), "{alone}");
+    let asked = ChartRequest::read(&asked).unwrap();
+    let shown = crate::charts::describe(&asked, Some(&made.0.results())).unwrap();
     let title = &shown.panels[0].title;
     assert!(title.starts_with("1 of 12 rows removed"), "{title}");
     assert_eq!(shown.panels[0].series[1].names, [outlier]);
+    // A program that holds no results names their folder.
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().join("run");
+    crate::run_folder::save(&made.0, &folder).unwrap();
+    let asked = json!({"chart": "exclusion_chart", "dataset": data, "results": folder});
+    let stored = crate::charts::chart_json(&request(asked), "description").unwrap();
+    assert_eq!(serde_json::from_slice::<Chart>(&stored).unwrap(), shown);
 
     let shown = described("pipeline_diagram", &made, json!({}));
     let series = &shown.panels[0].series[0];
@@ -564,7 +576,8 @@ fn a_distribution_has_the_folds_of_the_run_and_a_chart_the_copies_before_it() {
     let split = json!({"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.25}});
     let steps = json!([{"split": split}, "spectral_distribution", model()]);
     let run_drawn = drawn(steps, &data);
-    let folds = &run_drawn["training_outcome"]["effective_plan"]["fold_set"]["folds"];
+    let outcome = json!(run_drawn.outcome.as_deref());
+    let folds = &outcome["effective_plan"]["fold_set"]["folds"];
     let validation: Vec<String> =
         serde_json::from_value(folds[0]["validation_sample_ids"].clone()).unwrap();
     let chart = &charts(&run_drawn)[0];
@@ -939,9 +952,8 @@ fn names_that_are_no_bands_are_drawn_by_their_places() {
     source["feature_names"] = json!(["a", "b", "c", "d", "e", "f", "g"]);
     source["axis_units"] = json!({"wavelength": "nm"});
     let drawn = |data: &Value| {
-        let request = json!({"chart": "spectra", "dataset": data});
-        let request = serde_json::from_value(request).unwrap();
-        let chart = crate::charts::describe(&request, None).unwrap();
+        let asked = request(json!({"chart": "spectra", "dataset": data}));
+        let chart = crate::charts::describe(&ChartRequest::read(&asked).unwrap(), None).unwrap();
         let Marks::Lines { x, .. } = &chart.panels[0].series[0].marks else {
             panic!("no lines");
         };

@@ -253,11 +253,10 @@ fn a_model_and_its_file_know_the_dataset_that_trained_them() {
         let made = run(dsl, &data).unwrap();
         let archive = crate::n4a_owner_native::recipe_archive(&made, Default::default()).unwrap();
         let read = crate::n4a_owner_native::recipe_record(&archive).unwrap();
-        // The run knows its dataset, and its file says nothing of it.
-        for (given, expected) in [(&data, true), (&other, false)] {
-            assert_eq!(trained_on(&made, given), Ok(expected));
-            let refused = trained_on(&read, given).unwrap_err();
-            assert!(refused.contains("`identity`"), "{refused}");
+        for model in [&*made, &read] {
+            for (given, expected) in [(&data, true), (&other, false)] {
+                assert_eq!(trained_on(model, given), Ok(expected));
+            }
         }
     }
 }
@@ -383,6 +382,7 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
     use crate::pipeline_robustness::robustness;
     use crate::pipeline_uncertainty::calibrate;
     use crate::pipeline_uncertainty::{Model, ModelCalibration};
+    use crate::test_fixture::request;
     if !crate::methods::test_runtime::available() {
         return;
     }
@@ -469,9 +469,11 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
         // The answer of a prediction tells its rows apart too, of the run and of its file.
         for rows in [&asked_rows, &third, &unnamed(third.clone())] {
             let mut asked = json!({"dataset": rows});
-            let of_file = predict_rows(&archive, &asked, &library(), "run:file").unwrap();
+            let new = request(asked.clone());
+            let of_file = predict_rows(&archive, &new, &library(), "run:file").unwrap();
             asked["model"] = Value::clone(model);
-            let of_run = crate::pipeline_workflow::predict(&asked, &library(), "run").unwrap();
+            let new = request(asked.clone());
+            let of_run = crate::pipeline_workflow::predict(&new, &library(), "run").unwrap();
             for answer in [of_file, of_run] {
                 let block = &answer["outputs"][0]["predictions"][0];
                 let rows = json!({"sample_ids": block["sample_ids"], "predictions": block["values"],
@@ -504,54 +506,73 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
 
 /// A source can have series of different lengths and fewer samples than the dataset.
 #[test]
-fn the_rows_left_out_leave_every_field_of_the_record() {
-    let record = json!({
-        "origin_ids": ["a", "b", "c", "d"],
-        "dataset": {
-            "sample_ids": ["a", "b", "c", "d"],
-            "partitions": {"shape": [4], "values": ["train", "val", "test", "val"]},
-            "y": {"shape": [4, 1], "values": [[1], [2], [3], [4]]},
-            "groups": null,
-            "metadata": {"site": ["A", "B", "C", "D"]},
-            "sources": [
-                {"sample_ids": ["c", "b", "a"], "presence_mask": {"shape": [3], "values": [true, true, false]},
-                 "array": {"shape": [3, 2], "values": [[5, 6], [7, 8], [0, 0]]}},
-                {"sample_ids": ["a", "b", "c", "d"], "offsets": {"shape": [5], "values": [0, 2, 3, 3, 5]},
-                 "array": {"shape": [5, 1], "values": [[1], [2], [3], [4], [5]]},
-                 "time_coordinates": {"shape": [5], "values": [0, 1, 0, 0, 1]}},
-            ],
-        },
-    });
+fn the_rows_left_out_leave_every_field_of_the_dataset() {
+    use crate::pipeline_workflow::dsl_rows::{read_validation, tests as typed};
+    use dag_ml_core::Matrix;
+    use dag_ml_data_crate::NONE;
+    use nirs4all_io_core::dataset::{self as io, Axis, Places, Representation, Source, Values};
+
+    let column = |cells: &[&str]| io::Column::Text(typed::codes(cells));
+    let mut data = typed::rows(&["a", "b", "c", "d"], &["train", "val", "test", "val"]);
+    data.target = typed::target(vec![io::Column::of_numbers(vec![1.0, 2.0, 3.0, 4.0])]);
+    let site = column(&["A", "B", "C", "D"]);
+    data.metadata.insert("site".into(), site);
+    let table = Matrix::new(vec![5.0, 6.0, 7.0, 8.0], 2).unwrap();
+    let table = Source {
+        places: Places::At([NONE, 1, 0, NONE].into()),
+        ..Source::new(
+            "table",
+            Representation::NumericTable,
+            Values::Numbers(table.into()),
+            [Axis::new("feature", 2)],
+        )
+    };
+    let points = Matrix::new(vec![1.0, 2.0, 3.0, 4.0, 5.0], 5).unwrap();
+    let series = io::Series {
+        points: points.into(),
+        offsets: [0, 2, 3, 5].into(),
+        times: Some(vec![0.0, 1.0, 0.0, 0.0, 1.0].into()),
+    };
+    let series = Source {
+        places: Places::At([0, 1, NONE, 2].into()),
+        ..Source::new(
+            "series",
+            Representation::Series,
+            Values::Series(series),
+            [Axis::new("time", 0), Axis::new("variable", 1)],
+        )
+    };
+    data.sources = vec![table, series];
+    let data = data.check().unwrap();
+
     let needs = DslHostNeeds {
         splits: true,
         ..DslHostNeeds::default()
     };
     let mut warnings = Vec::new();
-    let found = super::super::dsl_rows::read_validation(
-        &needs,
-        &record,
-        &mut None,
-        &mut None,
-        &mut warnings,
+    let found = read_validation(&needs, &data, &mut None, &mut None, &mut warnings).unwrap();
+    let names = found.rows.names.iter().map(|name| name.as_str());
+    assert_eq!(names.collect::<Vec<_>>(), ["a", "c"]);
+    assert_eq!(
+        [found.rows.partition(0), found.rows.partition(1)],
+        ["train", "test"]
     );
-    let expected = json!({
-        "origin_ids": ["a", "c"],
-        "dataset": {
-            "sample_ids": ["a", "c"],
-            "partitions": {"shape": [2], "values": ["train", "test"]},
-            "y": {"shape": [2, 1], "values": [[1], [3]]},
-            "groups": null,
-            "metadata": {"site": ["A", "C"]},
-            "sources": [
-                {"sample_ids": ["c", "a"], "presence_mask": {"shape": [2], "values": [true, false]},
-                 "array": {"shape": [2, 2], "values": [[5, 6], [0, 0]]}},
-                {"sample_ids": ["a", "c"], "offsets": {"shape": [3], "values": [0, 2, 2]},
-                 "array": {"shape": [2, 1], "values": [[1], [2]]},
-                 "time_coordinates": {"shape": [2], "values": [0, 1]}},
-            ],
-        },
-    });
-    assert_eq!(*found.unwrap(), expected);
+    let target = &found.target.as_ref().unwrap().columns[0];
+    assert_eq!(*target, io::Column::of_numbers(vec![1.0, 3.0]));
+    assert_eq!(found.metadata["site"], column(&["A", "C"]));
+    let [table, series] = &found.sources[..] else {
+        panic!("two sources");
+    };
+    assert_eq!(table.absent_rows(), [0]);
+    assert_eq!(
+        table.matrix(&[0, 1]).unwrap().values(),
+        [0.0, 0.0, 5.0, 6.0]
+    );
+    assert_eq!(series.absent_rows(), [1]);
+    let series = series.series().unwrap();
+    assert_eq!(series.offsets, [0, 2, 2]);
+    assert_eq!(series.values.values(), [1.0, 2.0]);
+    assert_eq!(series.times.unwrap().to_vec(), [0.0, 1.0]);
     assert_eq!(warnings, [HELD_ROWS]);
 }
 

@@ -3,7 +3,7 @@
 use super::*;
 use crate::methods_contracts::{N4mManifest, N4mRole};
 use dag_ml_core::{DslTrainingRecipe, RecipeTask, TargetReading, TrainingTask};
-use nirs4all_io_core::training_record::UndeclaredTarget;
+use nirs4all_io_core::dataset::{CheckedDataset, Task};
 use std::collections::BTreeSet;
 
 /// The task of a model. None for one that learns numbers or classes.
@@ -18,19 +18,18 @@ pub(super) fn model_task(manifest: &N4mManifest, reference: &str) -> Option<Trai
     }
 }
 
-/// Write the task of the recipe in the dataset, with the target that it learns. `cut` says
-/// that a step of the recipe cuts the measured values into classes.
+/// The dataset with the task of the recipe and the target that it learns. `cut` says that a step of the recipe cuts the measured values into classes.
 pub(super) fn decide(
-    record: &mut Value,
+    data: &CheckedDataset,
     recipe: &DslTrainingRecipe,
     manifest: &N4mManifest,
     controllers: &[ControllerManifest],
     cut: bool,
     warnings: &mut Vec<String>,
     notices: &mut Vec<String>,
-) -> Result<RecipeTask, crate::runs::RunError> {
+) -> Result<(CheckedDataset, RecipeTask), crate::runs::RunError> {
     let task_of = |reference: &str| model_task(manifest, reference);
-    let target = UndeclaredTarget::read(record)?;
+    let target = data.undeclared_task().ok_or(NO_TARGET)?;
     let tasks = target.tasks();
     let classes = !tasks.is_empty() && !tasks.contains(&"regression");
     let reading = TargetReading {
@@ -63,31 +62,44 @@ pub(super) fn decide(
             });
         }
     }
-    write_task(record, chosen.task, warnings)?;
-    Ok(chosen)
+    Ok((write_task(data, chosen.task, warnings)?, chosen))
 }
 
-/// Write `task` in a dataset that declares none, with the target that this task learns.
+const NO_TARGET: &str = "the targets of the dataset have no values";
+
+/// A dataset that declares no task, with this one and the target that it learns.
 pub(crate) fn write_task(
-    record: &mut Value,
+    data: &CheckedDataset,
     task: TrainingTask,
     warnings: &mut Vec<String>,
-) -> Result<(), String> {
-    let target = UndeclaredTarget::read(record)?;
-    let classification = task == TrainingTask::Classification;
-    if classification && !target.can_be_classes() {
+) -> Result<CheckedDataset, String> {
+    let target = data.undeclared_task().ok_or(NO_TARGET)?;
+    let task = match task {
+        TrainingTask::Regression => Task::Regression,
+        TrainingTask::Classification => Task::Classification,
+    };
+    if task == Task::Classification && !target.can_be_classes() {
         return Err("the model is a classifier, and the target has measured values, not classes. Cut the target at points that you write: {\"y_processing\": {\"class\": \"n4m:preprocessing.resampling.range_discretizer\", \"params\": {\"edges\": [10, 12]}}}, or use a regressor".into());
     }
-    target.declare(record, classification, warnings)
+    data.with_task(task, warnings)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pipeline_workflow::dsl_rows::tests::{rows, target};
+    use nirs4all_io_core::dataset::{Column, Dataset};
     use serde_json::json;
 
-    fn notices(y: Value, model: Value) -> Vec<String> {
-        let mut record = json!({"dataset": {"y": {"dtype": "float64", "shape": [4], "values": y}}});
+    fn learning(values: [f64; 4]) -> CheckedDataset {
+        let data = Dataset {
+            target: target(vec![Column::of_numbers(values.to_vec())]),
+            ..rows(&["a", "b", "c", "d"], &["train"; 4])
+        };
+        data.check().unwrap()
+    }
+
+    fn notices(values: [f64; 4], model: Value) -> Vec<String> {
         let manifest = json!({"abi": "2.32", "methods": [
             {"method_id": "models.a", "roles": ["regressor"], "node_kinds": ["model"]},
             {"method_id": "models.b", "roles": ["classifier"], "node_kinds": ["model"]},
@@ -98,22 +110,36 @@ mod tests {
         });
         let recipe = DslTrainingRecipe::from_json(&recipe.to_string()).unwrap();
         let (mut warnings, mut notices) = (Vec::new(), Vec::new());
-        let told = (&mut warnings, &mut notices);
-        decide(&mut record, &recipe, &manifest, &[], false, told.0, told.1).unwrap();
+        let data = learning(values);
+        let (told, noticed) = (&mut warnings, &mut notices);
+        let (data, chosen) = decide(&data, &recipe, &manifest, &[], false, told, noticed).unwrap();
+        let classes = chosen.task == TrainingTask::Classification;
+        assert_eq!(data.task == Some(Task::Classification), classes);
         notices
     }
 
     #[test]
     fn a_regressor_on_the_numbers_of_classes_says_what_its_scores_are() {
-        let classes = json!([0, 1, 0, 1]);
-        let [alone] = notices(classes.clone(), json!("n4m:models.a"))
-            .try_into()
-            .unwrap();
+        let classes = [0.0, 1.0, 0.0, 1.0];
+        let [alone] = notices(classes, json!("n4m:models.a")).try_into().unwrap();
         assert!(alone.starts_with("`a`: a regressor") && alone.contains("errors on these numbers"));
         let both = json!({"_or_": ["n4m:models.a", "n4m:models.b"]});
-        let [among] = notices(classes.clone(), both).try_into().unwrap();
+        let [among] = notices(classes, both).try_into().unwrap();
         assert!(among.contains("the class of the nearest number"), "{among}");
         assert!(notices(classes, json!("n4m:models.b")).is_empty());
-        assert!(notices(json!([0.5, 1.25, 3.5, 2.75]), json!("n4m:models.a")).is_empty());
+        assert!(notices([0.5, 1.25, 3.5, 2.75], json!("n4m:models.a")).is_empty());
+    }
+
+    #[test]
+    fn a_classifier_learns_no_measured_values() {
+        let data = learning([0.5, 1.25, 3.5, 2.75]);
+        let task = TrainingTask::Classification;
+        let refused = write_task(&data, task, &mut vec![]).unwrap_err();
+        assert!(
+            refused.contains("the target has measured values"),
+            "{refused}"
+        );
+        let data = rows(&["a"], &["train"]).check().unwrap();
+        assert_eq!(write_task(&data, task, &mut vec![]).unwrap_err(), NO_TARGET);
     }
 }

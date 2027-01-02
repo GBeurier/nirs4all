@@ -196,7 +196,7 @@ impl Fitted {
         let few = NumericMatrix {
             rows: few,
             cols: x.cols,
-            values: x.values[..few * x.cols].to_vec().into(),
+            values: x.values.slice(0..few * x.cols),
         };
         let found = model.predict(&few).map_err(refused)?;
         let known = call.rows.class_names.first();
@@ -460,8 +460,8 @@ impl Host for FileHost {
 #[cfg(feature = "onnx-runtime")]
 mod onnx {
     use super::{NumericMatrix, Prediction};
-    use ort::session::Session;
-    use ort::value::{DynMapValueType, DynValue, Tensor, TensorElementType, ValueType};
+    use ort::session::{Session, SessionInputValue};
+    use ort::value::{DynMapValueType, Tensor, TensorElementType, TensorRef, ValueType};
     use std::collections::HashMap;
     use std::sync::{Mutex, PoisonError};
 
@@ -541,15 +541,13 @@ mod onnx {
                     "this `.onnx` was trained on {wanted} columns, and receives {cols}"
                 ));
             }
-            let input: DynValue = match self.double {
-                true => Tensor::from_array((shape, x.values.to_vec()))
+            let input: SessionInputValue = match self.double {
+                true => TensorRef::from_array_view((shape, &x.values[..]))
                     .map_err(failed)?
-                    .into_dyn(),
+                    .into(),
                 false => {
                     let values: Vec<f32> = x.values.iter().map(|value| *value as f32).collect();
-                    Tensor::from_array((shape, values))
-                        .map_err(failed)?
-                        .into_dyn()
+                    Tensor::from_array((shape, values)).map_err(failed)?.into()
                 }
             };
             let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);

@@ -149,6 +149,26 @@ fn a_program_answers_numbers_bytes_and_refusals_and_says_why_it_stops() {
 }
 
 #[test]
+fn the_metadata_goes_as_one_list_for_each_column() {
+    use nirs4all_io_core::dataset::{Cell, Column};
+    let mixed = vec![
+        Cell::Number(3.0, true),
+        Cell::Number(1.5, false),
+        Cell::None,
+    ];
+    let rows = HostRows {
+        metadata: BTreeMap::from([
+            ("lot", Column::of_texts([Some("2"), None, Some("1")])),
+            ("age", Column::Mixed(mixed.into())),
+        ]),
+        ..HostRows::default()
+    };
+    let written = serde_json::to_value(rows).unwrap();
+    let expected = serde_json::json!({"age": [3, 1.5, null], "lot": ["2", null, "1"]});
+    assert_eq!(written["metadata"], expected);
+}
+
+#[test]
 #[cfg(unix)]
 fn another_version_of_the_frames_and_a_missing_program_are_refused() {
     let other = ask(&program(PROTOCOL + 1), "adds", None)

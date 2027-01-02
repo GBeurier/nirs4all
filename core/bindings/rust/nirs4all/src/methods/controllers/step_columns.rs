@@ -3,6 +3,7 @@
 use super::*;
 use crate::methods::{FeatureAxis, MethodsDatasetOperands, READ_SOURCES};
 use crate::pipeline_workflow::dsl_sources::axis;
+use nirs4all_io_core::dataset::SourceSchema;
 use serde_json::Value;
 
 /// The identity of a column in the layouts of the steps: its place in the matrix of the model.
@@ -30,18 +31,21 @@ impl ReadColumns {
         let schemas = several.or(one).unwrap_or_default();
         let presence = metadata.get(READ_SOURCES);
         let presence = presence.is_some_and(|read| read["presence"] == true);
+        // A schema that does not read says nothing of the columns.
+        let schemas = schemas.iter().map(SourceSchema::deserialize);
+        let schemas = schemas
+            .collect::<serde_json::Result<Vec<_>>>()
+            .unwrap_or_default();
         let mut names = Vec::new();
-        for schema in schemas {
-            let lengths = schema["shape"].as_array().into_iter().flatten().skip(1);
-            let width = lengths.filter_map(Value::as_u64).product::<u64>() as usize;
-            let own = schema["feature_names"].as_array();
+        for schema in &schemas {
+            let width = schema.columns().unwrap_or(0);
+            let own = schema.features.as_ref();
             let own = own.filter(|own| own.len() == width);
-            let own = |at: usize| own.and_then(|own| own[at].as_str().map(str::to_owned));
-            names.extend((0..width).map(own));
+            names.extend((0..width).map(|at| own.map(|own| own[at].to_string())));
             names.extend(presence.then(|| Some("presence".into())));
         }
-        let source = match schemas {
-            [only] => only["name"].as_str().map(str::to_owned),
+        let source = match &schemas[..] {
+            [only] => Some(only.name.to_string()),
             _ => None,
         };
         Self {

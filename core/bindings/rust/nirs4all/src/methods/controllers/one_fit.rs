@@ -2,8 +2,9 @@
 //! model, the model of the fold is the final model, unless its fit reads anything else: a seed of
 //! its own, other parameters, or rows that a step before it changed.
 use super::*;
-use dag_ml_core::{FoldId, NodeId, RefitScope, TrainingContractProjection, TrainingRequest};
-use sha2::{Digest, Sha256};
+use dag_ml_core::{
+    FoldId, FoldSet, NodeId, RefitScope, TrainingContractProjection, TrainingRequest,
+};
 
 /// The fold and the nodes of [`FeatureStore::fold_models`], in the diagnostics of an outcome.
 pub(crate) const FINAL_MODEL_OF_FOLD: &str = "final_model_of_fold";
@@ -11,30 +12,39 @@ pub(crate) const FINAL_MODEL_OF_FOLD: &str = "final_model_of_fold";
 pub(super) struct OnlyFold {
     fold: FoldId,
     /// The fitted state of each model, with what its fit read.
-    fitted: Mutex<BTreeMap<NodeId, ([u8; 32], StateBytes)>>,
+    fitted: Mutex<BTreeMap<NodeId, (Read, StateBytes)>>,
     /// The models that have no second fit.
     reused: Mutex<BTreeSet<NodeId>>,
 }
 
-/// What a fit reads: its parameters, and its rows bit by bit.
-fn read(task: &NodeTask, rows: &NumericView) -> Result<[u8; 32]> {
-    let NumericView {
-        y_validity_masks,
-        sample_ids,
-        x,
-        y,
-        target_names,
-    } = rows;
-    let facts = (&task.node_plan.params, &task.inner_fold_set, sample_ids);
-    let shape = (x.cols, target_names, y_validity_masks);
-    let mut hasher = Sha256::new();
-    hasher.update(serde_json::to_vec(&(facts, shape))?);
-    for values in [Some(x), y.as_ref()].into_iter().flatten() {
-        for value in &values.values {
-            hasher.update(value.to_le_bytes());
-        }
+/// What a fit reads: its parameters and its rows.
+struct Read {
+    params: NodeParams,
+    folds: Option<FoldSet>,
+    rows: NumericView,
+}
+
+impl Read {
+    /// Whether the fit of `task` on `rows` reads the same, bit by bit.
+    fn is(&self, task: &NodeTask, rows: &NumericView) -> bool {
+        let same = |one: &NumericMatrix, other: &NumericMatrix| {
+            let mut cells = one.values.iter().zip(&other.values);
+            (one.rows, one.cols) == (other.rows, other.cols)
+                && cells.all(|(one, other)| one.to_bits() == other.to_bits())
+        };
+        let own = &self.rows;
+        let targets = match (&own.y, &rows.y) {
+            (Some(one), Some(other)) => same(one, other),
+            (one, other) => one.is_none() && other.is_none(),
+        };
+        self.params == task.node_plan.params
+            && self.folds == task.inner_fold_set
+            && own.sample_ids == rows.sample_ids
+            && own.target_names == rows.target_names
+            && own.y_validity_masks == rows.y_validity_masks
+            && targets
+            && same(&own.x, &rows.x)
     }
-    Ok(hasher.finalize().into())
 }
 
 impl SharedState {
@@ -65,7 +75,12 @@ impl SharedState {
         if let Ok(state) = export() {
             let fitted = only.fitted.lock();
             let mut fitted = fitted.map_err(|_| lock_poisoned("model of the fold"))?;
-            fitted.insert(task.node_plan.node_id.clone(), (read(task, rows)?, state));
+            let read = Read {
+                params: task.node_plan.params.clone(),
+                folds: task.inner_fold_set.clone(),
+                rows: rows.clone(),
+            };
+            fitted.insert(task.node_plan.node_id.clone(), (read, state));
         }
         Ok(())
     }
@@ -81,12 +96,11 @@ impl SharedState {
         };
         let node = &task.node_plan.node_id;
         let fitted = only.fitted.lock();
-        let fitted = fitted.map_err(|_| lock_poisoned("model of the fold"))?;
-        let fitted = fitted.get(node).cloned();
-        let Some((of_fold, state)) = fitted else {
+        let mut fitted = fitted.map_err(|_| lock_poisoned("model of the fold"))?;
+        let Some((of_fold, state)) = fitted.remove(node) else {
             return Ok(None);
         };
-        if of_fold != read(task, rows)? {
+        if !of_fold.is(task, rows) {
             return Ok(None);
         }
         let reused = only.reused.lock();

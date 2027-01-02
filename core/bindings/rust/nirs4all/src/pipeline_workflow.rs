@@ -5,18 +5,26 @@
 pub(crate) mod dsl_aggregation;
 #[path = "dsl_columns.rs"]
 mod dsl_columns;
+#[path = "dsl_compile.rs"]
+mod dsl_compile;
 #[path = "dsl_cut_target.rs"]
 pub(crate) mod dsl_cut_target;
+#[path = "dsl_dataset_rules.rs"]
+mod dsl_dataset_rules;
 #[path = "dsl_metadata_filter.rs"]
 mod dsl_metadata_filter;
 #[path = "dsl_more_rows.rs"]
 mod dsl_more_rows;
+#[path = "dsl_operators.rs"]
+mod dsl_operators;
 #[path = "dsl_pipeline.rs"]
 pub(crate) mod dsl_pipeline;
 pub use dsl_pipeline::pipeline_columns;
 pub(crate) use dsl_sources::training_columns;
 #[path = "dsl_repetitions.rs"]
 pub(crate) mod dsl_repetitions;
+#[path = "dsl_results.rs"]
+mod dsl_results;
 #[path = "dsl_roles.rs"]
 mod dsl_roles;
 #[path = "dsl_rows.rs"]
@@ -44,42 +52,42 @@ mod pipeline_explain;
 #[path = "pipeline_steps.rs"]
 pub(crate) mod pipeline_steps;
 #[path = "training_dataset.rs"]
-mod training_dataset;
-use crate::conformal_rows::RowIdentity;
-use crate::run_output::RunOutput;
+pub(crate) mod training_dataset;
 #[cfg(not(target_arch = "wasm32"))]
 pub use dsl_transfer::transfer_choice;
 pub(crate) use fitted_pipeline::FittedPipeline;
-use nirs4all_io_core::public_dataset::{unnamed_rows, unnamed_targets, NUMBERED, UNNAMED_TARGETS};
 pub use pipeline_explain::explain;
 pub(crate) use pipeline_explain::explanation_summary;
 pub use pipeline_steps::{transform, transform_pipeline_matrix, STEP_ROWS_SCHEMA};
 pub use training_dataset::trained_on;
 pub(crate) use training_dataset::{
-    is_dataset, of_record,    parent_of_plan, samples_of_plan, unnamed_of_plan, IDENTITY, PARENT,
+    parent_of_plan, samples_of_plan, unnamed_of_plan, IDENTITY, NUMBERED, PARENT, UNNAMED_TARGETS,
 };
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use dag_ml_core::{
-    ControllerManifest, DslTrainingRecipe, GraphSpec, PortablePredictorPackage, TrainingOutcome,
-    TrainingRequest,
+    ControllerManifest, DslTrainingRecipe, GraphSpec, NumericMatrix, PortablePredictorPackage,
+    TrainingOutcome, TrainingRequest,
 };
+use nirs4all_io_core::dataset::CheckedDataset;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 
 pub use crate::n4a_owner_portable::NativePipelineProducerError;
-pub use crate::native_pipeline_contract::validate_pipeline;
 
-use crate::run_options::with_options;
-use crate::runs::RunError;
-
-use crate::n4a_owner_portable::io_package_provider::{bind_reference_source, listed_folds};
+use crate::conformal_rows::RowIdentity;
+use crate::n4a_owner_portable::io_package_provider::RunProvider;
 use crate::n4a_owner_portable::{
     UnscoredRetrain, CLASS_LABELS_METADATA, PREDICTION_NAMES_METADATA, TRANSFER_OF_METADATA,
 };
-use crate::DatasetPackageMethodsProvider;
+use crate::request::{Datasets, Request};
+use crate::run_options::with_options;
+use crate::run_output::RunOutput;
+use crate::runs::RunError;
+use crate::trained::Trained;
 
 /// The request names a split controller that has not dealt the folds yet.
 fn needs_split(request: &TrainingRequest) -> bool {
@@ -93,7 +101,7 @@ fn needs_split(request: &TrainingRequest) -> bool {
 /// The operands of the dataset, for each data input of the request.
 fn operand_bindings(
     request: &TrainingRequest,
-    provider: &DatasetPackageMethodsProvider,
+    provider: &RunProvider,
 ) -> crate::methods::MethodsOperandBindings {
     let bindings = request.campaign.data_bindings.values().flatten();
     bindings
@@ -110,7 +118,7 @@ fn operand_bindings(
 /// The returned controller registry owns the handles used by data operations.
 fn prepare_operation(
     request: &mut TrainingRequest,
-    provider: &DatasetPackageMethodsProvider,
+    provider: &RunProvider,
     library: &Path,
     names: Option<Vec<String>>,
 ) -> Result<
@@ -145,7 +153,7 @@ fn prepare_operation(
 /// Fit the steps of a recipe without a model once, on the training rows.
 fn fit_steps(
     request: &mut TrainingRequest,
-    provider: &DatasetPackageMethodsProvider,
+    provider: &RunProvider,
     library: &Path,
     run_id: &str,
 ) -> Result<(dag_ml_core::VariantId, Vec<dag_ml_core::LineageRecord>), String> {
@@ -195,10 +203,7 @@ fn fit_steps(
 
 /// Give the class of each training row to stratified folds of DAG-ML. A regression has none, and
 /// DAG-ML then says which folds to write.
-fn give_split_classes(
-    request: &mut TrainingRequest,
-    provider: &DatasetPackageMethodsProvider,
-) -> Result<(), String> {
+fn give_split_classes(request: &mut TrainingRequest, provider: &RunProvider) -> Result<(), String> {
     let Some(output) = request.options.outputs.first() else {
         return Ok(());
     };
@@ -217,7 +222,7 @@ fn give_split_classes(
 /// Run the splitter of the request, when it has one.
 fn split_rows(
     request: &mut TrainingRequest,
-    provider: &DatasetPackageMethodsProvider,
+    provider: &RunProvider,
     library: &Path,
 ) -> Result<bool, RunError> {
     if !needs_split(request) {
@@ -248,17 +253,16 @@ fn split_rows(
 /// Keep the training rows that the final model of a run of this request learns from, for a
 /// fit without folds.
 fn with_learned_rows(
-    provider: DatasetPackageMethodsProvider,
+    provider: RunProvider,
     facts: &mut crate::methods::TrainingFacts,
-    request: Result<TrainingRequest, String>,
+    mut request: TrainingRequest,
     library: &Path,
-) -> Result<DatasetPackageMethodsProvider, String> {
-    let rows = request.and_then(|mut request| {
-        split_rows(&mut request, &provider, library)?;
+) -> Result<RunProvider, String> {
+    let rows = split_rows(&mut request, &provider, library).map(|_| {
         let split = request.campaign.split_invocation.as_ref();
-        Ok(split.and_then(|split| split.refit_sample_ids()))
+        split.and_then(|split| split.refit_sample_ids())
     });
-    let provider = provider.with_learned_rows(rows)?;
+    let provider = provider.with_learned_rows(rows.map_err(String::from))?;
     facts.declared_folds.clear();
     facts.declared_fold_ids.clear();
     facts.envelope = provider.external_envelope().clone();
@@ -277,7 +281,7 @@ fn with_learned_rows(
 /// transfer keeps.
 fn fit_without_folds(
     mut request: TrainingRequest,
-    provider: &DatasetPackageMethodsProvider,
+    provider: &RunProvider,
     names: Vec<String>,
     retrain: UnscoredRetrain,
     library: &Path,
@@ -285,10 +289,10 @@ fn fit_without_folds(
 ) -> Result<dag_ml_core::InitialFullRefitExecution, String> {
     use dag_ml_core as dag;
     let metadata = &mut request.campaign.metadata;
-    metadata.insert(PREDICTION_NAMES_METADATA.into(), serde_json::json!(names));
+    metadata.insert(PREDICTION_NAMES_METADATA.into(), json!(names));
     let classes = request.options.outputs[0].class_labels.clone();
     if classes.iter().any(|names| !names.is_empty()) {
-        metadata.insert(CLASS_LABELS_METADATA.into(), serde_json::json!(classes));
+        metadata.insert(CLASS_LABELS_METADATA.into(), json!(classes));
     }
     let UnscoredRetrain { transfer_of, kept } = retrain;
     if let Some(source) = transfer_of {
@@ -330,7 +334,7 @@ fn fit_without_folds(
 /// The training of the winner, and the other refits that `refit` chooses, with the one
 /// of the best variant of each model that a recipe writes.
 fn execute_ranked_training(
-    provider: &DatasetPackageMethodsProvider,
+    provider: &RunProvider,
     library: &Path,
     run_id: &str,
     request: &TrainingRequest,
@@ -364,120 +368,109 @@ fn predictor_package(
         .map_err(|e| e.to_string())
 }
 
-/// Train a portable native pipeline with CV/OOF selection or run a fixed
-/// data operation. Explicit prediction_names select unscored predictions
-/// when response columns and predicted quantities have different semantics.
-/// The JSON transport is a DAG Package V2, distinct from a Core .n4a archive.
-/// An empty `source_id` is the only source of the dataset; a DSL recipe then reads
-/// every source.
+/// Run a recipe on a dataset: the cross-validation, the selection of the best pipeline and its
+/// refit. `prediction_names` names the outputs of a model that no target measures: the run then
+/// has predictions and no score. An empty `source_id` reads every source of the dataset.
 ///
 /// `pipelines` and `datasets` in place of `pipeline` and `dataset` run each recipe on each
 /// dataset, see [`crate::runs`]. With `datasets`, `pipeline` can be a recipe or a list of
-/// recipes. It gives the record of one run when there is only one pair.
+/// recipes.
 ///
 /// `n_jobs` is the number of workers of the cross-validation, and `checkpoint` the file that
 /// keeps its finished folds: a run that stopped goes on from there. `workspace` is the folder
 /// of a workspace, which keeps each run, also a failed one. None changes a score.
 pub fn run(
-    record: &Value,
+    request: &Request,
     source_id: &str,
     library: &Path,
     run_id: &str,
 ) -> Result<RunOutput, RunError> {
-    if record.get("retrain_of").is_some() {
-        let mut request = record.clone();
-        let model = request
-            .as_object_mut()
-            .unwrap()
-            .remove("retrain_of")
-            .unwrap();
-        return rerun(request, model, source_id, library, run_id);
-    }
-    with_options(record, || run_record(record, source_id, library, run_id))
+    let fields = &request.fields;
+    with_options(fields, || {
+        if fields.get("pipelines").is_some() || fields.get("datasets").is_some() {
+            return crate::runs::run_pairs(request, source_id, library, run_id);
+        }
+        run_one(request, None, source_id, library, run_id)
+    })
 }
 
-fn run_record(
-    record: &Value,
+/// Run the recipe of a request on its dataset. `first` is the model that this run trains again.
+fn run_one(
+    request: &Request,
+    first: Option<&Trained>,
     source_id: &str,
     library: &Path,
     run_id: &str,
 ) -> Result<RunOutput, RunError> {
-    if record.get("pipelines").is_some() || record.get("datasets").is_some() {
-        return crate::runs::run_pairs(record, source_id, library, run_id);
-    }
-    let mut run = dsl_pipeline::run_dsl_pipeline(record, source_id, library, run_id)?;
-    if let Some(node) = crate::run_output::inner_output(&record["retrain_of"]) {
-        run.record = crate::run_output::with_output(&run.record, node)?;
-    }
-    Ok(run)
+    let written = crate::written_recipe::read(&request.fields["pipeline"], &request.fields)?;
+    let (run, store) =
+        dsl_pipeline::run_recipe(request, written, first, source_id, library, run_id)?;
+    Ok(RunOutput {
+        runs: vec![run],
+        stores: vec![Arc::new(store)],
+        ..RunOutput::default()
+    })
 }
 
-/// Train the saved recipe again with the folds, operands and seed of this request.
-pub fn retrain(mut request: Value, library: &Path, run_id: &str) -> Result<RunOutput, String> {
+/// Train the recipe of `model` again, with the dataset, the operands and the seed of this request.
+pub fn retrain(
+    model: &Trained,
+    mut request: Request,
+    library: &Path,
+    run_id: &str,
+) -> Result<RunOutput, String> {
     use crate::n4a_owner_native::RetrainMode;
-    let fields = request
-        .as_object_mut()
-        .ok_or("retraining needs a model and a dataset")?;
-    let model = fields.remove("model").ok_or("retraining needs a model")?;
+    let fields = request.fields.as_object_mut();
+    let fields = fields.ok_or("retraining needs a model and a dataset")?;
     let mode = fields.remove("mode").unwrap_or_else(|| "full".into());
-    let replacement = fields
-        .remove("new_model")
-        .filter(|value| !value.is_null())
-        .map(|value| value.to_string());
+    let replacement = fields.remove("new_model");
+    let replacement = replacement.filter(|value| !value.is_null());
     let mode = RetrainMode::parse(
         mode.as_str().unwrap_or_default(),
-        replacement.as_deref(),
+        replacement.map(|value| value.to_string()).as_deref(),
         crate::n4a::N4aMemoryBudget::host_allocator(),
     )
     .map_err(|error| error.to_string())?;
     if !matches!(mode, RetrainMode::Full) {
         return Err("retrain fits every step again; a transfer needs a .n4a file".into());
     }
-    let known = [
-        "dataset",
-        "operands",
-        "random_state",
-        "folds",
-        "repetition",
-        "aggregate",
-        "row_numbers",
-    ];
+    let known = ["dataset", "operands", "random_state"];
     if let Some(name) = fields.keys().find(|name| !known.contains(&name.as_str())) {
         return Err(format!("retrain does not take `{name}`"));
     }
-    rerun(request, model, "", library, run_id).map_err(String::from)
+    run_again(model, request, library, run_id).map_err(String::from)
 }
 
-fn rerun(
-    mut request: Value,
-    model: Value,
-    source_id: &str,
+fn run_again(
+    model: &Trained,
+    mut request: Request,
     library: &Path,
     run_id: &str,
 ) -> Result<RunOutput, RunError> {
-    let package = validate_pipeline(&model)?;
+    let package = model.package()?;
     let bundle = &package.execution_bundle;
     let states = bundle.refit_artifacts.iter();
     let states = states.map(|own| (own, &bundle.raw_artifact_payloads[&own.artifact.id]));
     let graph = &package.effective_plan.graph_plan.graph;
     crate::n4a_owner_native::keep_trained(graph, &states.collect::<Vec<_>>());
-    let config = &model["config"];
-    let campaign = &package.effective_plan.campaign;
+    let (config, campaign) = (&model.config, &package.effective_plan.campaign);
     let (pipeline, told) = match campaign.is_without_samples() {
         true => {
-            let rows = &request["dataset"];
+            let rows = request.dataset("dataset")?;
             recipe_of_file(campaign, &config["pipeline"], rows, rows)?
         }
         false => (config["pipeline"].clone(), Vec::new()),
     };
-    request["pipeline"] = pipeline;
-    let source = match source_id {
-        "" => config["source_id"].as_str().ok_or("Invalid source ID")?,
-        named => named,
-    };
-    let source = source.to_owned();
-    request["retrain_of"] = model;
-    let mut run = with_options(&request, || run_record(&request, &source, library, run_id))?;
+    request.fields["pipeline"] = pipeline;
+    let source = config["source_id"].as_str().ok_or("Invalid source ID")?;
+    let mut run = with_options(&request.fields, || {
+        run_one(&request, Some(model), source, library, run_id)
+    })?;
+    // The model answers with one of its parts, and so does the new one.
+    if !package.run_output_bindings.is_empty() {
+        let model = &mut run.runs[0].models[0];
+        *model = model.with_output(&package.output_bindings[0].node_id)?;
+    }
     tell(&mut run, told);
     Ok(run)
 }
@@ -488,8 +481,8 @@ fn rerun(
 pub(crate) fn recipe_of_file(
     campaign: &dag_ml_core::CampaignSpec,
     recipe: &Value,
-    given: &Value,
-    rows: &Value,
+    given: &CheckedDataset,
+    rows: &CheckedDataset,
 ) -> Result<(Value, Vec<String>), String> {
     let written = DslTrainingRecipe::deserialize(recipe).map_err(|e| e.to_string())?;
     if written
@@ -498,11 +491,8 @@ pub(crate) fn recipe_of_file(
     {
         return Err("the rows that calibrated and scored the trials of `tuning` belong to the first data. Run the recipe on the new data with its own `calibration_data` and `score_data`, or retrain with the mode `transfer`, which keeps the parameters".into());
     }
-    let known = serde_json::json!(campaign.metadata);
-    let first = dsl_rows::first_rows(&Value::Null, &known, given);
-    let joined = nirs4all_io_core::source_scans::joined_record(rows)?;
-    let read = joined.as_ref().map_or(rows, |(rows, _)| rows);
-    let (recipe, other_folds) = dsl_rows::recipe_for_rows(recipe, read, Some(&first))?;
+    let first = dsl_rows::first_rows(&Value::Null, &json!(campaign.metadata), given);
+    let (recipe, other_folds) = dsl_rows::recipe_for_rows(recipe, rows, Some(&first))?;
     let mut told = campaign.left_out_with_samples();
     told.extend(other_folds);
     Ok((recipe, told))
@@ -511,7 +501,7 @@ pub(crate) fn recipe_of_file(
 /// Write these warnings in the results of a run.
 pub(crate) fn tell(run: &mut RunOutput, warnings: Vec<String>) {
     for store in &mut run.stores {
-        let told = &mut std::sync::Arc::make_mut(store).run.warnings;
+        let told = &mut Arc::make_mut(store).run.warnings;
         told.extend(warnings.iter().cloned());
     }
 }
@@ -519,12 +509,12 @@ pub(crate) fn tell(run: &mut RunOutput, warnings: Vec<String>) {
 /// Prepare the rows and split of one run, before any model learns.
 pub(crate) fn recipe_chart(
     folds: bool,
-    item: &Value,
+    item: &Request,
     pipeline: &Value,
     seed: Option<u64>,
     library: &Path,
 ) -> Result<crate::charts::Chart, String> {
-    let options = serde_json::json!({"random_state": seed});
+    let options = json!({"random_state": seed});
     let written = crate::written_recipe::read(pipeline, &options)?;
     dsl_pipeline::recipe_chart(folds, item, written, library).map_err(|error| error.to_string())
 }
@@ -538,13 +528,13 @@ pub(crate) fn class_names(
     replay: &Value,
     sample_ids: &[String],
     classes: &[Vec<String>],
-) -> Result<serde_json::Map<String, Value>, String> {
-    let mut names = serde_json::Map::new();
+) -> Result<Map<String, Value>, String> {
+    let mut names = Map::new();
     if classes.iter().all(Vec::is_empty) {
         let numbers = &replay["classification_probabilities"][0]["class_labels"];
         if let Some(numbers) = numbers.as_array() {
             let whole = |number: &Value| match number.as_f64() {
-                Some(value) if value.fract() == 0.0 => serde_json::json!(value as i64),
+                Some(value) if value.fract() == 0.0 => json!(value as i64),
                 _ => number.clone(),
             };
             let classes = numbers.iter().map(whole).collect();
@@ -569,8 +559,8 @@ pub(crate) fn class_names(
     let labels: Option<Vec<_>> = sample_ids.iter().map(label).collect();
     let labels = labels.ok_or("a prediction has a class without a name")?;
     let labels = match classes {
-        [_] => serde_json::json!(labels.concat()),
-        _ => serde_json::json!(labels),
+        [_] => json!(labels.concat()),
+        _ => json!(labels),
     };
     names.insert("labels".into(), labels);
     names.insert("class_labels".into(), listed_classes(classes));
@@ -580,8 +570,8 @@ pub(crate) fn class_names(
 /// The names of the classes: one list, or one for each target when there are several.
 pub(crate) fn listed_classes(classes: &[Vec<String>]) -> Value {
     match classes {
-        [only] => serde_json::json!(only),
-        several => serde_json::json!(several),
+        [only] => json!(only),
+        several => json!(several),
     }
 }
 
@@ -598,7 +588,7 @@ pub(crate) fn prediction_columns(answer: &mut Value) {
             _ => row.clone(),
         })
         .collect();
-    let mut fields = serde_json::Map::new();
+    let mut fields = Map::new();
     fields.insert("sample_ids".into(), block["sample_ids"].clone());
     fields.insert("target_names".into(), block["target_names"].clone());
     let labels = answer.get("labels").unwrap_or(&raw).clone();
@@ -615,121 +605,145 @@ pub(crate) fn prediction_columns(answer: &mut Value) {
     answer.as_object_mut().unwrap().extend(fields);
 }
 
-/// Cold, target-free replay is executed entirely by native DAG controllers. A
-/// recipe with a branch by metadata needs its column in `metadata`; the other
-/// columns are not read. A `dataset` holds the rows with their sources and metadata;
-/// a model of several sources needs it. `predictor` names who answers, see [`fold_answers`].
-pub fn predict(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
-    runtime_for_series(record, library)?;
-    let rows = read_rows(record, "predict", &["predictor"], None)?;
-    answer_rows(record, rows, library, run_id)
+/// The predictions of `model` for new rows, whose targets nobody reads. A recipe with a branch by
+/// metadata needs its column in `metadata`; the other columns are not read. A `dataset` holds the
+/// rows with their sources and metadata; a model of several sources needs it. `predictor` names
+/// who answers, see [`fold_answers`].
+pub fn predict(
+    model: &Trained,
+    request: &Request,
+    library: &Path,
+    run_id: &str,
+) -> Result<Value, String> {
+    let fields = &request.fields;
+    let dataset = request.datasets.given(&fields["dataset"])?;
+    runtime_for_series(model, dataset, library)?;
+    let rows = read_rows(model, fields, dataset, "predict", &["predictor"], None)?;
+    answer_rows(model, request, rows, library, run_id)
 }
 
 /// The predictions of the `rows` of a request, with what tells these rows from others.
 fn answer_rows(
-    record: &Value,
+    model: &Trained,
+    request: &Request,
     rows: dsl_sources::NewRows,
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
-    let identity = RowIdentity::of_new_rows(record, rows.x.rows);
-    let predictor = asked_predictor(record)?;
-    let mut model = FittedPipeline::open_for(&record["model"], predictor, library, run_id)?;
-    let mut answer = model.answer(rows, run_id)?;
+    let identity = RowIdentity::of_new_rows(request, rows.matrix.rows);
+    let predictor = asked_predictor(&request.fields)?;
+    let mut fitted = FittedPipeline::open_for(model, predictor, library, run_id)?;
+    let mut answer = fitted.answer(rows, run_id)?;
     identity.write_to(&mut answer);
     prediction_columns(&mut answer);
-    answer["model_name"] = crate::run_output::model_name(&record["model"]).into();
+    answer["model_name"] = model.name().into();
     Ok(answer)
 }
 
 /// The `predictor` of a request.
-pub(crate) fn asked_predictor(request: &Value) -> Result<Option<&str>, String> {
-    match &request["predictor"] {
+pub(crate) fn asked_predictor(fields: &Value) -> Result<Option<&str>, String> {
+    match &fields["predictor"] {
         Value::Null => Ok(None),
         Value::String(name) => Ok(Some(name)),
-        _ => Err("`predictor` is `refit`, `average`, `weighted_average` or the name of a fold".into()),
+        _ => Err(
+            "`predictor` is `refit`, `average`, `weighted_average` or the name of a fold".into(),
+        ),
     }
 }
 
 /// [`predict`] for a host that has the rows as a matrix, whatever `x` holds.
 pub fn predict_pipeline_matrix(
-    record: &Value,
-    x: dag_ml_core::NumericMatrix,
+    model: &Trained,
+    fields: &Value,
+    x: NumericMatrix,
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
-    if record.get("mask").is_some() {
-        return pipeline_explain::predict_masks(record, x, library, run_id);
+    if fields.get("mask").is_some() {
+        return pipeline_explain::predict_masks(model, fields, x, library, run_id);
     }
-    let rows = read_rows(record, "predict", &["predictor"], Some(x))?;
-    answer_rows(record, rows, library, run_id)
+    let rows = read_rows(model, fields, None, "predict", &["predictor"], Some(x))?;
+    let request = Request {
+        fields: fields.clone(),
+        datasets: Datasets::default(),
+    };
+    answer_rows(model, &request, rows, library, run_id)
 }
 
 /// Methods summarizes the series of `dataset` before a model reads them, so its runtime comes
 /// first.
-fn runtime_for_series(record: &Value, library: &Path) -> Result<(), String> {
-    let source = record["model"]["config"]["source_id"].as_str();
-    if dsl_series::has_series(&record["dataset"], source.unwrap_or_default()) {
+fn runtime_for_series(
+    model: &Trained,
+    dataset: Option<&CheckedDataset>,
+    library: &Path,
+) -> Result<(), String> {
+    let source = model.config["source_id"].as_str().unwrap_or_default();
+    if dataset.is_some_and(|dataset| dsl_series::has_series(dataset, source)) {
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
-pub(crate) fn invalid_rows(record: &Value, message: &str) -> String {
-    if record.get("dataset").is_some() && record.get("sample_ids").is_some() {
+pub(crate) fn invalid_rows(fields: &Value, message: &str) -> String {
+    if fields.get("dataset").is_some() && fields.get("sample_ids").is_some() {
         "give the names of the rows in `data` or in `sample_ids`, not in both".into()
     } else {
         message.into()
     }
 }
 
-/// The rows that a request of `command` gives to its model, beside its `optional` keys.
+/// The rows that a request of `command` gives to `model`, beside its `optional` keys: a `dataset`,
+/// or a matrix, which a host gives as `x` and a text in the field `x`.
 fn read_rows(
-    record: &Value,
+    model: &Trained,
+    fields: &Value,
+    dataset: Option<&CheckedDataset>,
     command: &str,
     optional: &[&str],
-    x: Option<dag_ml_core::NumericMatrix>,
+    x: Option<NumericMatrix>,
 ) -> Result<dsl_sources::NewRows, String> {
-    let from_dataset = record.get("dataset").is_some();
-    let known = match from_dataset {
-        true => &["model", "dataset"][..],
-        false => &["model", "x", "sample_ids", "metadata"],
+    let known = match dataset {
+        Some(_) => &["dataset"][..],
+        None => &["x", "sample_ids", "metadata"],
     };
-    if record.as_object().is_none_or(|fields| {
-        let is_known = |name: &str| known.contains(&name) || optional.contains(&name);
-        // A matrix comes beside the request.
-        let is_given = |name: &str| fields.contains_key(name) || name == "x" && x.is_some();
-        !known[..2].iter().all(|name| is_given(name)) || !fields.keys().all(|name| is_known(name))
-    }) {
-        return Err(invalid_rows(record, &format!(
+    let is_known = |name: &String| {
+        let name = name.as_str();
+        known.contains(&name) || optional.contains(&name)
+    };
+    let given = dataset.is_some() || x.is_some() || fields.get("x").is_some();
+    let names = fields.as_object().map(Map::keys);
+    if !given || names.is_none_or(|mut names| !names.all(is_known)) {
+        return Err(invalid_rows(fields, &format!(
             "{command} requires model and dataset, or model and x, and then accepts sample_ids and metadata"
         )));
     }
-    let config = &record["model"]["config"];
-    let template = &record["model"]["package"]["template"];
-    let config = match config["sources"].is_array() {
+    let template = &model.package()?.template;
+    let config = match model.config["sources"].is_array() {
         true => {
-            let graph = GraphSpec::deserialize(&template["graph"]).map_err(|e| e.to_string())?;
-            &dsl_sources::with_unread(config.clone(), &graph)
+            let config = Value::clone(&model.config);
+            &dsl_sources::with_unread(config, &template.graph)
         }
-        false => config,
+        false => &*model.config,
     };
-    let signed = &template["campaign"]["metadata"]["raw_source_schema"];
-    if from_dataset {
-        dsl_sources::new_rows(config, signed, &record["dataset"])
-    } else {
-        let x = match x {
-            Some(x) => x,
-            None => dsl_sources::read_matrix(&record["x"])?,
-        };
-        let sample_ids = dsl_sources::names_of_new_rows(record, x.rows);
-        let sample_ids = Vec::deserialize(&sample_ids).map_err(|e| e.to_string())?;
-        let metadata = record.get("metadata").cloned().unwrap_or_default();
-        let numbered_rows = dsl_sources::given_names(record, x.rows).is_none();
-        let rows = dsl_sources::matrix_rows(config, signed, sample_ids, x, metadata)?;
-        Ok(dsl_sources::NewRows {
-            numbered_rows,
-            ..rows
-        })
+    let signed = template.campaign.metadata.get("raw_source_schema");
+    let signed = signed.unwrap_or(&Value::Null);
+    if let Some(dataset) = dataset {
+        return dsl_sources::new_rows(config, signed, dataset);
     }
+    let x = match x {
+        Some(x) => x,
+        None => dsl_sources::read_matrix(&fields["x"])?,
+    };
+    let names = dsl_sources::given_names(fields, x.rows);
+    let numbered_rows = names.is_none();
+    let sample_ids = match names {
+        Some(names) => Vec::deserialize(&names).map_err(|e| e.to_string())?,
+        None => dsl_sources::numbers_of_new_rows(x.rows),
+    };
+    let metadata = dsl_sources::metadata_columns(&fields["metadata"], x.rows)?;
+    let rows = dsl_sources::matrix_rows(config, signed, sample_ids, x, metadata)?;
+    Ok(dsl_sources::NewRows {
+        numbered_rows,
+        ..rows
+    })
 }

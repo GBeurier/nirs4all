@@ -16,11 +16,14 @@ use dag_ml_core::{
     PredictionBlock, PredictionPartition, RegressionTargetBlock, SampleId, SampleRelationSet,
     TrainingOutcome, VariantId, VariantRecord, VariantStatus, FOLD_WEIGHTS, UNPREDICTED_ROWS,
 };
+use dag_ml_data_crate::Codes;
 use dag_ml_results::store::{
     Column, Evaluation, Excluded, Failure, Fit, FitState, Fold, Kept, Labels, Model, ModelRole,
     Output, Partition, Places, Predicted, Predictor, Probabilities, Ranked, Refit, RowRole,
     RunHeader, RunStore, Samples, ScanRule, Search, Selection, Step, Target, Task, Trial, Unit,
 };
+use indexmap::IndexMap;
+use nirs4all_io_core::dataset::{self, Cell};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -45,13 +48,13 @@ pub(crate) struct RunFacts<'a> {
     /// The refits of the other pipelines.
     pub others: &'a [TrainingOutcome],
     /// The metadata columns of the dataset, with one value for each of `rows`.
-    pub metadata: &'a Value,
+    pub metadata: &'a IndexMap<String, dataset::Column>,
     /// The targets that the models predict, with their unit.
     pub targets: Vec<(&'a str, Option<String>)>,
     /// The class names of each target by class number, empty when the numbers are the classes.
     pub class_names: Vec<&'a [String]>,
     /// The sample of each row of the dataset, when several rows are scans of one sample.
-    pub scans: Option<Vec<Option<String>>>,
+    pub scans: Option<Codes>,
     /// The metadata column that names the sample of each scan, when `scans` does not.
     pub scan_column: Option<&'a str>,
     /// How these scans give one prediction.
@@ -78,6 +81,26 @@ impl RunFacts<'_> {
             joins_scans: self.joins_scans.clone(),
             versions: self.versions.clone(),
             ..RunHeader::default()
+        })
+    }
+
+    /// The header of a run without a score, as in [`unscored_store`].
+    fn unscored_header(
+        &self,
+        (run_id, metadata, warnings): (&str, &BTreeMap<String, Value>, BTreeSet<String>),
+    ) -> Result<RunHeader, String> {
+        Ok(RunHeader {
+            id: run_id.into(),
+            warnings: warnings.into_iter().collect(),
+            notices: self
+                .seed_notice
+                .iter()
+                .chain(&self.notices)
+                .cloned()
+                .collect(),
+            extra: BTreeMap::from([(of_run::GRAPH.into(), json!(self.graph))]),
+            random_state: metadata.get(RANDOM_STATE).cloned().unwrap_or_default(),
+            ..self.header()?
         })
     }
 }
@@ -316,16 +339,34 @@ fn folds(set: &FoldSet, held_out: bool, rows: &RowPlaces<'_>) -> Result<Vec<Fold
         places.sort_unstable();
         Ok::<Places, String>(places.into())
     };
-    let folds = set.folds.iter().map(|fold| {
-        Ok(Fold {
+    let mut found = Vec::new();
+    for fold in &set.folds {
+        found.push(Fold {
             name: fold_name(fold.fold_id.as_str()),
-            cv_repetition: fold.repetition(),
+            cv_repetition: 0,
             learned: places(&fold.train_sample_ids)?,
             predicted: places(&fold.validation_sample_ids)?,
             held_out,
-        })
-    });
-    folds.collect()
+        });
+    }
+    // A cross-validation ends when its folds predicted every row once. Folds that do not, such as
+    // those of random splits, are all parts of one.
+    let (mut round, mut covered, mut rounds) = (0, BTreeSet::new(), Vec::new());
+    for fold in &found {
+        rounds.push(round);
+        if !fold.predicted.iter().all(|row| covered.insert(*row)) {
+            return Ok(found);
+        }
+        if covered.len() == set.sample_ids.len() {
+            (round, covered) = (round + 1, BTreeSet::new());
+        }
+    }
+    if covered.is_empty() {
+        for (fold, round) in found.iter_mut().zip(rounds) {
+            fold.cv_repetition = round;
+        }
+    }
+    Ok(found)
 }
 
 /// Texts for all the rows of the dataset. None when no row has one.
@@ -368,10 +409,54 @@ pub(crate) fn column(cells: Vec<Option<&Value>>) -> Column {
         Value::String(text) => Some(text.clone()),
         other => Some(other.to_string()),
     };
-    Column::Text(labels(cells.iter().map(text)).unwrap_or_else(|| Labels {
+    Column::Text(labels(cells.iter().map(text)).unwrap_or_else(|| no_text(cells.len())))
+}
+
+/// A metadata column of the dataset for the rows at these places, with the type of its values.
+fn metadata_column(given: &dataset::Column, places: &[Option<usize>]) -> Column {
+    let cells = || {
+        let places = places.iter();
+        places.map(move |at| at.map_or(Cell::None, |at| given.cell(at)))
+    };
+    let given = || cells().filter(|cell| *cell != Cell::None);
+    let all = |kind: fn(&Cell) -> bool| given().all(|cell| kind(&cell));
+    if given().next().is_some() {
+        if all(|cell| matches!(cell, Cell::Bool(_))) {
+            let value = |cell| match cell {
+                Cell::Bool(value) => Some(value),
+                _ => None,
+            };
+            return Column::Bool(cells().map(value).collect());
+        }
+        if all(|cell| matches!(cell, Cell::Number(_, true))) {
+            let value = |cell| match cell {
+                Cell::Number(value, _) => Some(value as i64),
+                _ => None,
+            };
+            return Column::Integer(cells().map(value).collect());
+        }
+        if all(|cell| matches!(cell, Cell::Number(..))) {
+            let value = |cell| match cell {
+                Cell::Number(value, _) => value,
+                _ => f64::NAN,
+            };
+            return Column::Number(cells().map(value).collect());
+        }
+    }
+    let text = |cell| match cell {
+        Cell::None => None,
+        Cell::Text(text) => Some(text.to_string()),
+        other => Some(other.json().to_string()),
+    };
+    Column::Text(labels(cells().map(text)).unwrap_or_else(|| no_text(places.len())))
+}
+
+/// A column of texts without a value.
+fn no_text(rows: usize) -> Labels {
+    Labels {
         values: Arc::default(),
-        codes: vec![Labels::NONE; cells.len()].into(),
-    }))
+        codes: vec![Labels::NONE; rows].into(),
+    }
 }
 
 /// A model of the run by its variant and its node.
@@ -649,20 +734,20 @@ pub(crate) fn unscored_store(
         };
         fit.n_learned = learned as u32;
     }
-    builder.store.run = RunHeader {
-        id: run_id.into(),
-        warnings: warnings.into_iter().collect(),
-        notices: facts
-            .seed_notice
-            .iter()
-            .chain(&facts.notices)
-            .cloned()
-            .collect(),
-        extra: BTreeMap::from([(of_run::GRAPH.into(), json!(facts.graph))]),
-        random_state,
-        ..facts.header()?
-    };
+    builder.store.run = facts.unscored_header((run_id, metadata, warnings))?;
     Ok(builder.store)
+}
+
+/// The store of a recipe without a model. It has what the run says, and no model. `run` is as in
+/// [`unscored_store`].
+pub(crate) fn steps_store(
+    run: (&str, &BTreeMap<String, Value>, BTreeSet<String>),
+    facts: &RunFacts<'_>,
+) -> Result<RunStore, String> {
+    Ok(RunStore {
+        run: facts.unscored_header(run)?,
+        ..RunStore::default()
+    })
 }
 
 /// The values of a block, with NaN for a hidden one.
@@ -909,21 +994,22 @@ impl Builder<'_> {
             let origin = origin.filter(|origin| **origin != row.sample_id);
             origin.map(ToString::to_string)
         });
-        for (name, cells) in facts.metadata.as_object().into_iter().flatten() {
-            let cells = places.iter().map(|at| cells.get((*at)?));
-            let cells = Vec::from_iter(cells);
+        for (name, cells) in facts.metadata {
             if facts.scan_column == Some(name) {
                 // A row that names no sample is one sample.
-                let own = cells.iter().zip(&facts.sample_ids).map(|(cell, id)| {
-                    let text = cell.and_then(nirs4all_io_core::public_dataset::metadata_text);
-                    Some(text.unwrap_or_else(|| id.to_string()))
+                let texts = cells.texts();
+                let own = places.iter().zip(&facts.sample_ids).map(|(at, id)| {
+                    let text = at.and_then(|at| texts.text(at));
+                    Some(text.unwrap_or(id).to_owned())
                 });
                 samples.sample = labels(own);
             }
-            samples.metadata.push((name.clone(), column(cells)));
+            let cells = metadata_column(cells, &places);
+            samples.metadata.push((name.clone(), cells));
         }
         if let Some(scans) = &facts.scans {
-            samples.sample = labels(scans.iter().cloned());
+            let own = (0..count).map(|row| scans.text(row).map(str::to_owned));
+            samples.sample = labels(own);
         }
         Ok(samples)
     }

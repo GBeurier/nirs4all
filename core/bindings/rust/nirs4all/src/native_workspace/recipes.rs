@@ -18,7 +18,7 @@ const KIND: &str = "recipe";
 pub(super) struct Save {
     recipe_id: String,
     /// The recipe. Without it, the one of `from_run`.
-    pipeline: Option<Value>,
+    recipe: Option<Value>,
     from_run: Option<String>,
     category: Option<String>,
     description: Option<String>,
@@ -69,12 +69,10 @@ impl Save {
         expected: Option<i64>,
     ) -> Result<(i64, Value)> {
         identifier(&self.recipe_id)?;
-        let pipeline = match (self.pipeline, &self.from_run) {
+        let pipeline = match (self.recipe, &self.from_run) {
             (Some(pipeline), _) => pipeline,
             (None, Some(run_id)) => runs::recipe(root, db, run_id)?,
-            (None, None) => {
-                return Err("give the recipe as `pipeline`, or a run as `from_run`".into())
-            }
+            (None, None) => return Err("give the `recipe`, or a run as `from_run`".into()),
         };
         let mut entry = json!({"recipe_id": self.recipe_id});
         entry["pipeline"] = checked(pipeline)?;

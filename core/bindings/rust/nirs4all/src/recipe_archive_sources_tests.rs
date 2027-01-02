@@ -28,11 +28,11 @@ fn trained(steps: &Value, data: &Value) -> Run {
     run.unwrap_or_else(|error| panic!("{steps}: {error}"))
 }
 
-/// The predictions of a record for the rows of `data`.
-fn asked(record: &Value, data: &Value) -> Result<Rows, String> {
-    let request = json!({"model": record, "dataset": data});
+/// The predictions of a model for the rows of `data`.
+fn asked(model: &Trained, data: &Value) -> Result<Rows, String> {
+    let rows = request(json!({ "dataset": data }));
     let answer = with_toys(&[&toy("toy")], || {
-        crate::pipeline_workflow::predict(&request, &library(), "archive-replay")
+        crate::pipeline_workflow::predict(model, &rows, &library(), "archive-replay")
     })?;
     let block = &answer["outputs"][0]["predictions"][0];
     let ids: Vec<String> = serde_json::from_value(block["sample_ids"].clone()).unwrap();
@@ -95,7 +95,7 @@ fn an_archive_of_several_sources_predicts_and_retrains() {
         // Sources are found by their name, and the model leaves the others aside.
         assert_eq!(replay(&archive, &turned).unwrap().0, values, "{steps}");
         let opened = recipe_record(&archive).unwrap();
-        assert_eq!(opened["config"]["source_id"], "");
+        assert_eq!(opened.config["source_id"], "");
         assert_eq!(asked(&opened, &turned).unwrap(), values, "{steps}");
 
         let made = with_toys(&[&host], || again(&archive, &turned, RetrainMode::Full)).unwrap();
@@ -121,15 +121,9 @@ fn an_archive_of_several_sources_predicts_and_retrains() {
         rows["dataset"]["partitions"]["values"] = json!(vec!["predict"; count]);
         rows["dataset"]["partitions"]["dtype"] = json!("<U7");
         rows["fold_ids"] = json!(vec![Value::Null; count]);
-        let rows = rows.to_string();
+        let rows = dataset(&rows);
         let answer = with_toys(&[&host], || {
-            let answer = predict_model(
-                &moved.container,
-                rows.as_bytes(),
-                "predict",
-                &library(),
-                "run:moved",
-            );
+            let answer = predict_model(&moved.container, &rows, "predict", &library(), "run:moved");
             answer.unwrap().answer_json().unwrap()
         });
         let answer = &answer["outputs"][0]["predictions"][0]["values"];
@@ -257,7 +251,7 @@ fn an_archive_keeps_the_repetitions_of_a_sample() {
             assert_eq!(values, in_the_run(&record), "{steps}");
             assert!(warnings[0].contains("`truncate` reads the first 2 repetitions"));
             let opened = recipe_record(&archive).unwrap();
-            assert_eq!(opened["config"]["repetitions"], 2);
+            assert_eq!(opened.config["repetitions"], 2);
             assert_eq!(asked(&opened, &data).unwrap(), values);
             let error = replay(&archive, &scanned(1)).unwrap_err();
             assert!(
@@ -381,7 +375,7 @@ fn a_folder_of_results_predicts_a_dataset_of_several_sources() {
         let model = OpenModel::open(&place, None).unwrap();
         let ask = |rows: Value| {
             let answer = with_toys(&[&toy("toy")], || {
-                model.predict(rows, None, &library(), "run:folder")
+                model.predict(request(rows), None, &library(), "run:folder")
             });
             answer.map(|answer| answer["outputs"][0]["predictions"][0].clone())
         };
@@ -440,15 +434,20 @@ fn a_matrix_with_the_columns_of_all_the_sources_predicts() {
             let by_name = asked(&record, &new).unwrap();
             let of_archive = |rows: &Value| {
                 let answer = with_toys(&[&host], || {
-                    predict_rows(&archive, rows, &library(), "run:rows")
+                    predict_rows(
+                        &archive,
+                        &request(rows.clone()),
+                        None,
+                        &library(),
+                        "run:rows",
+                    )
                 });
                 answer.map_err(|error| error.to_string())
             };
             let of_run = |rows: &Value| {
-                let mut ask = rows.clone();
-                ask["model"] = (*record).clone();
+                let rows = request(rows.clone());
                 with_toys(&[&host], || {
-                    crate::pipeline_workflow::predict(&ask, &library(), "archive-replay")
+                    crate::pipeline_workflow::predict(&record, &rows, &library(), "archive-replay")
                 })
             };
             for answer in [of_archive(&rows).unwrap(), of_run(&rows).unwrap()] {
@@ -650,8 +649,8 @@ fn a_model_of_a_host_takes_its_sources_apart() {
         assert_eq!(sources[3]["words"][0], json!([]));
         assert!(sources[3]["words"][1].to_string().contains("clay"));
     }
-    let request = json!({"model": run, "dataset": data});
-    let error = crate::pipeline_workflow::explain(&request, &library(), "words").unwrap_err();
+    let rows = request(json!({ "dataset": data }));
+    let error = crate::pipeline_workflow::explain(&run, &rows, &library(), "words").unwrap_err();
     assert!(
         error.contains("the source \"metadata\" has words"),
         "{error}"

@@ -4,136 +4,181 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use dag_ml_core::PortablePredictorPackage;
-use dag_ml_results::store::{Column, Labels, ModelRole, RowRole, RunStore};
-use nirs4all_io_core::public_dataset as io;
-use serde::Deserialize;
+use dag_ml_core::{
+    ClassificationProbabilityBlock, ExecutionPlan, InitialFullRefitPackage,
+    PortablePredictorPackage, PredictionBlock, PredictionKind,
+};
+use dag_ml_data_crate::{Codes, NONE};
+use dag_ml_results::store::{Column as StoredColumn, Labels, ModelRole, RowRole, RunStore};
+use nirs4all_io_core::dataset::{Cell, CheckedDataset, Column, Selector, TargetNames};
+use serde::de::Error;
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
 
 use crate::conformal::write_calibrated;
 use crate::conformal_rows::{
-    calibrate_predictions, infer_classes, label, probability_columns, ConformalOptions,
-    ConformalRows, PredictionCalibration, RowIdentity,
+    calibrate_predictions, column_names, infer_classes, label, probability_columns, unnamed_rows,
+    ConformalOptions, ConformalRows, PredictionCalibration, RowIdentity,
 };
 use crate::n4a::{N4aMemoryBudget, OwnedN4a};
-use crate::n4a_owner_native::{predict_rows, recipe_record, ModelFile};
+use crate::n4a_owner_native::{recipe_record, ModelFile, ModelPrediction};
 use crate::n4a_owner_portable::{read_stored_training, StoredFit};
 use crate::pipeline_robustness::{prediction_rows, Callback};
+use crate::pipeline_workflow::dsl_cut_target::cut_as_learned;
+use crate::pipeline_workflow::dsl_pipeline::CLASS_VALUES;
 use crate::pipeline_workflow::dsl_repetitions::one_row_per_sample;
-use crate::pipeline_workflow::dsl_sources::{new_rows, with_unread};
+use crate::pipeline_workflow::dsl_sources::{column, new_rows, with_unread};
 use crate::pipeline_workflow::{
-    parent_of_plan, samples_of_plan, unnamed_of_plan, FittedPipeline, PARENT,
+    parent_of_plan, samples_of_plan, unnamed_of_plan, FittedPipeline, UNNAMED_TARGETS,
 };
+use crate::request::Request;
 use crate::run_folder::ModelPlace;
+use crate::trained::Trained;
 
-/// Calibrate the model of a run on the rows of `dataset`, or apply `calibration` to them.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+/// Calibrate a model on the rows of `dataset`, or apply `calibration` to them.
 pub(crate) struct ModelCalibration {
-    /// The record of the run. A `.n4a` file can hold it instead.
-    pub model: Option<Value>,
     /// Predictions made by the caller on the selected rows.
-    pub points: Option<Points>,
+    points: Option<Points>,
     callback: Option<Callback>,
-    pub dataset: Value,
+    dataset: CheckedDataset,
     /// Every row of the dataset without it.
-    #[serde(default)]
-    pub selector: Option<Value>,
+    selector: Option<Value>,
     /// The metadata columns are `unit` and `group_by`; the model gives `classes`.
-    pub options: Option<ConformalOptions>,
-    pub calibration: Option<Value>,
-    /// The repeated scans that `dataset` declares, see [`unit_of_scans`].
-    #[serde(default)]
-    pub repetition: Value,
+    options: Option<ConformalOptions>,
+    calibration: Option<Value>,
 }
 
-/// Only these rows reach the model. The full record stays beside them for training units.
-pub(crate) fn selected(record: &Value, selector: Option<&Value>) -> Result<Value, String> {
-    let mut rows = io::normalize_dataset(record)?;
-    if let Some(selector) = selector {
-        let keep = nirs4all_io_core::dataset_view::row_mask(&rows, selector)?;
-        if !keep.contains(&true) {
-            if let Some(part) = selector
-                .as_object()
-                .filter(|s| s.len() == 1)
-                .and_then(|s| s.get("partition")?.as_str())
-            {
-                let mut known = names(&rows["dataset"]["partitions"]["values"]);
-                known.sort();
-                known.dedup();
-                return Err(format!(
-                    "the dataset has no row in the partition {part}. Its partitions are: {}",
-                    known.join(", ")
-                ));
-            }
-            return Err(format!("the dataset has no rows matching {selector}"));
+impl ModelCalibration {
+    pub(crate) fn read(request: &Request) -> Result<Self, String> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            points: Option<Points>,
+            callback: Option<Callback>,
+            dataset: Value,
+            selector: Option<Value>,
+            options: Option<ConformalOptions>,
+            calibration: Option<Value>,
         }
-        nirs4all_io_core::training_record::keep_rows(&mut rows, &keep);
+        let read = Fields::deserialize(&request.fields).map_err(text)?;
+        Ok(Self {
+            points: read.points,
+            callback: read.callback,
+            dataset: request.datasets.of(&read.dataset)?.clone(),
+            selector: read.selector,
+            options: read.options,
+            calibration: read.calibration,
+        })
     }
-    Ok(rows)
+}
+
+/// The rows that the `selector` of a user wants.
+pub(crate) fn selected(
+    dataset: &CheckedDataset,
+    selector: Option<&Value>,
+) -> Result<CheckedDataset, String> {
+    let Some(selector) = selector else {
+        return Ok(dataset.clone());
+    };
+    let rows = dataset.rows_where(&Selector::read(selector)?)?;
+    if rows.is_empty() {
+        let only = selector.as_object().filter(|fields| fields.len() == 1);
+        let Some(part) = only.and_then(|fields| fields.get("partition")?.as_str()) else {
+            return Err(format!("the dataset has no rows matching {selector}"));
+        };
+        let known = dataset.rows.partition_sizes();
+        let known = known.keys().map(|name| &**name).collect::<BTreeSet<_>>();
+        return Err(format!(
+            "the dataset has no row in the partition {part}. Its partitions are: {}",
+            known.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    dataset.select(&rows)
 }
 
 /// A fitted model, and the samples that trained it when somebody names them.
 pub(crate) struct Model<'a> {
     fitted: Fitted<'a>,
-    trained: Option<Trained>,
+    trained: Option<TrainedOn>,
 }
 
-/// A run can answer several times with the opened pipeline. A single fit replays its archive.
+/// What answers for any number of datasets.
 enum Fitted<'a> {
-    Run(Value, Box<FittedPipeline>),
-    Fit(
-        Arc<OwnedN4a>,
-        Box<dag_ml_core::InitialFullRefitPackage>,
-        Value,
-        &'a Path,
-    ),
+    Run {
+        model: Trained,
+        /// The recipe, with the sources that no step reads.
+        config: Value,
+        opened: Box<FittedPipeline>,
+    },
+    /// A single fit stays in its file.
+    Fit {
+        file: Arc<OwnedN4a>,
+        package: Box<InitialFullRefitPackage>,
+        config: Value,
+        source_id: String,
+        library: &'a Path,
+    },
 }
 
 /// Where the model of a calibration or of a robustness audit is.
-pub(crate) enum ModelAt<'a> {
-    /// The `model` of the request: the record of a run.
-    Request,
+pub enum ModelAt<'a> {
+    /// The language of the user has it, and the request has its predictions.
+    Host,
     Place(ModelPlace<'a>),
     /// A model in memory, with the results of its run when somebody has them.
-    Record(Value, Option<Arc<RunStore>>),
+    Trained(Trained, Option<Arc<RunStore>>),
     File(Arc<OwnedN4a>, Option<Arc<RunStore>>),
 }
 
 impl<'a> From<Option<ModelPlace<'a>>> for ModelAt<'a> {
     fn from(place: Option<ModelPlace<'a>>) -> Self {
-        place.map_or(Self::Request, Self::Place)
+        place.map_or(Self::Host, Self::Place)
     }
 }
 
+impl From<&Trained> for ModelAt<'_> {
+    fn from(model: &Trained) -> Self {
+        Self::Trained(model.clone(), None)
+    }
+}
+
+/// The predictions of a model with one output.
+struct Answer {
+    points: PredictionBlock,
+    /// The file of a single fit does not say it.
+    kind: Option<PredictionKind>,
+    probabilities: Option<ClassificationProbabilityBlock>,
+    /// The names of the classes, when the classes are not numbers.
+    classes: Option<Vec<String>>,
+    warnings: Vec<String>,
+}
+
 impl<'a> Model<'a> {
-    pub(crate) fn run(model: Value, library: &Path, run_id: &str) -> Result<Self, String> {
-        let run = FittedPipeline::open(&model, library, run_id)?;
+    pub(crate) fn run(model: Trained, library: &Path, run_id: &str) -> Result<Self, String> {
+        let opened = FittedPipeline::open(&model, library, run_id)?;
+        let package = opened.package();
         Ok(Self {
-            trained: Trained::of_package(run.package()),
-            fitted: Fitted::Run(model, Box::new(run)),
+            trained: TrainedOn::of_package(package),
+            fitted: Fitted::Run {
+                config: with_unread(Value::clone(&model.config), &package.template.graph),
+                model,
+                opened: Box::new(opened),
+            },
         })
     }
 
-    /// The record of a run, or the model of a place with its file.
+    /// The model, with its file when it is in one.
     pub(crate) fn open(
-        model: Option<Value>,
         at: ModelAt,
         library: &'a Path,
         run_id: &str,
         budget: N4aMemoryBudget,
     ) -> Result<(Self, Option<Arc<OwnedN4a>>), String> {
-        if model.is_some() && !matches!(at, ModelAt::Request) {
-            return Err("the file holds the model; leave `model` out".into());
-        }
         let (file, run) = match at {
-            ModelAt::Request => {
-                let model = model.ok_or("give the `model`, the record of a run")?;
-                return Ok((Self::run(model, library, run_id)?, None));
-            }
-            ModelAt::Record(record, run) => {
-                let mut opened = Self::run(record, library, run_id)?;
-                let named = run.as_deref().and_then(Trained::of_run);
+            ModelAt::Host => return Err("give the `model`, the record of a run".into()),
+            ModelAt::Trained(model, run) => {
+                let mut opened = Self::run(model, library, run_id)?;
+                let named = run.as_deref().and_then(TrainedOn::of_run);
                 opened.trained = named.or(opened.trained);
                 return Ok((opened, None));
             }
@@ -146,51 +191,106 @@ impl<'a> Model<'a> {
         let mut opened = if ModelFile::of(file.manifest()) == Some(ModelFile::Fit) {
             let stored = read_stored_training(&*file, budget).map_err(text)?;
             let config = stored.config();
-            let StoredFit::Unscored(fit) = stored.fit else {
+            let StoredFit::Unscored(package) = stored.fit else {
                 return Err("expected a model of one fit".into());
             };
             Self {
-                fitted: Fitted::Fit(file.clone(), fit, config, library),
+                fitted: Fitted::Fit {
+                    file: file.clone(),
+                    package,
+                    config,
+                    source_id: stored.source_id,
+                    library,
+                },
                 trained: None,
             }
         } else {
             Self::run(recipe_record(&*file).map_err(text)?, library, run_id)?
         };
-        opened.trained = run.as_deref().and_then(Trained::of_run);
+        opened.trained = run.as_deref().and_then(TrainedOn::of_run);
         Ok((opened, Some(file)))
     }
 
-    /// The record of a run. A single fit has none.
-    pub(crate) fn record(&self) -> Option<&Value> {
+    /// The model of a run. A single fit has none.
+    pub(crate) fn of_run(&self) -> Option<&Trained> {
         match &self.fitted {
-            Fitted::Run(record, _) => Some(record),
-            Fitted::Fit(..) => None,
+            Fitted::Run { model, .. } => Some(model),
+            Fitted::Fit { .. } => None,
         }
     }
 
     pub(crate) fn config(&self) -> &Value {
         match &self.fitted {
-            Fitted::Run(record, _) => &record["config"],
-            Fitted::Fit(_, _, config, _) => config,
+            Fitted::Run { model, .. } => &model.config,
+            Fitted::Fit { config, .. } => config,
         }
     }
 
-    pub(crate) fn plan(&self) -> &dag_ml_core::ExecutionPlan {
+    pub(crate) fn plan(&self) -> &ExecutionPlan {
         match &self.fitted {
-            Fitted::Run(_, run) => &run.package().effective_plan,
-            Fitted::Fit(_, fit, _, _) => &fit.effective_plan,
+            Fitted::Run { opened, .. } => &opened.package().effective_plan,
+            Fitted::Fit { package, .. } => &package.effective_plan,
         }
     }
 
-    /// The dataset of the rows without names that trained the model.
-    pub(crate) fn parent(&self) -> Option<&Value> {
-        self.trained.as_ref()?.parent.as_ref()
+    /// The dataset whose rows trained the model, for the rows that nobody named.
+    pub(crate) fn parent(&self) -> Option<&str> {
+        parent_of_plan(self.plan()).and_then(Value::as_str)
     }
 
-    /// See [`Trained::known`]. `None` also when nobody names the samples of the training.
+    /// See [`TrainedOn::known`]. `None` also when nobody names the samples of the training.
     pub(crate) fn known(&self, rows: &impl NamedRows, same: bool) -> Option<BTreeSet<String>> {
         self.trained.as_ref()?.known(rows, same)
     }
+
+    fn predict(&mut self, rows: &CheckedDataset, run_id: &str) -> Result<Answer, String> {
+        match &mut self.fitted {
+            Fitted::Run { config, opened, .. } => {
+                let package = opened.package();
+                let classes = class_list(&package.output_bindings[0].class_labels);
+                let signed = package.template.campaign.metadata.get("raw_source_schema");
+                let mut rows = new_rows(config, signed.unwrap_or(&Value::Null), rows)?;
+                let mut warnings = std::mem::take(&mut rows.warnings);
+                warnings.extend(opened.warnings());
+                let answer = opened.predict(rows, run_id, None)?;
+                let outputs = <[_; 1]>::try_from(answer.outputs);
+                let [output] = outputs.map_err(|_| "this reads a model with one output")?;
+                let points = output.predictions.into_iter().next();
+                Ok(Answer {
+                    points: points.ok_or("the model predicted no row")?,
+                    kind: Some(output.binding.prediction_kind),
+                    probabilities: answer.classification_probabilities.into_iter().next(),
+                    classes,
+                    warnings,
+                })
+            }
+            Fitted::Fit {
+                file,
+                source_id,
+                library,
+                ..
+            } => {
+                let rows = rows.with_one_partition("predict")?;
+                let answer =
+                    ModelPrediction::of(file, source_id, &rows, "predict", library, run_id);
+                let answer = answer.map_err(text)?;
+                let (points, probabilities) = answer.blocks()?;
+                Ok(Answer {
+                    points,
+                    kind: None,
+                    probabilities: probabilities.into_iter().next(),
+                    classes: class_list(&answer.class_labels),
+                    warnings: answer.warnings().to_vec(),
+                })
+            }
+        }
+    }
+}
+
+/// The names of the classes of the first target. None when no target has names.
+fn class_list(of_targets: &[Vec<String>]) -> Option<Vec<String>> {
+    let named = of_targets.iter().any(|names| !names.is_empty());
+    named.then(|| of_targets[0].clone())
 }
 
 impl ModelCalibration {
@@ -203,15 +303,15 @@ impl ModelCalibration {
             .options
             .clone()
             .ok_or("a calibration needs `options`")?;
-        let (mut points, record) =
+        let (mut points, dataset) =
             Points::of(pipeline, &self.dataset, self.selector.as_ref(), run_id)?;
         points.row_identity.dataset = RowIdentity::dataset_of(&self.dataset);
-        unit_of_scans(&mut options, &record, &self.repetition);
-        let rows = points.rows(&record, None, &mut options, &[])?.rows;
+        unit_of_scans(&mut options, &dataset);
+        let rows = points.rows(&dataset, None, &mut options, &[])?.rows;
         options.training_ids = points.named_training(options.training_ids.as_ref());
         let same = rows.row_identity.is_of(pipeline.parent());
         if let Some(trained) = &pipeline.trained {
-            trained.tell(&mut options, &rows, Some(&record), same);
+            trained.tell(&mut options, &rows, Some(&dataset), same);
         }
         Ok((rows, options))
     }
@@ -223,53 +323,34 @@ impl ModelCalibration {
         run_id: &str,
     ) -> Result<Value, String> {
         let mut options = calibration.options.clone();
-        let (mut points, record) =
+        let (mut points, dataset) =
             Points::of(pipeline, &self.dataset, self.selector.as_ref(), run_id)?;
         points.row_identity.dataset = RowIdentity::dataset_of(&self.dataset);
-        let rows = points.rows(&record, None, &mut options, &[])?.rows;
+        let rows = points.rows(&dataset, None, &mut options, &[])?.rows;
         calibration.apply(&rows)
     }
 }
 
-/// Calibrate the model of a run on a labelled dataset, or predict a dataset with its
-/// calibration. With `archive`, a `.n4a` file or a folder of results holds the model; a calibration
-/// is then written with the model to `destination`, and a prediction reads it from the file.
+/// Calibrate a model on a labelled dataset, or predict a dataset with its calibration. The
+/// calibration of a model in a file is written with the model to `destination`, and a prediction
+/// reads it from the file.
 pub fn calibrate(
-    request: &str,
-    archive: Option<ModelPlace>,
+    model: ModelAt,
+    request: &Request,
     destination: Option<&Path>,
     library: &Path,
     run_id: &str,
     budget: N4aMemoryBudget,
 ) -> Result<Value, String> {
-    let request = serde_json::from_str(request).map_err(text)?;
-    calibrate_model(
-        request,
-        archive.into(),
-        destination,
-        library,
-        run_id,
-        budget,
-    )
-}
-
-/// See [`calibrate`].
-pub(crate) fn calibrate_model(
-    mut request: ModelCalibration,
-    at: ModelAt,
-    destination: Option<&Path>,
-    library: &Path,
-    run_id: &str,
-    budget: N4aMemoryBudget,
-) -> Result<Value, String> {
-    let apart = matches!(at, ModelAt::Request);
-    if destination.is_some() && apart {
+    let mut request = ModelCalibration::read(request)?;
+    let by_host = matches!(model, ModelAt::Host);
+    if destination.is_some() && !matches!(model, ModelAt::Place(_) | ModelAt::File(..)) {
         return Err(
             "a destination needs the `.n4a` file of the model, or the folder of its run".into(),
         );
     }
     if (request.callback.is_some() || request.points.is_some())
-        && (request.model.is_some() || !apart || request.calibration.is_some())
+        && (!by_host || request.calibration.is_some())
     {
         return Err("give predictions or a model".into());
     }
@@ -291,22 +372,20 @@ pub(crate) fn calibrate_model(
     }
     if let Some(mut points) = request.points.take() {
         let mut options = request.options.ok_or("a calibration needs `options`")?;
-        let record = io::normalize_dataset(&request.dataset)?;
-        points.row_identity = RowIdentity::of_dataset(&record);
-        unit_of_scans(&mut options, &record, &request.repetition);
-        let rows = points
-            .rows(&record, request.selector.as_ref(), &mut options, &[])?
-            .rows;
+        let dataset = &request.dataset;
+        points.row_identity = RowIdentity::of_dataset(dataset);
+        unit_of_scans(&mut options, dataset);
+        let rows = points.rows(dataset, request.selector.as_ref(), &mut options, &[])?;
         if let Some(known) = points.named_training(options.training_ids.as_ref()) {
-            know_units(&mut options, &record, &known);
+            know_units(&mut options, dataset, &known);
             options.training_ids = Some(known);
         }
-        return Ok(json!(calibrate_predictions(&rows, &options)?));
+        return Ok(json!(calibrate_predictions(&rows.rows, &options)?));
     }
-    let model = request.model.take();
-    let (mut pipeline, file) = Model::open(model, at, library, run_id, budget)?;
+    let (mut pipeline, file) = Model::open(model, library, run_id, budget)?;
+    let mut of_file = None;
     if let Some(file) = &file {
-        if pipeline.record().is_some() && request.options.is_some() && destination.is_none() {
+        if pipeline.of_run().is_some() && request.options.is_some() && destination.is_none() {
             return Err(
                 "with an archive, give options and a destination, or a dataset alone".into(),
             );
@@ -315,30 +394,31 @@ pub(crate) fn calibrate_model(
             return Err("the file holds the calibration; leave `calibration` out".into());
         }
         if request.options.is_none() && destination.is_none() {
-            request.calibration = Some(json!(PredictionCalibration::of_file(&**file)?));
+            of_file = Some(PredictionCalibration::of_file(&**file)?);
         }
     }
-    match (&request.options, request.calibration.take()) {
-        (Some(_), None) => {
+    let calibration = match (&request.options, request.calibration.take(), of_file) {
+        (Some(_), None, None) => {
             let (rows, options) = request.calibrate(&mut pipeline, run_id)?;
-            if let (Some(file), Some(destination)) = (&file, destination) {
-                let made = write_calibrated(file, &rows, &options, destination, budget)?;
-                return Ok(json!(made));
-            }
-            Ok(json!(calibrate_predictions(&rows, &options)?))
+            let made = match (&file, destination) {
+                (Some(file), Some(destination)) => {
+                    write_calibrated(file, &rows, &options, destination, budget)?
+                }
+                _ => calibrate_predictions(&rows, &options)?,
+            };
+            return Ok(json!(made));
         }
-        (None, Some(stored)) => {
-            let calibration = PredictionCalibration::from_value(stored)?;
-            request.apply(&mut pipeline, &calibration, run_id)
-        }
-        _ => Err("give either options or a calibration".into()),
-    }
+        (None, Some(stored), _) => PredictionCalibration::from_value(stored)?,
+        (None, None, Some(of_file)) => of_file,
+        _ => return Err("give either options or a calibration".into()),
+    };
+    request.apply(&mut pipeline, &calibration, run_id)
 }
 
 /// The samples that fitted a model, and those whose score selected it. A run in memory names them,
 /// and so do its results. The file of a model alone does not.
 #[derive(Default)]
-pub(crate) struct Trained {
+pub(crate) struct TrainedOn {
     names: BTreeSet<String>,
     /// Those of `names` that nobody gave. `None` when the run does not say it.
     unnamed: Option<BTreeSet<String>>,
@@ -346,8 +426,6 @@ pub(crate) struct Trained {
     samples: BTreeMap<String, String>,
     /// The metadata columns of these samples: one can be the unit of a calibration.
     columns: BTreeMap<String, BTreeSet<String>>,
-    /// The dataset of the rows that nobody named, when the run says it.
-    parent: Option<Value>,
 }
 
 /// Whether a row has the name that IO gives to one without a name. The results of a run do not
@@ -362,13 +440,15 @@ fn label_of(labels: &Labels, row: usize) -> Option<&String> {
 }
 
 /// The cell of a metadata column as the text of a unit.
-fn unit_text(column: &Column, row: usize) -> Option<String> {
-    io::metadata_text(&match column {
-        Column::Number(cells) => json!(cells[row]),
-        Column::Integer(cells) => json!(cells[row]),
-        Column::Bool(cells) => json!(cells[row]),
-        Column::Text(labels) => json!(label_of(labels, row)),
-    })
+fn unit_text(column: &StoredColumn, row: usize) -> Option<String> {
+    let cell = match column {
+        StoredColumn::Number(cells) if cells[row].is_nan() => Cell::None,
+        StoredColumn::Number(cells) => Cell::Number(cells[row], false),
+        StoredColumn::Integer(cells) => return Some(cells[row]?.to_string()),
+        StoredColumn::Bool(cells) => cells[row].map_or(Cell::None, Cell::Bool),
+        StoredColumn::Text(labels) => return label_of(labels, row).cloned(),
+    };
+    cell.text()
 }
 
 /// The rows that fitted or chose a model of the run. Held-out rows do neither when the run has one
@@ -392,7 +472,7 @@ fn learned_rows(run: &RunStore) -> Vec<usize> {
         .collect()
 }
 
-impl Trained {
+impl TrainedOn {
     /// `None` for a package without samples.
     fn of_package(package: &PortablePredictorPackage) -> Option<Self> {
         let samples = package.influences()?.flat_map(|entry| {
@@ -409,7 +489,6 @@ impl Trained {
             unnamed: unnamed_of_plan(&package.effective_plan),
             samples,
             columns: BTreeMap::new(),
-            parent: parent_of_plan(&package.effective_plan).cloned(),
         })
     }
 
@@ -419,10 +498,7 @@ impl Trained {
         if samples.names.is_empty() {
             return None;
         }
-        let mut trained = Self {
-            parent: run.run.extra.get(PARENT).cloned(),
-            ..Self::default()
-        };
+        let mut trained = Self::default();
         for row in learned_rows(run) {
             let name = &samples.names[row];
             trained.names.insert(name.clone());
@@ -444,19 +520,19 @@ impl Trained {
     }
 
     /// Add these samples to `options`, when the calibration `rows` can be compared with them, and
-    /// their units. `record` is the dataset of these rows.
+    /// their units. `dataset` is the one of these rows.
     pub(crate) fn tell(
         &self,
         options: &mut ConformalOptions,
         rows: &ConformalRows,
-        record: Option<&Value>,
+        dataset: Option<&CheckedDataset>,
         same: bool,
     ) {
         let Some(known) = self.known(rows, same) else {
             return;
         };
-        if let Some(record) = record {
-            know_units(options, record, &known);
+        if let Some(dataset) = dataset {
+            know_units(options, dataset, &known);
         }
         let units = options
             .unit
@@ -528,51 +604,45 @@ impl NamedRows for (&[String], &BTreeSet<String>) {
     }
 }
 
-/// The scans of one sample are one unit of a calibration that names none: `repetition` is their
-/// column. The units that the record has itself come first.
-pub(crate) fn unit_of_scans(options: &mut ConformalOptions, record: &Value, repetition: &Value) {
-    let raw = &record["dataset"];
-    let column = repetition.as_str();
-    let column = column.filter(|column| raw["metadata"][*column].is_array());
-    if options.unit.is_none() && raw[OWN_UNITS].is_null() {
-        options.unit = column.map(String::from);
+/// The scans of one sample are one unit of a calibration that names none, when the dataset declares
+/// their column. The units that the dataset has itself come first.
+pub(crate) fn unit_of_scans(options: &mut ConformalOptions, dataset: &CheckedDataset) {
+    let column = dataset.scans.repetition.as_deref();
+    let column = column.and_then(|name| Some((name, dataset.metadata.get(name)?)));
+    if options.unit.is_none() && dataset.rows.units.is_none() {
+        options.unit = column.map(|(name, _)| name.to_owned());
     }
     // The samples are the only names of the scans: the training compares them with its own samples.
-    // For scans with their own names, `column` can hold a unit that the training knows nothing of.
-    let samples = column.is_some_and(|column| raw["metadata"][column] == record["origin_ids"]);
-    let unnamed = io::unnamed_rows(record);
-    let scans = raw["sample_ids"].as_array().into_iter().flatten();
-    let nameless = scans
-        .filter_map(Value::as_str)
-        .all(|id| unnamed.contains(id));
-    options.unit_is_sample = samples && nameless && options.unit.as_deref() == column;
+    // For scans with their own names, the column can hold a unit that the training knows nothing of.
+    let of_sample =
+        |(row, cell)| matches!(cell, Cell::Text(name) if *name == *dataset.rows.origin(row));
+    let samples = column.is_some_and(|(_, cells)| cells.cells().enumerate().all(of_sample));
+    let nameless = dataset.rows.unnamed_rows().len() == dataset.len();
+    let is_unit = options.unit.as_deref() == column.map(|(name, _)| name);
+    options.unit_is_sample = samples && nameless && is_unit;
 }
 
-/// Add the units of the samples that `trained` the model, when the record holds all these samples.
+/// Add the units of the samples that `trained` the model, when the dataset holds all these samples.
 pub(crate) fn know_units(
     options: &mut ConformalOptions,
-    record: &Value,
+    dataset: &CheckedDataset,
     trained: &BTreeSet<String>,
 ) {
-    let (Some(unit), None, Ok(labelled)) = (
-        &options.unit,
-        &options.training_unit_ids,
-        Labelled::of(record),
-    ) else {
+    let (Some(unit), None) = (&options.unit, &options.training_unit_ids) else {
         return;
     };
     let (mut at, mut found) = (Vec::new(), BTreeSet::new());
-    for (name, row) in &labelled.place {
-        let names = [*name, labelled.origins[*row].as_str()];
+    for (row, name) in dataset.rows.names.iter().enumerate() {
+        let names = [name.as_str(), dataset.rows.origin(row)];
         let known = names.into_iter().filter(|name| trained.contains(*name));
         let known = known.collect::<Vec<_>>();
         if !known.is_empty() {
-            at.push(*row);
+            at.push(row as u32);
         }
         found.extend(known);
     }
     if found.len() == trained.len() {
-        let units = labelled.units(&at, unit).ok();
+        let units = units(dataset, &at, unit).ok();
         options.training_unit_ids = units.map(|units| units.into_iter().collect());
     }
 }
@@ -593,8 +663,8 @@ pub(crate) struct Points {
     #[serde(default)]
     pub classes: Vec<Value>,
     /// The class that the model names for each row. The most probable one without them.
-    #[serde(default)]
-    pub labels: Option<Vec<Value>>,
+    #[serde(default, deserialize_with = "column_of_list")]
+    pub labels: Option<Column>,
     /// Every target of the dataset without them.
     #[serde(default)]
     pub target_names: Option<Vec<String>>,
@@ -603,14 +673,48 @@ pub(crate) struct Points {
     /// What the user has to know about the rows.
     #[serde(skip)]
     pub warnings: Vec<String>,
-    /// See [`Trained::known`].
+    /// See [`TrainedOn::known`].
     #[serde(skip)]
     pub row_identity: RowIdentity,
 }
 
+/// The cells that a host writes as a list.
+fn column_of_list<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Column>, D::Error> {
+    let cells = Option::<Vec<Value>>::deserialize(from)?;
+    let made = cells.map(|cells| column(&cells)).transpose();
+    made.map_err(D::Error::custom)
+}
+
+/// IO writes Boolean targets as 0 and 1. A fitted classifier can still name them false and true.
+fn class_cell(cell: Cell) -> Cell {
+    match cell {
+        Cell::Bool(class) => Cell::Number(f64::from(u8::from(class)), true),
+        cell => cell,
+    }
+}
+
+/// The class of each row, for classes that are numbers.
+fn class_numbers(numbers: Vec<f64>) -> Column {
+    let whole = numbers.iter().all(|number| number.fract() == 0.0);
+    Column::Numbers(numbers.into(), whole)
+}
+
+/// A list of classes that are numbers: `2`, and not `2.0`.
+fn class_values(numbers: &[f64]) -> Vec<Value> {
+    let whole = |number: &f64| match number.fract() == 0.0 {
+        true => json!(*number as i64),
+        false => json!(number),
+    };
+    numbers.iter().map(whole).collect()
+}
+
 impl Points {
-    pub(crate) fn requested(dataset: &Value, part: Option<&Value>) -> Result<Vec<String>, String> {
-        Ok(names(&selected(dataset, part)?["dataset"]["sample_ids"]))
+    pub(crate) fn requested(
+        dataset: &CheckedDataset,
+        part: Option<&Value>,
+    ) -> Result<Vec<String>, String> {
+        let names = &selected(dataset, part)?.rows.names;
+        Ok(names.iter().map(ToString::to_string).collect())
     }
 
     pub(crate) fn in_order(self, ids: &[String]) -> Result<Self, String> {
@@ -632,30 +736,15 @@ impl Points {
         })
     }
 
-    /// The predictions of a run, and the dataset with one row for each predicted sample.
+    /// The predictions of a model, and the dataset with one row for each predicted sample.
     pub(crate) fn of(
         pipeline: &mut Model,
-        dataset: &Value,
+        dataset: &CheckedDataset,
         part: Option<&Value>,
         run_id: &str,
-    ) -> Result<(Self, Value), String> {
+    ) -> Result<(Self, CheckedDataset), String> {
         let selected = selected(dataset, part)?;
-        let answer = match &mut pipeline.fitted {
-            Fitted::Run(model, run) => {
-                let template = &run.package().template;
-                let config = with_unread(model["config"].clone(), &template.graph);
-                let signed = template
-                    .campaign
-                    .metadata
-                    .get("raw_source_schema")
-                    .unwrap_or(&Value::Null);
-                run.answer(new_rows(&config, signed, &selected)?, run_id)?
-            }
-            Fitted::Fit(file, _, _, library) => {
-                predict_rows(file, &json!({"dataset":selected}), library, run_id).map_err(text)?
-            }
-        };
-        let warnings = names(&answer["warnings"]);
+        let answer = pipeline.predict(&selected, run_id)?;
         let config = pipeline.config();
         let source = config["source_id"].as_str().unwrap_or_default();
         let scans = config["repetitions"].as_u64().map(|count| count as usize);
@@ -663,81 +752,77 @@ impl Points {
             Some(_) => one_row_per_sample(dataset, &config["pipeline"]["dsl"], source, scans)?,
             None => None,
         };
-        let mut record = match reshaped {
-            Some(reshaped) => reshaped.record,
-            None if part.is_none() => selected,
-            None => io::normalize_dataset(dataset)?,
-        };
+        let dataset = reshaped.map_or_else(|| dataset.clone(), |reshaped| reshaped.dataset);
         let metadata = &pipeline.plan().campaign.metadata;
-        crate::pipeline_workflow::dsl_cut_target::cut_as_learned(&mut record, metadata)?;
-        let [output] = answer["outputs"].as_array().map_or(&[][..], Vec::as_slice) else {
-            return Err("this reads a model with one output".into());
-        };
-        let block = &output["predictions"][0];
+        let dataset = cut_as_learned(&dataset, metadata)?;
         let mut points = Self {
-            target_names: Some(names(&block["target_names"])),
-            unnamed_targets: metadata.contains_key(io::UNNAMED_TARGETS),
-            warnings,
+            unnamed_targets: metadata.contains_key(UNNAMED_TARGETS),
             row_identity: RowIdentity {
                 dataset: None,
-                numbered_rows: io::unnamed_rows(&record),
+                numbered_rows: unnamed_rows(&dataset),
             },
             ..Self::default()
         };
-        points.sample_ids = names(&block["sample_ids"]);
-        let kind = output["binding"]["prediction_kind"].as_str();
-        if kind == Some("regression_point")
-            || (kind.is_none()
-                && answer["class_labels"].as_array().is_none_or(Vec::is_empty)
-                && answer["classification_probabilities"].is_null())
-        {
-            points.values = serde_json::from_value(block["values"].clone()).map_err(text)?;
-            return Ok((points, record));
+        points.take(answer, metadata)?;
+        Ok((points, dataset))
+    }
+
+    /// The predictions, the classes and the probabilities of an answer.
+    fn take(&mut self, answer: Answer, learned: &BTreeMap<String, Value>) -> Result<(), String> {
+        let Answer {
+            points: block,
+            kind,
+            probabilities,
+            classes,
+            warnings,
+        } = answer;
+        self.warnings = warnings;
+        self.sample_ids = block.sample_ids.iter().map(ToString::to_string).collect();
+        let targets = block.target_names.len();
+        self.target_names = Some(block.target_names);
+        let is_number = kind.is_none() && classes.is_none() && probabilities.is_none();
+        if kind == Some(PredictionKind::RegressionPoint) || is_number {
+            self.values = block.values.to_rows();
+            return Ok(());
         }
-        let whole = |class: &Value| match class.as_f64() {
-            Some(number) if number.fract() == 0.0 => json!(number as i64),
-            _ => class.clone(),
-        };
-        // The names of text classes are beside the numbers of the blocks, with `labels`.
-        let named = answer.get("labels").and(answer["class_labels"].as_array());
-        let read = &answer["classification_probabilities"][0];
-        if kind == Some("class_label") || kind.is_none() {
-            let targets = block["target_names"].as_array().map_or(1, Vec::len);
+        let named = classes.as_ref();
+        let named = named.map(|names| names.iter().map(|name| json!(name)).collect::<Vec<_>>());
+        if kind.is_none_or(|kind| kind == PredictionKind::ClassLabel) {
             if targets > 1 {
                 return Err(format!(
                     "the model predicts the classes of {targets} targets, and this reads one: train a model for one target"
                 ));
             }
-            let class = |row: &Value| match (named, row[0].as_f64()) {
-                (Some(names), Some(class)) => names[class as usize].clone(),
-                _ => whole(&row[0]),
-            };
-            let rows = block["values"].as_array().into_iter().flatten();
-            points.labels = Some(rows.map(class).collect());
+            let predicted = block.values.iter().map(|row| row[0]);
+            self.labels = Some(match classes {
+                Some(names) => {
+                    let codes = predicted.map(|class| class as u32).collect::<Vec<_>>();
+                    let labels = Codes::new(names, codes);
+                    Column::Text(labels.ok_or("a prediction has a class without a name")?)
+                }
+                None => class_numbers(predicted.collect()),
+            });
         }
-        if read["values"].is_null() {
-            let metadata = &pipeline.plan().campaign.metadata;
-            let numbers = metadata.get(crate::pipeline_workflow::dsl_pipeline::CLASS_VALUES);
-            let classes = named.or_else(|| numbers?[0].as_array());
-            points.classes = classes.cloned().unwrap_or_default();
-            points.values = vec![Vec::new(); points.sample_ids.len()];
-            return Ok((points, record));
-        }
-        if read["sample_ids"] != block["sample_ids"] {
+        let Some(probabilities) = probabilities else {
+            let numbers = learned.get(CLASS_VALUES);
+            let numbers = numbers.and_then(|numbers| numbers[0].as_array().cloned());
+            self.classes = named.or(numbers).unwrap_or_default();
+            self.values = vec![Vec::new(); self.sample_ids.len()];
+            return Ok(());
+        };
+        if probabilities.sample_ids != block.sample_ids {
             return Err("the classes and the probabilities of a model name other rows".into());
         }
-        let classes = named.or(read["class_labels"].as_array());
-        let classes = classes.ok_or("the probabilities have no classes")?;
-        points.classes = classes.iter().map(whole).collect();
-        points.values = serde_json::from_value(read["values"].clone()).map_err(text)?;
-        Ok((points, record))
+        self.classes = named.unwrap_or_else(|| class_values(&probabilities.class_labels));
+        self.values = probabilities.values.to_rows();
+        Ok(())
     }
 
     /// These predictions with the truth, unit and groups of their rows, and the metadata
     /// columns `others`. `selector` keeps its rows alone.
     pub(crate) fn rows(
         &self,
-        record: &Value,
+        dataset: &CheckedDataset,
         selector: Option<&Value>,
         options: &mut ConformalOptions,
         others: &[String],
@@ -751,7 +836,7 @@ impl Points {
             ));
         }
         let labels_only = labels.is_some() && self.values.first().is_some_and(Vec::is_empty);
-        let targets = self.targets(record);
+        let targets = self.targets(dataset);
         let mut classes = self.classes.clone();
         let names = &self.prediction_names;
         infer_classes(&mut classes, names, targets.len());
@@ -768,16 +853,16 @@ impl Points {
         if labels_only && !options.coverages.is_empty() {
             return Err("this classifier gives no class probabilities, which a calibration needs; use a classifier with probabilities".into());
         }
-        // IO writes Boolean targets as 0 and 1. A fitted classifier can still name them false and true.
         let class = |value: &Value| match value {
             Value::Bool(value) => json!(u8::from(*value)),
             value => value.clone(),
         };
         options.classes = classes.iter().map(class).collect();
-        let labelled = Labelled::of(record)?;
-        let (mut at, mut rows) = (Vec::new(), ConformalRows::default());
-        rows.warnings.clone_from(&self.warnings);
-        rows.row_identity.clone_from(&self.row_identity);
+        let mut rows = ConformalRows {
+            warnings: self.warnings.clone(),
+            row_identity: self.row_identity.clone(),
+            ..ConformalRows::default()
+        };
         let order = if width == 0 {
             vec![]
         } else if !classes.is_empty() {
@@ -800,44 +885,50 @@ impl Points {
             (0..width).collect()
         } else {
             // Outside predictions follow the order of the dataset for scoring.
-            use nirs4all_io_core::training_record::{target_columns, target_labels};
-            let wanted = target_labels(labelled.raw).0;
-            nirs4all_io_core::dataset_rows::check_target_names(names, width)?;
-            let order = target_columns(
-                &wanted,
+            let wanted = TargetNames {
                 width,
-                names,
-                width,
-                self.counted_predictions,
-                &mut rows.warnings,
-            )?;
-            rows.prediction_names = if wanted.is_empty() && !names.is_empty() {
+                counted: false,
+                ..dataset.target_names()
+            };
+            let given = column_names(names, width, self.counted_predictions)?;
+            let order = wanted.places_in(&given, &mut rows.warnings)?;
+            rows.prediction_names = if wanted.names.is_empty() && !names.is_empty() {
                 order.iter().map(|&i| names[i].clone()).collect()
             } else {
-                wanted
+                wanted.names
             };
             order
         };
-        let keep = selector
-            .map(|s| nirs4all_io_core::dataset_view::row_mask(record, s))
-            .transpose()?;
-        let mut seen = Vec::new();
+        let kept = selector.map(|selector| dataset.rows_where(&Selector::read(selector)?));
+        let kept = kept.transpose()?.map(|rows| {
+            let mut kept = vec![false; dataset.len()];
+            rows.iter().for_each(|row| kept[*row as usize] = true);
+            kept
+        });
+        // The rows of the dataset, and those of the predictions.
+        let (mut at, mut lines) = (Vec::new(), Vec::new());
         let mut copies = 0;
-        for (place, (name, values)) in self.sample_ids.iter().zip(&self.values).enumerate() {
-            let row = labelled.place.get(name.as_str()).copied();
-            let row =
-                row.ok_or_else(|| format!("the prediction names an unknown sample {name}"))?;
-            if keep.as_ref().is_none_or(|mask| mask[row]) {
-                if !record["copy_of"][row].is_null() {
-                    copies += 1;
-                    continue;
-                }
-                at.push(row);
-                rows.sample_ids.push(name.clone());
-                rows.predictions
-                    .push(order.iter().map(|&i| values[i]).collect());
-                seen.extend(labels.map(|labels| class(&labels[place])));
+        let places = dataset
+            .rows
+            .places(self.sample_ids.iter().map(String::as_str));
+        for (line, row) in places.into_iter().enumerate() {
+            let name = &self.sample_ids[line];
+            if row == NONE {
+                return Err(format!("the prediction names an unknown sample {name}"));
             }
+            if kept.as_ref().is_some_and(|kept| !kept[row as usize]) {
+                continue;
+            }
+            if dataset.rows.copied(row as usize).is_some() {
+                copies += 1;
+                continue;
+            }
+            at.push(row);
+            lines.push(line as u32);
+            rows.sample_ids.push(name.clone());
+            let values = &self.values[line];
+            rows.predictions
+                .push(order.iter().map(|&i| values[i]).collect());
         }
         if copies > 0 {
             let noun = if copies == 1 { "copy" } else { "copies" };
@@ -850,67 +941,99 @@ impl Points {
         } else if at.is_empty() {
             return Err("the dataset has none of these rows".into());
         }
-        rows.origin_ids = Some(at.iter().map(|at| labelled.origins[*at].clone()).collect());
-        rows.truth = labelled.truth(&at, self, &mut rows)?;
-        let absent = |unit: &str| labelled.raw["metadata"][unit].is_null();
+        let origins = at.iter().map(|row| dataset.rows.origin(*row as usize));
+        rows.origin_ids = Some(origins.map(str::to_owned).collect());
+        rows.truth = self.truth(dataset, &at, &mut rows)?;
         rows.unit_ids = match &options.unit {
             // New rows without this column are named by their samples.
-            Some(unit) if options.unit_is_sample && absent(unit) => None,
-            Some(unit) => Some(labelled.units(&at, unit)?),
-            None if labelled.raw["independent_unit_ids"].is_array() => {
+            Some(unit) if options.unit_is_sample && !dataset.metadata.contains_key(unit) => None,
+            Some(unit) => Some(units(dataset, &at, unit)?),
+            None if dataset.rows.units.is_some() => {
                 options.unit = Some(OWN_UNITS.into());
-                Some(labelled.units(&at, OWN_UNITS)?)
+                Some(units(dataset, &at, OWN_UNITS)?)
             }
             None => None,
         };
         let columns = |names: &[String]| {
-            let cells = |name: &String| {
-                let cells = labelled.column(name)?;
-                let cells = at.iter().map(|at| cells[*at].clone()).collect();
-                Ok((name.clone(), cells))
-            };
-            names
-                .iter()
-                .map(cells)
-                .collect::<Result<BTreeMap<_, _>, String>>()
+            let cells = |name: &String| Ok((name.clone(), metadata(dataset, name)?.at(&at)));
+            let columns = names.iter().map(cells);
+            columns.collect::<Result<BTreeMap<_, _>, String>>()
         };
         rows.groups = columns(&options.group_by)?;
+        let labels = labels.map(|labels| {
+            let cells = lines.iter().map(|line| labels.cell(*line as usize));
+            Column::Mixed(cells.map(class_cell).collect())
+        });
         Ok(Observed {
             rows,
             others: columns(others)?,
-            labels: seen,
+            labels,
         })
     }
 
-    /// The names of the predicted rows, and the origins of all the rows of the dataset.
-    pub(crate) fn every_name(&self, record: &Value) -> Vec<String> {
-        let mut every = names(&record["origin_ids"]);
-        every.extend(self.sample_ids.iter().cloned());
-        every
+    /// The measured values of the targets that the model predicts, or none without targets.
+    fn truth(
+        &self,
+        dataset: &CheckedDataset,
+        at: &[u32],
+        rows: &mut ConformalRows,
+    ) -> Result<Option<Vec<Column>>, String> {
+        let Some(target) = &dataset.target else {
+            return Ok(None);
+        };
+        let known = target.labels();
+        let names = match &self.target_names {
+            Some(_) if self.unnamed_targets => Vec::new(),
+            Some(names) => names.clone(),
+            None => known.names.clone(),
+        };
+        let wanted = TargetNames {
+            names,
+            width: self.target_names.as_ref().map_or(known.width, Vec::len),
+            counted: false,
+        };
+        let columns = target.order(&wanted, &mut rows.warnings)?;
+        // Keep the names of the measured columns when the model had none.
+        if self.unnamed_targets && !known.names.is_empty() && rows.prediction_names.is_empty() {
+            rows.prediction_names = columns.iter().map(|&i| known.names[i].clone()).collect();
+        }
+        rows.truth_names.clone_from(&rows.prediction_names);
+        let columns = columns.into_iter().map(|i| target.columns[i].at(at));
+        Ok(Some(columns.collect()))
     }
 
-    pub(crate) fn targets(&self, record: &Value) -> Vec<String> {
-        let every = || names(&record["dataset"]["target_names"]);
-        self.target_names.clone().unwrap_or_else(every)
+    /// The names of the predicted rows, and the origins of all the rows of the dataset.
+    pub(crate) fn every_name(&self, dataset: &CheckedDataset) -> Vec<String> {
+        let origins = (0..dataset.len()).map(|row| dataset.rows.origin(row).to_owned());
+        origins.chain(self.sample_ids.iter().cloned()).collect()
+    }
+
+    pub(crate) fn targets(&self, dataset: &CheckedDataset) -> Vec<String> {
+        let own = || {
+            let names = dataset.target.iter().flat_map(|target| &target.names);
+            names.map(ToString::to_string).collect()
+        };
+        self.target_names.clone().unwrap_or_else(own)
     }
 }
 
 /// Predictions beside what their dataset says of the same rows.
 pub(crate) struct Observed {
     pub rows: ConformalRows,
-    pub others: BTreeMap<String, Vec<Value>>,
+    pub others: BTreeMap<String, Column>,
     /// The class that the model names, when it names one.
-    labels: Vec<Value>,
+    labels: Option<Column>,
 }
 
 impl Observed {
     /// The rows `at`, without the other columns.
-    pub(crate) fn take(&self, at: &[usize]) -> Self {
-        fn part<T: Clone>(cells: &[T], at: &[usize]) -> Vec<T> {
-            at.iter().map(|at| cells[*at].clone()).collect()
+    pub(crate) fn take(&self, at: &[u32]) -> Self {
+        fn part<T: Clone>(cells: &[T], at: &[u32]) -> Vec<T> {
+            at.iter().map(|at| cells[*at as usize].clone()).collect()
         }
         let rows = &self.rows;
         let groups = rows.groups.iter();
+        let truth = rows.truth.as_ref();
         Self {
             rows: ConformalRows {
                 prediction_names: rows.prediction_names.clone(),
@@ -921,39 +1044,34 @@ impl Observed {
                 row_identity: rows.row_identity.clone(),
                 sample_ids: part(&rows.sample_ids, at),
                 predictions: part(&rows.predictions, at),
-                truth: rows.truth.as_ref().map(|cells| part(cells, at)),
+                truth: truth.map(|columns| columns.iter().map(|cells| cells.at(at)).collect()),
                 origin_ids: rows.origin_ids.as_ref().map(|cells| part(cells, at)),
                 augmented: rows.augmented.as_ref().map(|cells| part(cells, at)),
                 unit_ids: rows.unit_ids.as_ref().map(|cells| part(cells, at)),
                 groups: groups
-                    .map(|(name, cells)| (name.clone(), part(cells, at)))
+                    .map(|(name, cells)| (name.clone(), cells.at(at)))
                     .collect(),
             },
             others: BTreeMap::new(),
-            labels: match self.labels.is_empty() {
-                true => Vec::new(),
-                false => part(&self.labels, at),
-            },
+            labels: self.labels.as_ref().map(|labels| labels.at(at)),
         }
     }
 
     /// The predicted class of each row: the one that the model names, or the most probable
-    /// one. Empty for a regression.
-    pub(crate) fn predicted_classes(&self, classes: &[Value]) -> Result<Vec<Value>, String> {
-        if !self.labels.is_empty() || classes.is_empty() {
+    /// one. None for a regression.
+    pub(crate) fn predicted_classes(&self, classes: &[Value]) -> Result<Option<Column>, String> {
+        if self.labels.is_some() || classes.is_empty() {
             return Ok(self.labels.clone());
         }
-        if let [only] = classes {
-            return Ok(vec![only.clone(); self.rows.predictions.len()]);
-        }
-        self.rows
-            .predictions
-            .iter()
-            .map(|row| {
-                let best = dag_ml_core::probability_class(row.iter().copied()).map_err(text)?;
-                Ok(classes[best].clone())
-            })
-            .collect()
+        let best = self.rows.predictions.iter().map(|row| match classes {
+            [_] => Ok(0),
+            _ => {
+                let best = dag_ml_core::probability_class(row.iter().copied());
+                best.map(|best| best as u32).map_err(text)
+            }
+        });
+        let best = best.collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(column(classes)?.at(&best)))
     }
 }
 
@@ -964,102 +1082,29 @@ fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-pub(crate) fn names(value: &Value) -> Vec<String> {
-    let names = value.as_array().into_iter().flatten();
-    names.filter_map(Value::as_str).map(String::from).collect()
+fn metadata<'a>(dataset: &'a CheckedDataset, name: &str) -> Result<&'a Column, String> {
+    dataset.metadata.get(name).ok_or_else(|| {
+        let columns = dataset.metadata.keys().map(String::as_str);
+        let columns = columns.collect::<Vec<_>>().join(", ");
+        format!("the dataset has no metadata column {name}; it has: {columns}")
+    })
 }
 
-/// What a dataset says of its rows beside their spectra.
-struct Labelled<'a> {
-    raw: &'a Value,
-    place: BTreeMap<&'a str, usize>,
-    origins: Vec<String>,
-}
-
-impl<'a> Labelled<'a> {
-    fn of(record: &'a Value) -> Result<Self, String> {
-        let raw = &record["dataset"];
-        let ids = raw["sample_ids"].as_array().ok_or("missing sample names")?;
-        let ids = ids.iter().filter_map(Value::as_str);
-        Ok(Self {
-            raw,
-            place: ids.enumerate().map(|(at, id)| (id, at)).collect(),
-            origins: names(&record["origin_ids"]),
-        })
-    }
-
-    /// The measured values of the targets that the model predicts, or none without `y`.
-    fn truth(
-        &self,
-        at: &[usize],
-        points: &Points,
-        rows: &mut ConformalRows,
-    ) -> Result<Option<Vec<Vec<Value>>>, String> {
-        let values = &self.raw["y"]["values"];
-        if values.is_null() {
-            return Ok(None);
+/// The unit of each of the rows `at`: a metadata column, or the units of the dataset.
+fn units(dataset: &CheckedDataset, at: &[u32], name: &str) -> Result<Vec<String>, String> {
+    let units = match name {
+        OWN_UNITS => {
+            let own = dataset.rows.units.as_ref();
+            own.ok_or("the dataset has no independent_unit_ids")?.at(at)
         }
-        use nirs4all_io_core::training_record::{target_columns, target_labels};
-        let (known, width) = target_labels(self.raw);
-        let targets = points.target_names.as_deref().unwrap_or(&known);
-        let count = points.target_names.as_ref().map_or(width, Vec::len);
-        let names = if points.unnamed_targets { &[] } else { targets };
-        let columns = target_columns(
-            names,
-            count,
-            &known,
-            width,
-            self.raw["counted_targets"] == true,
-            &mut rows.warnings,
-        )?;
-        // Keep the names of the measured columns when the model had none.
-        if points.unnamed_targets && !known.is_empty() && rows.prediction_names.is_empty() {
-            rows.prediction_names = columns.iter().map(|&i| known[i].clone()).collect();
-        }
-        rows.truth_names.clone_from(&rows.prediction_names);
-        let mask = &self.raw["target_mask"]["values"];
-        let cell = |values: &Value, row: usize, column: usize| match &values[row] {
-            Value::Array(cells) => cells[column].clone(),
-            cell => cell.clone(),
-        };
-        let row = |at: &usize| {
-            let cells = columns.iter().map(|column| match cell(mask, *at, *column) {
-                Value::Bool(false) => Value::Null,
-                _ => cell(values, *at, *column),
-            });
-            cells.collect()
-        };
-        Ok(Some(at.iter().map(row).collect()))
-    }
-
-    fn column(&self, name: &str) -> Result<&'a Vec<Value>, String> {
-        let columns = self.raw["metadata"].as_object();
-        let found = columns.and_then(|columns| columns.get(name));
-        found.and_then(Value::as_array).ok_or_else(|| {
-            let columns = columns.into_iter().flat_map(|columns| columns.keys());
-            let columns = columns.cloned().collect::<Vec<_>>().join(", ");
-            format!("the dataset has no metadata column {name}; it has: {columns}")
-        })
-    }
-
-    fn units(&self, at: &[usize], name: &str) -> Result<Vec<String>, String> {
-        let cells = match name {
-            OWN_UNITS => self.raw[OWN_UNITS].as_array(),
-            _ => Some(self.column(name)?),
-        };
-        let cells = cells.ok_or("the dataset has no independent_unit_ids")?;
-        let ids = self.raw["sample_ids"].as_array();
-        let cell = |at: &usize| {
-            let refusal = || {
-                format!(
-                    "sample {} has no {name}",
-                    ids.map_or(&Value::Null, |i| &i[*at])
-                )
-            };
-            io::metadata_text(&cells[*at]).ok_or_else(refusal)
-        };
-        at.iter().map(cell).collect()
-    }
+        _ => metadata(dataset, name)?.at(at).texts(),
+    };
+    let unit = |(place, row): (usize, &u32)| {
+        let sample = || json!(dataset.rows.names[*row as usize].as_str());
+        let unit = units.text(place).map(str::to_owned);
+        unit.ok_or_else(|| format!("sample {} has no {name}", sample()))
+    };
+    at.iter().enumerate().map(unit).collect()
 }
 
 #[test]
@@ -1089,11 +1134,11 @@ fn validation_rows_can_calibrate_only_when_they_did_not_choose_the_model() {
                 held["dataset"]["partitions"]["values"][i] = json!("test");
             }
         }
-        let request = json!({"dataset":held,"model":run,"selector":{"partition":"test"},
+        let asked = json!({"dataset":held,"selector":{"partition":"test"},
             "options":{"coverages":[0.8],"multi_target_policy":"marginal","small_sample_policy":"error"}});
         let answer = calibrate(
-            &request.to_string(),
-            None,
+            (&*run).into(),
+            &crate::test_fixture::request(asked),
             None,
             library,
             "calibrate",
@@ -1111,10 +1156,10 @@ fn a_model_without_the_mark_never_says_that_it_has_not_seen_the_rows() {
     let trained = || set(&["s0", "s1"]);
     let ask = |unnamed, names: &[&str], numbers: &[&str], same| {
         let names = names.iter().map(ToString::to_string).collect::<Vec<_>>();
-        let model = Trained {
+        let model = TrainedOn {
             names: trained(),
             unnamed,
-            ..Trained::default()
+            ..TrainedOn::default()
         };
         model.known(&(names.as_slice(), &set(numbers)), same)
     };

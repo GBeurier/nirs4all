@@ -12,8 +12,9 @@ use dag_ml_results::store::{ModelRole, RunStore};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::archive_codec::sha256;
 use crate::ask::{CallSelection, Results};
-use crate::run_output::{alone, effective, node_inside, not_refitted, records, refits, RunOutput};
+use crate::run_output::{effective, node_inside, not_refitted, refits, RunOutput, TrainedRun};
 
 /// Where a fitted model is: a `.n4a` file, or a folder of results with the id of its model.
 #[derive(Clone, Copy, Debug)]
@@ -33,12 +34,12 @@ pub(crate) const RUN: &str = "run.json";
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub(crate) struct Call {
     /// The folders of the runs, in the order of the call.
-    pub runs: Vec<String>,
+    runs: Vec<String>,
     /// The recipes that failed.
     #[serde(default)]
-    pub failed: Vec<Value>,
+    failed: Vec<Value>,
     #[serde(default)]
-    pub warnings: Vec<String>,
+    warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection: Option<CallSelection>,
 }
@@ -46,18 +47,12 @@ pub(crate) struct Call {
 impl Call {
     /// What a call of `run` says of its runs, without their folders.
     pub fn of(output: &RunOutput) -> Self {
-        let answer = &output.record;
-        let mut call = Self {
+        Self {
+            runs: Vec::new(),
+            failed: output.failed.clone(),
+            warnings: output.warnings.clone(),
             selection: output.results().call,
-            ..Self::default()
-        };
-        if let Some(failed) = answer["failed"].as_array() {
-            call.failed.clone_from(failed);
-            let warnings = answer["warnings"].as_array().into_iter().flatten();
-            let warnings = warnings.filter_map(|text| Some(text.as_str()?.to_owned()));
-            call.warnings = warnings.collect();
         }
-        call
     }
 
     /// The failures and the warnings of another call too.
@@ -81,15 +76,53 @@ pub(crate) fn model_file(id: &str) -> String {
 }
 
 /// The files of one run.
-pub(crate) fn files(record: &Value, store: &RunStore) -> Result<Files, String> {
+pub(crate) fn files(run: &TrainedRun, store: &RunStore) -> Result<Files, String> {
+    let budget = crate::n4a::N4aMemoryBudget::host_allocator();
+    let models = refits(run, store).map(|(trained, model)| {
+        let file = crate::n4a_owner_native::recipe_archive(trained, budget);
+        let file = file.map_err(|error| error.to_string())?;
+        Ok((model.id.clone(), file.archive_bytes().to_vec()))
+    });
+    with_models(store, models.collect::<Result<_, String>>()?)
+}
+
+/// The member of `run.json` with the SHA-256 of each model file, by its name.
+const MODEL_FILES: &str = "model_files";
+
+/// The files of a run with those of its `models`, which have their ids.
+fn with_models(store: &RunStore, models: Files) -> Result<Files, String> {
     let mut files = store.files(&Parts::all())?;
-    for (refit, model) in refits(record, store) {
-        let budget = crate::n4a::N4aMemoryBudget::host_allocator();
-        let archive = crate::n4a_owner_native::recipe_archive(&alone(refit), budget);
-        let archive = archive.map_err(|error| error.to_string())?;
-        files.push((model_file(&model.id), archive.archive_bytes().to_vec()));
+    if models.is_empty() {
+        return Ok(files);
     }
+    let models = models.into_iter();
+    let models = models.map(|(id, bytes)| (model_file(&id), bytes));
+    let models = models.collect::<Files>();
+    for (_, text) in files.iter_mut().filter(|(name, _)| name == RUN) {
+        let mut run: Value = read_json(RUN, text)?;
+        let known = models.iter().map(|(name, bytes)| (&**name, sha256(bytes)));
+        run[MODEL_FILES] = known.collect();
+        *text = serde_json::to_vec_pretty(&run).map_err(|error| error.to_string())?;
+    }
+    files.extend(models);
     Ok(files)
+}
+
+/// Refuse the model file `name` when `run`, the bytes of `run.json`, knows another one under this
+/// name.
+pub(crate) fn check_model_file(run: &[u8], name: &str, found: &str) -> Result<(), String> {
+    let run: Value = read_json(RUN, run)?;
+    match run[MODEL_FILES][name].as_str() {
+        Some(known) if known != found => Err(format!(
+            "`{name}` is not the model file of this run: {RUN} has the SHA-256 of another one. \
+             Put back the file that the run wrote, or save the results again"
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(name: &str, text: &[u8]) -> Result<T, String> {
+    serde_json::from_slice(text).map_err(|error| format!("{name}: {error}"))
 }
 
 /// The folder of a run in that of its call. An id can have characters that no file name takes.
@@ -137,15 +170,14 @@ pub(crate) fn write(target: &Path, files: &[(String, Vec<u8>)]) -> Result<(), St
 
 /// The files of a call of `run`: its results and its models.
 pub fn files_of(output: &RunOutput) -> Result<Files, String> {
-    let answer = &output.record;
-    if let [only] = output.stores.as_slice() {
-        return files(records(answer)[0], only);
+    if let ([run], [store]) = (&output.runs[..], &output.stores[..]) {
+        return files(run, store);
     }
     let mut call = Call::of(output);
     let mut all = Vec::new();
-    for (record, store) in records(answer).into_iter().zip(&output.stores) {
+    for (run, store) in output.runs.iter().zip(&output.stores) {
         let name = run_name(&store.run.id);
-        let own = files(record, store)?.into_iter();
+        let own = files(run, store)?.into_iter();
         all.extend(own.map(|(file, bytes)| (format!("{name}/{file}"), bytes)));
         call.runs.push(name);
     }
@@ -171,10 +203,7 @@ pub(crate) fn files_of_runs(
             true => String::new(),
             false => format!("{name}/"),
         };
-        let models = models
-            .into_iter()
-            .map(|(id, bytes)| (model_file(&id), bytes));
-        let own = store.files(&Parts::all())?.into_iter().chain(models);
+        let own = with_models(&store, models)?.into_iter();
         all.extend(own.map(|(file, bytes)| (format!("{folder}{file}"), bytes)));
         call.runs.push(name);
     }
@@ -294,8 +323,7 @@ impl Folder {
                 Self::Files(_) => format!("these files are not results: they have no {RUN}"),
             });
         }
-        let mut call: Call = serde_json::from_slice(&self.read(CALL)?)
-            .map_err(|error| format!("{CALL}: {error}"))?;
+        let mut call: Call = read_json(CALL, &self.read(CALL)?)?;
         for name in &mut call.runs {
             *name = format!("{}/", run_name(name));
         }
@@ -326,11 +354,15 @@ impl Folder {
             let Some(model) = store.models.iter().find(|model| model.id == id) else {
                 continue;
             };
-            let file = |id: &str| {
-                Some(format!("{folder}{}", model_file(id))).filter(|name| self.has(name))
+            let in_run = |name: &str| format!("{folder}{name}");
+            let file = |id: &str| Some(model_file(id)).filter(|name| self.has(&in_run(name)));
+            let checked = |name: String| {
+                let found = sha256(&self.read(&in_run(&name))?);
+                check_model_file(&self.read(&in_run(RUN))?, &name, &found)?;
+                Ok::<_, String>(in_run(&name))
             };
             if let Some(own) = file(&id) {
-                return Ok((own, None));
+                return Ok((checked(own)?, None));
             }
             // A base of a stack has the file of the stack.
             let whole = store
@@ -339,7 +371,7 @@ impl Folder {
                 .filter(|one| one.variant == model.variant);
             let mut whole = whole.filter(|_| model.role == ModelRole::Input);
             if let Some((whole, own)) = whole.find_map(|one| Some((one, file(&one.id)?))) {
-                return Ok((own, node_inside(store, whole, model)));
+                return Ok((checked(own)?, node_inside(store, whole, model)));
             }
             return Err(not_refitted(&model.name));
         }

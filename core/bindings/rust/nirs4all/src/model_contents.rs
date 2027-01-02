@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use dag_ml_core::NodeKind;
+use dag_ml_core::{NodeId, NodeKind};
 use dag_ml_results::files::{Part, Parts, Predictors, SampleColumns};
 use dag_ml_results::store::{Partition, RunStore, Samples};
 use serde::Deserialize;
@@ -24,14 +24,15 @@ use crate::n4a_owner_native::{attachment, ModelFile};
 use crate::n4a_owner_native::{recipe_archive, recipe_record};
 use crate::n4a_owner_portable::{read_stored_training, RECIPE_MEMBER};
 use crate::pipeline_workflow::fold_answers::{folds_of, KEEP_ALL};
-use crate::pipeline_workflow::PARENT;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pipeline_workflow::fold_answers::{keeps_folds, without_folds};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::run_folder::{ModelPlace, RUN};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{open_results::OpenResults, run_output::effective};
 
 /// The parts that come from the results of the run.
-const OF_RESULTS: [&str; 10] = [
+const OF_RESULTS: [&str; 9] = [
     "environment",
     "description",
     "scores",
@@ -41,7 +42,6 @@ const OF_RESULTS: [&str; 10] = [
     "predictions",
     "folds",
     "searches",
-    "identity",
 ];
 /// The parts that are files of the user: no run keeps them.
 const OF_USER: [&str; 5] = ["data", "explanations", "robustness", "charts", "files"];
@@ -57,9 +57,8 @@ const MODEL: &[&str] = &[
     "selection",
     "calibration",
 ];
-/// What the preset `results` adds to those of `model`. `identity` is a digest of the whole dataset:
-/// of its names, its spectra and its measured values.
-const RESULTS: &[&str] = &["samples", "measured", "predictions", "identity"];
+/// What the preset `results` adds to those of `model`.
+const RESULTS: &[&str] = &["samples", "measured", "predictions"];
 const OTHERS: &[&str] = &[
     "folds",
     "refits",
@@ -299,7 +298,6 @@ impl Contents {
             },
             folds: self.has("folds"),
             searches: self.has("searches"),
-            identity: self.has("identity"),
         }
     }
 }
@@ -371,23 +369,6 @@ fn is_generated(fold: &str) -> bool {
     })
 }
 
-/// The reason of a missing score, with the number of each fold in place of its name.
-fn with_number_of_fold(reason: &str, folds: &[String]) -> String {
-    const BEFORE: &str = "the fold `";
-    let mut pieces = reason.split(BEFORE);
-    let mut text = pieces.next().unwrap_or_default().to_owned();
-    for piece in pieces {
-        text.push_str(BEFORE);
-        let after = |name: &String| piece.strip_prefix(name.as_str())?.strip_prefix('`');
-        let named = (0..).zip(folds).find_map(|(at, name)| Some((at, after(name)?)));
-        match named {
-            Some((at, rest)) => text.push_str(&format!("fold{at}`{rest}")),
-            None => text.push_str(piece),
-        }
-    }
-    text
-}
-
 /// The results without the names of the samples in the texts of the recipe: DAG-ML leaves out the
 /// samples themselves and the messages. `recipe` names none of them.
 fn without_names(mut run: RunStore, recipe: Value) -> RunStore {
@@ -405,11 +386,6 @@ fn without_names(mut run: RunStore, recipe: Value) -> RunStore {
                 .iter()
                 .position(|name| Some(name) == failure.fold.as_ref());
             failure.fold = place.map(|place| run.folds[place].name.clone());
-        }
-        for score in &mut run.scores {
-            if let Err(reason) = &mut score.value {
-                reason.0 = with_number_of_fold(&reason.0, &known);
-            }
         }
     }
     for model in &mut run.models {
@@ -440,7 +416,6 @@ fn lacks(run: &RunStore, part: &str) -> bool {
         "predictions" => run.left_out(Part::Predictions),
         "folds" => run.folds.is_empty() || run.left_out(Part::Folds),
         "searches" => run.searches.is_empty() || run.left_out(Part::Searches),
-        "identity" => run.run.dataset_id.is_empty(),
         _ => false,
     }
 }
@@ -462,9 +437,6 @@ fn results_files(
     }
     if !contents.has("selection") {
         run.selection = None;
-    }
-    if !contents.has("identity") {
-        run.run.extra.remove(PARENT);
     }
     if !contents.names_samples() {
         run = without_names(run, recipe);
@@ -782,16 +754,14 @@ fn open_source(
     if node.is_none() && !has_fold_models(&file)? {
         return Ok(Arc::new(file));
     }
-    let record = recipe_record(&file).map_err(text)?;
-    let record = match node {
-        Some(node) => crate::run_output::with_output(&record, node)?,
-        None => record,
-    };
-    let record = match keeps_folds(&record) {
-        true => without_folds(&record)?,
-        false => record,
-    };
-    Ok(Arc::new(recipe_archive(&record, budget).map_err(text)?))
+    let mut model = recipe_record(&file).map_err(text)?;
+    if let Some(node) = node {
+        model = model.with_output(&NodeId::new(node).map_err(text)?)?;
+    }
+    if keeps_folds(&model) {
+        model = without_folds(&model)?;
+    }
+    Ok(Arc::new(recipe_archive(&model, budget).map_err(text)?))
 }
 
 /// The folder of the run of a file in `<run>/models`, with the id of its model.
@@ -802,12 +772,29 @@ pub(crate) fn run_above(path: &Path) -> Option<(&Path, String)> {
     Some((run, path.file_stem()?.to_string_lossy().into_owned()))
 }
 
+/// The file of a model of a workspace and the results of its run.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_in_workspace(place: &ModelPlace) -> Result<(Arc<OwnedN4a>, Option<RunStore>), String> {
+    let results = OpenResults::of_workspace(place.path, &Value::Null)?;
+    let id = match place.id {
+        Some(id) => id.to_owned(),
+        None => effective(results.results())?,
+    };
+    let file = results.model(Some(&id))?.file_with(false)?;
+    let run = results.run_of(&id);
+    Ok((file, run.map(|run| RunStore::clone(&run))))
+}
+
 /// The file of a model and the results of its run, when the file holds them or stands beside them.
+/// The place is a file, a folder of results or a workspace.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn open_place(
     place: ModelPlace,
     budget: N4aMemoryBudget,
 ) -> Result<(Arc<OwnedN4a>, Option<RunStore>), String> {
+    if crate::native_workspace::is_workspace(place.path) {
+        return open_in_workspace(&place);
+    }
     let (path, node) = match place.path.is_dir() {
         true => crate::run_folder::model(place.path, place.id)?,
         false if place.id.is_some() => {

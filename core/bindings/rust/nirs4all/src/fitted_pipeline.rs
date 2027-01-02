@@ -3,50 +3,49 @@ use super::dsl_cut_target::{CUT_POINTS, CUT_TARGETS};
 use super::dsl_sources::NewRows;
 use super::fold_answers::Answering;
 use super::*;
-use crate::methods::{
-    configure_methods_runtime_for_source, MethodsCohort, MethodsPredictor, MethodsRuntime,
-};
+use crate::methods::{configure_methods_runtime_for_source, MethodsCohort, MethodsPredictor};
 use crate::methods_library::{matrix_cohort, MatrixRows};
+use crate::trained::Trained;
 #[cfg(test)]
 use dag_ml_core::TrainingReplayOutcome;
 use dag_ml_core::{PredictorAnswer, RunId};
 
-/// A stored model whose record was validated, and whose fitted states are loaded.
+/// A trained model whose fitted states are loaded.
 pub(crate) struct FittedPipeline(MethodsPredictor, Answering);
 
 impl FittedPipeline {
-    /// Open the final model in the record `model` of a run.
-    pub(crate) fn open(model: &Value, library: &Path, run_id: &str) -> Result<Self, String> {
+    /// Open the final model of a run.
+    pub(crate) fn open(model: &Trained, library: &Path, run_id: &str) -> Result<Self, String> {
         Self::open_for(model, Some("refit"), library, run_id)
     }
 
     /// Open the models that answer for `predictor`, see [`Answering::of`].
     pub(crate) fn open_for(
-        model: &Value,
+        model: &Trained,
         predictor: Option<&str>,
         library: &Path,
         run_id: &str,
     ) -> Result<Self, String> {
         // Methods is loaded once in a process, so the library of the user comes first.
         let runtime = configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
-        let package = validate_pipeline(model)?;
-        let answering = Answering::of(&package, predictor)?;
-        Self::with_runtime(package, answering, runtime, run_id)
-    }
-
-    fn with_runtime(
-        package: PortablePredictorPackage,
-        answering: Answering,
-        runtime: MethodsRuntime,
-        run_id: &str,
-    ) -> Result<Self, String> {
-        MethodsPredictor::open(package, runtime, &answering.folds, &run(run_id)?)
+        let package = model.package()?;
+        let answering = Answering::of(package, predictor)?;
+        // DAG-ML keeps its own package: the fitted states in it are shared.
+        let package = PortablePredictorPackage::clone(package);
+        let run = run(run_id)?;
+        let opened = MethodsPredictor::open(package, runtime, &answering.folds, &run);
+        opened
             .map(|opened| Self(opened, answering))
             .map_err(replay_error)
     }
 
     pub(crate) fn package(&self) -> &PortablePredictorPackage {
         self.0.package()
+    }
+
+    /// What the user has to know of the models that answer.
+    pub(crate) fn warnings(&self) -> impl Iterator<Item = String> + '_ {
+        self.0.warnings().iter().chain(&self.1.told).cloned()
     }
 
     pub(crate) fn reads_labels(&self) -> bool {
@@ -62,7 +61,9 @@ impl FittedPipeline {
         let cohort = self.cohort(rows, run_id, false)?;
         if !self.1.folds.is_empty() {
             let answers = self.0.predict_folds(cohort, run(run_id)?, &self.1.folds);
-            return self.1.join(self.0.package(), answers.map_err(replay_error)?);
+            return self
+                .1
+                .join(self.0.package(), answers.map_err(replay_error)?);
         }
         self.0
             .predict(cohort, run(run_id)?, masked)
@@ -88,8 +89,7 @@ impl FittedPipeline {
     /// training of the model, and the names of the classes.
     pub(crate) fn answer(&mut self, mut rows: NewRows, run_id: &str) -> Result<Value, String> {
         let mut warnings = std::mem::take(&mut rows.warnings);
-        warnings.extend(self.0.warnings().iter().cloned());
-        warnings.extend(self.1.told.clone());
+        warnings.extend(self.warnings());
         let predicted = self.predict(rows, run_id, None)?;
         let mut answer = serde_json::json!({
             "phase": dag_ml_core::Phase::Predict,
@@ -125,19 +125,6 @@ impl FittedPipeline {
 
     /// `rows` under the data requirements of the model.
     fn cohort(&self, rows: NewRows, run_id: &str, recorded: bool) -> Result<MethodsCohort, String> {
-        let mut metadata = rows.metadata;
-        if !metadata.is_null() {
-            use nirs4all_io_core::public_dataset::{metadata_text, validate_metadata};
-            validate_metadata(&metadata, rows.sample_ids.len())?;
-            // Groups are texts, as in the training.
-            let columns = metadata.as_object_mut().into_iter().flatten();
-            for cell in columns
-                .filter_map(|(_, cells)| cells.as_array_mut())
-                .flatten()
-            {
-                *cell = serde_json::json!(metadata_text(cell));
-            }
-        }
         let names = &self.package().template.campaign.metadata;
         let names = names.get("native_pipeline_target_names").cloned();
         let target_names = names.map(serde_json::from_value).transpose();
@@ -145,8 +132,8 @@ impl FittedPipeline {
             sample_ids: rows.sample_ids,
             units: rows.units,
             groups: rows.groups,
-            x: rows.x,
-            metadata: Some(&metadata).filter(|metadata| !metadata.is_null()),
+            x: rows.matrix,
+            metadata: rows.metadata,
             target_names: target_names.map_err(|e| e.to_string())?,
             request_id: format!("predict:{run_id}"),
             recorded,

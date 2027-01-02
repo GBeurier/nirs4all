@@ -17,7 +17,7 @@ fn create(root: &Path) -> Value {
 }
 
 fn save(name: &str, step: &str, category: &str, tags: &[&str]) -> Value {
-    json!({"name": "save_recipe", "recipe_id": name, "pipeline": [{"class": step}],
+    json!({"name": "save_recipe", "recipe_id": name, "recipe": [{"class": step}],
         "category": category, "tags": tags, "description": format!("The step {step}")})
 }
 
@@ -99,7 +99,7 @@ fn a_recipe_is_replaced_and_removed_and_its_name_is_free_again() -> Result<()> {
     assert_eq!(error.to_string(), "revision_conflict");
     assert_eq!(call(&root, snv)?["revision"], 4);
 
-    call(&root, json!({"name": "pack", "destination": archive}))?;
+    call(&root, json!({"name": "pack", "path": archive}))?;
     let restored = temp.path().join("restored");
     call(&restored, json!({"name": "unpack", "archive": archive}))?;
     assert_eq!(names(&restored, json!({})), ["mine"]);
@@ -112,7 +112,7 @@ fn a_text_that_is_no_recipe_is_refused() {
     let root = temp.path().join("project");
     create(&root);
     let given =
-        |pipeline: Value| json!({"name": "save_recipe", "recipe_id": "one", "pipeline": pipeline});
+        |recipe: Value| json!({"name": "save_recipe", "recipe_id": "one", "recipe": recipe});
     refused(&root, given(json!("snv")), "list of steps");
     refused(
         &root,

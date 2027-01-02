@@ -1,6 +1,6 @@
 //! Execute the projection with the Methods registry on the host's runtime.
 use crate::methods_library::configure_methods_runtime_for_source;
-use crate::DatasetPackageMethodsProvider;
+use crate::n4a_owner_portable::io_package_provider::RunProvider;
 use dag_ml_core::{
     BundleId, InMemoryArtifactStore, RunId, RuntimeControllerRegistry, TrainingExecutionInput,
     TrainingOutcome, TrainingRequest,
@@ -11,7 +11,7 @@ use std::path::Path;
 /// The training of the winner, and the refits of the pipelines ranked second to `top_k`-th
 /// and of the best variant of each model that a recipe writes.
 pub(crate) fn execute_ranked_training(
-    provider: &DatasetPackageMethodsProvider,
+    provider: &RunProvider,
     training_request: &TrainingRequest,
     (outcome_id, run_id, bundle_id): (&str, RunId, BundleId),
     methods_library_path: &Path,

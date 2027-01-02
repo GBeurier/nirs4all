@@ -1,9 +1,10 @@
 //! The same scans, declared in different ways, throughout a recipe.
+use dag_ml_core::Matrix;
+use nirs4all_io_core::dataset::{DatasetView, Message};
+
 use super::*;
 use crate::pipeline_workflow as workflow;
-use nirs4all_io_core::dataset_item::{dataset_item, declared_rows};
-use nirs4all_io_core::dataset_view::DatasetView;
-use nirs4all_io_core::training_record::keep_rows;
+use crate::test_fixture::dataset;
 
 const CASES: &[&str] = &[
     "csv",
@@ -83,6 +84,7 @@ fn scans(case: &str) -> Value {
     }
     let settings = json!({"name":"leaves","independent_unit_ids":"plot","groups":"leaf","task_type":"regression"});
     let mut rows = json!({"sources":sources,"sample_ids":names,"partitions":parts,"metadata":metadata,"targets":targets,"target_names":labels});
+    let mut data = None;
     if matches!(case, "append" | "edits" | "copies") {
         let mut view = DatasetView::default();
         let chunks: &[usize] = if case == "append" {
@@ -94,28 +96,38 @@ fn scans(case: &str) -> Value {
             let range = ends[0]..ends[1];
             let take = |v: &Value| json!(v.as_array().unwrap()[range.clone()]);
             let shape = [range.len(), 2];
-            view.change("add_samples",json!({"sources":sources,"shapes":[shape,shape],"sample":take(&names),"partition":take(&parts)})).unwrap();
+            let samples = json!({"sources":sources,"shapes":[shape,shape],"sample":take(&names),"partition":take(&parts)});
+            view.change("add_samples", &Message::from(samples)).unwrap();
             let mut columns = targets.iter().map(take).collect::<Vec<_>>();
             if range.start > 0 {
                 columns.reverse();
                 labels.reverse();
             }
-            view.change(
-                "add_targets",
-                json!({"columns":columns,"target_names":labels}),
-            )
-            .unwrap();
+            let measured =
+                json!({"target.0":columns[0],"target.1":columns[1],"target_names":labels});
+            view.change("add_targets", &Message::from(measured))
+                .unwrap();
         }
-        view.change("add_metadata", json!({"columns":metadata}))
+        let columns = metadata.as_object().unwrap().iter();
+        let columns = columns.map(|(name, cells)| (format!("metadata.{name}"), cells.clone()));
+        let columns = columns.collect::<Map<_, _>>();
+        view.change("add_metadata", &Message::from(Value::from(columns)))
             .unwrap();
-        view.change("declare", settings).unwrap();
+        view.change("declare", &Message::from(settings)).unwrap();
         if case == "copies" {
-            view.change("augment_samples", json!({"shapes":[[1,2],[1,2]],"sources":sources,"selector":{"sample":["23"]},"augmentation":"shift"})).unwrap();
+            let copies = json!({"shapes":[[1,2],[1,2]],"sources":sources,"selector":{"sample":["23"]},"augmentation":"shift"});
+            view.change("augment_samples", &Message::from(copies))
+                .unwrap();
             for matrix in &mut matrices {
                 matrix.as_array_mut().unwrap().push(json!([99., 99.]));
             }
         }
-        rows = json!(view.declared());
+        let numbers = matrices.iter().map(|matrix| {
+            let rows = serde_json::from_value::<Vec<[f64; 2]>>(matrix.clone()).unwrap();
+            Matrix::new(rows.concat(), rows.len()).unwrap().into()
+        });
+        let made = view.dataset(numbers.collect()).unwrap();
+        data = Some(made.dataset.check().unwrap());
     } else {
         rows.as_object_mut()
             .unwrap()
@@ -150,22 +162,23 @@ fn scans(case: &str) -> Value {
             input = json!("data.yaml");
         }
         rows.as_object_mut().unwrap().remove("sources");
-        let (mut item, warnings) = crate::dataset_read::read_dataset(
+        let (data, warnings) = crate::dataset_read::read_dataset(
             json!({"input":input,"base_dir":dir.path(),"rows":rows}),
         )
         .unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
-        return item["dataset"].take();
+        return data.record();
     }
-    let input = declared_rows(
-        rows.as_object().unwrap().clone(),
-        serde_json::from_value(json!(matrices)).unwrap(),
-    )
-    .unwrap();
-    let mut data = dataset_item(input).unwrap().item["dataset"].take();
+    let data = data.unwrap_or_else(|| {
+        let asked = json!({"rows": rows, "matrices": matrices});
+        crate::dataset_read::read_dataset(asked).unwrap().0
+    });
+    let mut data = data.record();
     if case == "copies" {
         assert_eq!(data["copy_of"][24], "23");
-        return crate::pipeline_uncertainty::selected(&data, Some(&json!({"sample":ids}))).unwrap();
+        let measured = json!({ "sample": ids });
+        let rows = crate::pipeline_uncertainty::selected(&dataset(&data), Some(&measured));
+        return rows.unwrap().record();
     }
     if case == "source_rows" {
         let source = &mut data["dataset"]["sources"][1];
@@ -183,15 +196,9 @@ fn scans(case: &str) -> Value {
 }
 
 fn part(data: &Value, name: &str) -> Value {
-    let mut own = data.clone();
-    let keep = data["dataset"]["partitions"]["values"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p == name)
-        .collect::<Vec<_>>();
-    keep_rows(&mut own, &keep);
-    own
+    let data = dataset(data);
+    let rows = data.rows.of_partition(name);
+    data.select(&rows).unwrap().record()
 }
 
 fn recipe(data: &Value, other: Option<(&str, &Value)>) -> Result<Run, String> {
@@ -273,7 +280,8 @@ fn numbers(case: &str, model: &Run) -> Result<Numbers, String> {
         _ => recipe(&data, None)?,
     };
     scores(&mut out, "run", &data, &run);
-    let again = workflow::retrain(json!({"model":model,"dataset":data}), &library(), "retrain")?;
+    let again = request(json!({ "dataset": data }));
+    let again = workflow::retrain(model, again, &library(), "retrain")?;
     scores(&mut out, "retrain", &data, &Run(again));
     // The third target is a species. Only the two measurements belong to this model.
     let held = if case == "text" {
@@ -281,8 +289,8 @@ fn numbers(case: &str, model: &Run) -> Result<Numbers, String> {
     } else {
         test.clone()
     };
-    let query = json!({"model":model,"dataset":held});
-    let predicted = workflow::predict(&query, &library(), "predict")?;
+    let query = request(json!({ "dataset": held }));
+    let predicted = workflow::predict(model, &query, &library(), "predict")?;
     predictions(
         &mut out,
         "predict",
@@ -291,7 +299,7 @@ fn numbers(case: &str, model: &Run) -> Result<Numbers, String> {
         &predicted["y_pred"],
         &predicted["target_names"],
     );
-    let explanation = workflow::explain(&query, &library(), "explain")?;
+    let explanation = workflow::explain(model, &query, &library(), "explain")?;
     let ids = &explanation["rows"]["sample_ids"];
     let labels = &explanation["output_labels"];
     predictions(
@@ -324,11 +332,9 @@ fn numbers(case: &str, model: &Run) -> Result<Numbers, String> {
         );
     }
     let budget = crate::n4a::N4aMemoryBudget::host_allocator();
-    let mut robust = query;
-    robust["scenarios"] = json!([]);
     let report = crate::pipeline_robustness::robustness(
-        &robust.to_string(),
-        None,
+        (&**model).into(),
+        &request(json!({"dataset": held, "scenarios": []})),
         &library(),
         "robustness",
         budget,
@@ -342,10 +348,10 @@ fn numbers(case: &str, model: &Run) -> Result<Numbers, String> {
         );
     }
     let calibrate = |held: &Value| {
-        let cal = json!({"model":model,"dataset":held,"options":{"coverages":[0.5],"multi_target_policy":"marginal","small_sample_policy":"error"}});
+        let options = json!({"coverages":[0.5],"multi_target_policy":"marginal","small_sample_policy":"error"});
         crate::pipeline_uncertainty::calibrate(
-            &cal.to_string(),
-            None,
+            (&**model).into(),
+            &request(json!({"dataset": held, "options": options})),
             None,
             &library(),
             "calibrate",
@@ -356,22 +362,19 @@ fn numbers(case: &str, model: &Run) -> Result<Numbers, String> {
     let error = calibrate(&test).err();
     let error = error.unwrap_or_else(|| panic!("{case}: calibrated on a missing target"));
     assert!(error.contains("is not a number: null"), "{case}: {error}");
-    let mut complete = test.clone();
-    let mask = test["dataset"]["target_mask"]["values"].as_array().unwrap();
-    let keep = mask
-        .iter()
-        .map(|row| row.as_array().unwrap().iter().all(|v| v == true))
-        .collect::<Vec<_>>();
-    assert_eq!(keep.iter().filter(|&&b| !b).count(), 1);
-    keep_rows(&mut complete, &keep);
+    let measured = dataset(&test);
+    let targets = &measured.target.as_ref().unwrap().columns;
+    let known = |row: &u32| targets.iter().all(|cells| cells.has(*row as usize));
+    let known = (0..measured.len() as u32).filter(known);
+    let known = known.collect::<Vec<_>>();
+    assert_eq!(measured.len() - known.len(), 1);
+    let complete = measured.select(&known).unwrap().record();
     let search = recipe(&train, Some(("score_data", &test)));
     let search = search.map_err(|e| format!("score_data: {e}"))?;
-    let trials = search["training_outcome"]["variant_records"]
-        .as_array()
-        .unwrap();
+    let trials = &outcome(&search).variant_records;
     assert_eq!(trials.len(), 2);
     for (i, trial) in trials.iter().enumerate() {
-        out.insert(format!("score_data/{i}"), trial["score"].as_f64().unwrap());
+        out.insert(format!("score_data/{i}"), trial.score.unwrap());
     }
     let cal = calibrate(&complete).map_err(|e| format!("calibrate: {e}"))?;
     let radii = cal["calibrators"].as_array().unwrap();
@@ -432,8 +435,8 @@ fn digit_headers_follow_the_training_columns() {
             write("test.csv", labels, x);
             write("yt.csv", labels, y);
             let request = json!({"input":input,"base_dir":dir.path()});
-            let (item, _) = crate::dataset_read::read_dataset(request).unwrap();
-            let data = &item["dataset"]["dataset"];
+            let (data, _) = crate::dataset_read::read_dataset(request).unwrap();
+            let data = &data.record()["dataset"];
             let swapped = !named && labels == "1;0";
             let bands = if swapped { [5., 4.] } else { [4., 5.] };
             let targets = if swapped { [9., 8.] } else { [8., 9.] };

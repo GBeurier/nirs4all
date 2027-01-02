@@ -2,8 +2,8 @@ use super::*;
 use crate::open_model::OpenModel;
 use crate::open_results::OpenResults;
 use crate::run_store::tests::{data, ridges, run, SCALE, TEST};
+use crate::test_fixture::request;
 use crate::test_results::{numbers as values, score_of};
-use dag_ml_core::StatesBeside;
 
 fn number(cells: &[f64]) -> Column {
     Column::Number(cells.into())
@@ -238,7 +238,7 @@ fn predictions_stand_beside_the_models_of_a_run() {
         return;
     }
     let output = run(ridges(), &data()).0;
-    let results = OpenResults::of_run(output, StatesBeside::default());
+    let results = OpenResults::of_run(output);
     let best = |results: &OpenResults| {
         let question = serde_json::from_value(json!({"ask": {"what": "best"}})).unwrap();
         results.ask(&question).unwrap().record["models"][0]["id"].take()
@@ -318,6 +318,57 @@ fn scores_without_predictions_are_shown_as_given() {
     assert!(results.results().stores[0].run.warnings[0].contains("given by the user"));
 }
 
+/// An article gives its predictions of the test samples, and its error of cross-validation.
+#[test]
+fn scores_stand_beside_predictions_of_rows() {
+    let run = given(
+        json!({"name": "first"}),
+        &[
+            ("sample_ids", text(&["a", "b"])),
+            ("predicted", number(&[1.0, 2.0])),
+            ("measured", number(&[1.0, 2.0])),
+        ],
+    );
+    let runs = [Arc::new(run)];
+    let article = |scores: Value| {
+        given(
+            json!({"name": "Smith 2020", "scores": scores}),
+            &[
+                ("sample_ids", text(&["a", "b"])),
+                ("predicted", number(&[1.5, 2.5])),
+            ],
+        )
+    };
+    let told = |store: &RunStore| {
+        let given = store.run.warnings.iter();
+        given
+            .filter(|text| text.contains("given by the user"))
+            .count()
+    };
+    let said =
+        |scores: Value| -> Said { serde_json::from_value(json!({"scores": scores})).unwrap() };
+    let cv = json!({"cv.rmse": 0.31});
+    let with_table = beside(&runs, &article(cv.clone()), &Said::default()).unwrap();
+    let with_call = beside(&runs, &article(json!({})), &said(cv.clone())).unwrap();
+    let twice = beside(&runs, &article(cv.clone()), &said(cv)).unwrap();
+    for store in [&with_table, &with_call, &twice] {
+        near(score_of(store, 0, "cv.rmse").unwrap(), 0.31);
+        near(score_of(store, 0, "test.rmse").unwrap(), 0.5);
+        assert_eq!(told(store), 1);
+        // No run made them.
+        assert!(store.is_given());
+    }
+    let why = beside(&runs, &article(json!({})), &said(json!({"test.rmse": 0.1})));
+    assert!(why.unwrap_err().contains("they have their score"));
+    // The values that are measured later leave the given score.
+    let measured = frame(json!({}), &[("measured", number(&[1.0, 2.0]))]);
+    let article = article(json!({"cv.rmse": 0.31}));
+    let later = with_measured(&article, &measured).unwrap();
+    near(score_of(&later, 0, "cv.rmse").unwrap(), 0.31);
+    near(score_of(&later, 0, "test.rmse").unwrap(), 0.5);
+    assert_eq!(told(&later), 1);
+}
+
 #[test]
 fn a_model_predicts_as_results() {
     if !crate::methods::test_runtime::available() {
@@ -327,14 +378,14 @@ fn a_model_predicts_as_results() {
     let recipe = json!([{"class": SCALE}, ridges()[1]]);
     let record = json!({"dataset": data(), "folds": crate::run_store::tests::folds(),
         "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": recipe}});
-    let (output, states) = crate::run_states::beside(Vec::new(), || {
-        crate::pipeline_workflow::run(&record, "spectra", library.as_ref(), "run:own").unwrap()
-    });
+    let record = request(record);
+    let output = crate::pipeline_workflow::run(&record, "spectra", library.as_ref(), "run:own");
+    let output = output.unwrap();
     let stored = output.stores[0].clone();
-    let results = OpenResults::of_run(output, states);
+    let results = OpenResults::of_run(output);
     let model: OpenModel = results.model(None).unwrap();
-    let request = json!({"dataset": data()});
-    let made = model.predictions(request, None, library.as_ref(), "run:new");
+    let rows = request(json!({"dataset": data()}));
+    let made = model.predictions(rows, None, library.as_ref(), "run:new");
     let made = made.unwrap();
     let store = &made.results().stores[0];
     // The dataset has the measured values: the score is the one that the run gave.
@@ -391,6 +442,27 @@ fn a_calibration_adds_its_intervals() {
         .calibrated(&calibration)
         .map(|_| ());
     assert!(why.unwrap_err().contains("used to calibrate: c1"));
+
+    // The intervals have a half-width of 0.2: the first measured value is in its own.
+    let rows = |more: &[(&str, Column)]| {
+        let mut columns = vec![
+            ("sample_ids", text(&["a", "b"])),
+            ("predicted", number(&[10.0, 20.0])),
+        ];
+        columns.extend(more.iter().cloned());
+        conformal_metrics(&given(json!({}), &columns), &calibration)
+    };
+    let found = rows(&[("measured", number(&[10.1, 21.0]))]).unwrap();
+    assert_eq!(found.as_array().unwrap().len(), 1);
+    assert_eq!(found[0]["coverage"], json!(0.5));
+    assert_eq!(found[0]["unit_coverage"], json!(0.5));
+    assert!(found[0]["row_metrics"].is_object());
+    assert_eq!(
+        rows(&[]).unwrap_err(),
+        "conformal_metrics needs the measured truth"
+    );
+    let some = rows(&[("measured", number(&[10.1, f64::NAN]))]).unwrap_err();
+    assert!(some.contains("truth of row 1 is not a number"), "{some}");
 }
 
 /// The commands that R and Octave call.
@@ -474,7 +546,7 @@ fn predictions_answer_for_their_rows() {
         return;
     }
     let trained = run(ridges(), &data());
-    let results = OpenResults::of_run(trained.0.clone(), StatesBeside::default());
+    let results = OpenResults::of_run(trained.0.clone());
     let best = [json!({"op": "top", "n": 1})];
     let ask = |rows: Value, ask: Value| {
         let question = json!({"select": best, "predictions": rows, "ask": ask});
@@ -545,19 +617,21 @@ fn a_missing_prediction_hides_its_own_target() {
         );
         let results = OpenResults::of_predictions(store);
         let of = |target: &str, name: &str| {
-            let question = json!({"ask": {"what": "score", "score": name},
-                "select": [{"op": "score_on", "target": target}]});
+            let question = json!({"ask": {"what": "score", "name": name},
+                "score_on": {"target": target}});
             let question = serde_json::from_value(question).unwrap();
-            results.ask(&question).unwrap().record["value"].as_f64().unwrap()
+            results.ask(&question).unwrap().record["value"]
+                .as_f64()
+                .unwrap()
         };
         near(of("fat", "test.rmse"), 50f64.sqrt());
         near(of("water", "test.rmse"), 0.0);
-        let column = |name| asked(&results, json!({"what": "scores", "each": "target"}), name);
-        let (metrics, targets) = (column("metric"), column("target"));
+        let table = json!({"what": "scores", "metric": "rmse"});
+        let counts = asked(&results, table.clone(), "count");
+        let targets = asked(&results, table, "target");
         let count = |name: &str| {
-            let mut lines = metrics.iter().zip(&targets);
-            let at = lines.position(|(metric, target)| metric == "rmse" && target == name);
-            column("count")[at.unwrap()].clone()
+            let at = targets.iter().position(|one| one == name).unwrap();
+            counts[at].clone()
         };
         assert_eq!([count("fat"), count("water")], [json!(2), json!(1)]);
         let lines = json!({"what": "predictions"});
@@ -565,7 +639,10 @@ fn a_missing_prediction_hides_its_own_target() {
             asked(&results, lines.clone(), "predicted.water"),
             [json!(null), json!(0.0)]
         );
-        assert_eq!(asked(&results, lines, "residual.fat"), [json!(10.0), json!(0.0)]);
+        assert_eq!(
+            asked(&results, lines, "residual.fat"),
+            [json!(10.0), json!(0.0)]
+        );
         results
     };
     let results = check(store);
@@ -594,7 +671,7 @@ fn a_missing_class_is_no_class() {
     );
     let results = OpenResults::of_predictions(store);
     let question = json!({"ask": {"what": "scores", "each": "class"},
-        "select": [{"op": "score_on", "target": "taste"}]});
+        "score_on": {"target": "taste"}});
     let question = serde_json::from_value(question).unwrap();
     let answer = results.ask(&question).unwrap();
     let cells = |name| crate::native_workspace::runs::tests::cells(&answer, name);
@@ -602,7 +679,10 @@ fn a_missing_class_is_no_class() {
     let lines = lines.zip(cells("value")).zip(cells("count"));
     for (((class, metric), value), count) in lines {
         // One sample of each class has a prediction, and it is the right one.
-        if ["precision", "recall", "f1"].iter().any(|own| metric == *own) {
+        if ["precision", "recall", "f1"]
+            .iter()
+            .any(|own| metric == *own)
+        {
             assert_eq!((value, count), (json!(1.0), json!(1)), "{class} {metric}");
         }
     }
@@ -625,7 +705,10 @@ fn the_sets_of_classes_follow_their_rows() {
         results.ask(&question).unwrap().record["class_sets"][0]["sets"].take()
     };
     let all = json!({"what": "predictions"});
-    assert_eq!(sets(&results, all), json!([["hard"], ["soft"], ["hard", "soft"]]));
+    assert_eq!(
+        sets(&results, all),
+        json!([["hard"], ["soft"], ["hard", "soft"]])
+    );
     let some = json!({"what": "predictions", "filter": {"sample_ids": ["c", "b"]}});
     assert_eq!(sets(&results, some), json!([["soft"], ["hard", "soft"]]));
 
@@ -639,12 +722,18 @@ fn the_sets_of_classes_follow_their_rows() {
         ],
     );
     let more = OpenResults::of_predictions(run);
-    let more = more.add(&OpenResults::of_predictions(store), &Said {
-        name: Some("second".into()),
-        ..Said::default()
-    });
+    let more = more.add(
+        &OpenResults::of_predictions(store),
+        &Said {
+            name: Some("second".into()),
+            ..Said::default()
+        },
+    );
     let more = OpenResults::of_predictions((*more.unwrap().results().stores[1]).clone());
-    assert_eq!(asked(&more, json!({"what": "predictions"}), "sample_ids"), ["c", "a", "b"]);
+    assert_eq!(
+        asked(&more, json!({"what": "predictions"}), "sample_ids"),
+        ["c", "a", "b"]
+    );
     assert_eq!(
         sets(&more, json!({"what": "predictions"})),
         json!([["hard", "soft"], ["hard"], ["soft"]])

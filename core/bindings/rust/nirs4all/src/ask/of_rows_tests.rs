@@ -73,7 +73,7 @@ fn a_filter_without_a_row_says_so() {
     let error = of_rows(&results, json!({"filter": {"sample_ids": "r9"}}), score.clone()).unwrap_err();
     assert!(error.contains("no prediction") && error.contains("sample_ids"), "{error}");
     let error = of_rows(&results, json!({"partition": "test", "filter": {"sample_ids": "r0"}}), score).unwrap_err();
-    assert!(error.contains("did not refit"), "{error}");
+    assert!(error.contains("test"), "{error}");
 }
 
 #[test]

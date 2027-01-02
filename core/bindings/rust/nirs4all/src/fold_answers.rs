@@ -1,14 +1,17 @@
 //! What answers for new rows: the final model, the fitted model of one fold, or the mean of those of
 //! the folds, made as the results make it for the test rows.
 use super::dsl_pipeline::CLASS_VALUES;
-use super::*;
 use crate::run_store::{fold_name, most_probable, same_producer, Classes};
+use crate::trained::{Fitted, Trained};
 use dag_ml_core::runtime::ALL_FOLD_MODELS;
 use dag_ml_core::{
-    BoundTrainingOutput, ClassificationProbabilityBlock, FoldId, NodeId, PredictorAnswer,
+    BoundTrainingOutput, ClassificationProbabilityBlock, FoldId, NodeId, PortablePredictorPackage,
+    PredictorAnswer,
 };
 use dag_ml_results::read::mean_of_fits;
 use dag_ml_results::store::{Predicted, Probabilities};
+use serde::Deserialize;
+use std::sync::Arc;
 
 /// The option of `run` that keeps the fitted models of the folds.
 pub(crate) const KEEP_ALL: &str = "`keep_models=\"all\"` in `run`";
@@ -27,9 +30,7 @@ pub(crate) struct Answering {
 }
 
 /// The fitted models of the folds in a package, by the names that the user reads.
-pub(crate) fn folds_of(
-    package: &PortablePredictorPackage,
-) -> Result<Vec<(String, FoldId)>, String> {
+pub(crate) fn folds_of(package: &PortablePredictorPackage) -> Result<Vec<(String, FoldId)>, String> {
     let kept = package.execution_bundle.all_fold_models();
     if kept.map_err(|error| error.to_string())?.is_none() {
         return Ok(Vec::new());
@@ -60,31 +61,31 @@ fn no_fold_models(asked: &str) -> String {
     format!("`{asked}` needs the fitted models of the folds, and this model does not have them: write {KEEP_ALL}. In a file, the part `folds` of `contents` holds them")
 }
 
-/// Whether the record of a run has the fitted models of its folds.
-pub(crate) fn keeps_folds(record: &Value) -> bool {
-    let metadata = &record["package"]["execution_bundle"]["metadata"];
-    metadata.get(ALL_FOLD_MODELS).is_some()
+/// Whether a model has the fitted models of its folds.
+pub(crate) fn keeps_folds(model: &Trained) -> bool {
+    let package = model.package();
+    package.is_ok_and(|own| own.execution_bundle.metadata.contains_key(ALL_FOLD_MODELS))
 }
 
-/// Refuse `what` for a record that has the models of its folds only.
-pub(crate) fn need_final_model(record: &Value, what: &str) -> Result<(), String> {
-    let states = &record["package"]["execution_bundle"]["refit_artifacts"];
-    let mut states = states.as_array().into_iter().flatten();
-    match keeps_folds(record) && states.all(|state| !state["fold_id"].is_null()) {
+/// Refuse `what` for a model that has those of its folds only.
+pub(crate) fn need_final_model(model: &Trained, what: &str) -> Result<(), String> {
+    let final_model = model.package();
+    let final_model = final_model.is_ok_and(|own| own.execution_bundle.has_final_model());
+    match keeps_folds(model) && !final_model {
         true => Err(no_final_model(what)),
         false => Ok(()),
     }
 }
 
-/// The model of a record without those of its folds, which its file does not have by default.
-pub(crate) fn without_folds(record: &Value) -> Result<Value, String> {
-    let package = crate::run_states::package(record)?;
-    let package = package.without_fold_models();
+/// A model without those of its folds, which its file does not have by default.
+pub(crate) fn without_folds(model: &Trained) -> Result<Trained, String> {
+    let package = model.package()?.without_fold_models();
     let package = package.map_err(|error| error.to_string())?;
-    Ok(crate::run_states::stored_record(
-        record["config"].clone(),
-        &package,
-    ))
+    Ok(Trained {
+        config: model.config.clone(),
+        outcome: None,
+        fitted: Some(Fitted::Package(Arc::new(package))),
+    })
 }
 
 /// Why a model without a refit does not do this.
@@ -117,9 +118,7 @@ impl Answering {
         };
         if word == "weighted_average" {
             let node = &package.output_bindings[0].node_id;
-            let kept = bundle
-                .all_fold_models()
-                .map_err(|error| error.to_string())?;
+            let kept = bundle.all_fold_models().map_err(|error| error.to_string())?;
             let kept = kept.into_iter().flatten();
             let own = kept.into_iter().find(|own| own.producer_node == *node);
             let own = own.and_then(|own| {
@@ -154,10 +153,7 @@ impl Answering {
         for at in 0..joined.outputs.len() {
             let all = std::iter::once(&joined).chain(&others);
             let mut fits = Vec::new();
-            let classes = all
-                .clone()
-                .next()
-                .map(|one| classes(package, &one.outputs[at]));
+            let classes = all.clone().next().map(|one| classes(package, &one.outputs[at]));
             let classes = classes.transpose()?.flatten();
             let rows = &joined.outputs[at].predictions;
             for one in all {
@@ -189,9 +185,7 @@ impl Answering {
             }
         }
         joined.classification_probabilities = probabilities;
-        joined
-            .lineage
-            .extend(others.into_iter().flat_map(|one| one.lineage));
+        joined.lineage.extend(others.into_iter().flat_map(|one| one.lineage));
         Ok(joined)
     }
 }
@@ -296,4 +290,4 @@ pub(crate) fn fold_of_model(
 
 #[cfg(test)]
 #[path = "fold_answers_tests.rs"]
-mod tests;
+pub(crate) mod tests;

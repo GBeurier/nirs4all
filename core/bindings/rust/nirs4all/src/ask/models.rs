@@ -167,7 +167,7 @@ fn describe(selected: &Selected, place: Place) -> Value {
         "branch": model.branch, "source": model.source, "group": model.group,
         "params": params, "refit_params": model.refit_params, "choices": model.choices,
         "dataset": store.run.dataset, "run": store.run.id, "recipe_id": model.recipe_id,
-        "task": store.run.task, "metric": of("metric"), "role": model.role,
+        "task": store.run.task, "role": model.role,
         "inputs": model.inputs.iter().map(id).collect::<Vec<_>>(),
         "input_of": readers_of(selected, place),
     });
@@ -274,54 +274,16 @@ pub fn score(
                 Some(_) => selected.score_name(place, text.as_deref())?,
                 None => usual.clone(),
             };
-            let of_run = text
-                .is_none()
-                .then(|| choosing_value(selected, place))
-                .flatten();
-            (
-                name.clone(),
-                of_run.unwrap_or_else(|| selected.own_score(place, &name)),
-            )
+            let score = selected.own_score(place, &name);
+            (name, score)
         }
     };
     Ok(Answer {
         record: json!({
             "model": selected.model(place).id, "score": name.to_string(),
-            "unit": unit_name(score.key.unit), "value": value_of(&score), "count": score.count, "reason": reason_of(&score),
+            "value": value_of(&score), "count": score.count, "reason": reason_of(&score),
         }),
         ..Answer::default()
-    })
-}
-
-/// The score of a model in the choice of its run, on the rows that all the models of the choice
-/// predict. None when the question asks for other scores, or when the run did not rank the model.
-fn choosing_value(selected: &Selected, place: Place) -> Option<Score> {
-    let scoring = &selected.scoring;
-    if scoring.unit.is_some()
-        || scoring.joining.is_some()
-        || scoring.target.is_some()
-        || scoring.output.is_some()
-    {
-        return None;
-    }
-    let (store, name) = (selected.store(place), selected.usual_score(place));
-    let chose = store.selection.as_ref()?;
-    let ranked = chose.ranked.iter().find(|one| one.model == place.model)?;
-    let own = selected.score_by_unit(place, name, Some(chose.unit));
-    let count = match (chose.common_rows, chose.unit) {
-        (None, _) => own.count,
-        (Some(rows), Unit::Scan) => rows,
-        // The run counts rows, and not the samples that they make.
-        (Some(_), Unit::Sample) => {
-            let ranking = Selected::of(selected.results, &[]).ok()?;
-            let ranking = rank(&ranking, &Order::default()).ok()?;
-            ranking.find(place)?.1?.count
-        }
-    };
-    Some(Score {
-        value: Ok(ranked.value),
-        count,
-        ..own
     })
 }
 
@@ -437,6 +399,7 @@ pub fn scores(selected: &Selected, each: Option<&OneOrMore<String>>) -> Result<A
             continue;
         }
         let (store, model) = (selected.store(*place), selected.model(*place));
+        let reader = selected.reader(*place)?;
         let unit = selected.scoring.unit(store);
         let (output, target) = (selected.output(*place)?, selected.target(*place)?);
         let repeated = store.folds.iter().any(|fold| fold.cv_repetition > 0);
@@ -467,7 +430,7 @@ pub fn scores(selected: &Selected, each: Option<&OneOrMore<String>>) -> Result<A
             let definition = definition(&key, repeated);
             partitions.insert(key.partition);
             for metric in &metrics {
-                let score = selected.score_of(*place, &wanted, key.basis, metric, key.target);
+                let score = reader.score(&wanted, key.basis, metric, key.target);
                 lines.push(
                     [
                         Some(&model.id),
@@ -554,34 +517,74 @@ fn class_scores(
     let wanted = selected.target(place)?;
     let predicted = evaluations(store, place.model).iter();
     let predicted = predicted.map(|one| one.partition).collect::<BTreeSet<_>>();
-    let (reader, width) = (selected.reader(place)?, of_output.targets.len());
-    let of_class = [
-        (
-            "precision",
-            "among the samples predicted in the class, the share that is in it",
-        ),
-        (
-            "recall",
-            "among the samples of the class, the share that is predicted in it",
-        ),
-        (
-            "f1",
-            "the harmonic mean of the precision and the recall of the class",
-        ),
-    ];
     for partition in predicted {
-        let asked = selected.wanted(place, partition, None)?;
+        // A partition without common predictions has no score of a class.
+        let Ok(rows) = selected.rows(place, partition, None) else {
+            continue;
+        };
         partitions.insert(partition);
+        let width = of_output.targets.len();
         for (column, target) in of_output.targets.iter().enumerate() {
             if wanted.is_some_and(|wanted| wanted as usize != column) {
                 continue;
             }
             let target = &store.samples.targets[*target as usize];
-            let classes = target.classes.iter().flatten();
-            let scores = reader.class_scores(&asked, column as u32);
-            for (class, scores) in classes.zip(scores) {
-                for ((metric, definition), (value, count)) in of_class.iter().zip(scores) {
-                    let value = value.map_err(|Undefined(why)| why);
+            let Some(classes) = &target.classes else {
+                continue;
+            };
+            let cells = (0..rows.names.len()).map(|row| row * width + column);
+            let (measured, guessed) = (rows.measured.values(), rows.predicted.values());
+            let known = cells.filter(|cell| {
+                let measured = rows.mask.as_ref().is_none_or(|mask| mask[*cell]);
+                measured && !guessed[*cell].is_nan()
+            });
+            let (mut hits, mut real, mut given) = (
+                vec![0u32; classes.len()],
+                vec![0u32; classes.len()],
+                vec![0u32; classes.len()],
+            );
+            for cell in known {
+                let (is, said) = (measured[cell] as usize, guessed[cell] as usize);
+                if let Some(count) = real.get_mut(is) {
+                    *count += 1;
+                }
+                if let Some(count) = given.get_mut(said) {
+                    *count += 1;
+                }
+                if is == said && is < hits.len() {
+                    hits[is] += 1;
+                }
+            }
+            for (class, name) in classes.iter().enumerate() {
+                let (hit, real, given) = (hits[class], real[class], given[class]);
+                let share = |of: u32, why: &'static str| match of {
+                    0 => Err(why),
+                    _ => Ok(f64::from(hit) / f64::from(of)),
+                };
+                let found = [
+                    (
+                        "precision",
+                        given,
+                        share(given, "no sample is predicted in this class"),
+                        "among the samples predicted in the class, the share that is in it",
+                    ),
+                    (
+                        "recall",
+                        real,
+                        share(real, "no sample is measured in this class"),
+                        "among the samples of the class, the share that is predicted in it",
+                    ),
+                    (
+                        "f1",
+                        real,
+                        match real + given {
+                            0 => Err("no sample is measured or predicted in this class"),
+                            both => Ok(2.0 * f64::from(hit) / f64::from(both)),
+                        },
+                        "the harmonic mean of the precision and the recall of the class",
+                    ),
+                ];
+                for (metric, count, value, definition) in found {
                     lines.push(
                         [
                             Some(&model.id),
@@ -592,11 +595,11 @@ fn class_scores(
                             (model.outputs.len() > 1)
                                 .then(|| of_output.name.as_deref().unwrap_or_default()),
                             (width > 1).then_some(target.name.as_str()),
-                            Some(class),
+                            Some(name),
                             Some(metric),
-                            value.as_ref().err().map(String::as_str),
+                            value.err(),
                         ],
-                        value.as_ref().copied().unwrap_or(f64::NAN),
+                        value.unwrap_or(f64::NAN),
                         count,
                     );
                     definitions.push(Some(definition));
@@ -710,13 +713,11 @@ fn best_cells(selected: &Selected, best: Option<Place>) -> Vec<(&'static str, Va
         metric: score.metric.clone(),
     };
     let value = |name| json!(value_of(&selected.own_score(place, name)));
-    let chose = choosing_value(selected, place);
-    let chose = chose.unwrap_or_else(|| selected.own_score(place, score));
     vec![
         ("best", json!(model.id)),
         ("best_name", json!(model.name)),
         ("score", json!(score.to_string())),
-        ("value", json!(value_of(&chose))),
+        ("value", value(score)),
         ("test", value(&test)),
     ]
 }
@@ -1024,8 +1025,7 @@ pub fn fold_samples(selected: &Selected) -> Answer {
     for (at, (_, run)) in runs.iter().enumerate() {
         // Several runs of one recipe on a dataset have the same folds: they are listed once.
         let same = |other: &RunStore| {
-            let same = dag_ml_results::common::same_dataset(other, run);
-            same == Some(true) && other.folds == run.folds
+            other.run.dataset_id == run.run.dataset_id && other.folds == run.folds
         };
         if runs[..at].iter().any(|(_, other)| same(other)) {
             continue;
@@ -1310,8 +1310,7 @@ pub fn validate(selected: &Selected, threshold: Option<f64>) -> Result<Answer, S
     });
     let mut notes = BTreeSet::new();
     for (_, run) in &runs {
-        let scans = selected.scoring.scans(run);
-        notes.extend(not_independent(run, &scans).into_values());
+        notes.extend(not_independent(run).into_values());
     }
     Ok(Answer {
         record: json!({

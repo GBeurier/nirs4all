@@ -1,103 +1,105 @@
 //! Rows that a request gives beside its dataset: `score_data`, which scores the trials of
 //! `tuning`, `calibration_data`, which calibrates the intervals of each trial, and `test_data`.
-//! IO joins them to the dataset, and DAG-ML decides what they do. IO also joins the scans of a
-//! dataset whose sources have their own rows.
+//! IO joins them to the dataset, and DAG-ML decides what they do.
 use crate::methods::NotGiven;
-use nirs4all_io_core::public_dataset::row_parent;
-use nirs4all_io_core::source_scans::joined_record;
-use nirs4all_io_core::training_record::append_rows;
+use crate::request::Request;
+use dag_ml_data_crate::Codes;
+use nirs4all_io_core::dataset::{CheckedDataset, Dataset, Name, SampleName};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// Where a request lists rows of its dataset.
-const LISTED_ROWS: [&str; 3] = [
-    "/folds",
+const LISTED_ROWS: [&str; 2] = [
     "/pipeline/tuning/score_sample_ids",
     "/pipeline/tuning/calibration_sample_ids",
 ];
 
-/// Write the new names of rows that IO `moved` in the lists of a value.
-fn rename_listed(value: &mut Value, moved: &BTreeMap<String, String>) {
-    match value {
-        Value::String(name) => {
-            if let Some(new) = moved.get(name) {
-                name.clone_from(new);
+/// Write the new names of rows that IO `moved` in the request: in its lists of rows, and in the
+/// metadata of its operands, which have one cell for each row. A cell stays as it is.
+fn rename(fields: &mut Value, moved: &BTreeMap<String, String>) {
+    if moved.is_empty() {
+        return;
+    }
+    for list in LISTED_ROWS {
+        let names = fields.pointer_mut(list).and_then(Value::as_array_mut);
+        for name in names.into_iter().flatten() {
+            if let Some(new) = name.as_str().and_then(|name| moved.get(name)) {
+                *name = json!(new);
             }
         }
-        Value::Array(names) => names.iter_mut().for_each(|name| rename_listed(name, moved)),
-        Value::Object(fields) => fields
-            .values_mut()
-            .for_each(|value| rename_listed(value, moved)),
-        _ => {}
     }
-}
-
-/// The same for a table with one cell for each row. A cell stays as it is.
-fn rename_rows(table: &mut Value, moved: &BTreeMap<String, String>) {
-    if let Value::Object(cells) = table {
+    let columns = fields.pointer_mut("/operands/metadata");
+    let columns = columns.and_then(Value::as_object_mut).into_iter().flatten();
+    for cells in columns.filter_map(|(_, cells)| cells.as_object_mut()) {
         let given = std::mem::take(cells).into_iter();
         cells.extend(given.map(|(row, cell)| (moved.get(&row).cloned().unwrap_or(row), cell)));
     }
 }
 
-/// The same for a request: its lists of rows, the columns of its metadata and its domains.
-fn rename(fields: &mut Value, moved: &BTreeMap<String, String>) {
-    for list in LISTED_ROWS {
-        if let Some(names) = fields.pointer_mut(list) {
-            rename_listed(names, moved);
-        }
+/// The same in the domains, whose rows name samples of the dataset.
+fn rename_domains(
+    data: CheckedDataset,
+    moved: &BTreeMap<String, String>,
+) -> Result<CheckedDataset, String> {
+    if moved.is_empty() || data.domains.is_empty() {
+        return Ok(data);
     }
-    for (group, part) in [
-        ("metadata", ""),
-        ("domains", "/rows"),
-        ("domains", "/origins"),
-    ] {
-        let tables = fields.pointer_mut(&format!("/operands/{group}"));
-        for table in tables.and_then(Value::as_object_mut).into_iter().flatten() {
-            if let Some(table) = table.1.pointer_mut(part) {
-                rename_rows(table, moved);
-            }
-        }
+    let new = |name: &Name| match moved.get(&**name) {
+        Some(new) => new.as_str().into(),
+        None => Arc::clone(name),
+    };
+    let mut renamed = Dataset::clone(&data);
+    for domain in renamed.domains.values_mut() {
+        domain.names = domain.names.iter().map(new).collect();
+        let origins = (0..domain.names.len()).map(|row| domain.origins.text(row));
+        let origins = origins.map(|name| {
+            let name = name?;
+            Some(moved.get(name).map_or(name, String::as_str))
+        });
+        domain.origins = Codes::of(origins);
     }
+    data.changed(renamed)
 }
 
-/// What can give the groups of a row, in the order in which IO takes them.
-const GROUPS: [&str; 3] = [
-    "/dataset/groups",
-    "/dataset/independent_unit_ids",
-    "/origin_ids",
-];
+/// What can give the groups of a row, in the order in which IO takes them: the groups, the units and
+/// the samples.
+const GROUPS: [&str; 3] = ["/groups", "/units", "/origins"];
 
 /// The columns that an input gives with its rows: its metadata and its [`GROUPS`]. Its groups can
 /// become the metadata column `groups`.
-fn columns_of(input: &Value) -> BTreeSet<String> {
-    let given = |place: &&&str| {
-        let cells = input.pointer(place).filter(|cells| !cells.is_null());
-        cells.is_some_and(|cells| *cells != input["dataset"]["sample_ids"])
+fn columns_of(input: &CheckedDataset) -> BTreeSet<String> {
+    let rows = &input.rows;
+    let own = |units: &Codes| {
+        let mut names = rows.names.iter().enumerate();
+        names.all(|(row, name)| units.text(row) == Some(name.as_str()))
     };
-    let groups = GROUPS.iter().filter(given).map(|place| place.to_string());
-    let metadata = input["dataset"]["metadata"].as_object();
-    let names = metadata.into_iter().flatten().map(|(name, _)| name.clone());
-    let moved = !input["dataset"]["groups"].is_null();
-    let moved = moved.then(|| "groups".to_owned());
-    groups.chain(names).chain(moved).collect()
+    let given = [
+        rows.groups.is_some(),
+        rows.units.as_ref().is_some_and(|units| !own(units)),
+        rows.origins.is_some(),
+    ];
+    let groups = GROUPS.iter().zip(given).filter(|(_, given)| *given);
+    let groups = groups.map(|(place, _)| place.to_string());
+    let moved = rows.groups.as_ref().map(|_| "groups".to_owned());
+    let metadata = input.metadata.keys().cloned();
+    groups.chain(metadata).chain(moved).collect()
 }
 
-/// The rows of `record` whose input lacks a column of another input. `inputs` has the columns and
-/// the number of rows of each one, in the order of the rows.
-fn not_given(inputs: &[(BTreeSet<String>, usize)], record: &Value) -> NotGiven {
-    let names = [&record["dataset"]["sample_ids"], &record["origin_ids"]];
-    let names = names.map(|names| names.as_array().map_or(&[][..], Vec::as_slice));
+/// The rows of `data` whose input lacks a column of another input. `inputs` has the columns and the
+/// number of rows of each one, in the order of the rows.
+fn not_given(inputs: &[(BTreeSet<String>, usize)], data: &CheckedDataset) -> NotGiven {
+    let rows = &data.rows;
     let mut without = BTreeMap::new();
     for column in inputs.iter().flat_map(|(columns, _)| columns) {
-        let (mut rows, mut start) = (BTreeSet::new(), 0);
+        let (mut lacking, mut start) = (BTreeSet::new(), 0);
         for (columns, count) in inputs {
-            let own = names.iter().flat_map(|names| &names[start..start + count]);
-            let own = own.filter(|_| !columns.contains(column));
-            rows.extend(own.filter_map(Value::as_str).map(str::to_owned));
+            let own = (start..start + count).filter(|_| !columns.contains(column));
+            lacking.extend(own.flat_map(|row| [rows.names[row].as_str(), rows.origin(row)]));
             start += count;
         }
-        without.insert(column.clone(), rows);
+        let lacking = lacking.into_iter().map(str::to_owned).collect();
+        without.insert(column.clone(), lacking);
     }
     if let Some(rows) = GROUPS.iter().find_map(|place| without.remove(*place)) {
         without.insert(NotGiven::GROUPS.into(), rows);
@@ -105,69 +107,46 @@ fn not_given(inputs: &[(BTreeSet<String>, usize)], record: &Value) -> NotGiven {
     NotGiven(without)
 }
 
-/// How many rows of a record another one has too, from what IO says of both.
-fn shared(rows: &Value, other: &Value) -> usize {
-    let places = |parent: &Value| {
-        let rows = parent["rows"].as_array().into_iter().flatten();
-        rows.map(Value::to_string).collect::<BTreeSet<_>>()
-    };
-    if rows["dataset"] != other["dataset"] {
-        return 0;
-    }
-    places(rows).intersection(&places(other)).count()
-}
-
-/// The dataset with these rows, which leave the fields of the request: None without any. And
-/// the columns that some rows were given without.
+/// The dataset with the rows that the request gives beside it, which leave the request, and the
+/// columns that some rows were given without.
 pub(super) fn join(
-    dataset: &Value,
-    mut parent: Option<Value>,
-    fields: &mut Value,
+    dataset: &CheckedDataset,
+    request: &mut Request,
     warnings: &mut Vec<String>,
-) -> Result<(Option<Value>, NotGiven), String> {
-    let mut joined = None;
-    let mut inputs = Vec::new();
-    if let Some((record, drawn)) = joined_record(dataset)? {
-        warnings.extend(drawn);
-        joined = Some(record);
-    }
-    let mut known = Vec::new();
+) -> Result<(CheckedDataset, NotGiven), String> {
+    let mut joined = dataset.clone();
+    let (mut inputs, mut known) = (Vec::new(), Vec::new());
+    let Request { fields, datasets } = request;
     for (field, partition, listed) in [
         ("score_data", "train", Some("score_sample_ids")),
         ("calibration_data", "train", Some("calibration_sample_ids")),
         ("test_data", "test", None),
     ] {
-        let given = fields.as_object_mut().and_then(|all| all.remove(field));
-        let Some(rows) = given.filter(|rows| !rows.is_null()) else {
+        let given = fields
+            .as_object_mut()
+            .and_then(|all| all.shift_remove(field));
+        let label = field.trim_end_matches("_data");
+        let named = |error: String| format!("`{label}`: {error}");
+        let given = given.unwrap_or_default();
+        let Some(rows) = datasets.given(&given).map_err(named)? else {
             continue;
         };
-        let label = field.trim_end_matches("_data");
         if known.is_empty() {
-            known.push((
-                "dataset",
-                parent.take().map_or_else(|| row_parent(dataset), Ok)?,
-            ));
+            known.push(("dataset", dataset.parent()));
+            inputs.push((columns_of(dataset), dataset.len()));
         }
-        let own = row_parent(&rows).map_err(|error| format!("`{label}`: {error}"))?;
+        let own = rows.parent();
         for (other, parent) in &known {
-            let count = shared(&own, parent);
+            let count = own.shared(parent);
             if count > 0 {
-                return Err(format!(
-                    "`{label}`: {count} of its rows are also in `{other}`"
-                ));
+                return Err(named(format!("{count} of its rows are also in `{other}`")));
             }
         }
         known.push((field, own));
-        let whole = joined.get_or_insert_with(|| dataset.clone());
-        if inputs.is_empty() {
-            let count = whole["dataset"]["sample_ids"]
-                .as_array()
-                .map_or(0, Vec::len);
-            inputs.push((columns_of(whole), count));
-        }
-        let (names, moved) = append_rows(whole, &rows, partition, label, warnings)?;
-        inputs.push((columns_of(&rows), names.len()));
-        rename(fields, &moved);
+        let (both, added) = joined.append(rows, partition, label, warnings)?;
+        joined = rename_domains(both, &added.moved)?;
+        inputs.push((columns_of(rows), rows.len()));
+        rename(fields, &added.moved);
         if let Some(listed) = listed {
             let tuning = &mut fields["pipeline"]["tuning"];
             if !tuning.is_object() || !tuning[listed].is_null() {
@@ -179,11 +158,12 @@ pub(super) fn join(
                     "`{field}` {does} of `tuning`, instead of `{listed}`"
                 ));
             }
-            tuning[listed] = json!(names);
+            let names = added.rows.map(|row| joined.rows.names[row].as_str());
+            tuning[listed] = names.collect();
         }
     }
-    let not_given = joined.as_ref().map(|record| not_given(&inputs, record));
-    Ok((joined, not_given.unwrap_or_default()))
+    let not_given = not_given(&inputs, &joined);
+    Ok((joined, not_given))
 }
 
 #[cfg(test)]

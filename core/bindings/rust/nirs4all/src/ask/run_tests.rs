@@ -15,6 +15,7 @@ use crate::native_workspace::runs::tests::cells;
 use crate::run_output::RunOutput;
 use crate::run_store::tests::{data, folds, ridges, rmse, run, run_with, RIDGE, SCALE, TEST};
 use crate::test_results::{line_score, numbers, score_of, Run};
+use crate::trained::Trained;
 
 /// The run with this id of a complete record.
 fn trained(id: &str, record: Value) -> Run {
@@ -868,13 +869,12 @@ fn each_refitted_model_predicts_by_its_id() {
     let store = run.store();
     let selection = store.selection.as_ref().unwrap();
     assert_eq!(selection.refits.len(), 2);
-    let variant = |model: &Value| model["training_outcome"]["selected_variant_id"].clone();
+    let variant = |model: &Trained| model.place().unwrap().0.as_str().to_owned();
     for (at, model) in (0..).zip(&store.models) {
         let found = run.0.model(Some(&model.id));
         if selection.refits.iter().any(|refit| refit.model == at) {
             let found = found.unwrap();
             assert_eq!(variant(&found), *model.variant);
-            assert!(found.get("other_refits").is_none());
         } else {
             assert!(found.unwrap_err().contains("has no refit"));
         }
@@ -895,14 +895,20 @@ fn a_model_named_by_its_id_needs_no_ranking_between_runs() {
     let first = trained("run:first", record(ridges(), &data())).0;
     let second = trained("run:second", record(ridges(), &other)).0;
     let both = RunOutput {
-        record: json!({"runs": [first.record, second.record]}),
+        runs: [first.runs.clone(), second.runs.clone()].concat(),
         stores: [first.stores.clone(), second.stores.clone()].concat(),
+        ..RunOutput::default()
     };
     let error = both.model(None).unwrap_err();
     assert!(error.contains("do not compare"), "{error}");
     for one in [first, second] {
         let chosen = one.stores[0].selection.as_ref().unwrap().chosen.unwrap();
         let id = &one.stores[0].models[chosen as usize].id;
-        assert_eq!(both.model(Some(id)), one.model(None));
+        // The same fitted model, and not a copy.
+        let (found, own) = (both.model(Some(id)).unwrap(), one.model(None).unwrap());
+        assert!(Arc::ptr_eq(
+            found.package().unwrap(),
+            own.package().unwrap()
+        ));
     }
 }

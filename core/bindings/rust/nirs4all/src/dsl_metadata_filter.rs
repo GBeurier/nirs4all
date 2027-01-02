@@ -1,9 +1,9 @@
 //! An `exclude` whose filters read only the metadata is a rule of the user on the rows of the
 //! run, not something that a fold learns: its rows leave the run before the folds.
-use super::dsl_rows::rows_of;
 use super::*;
 use crate::methods::host::{self, HostAction, HostRows, HostRun};
 use dag_ml_core::{DslExcludeStep, NumericMatrix, SampleId};
+use nirs4all_io_core::dataset::CheckedDataset;
 
 const FILTER: &str = "sample_filter";
 
@@ -28,7 +28,7 @@ pub(super) const REASON: &str = "that `exclude` removes by their metadata";
 /// reads the spectra or the target is not in the answer.
 pub(super) fn excluded_rows(
     steps: &[DslExcludeStep],
-    record: &Value,
+    data: &CheckedDataset,
     tuning: Option<&dag_ml_core::DslTuningOptions>,
 ) -> Result<Vec<(Value, BTreeSet<String>)>, String> {
     // IO joins these rows to the training partition until DAG-ML makes the fold.
@@ -40,39 +40,33 @@ pub(super) fn excluded_rows(
                 .iter()
                 .chain(&search.calibration_sample_ids)
         })
-        .map(SampleId::as_str)
-        .collect();
+        .map(SampleId::as_str);
+    let held = data.rows.places(held);
+    let held = held.into_iter().collect::<BTreeSet<_>>();
+    // A copy follows the row that it copies.
+    let mut rows = data.rows.of_partition("train");
+    rows.retain(|row| data.rows.copied(*row as usize).is_none() && !held.contains(row));
     let mut found = Vec::new();
     for step in steps {
         if reads_metadata_only(step)? {
-            found.push((step.step.clone(), removed(step, record, &held)?));
+            found.push((step.step.clone(), removed(step, data, &rows)?));
         }
     }
     Ok(found)
 }
 
+/// The names of those of `rows` that the filters of the step remove.
 fn removed(
     step: &DslExcludeStep,
-    record: &Value,
-    held: &BTreeSet<&str>,
+    data: &CheckedDataset,
+    rows: &[u32],
 ) -> Result<BTreeSet<String>, String> {
-    let data = &record["dataset"];
-    // A copy follows the row that it copies.
-    let every = rows_of(record, &[]);
-    let ids = every.ids.iter().copied().enumerate();
-    let (rows, ids): (Vec<_>, Vec<_>) = ids
-        .filter(|(row, id)| every.trains(*row) && !held.contains(id))
-        .unzip();
-    let sample_ids = ids.iter().map(|id| SampleId::new(*id));
-    let sample_ids = sample_ids
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    let columns = data["metadata"].as_object().into_iter().flatten();
-    let columns = columns.filter_map(|(name, cells)| {
-        let cells = cells.as_array()?;
-        let cells = rows.iter().map(|row| &cells[*row]);
-        Some((name.as_str(), cells.collect::<Vec<_>>()))
-    });
+    let names = rows
+        .iter()
+        .map(|row| data.rows.names[*row as usize].clone());
+    let sample_ids = names.collect::<Vec<SampleId>>();
+    let columns = data.metadata.iter();
+    let columns = columns.map(|(name, cells)| (name.as_str(), cells.at(rows)));
     let metadata = columns.collect::<BTreeMap<_, _>>();
     let no_columns = NumericMatrix {
         rows: rows.len(),
@@ -102,6 +96,6 @@ fn removed(
             false => step.mode.join(&mut keep, &mask),
         }
     }
-    let removed = ids.iter().zip(keep).filter(|(_, keep)| !keep);
+    let removed = sample_ids.iter().zip(keep).filter(|(_, keep)| !keep);
     Ok(removed.map(|(id, _)| id.to_string()).collect())
 }

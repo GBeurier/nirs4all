@@ -199,7 +199,8 @@ fn a_file_without_a_target_says_how_to_name_it() {
         "1000;protein;1010\n1;5;2\n2;7;3\n3;9;4\n4;11;5\n5;13;6\n",
     )
     .unwrap();
-    let (mut record, _) = crate::dataset_read::read_dataset(json!({"input":path})).unwrap();
+    let (data, _) = crate::dataset_read::read_dataset(json!({"input":path})).unwrap();
+    let mut record = data.item();
     record["pipeline"] = json!({"schema":"dag-ml.pipeline-dsl.v1","dsl":[
         {"split":"kfold","n_splits":5},{"model":{"class":RIDGE}}
     ]});

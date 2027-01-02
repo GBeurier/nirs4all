@@ -7,26 +7,23 @@ use std::ops::Deref;
 use std::path::Path;
 
 use crate::ask::ask;
+use crate::request::Request;
 use crate::run_output::RunOutput;
 use crate::runs::RunError;
+use crate::test_fixture::written;
+use crate::trained::Trained;
 use dag_ml_results::table::Answer;
 
-/// The answer of a run, which reads as its record.
+/// The answer of a run, which reads as the model that predicts first.
 #[derive(Clone, Debug)]
 pub(crate) struct Run(pub RunOutput);
 
 impl Deref for Run {
-    type Target = Value;
+    type Target = Trained;
 
-    fn deref(&self) -> &Value {
-        &self.0.record
-    }
-}
-
-/// A run in a request is its record.
-impl serde::Serialize for Run {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.record.serialize(serializer)
+    fn deref(&self) -> &Trained {
+        let mut models = self.0.runs.iter().flat_map(|run| &run.models);
+        models.next().expect("a run with a model")
     }
 }
 
@@ -133,7 +130,10 @@ fn line(
     let classes = store.run.task == Task::Classification;
     let cell = |column: usize, value: f64| {
         let target = &store.samples.targets[targets[column] as usize];
-        let names = target.classes.as_ref().filter(|_| classes && !value.is_nan());
+        let names = target
+            .classes
+            .as_ref()
+            .filter(|_| classes && !value.is_nan());
         let name = names.and_then(|names| names.get(value as usize));
         name.map_or_else(|| json!(value), |name| json!(name))
     };
@@ -191,14 +191,16 @@ pub(crate) fn numbers(value: &Value) -> Vec<f64> {
     serde_json::from_value(value.clone()).unwrap_or_else(|_| panic!("no numbers: {value}"))
 }
 
-/// [`crate::pipeline_workflow::run`], with an answer that the tests read.
+/// [`crate::pipeline_workflow::run`] of the request that `record` writes, with an answer that the
+/// tests read.
 pub(crate) fn run(
     record: &Value,
     source: &str,
     library: &Path,
     run_id: &str,
 ) -> Result<Run, RunError> {
-    crate::pipeline_workflow::run(record, source, library, run_id).map(Run)
+    let request = Request::of_json(written(record.clone()))?;
+    crate::pipeline_workflow::run(&request, source, library, run_id).map(Run)
 }
 
 /// The score of the predictions of one of [`lines`], or why it has none.

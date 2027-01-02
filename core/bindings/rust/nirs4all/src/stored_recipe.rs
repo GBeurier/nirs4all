@@ -2,14 +2,10 @@
 //! states that a host wrote.
 use super::*;
 use crate::methods_contracts::READ_SOURCES;
-use crate::pipeline_workflow::dsl_cut_target::{cut_as_learned, CUT_POINTS};
-use crate::pipeline_workflow::dsl_pipeline::LEARNED_TASK;
-use crate::pipeline_workflow::dsl_task::write_task;
 use dag_ml_core::{
-    BundleDataRequirement, CampaignSpec, DataBinding, DslTrainingRecipe, TrainingTask,
+    BundleDataRequirement, CampaignSpec, DataBinding, DslTrainingRecipe,
     DSL_TRAINING_RECIPE_METADATA_KEY,
 };
-use nirs4all_io_core::training_record::is_task_undeclared;
 
 /// The DSL recipe in an archive.
 pub(crate) const RECIPE_MEMBER: &str = "recipe.json";
@@ -82,32 +78,5 @@ impl StoredRecipe {
         let mut config = read.unwrap_or_else(|| json!({"source_id": source_id}));
         config["pipeline"] = self.0.clone();
         config
-    }
-
-    /// The training record with the target that the model learned: the task that the recipe
-    /// decided, and the classes that it cut.
-    pub(crate) fn with_learned_target<'a>(
-        &self,
-        campaign: &CampaignSpec,
-        record: Cow<'a, Value>,
-    ) -> ActionResult<Cow<'a, Value>> {
-        let cut = campaign.metadata.get(CUT_POINTS);
-        let task = campaign.metadata.get(LEARNED_TASK);
-        let task = task.filter(|_| is_task_undeclared(&record));
-        if cut.is_none() && task.is_none() {
-            return Ok(record);
-        }
-        let mut record = record.into_owned();
-        let refused = NativeActionError::Record;
-        if let Some(task) = task {
-            // The step cuts measured values.
-            let task = match cut {
-                Some(_) => TrainingTask::Regression,
-                None => serde_json::from_value(task.clone()).map_err(FacetRefusal::from)?,
-            };
-            write_task(&mut record, task, &mut Vec::new()).map_err(refused)?;
-        }
-        cut_as_learned(&mut record, &campaign.metadata).map_err(refused)?;
-        Ok(Cow::Owned(record))
     }
 }

@@ -27,14 +27,7 @@ fn is_present(rows: &NumericView) -> impl Iterator<Item = bool> + '_ {
 
 /// The columns before the presence, which these rows end with.
 fn values(rows: &NumericView) -> NumericView {
-    let cols = rows.x.cols - 1;
-    let lines = rows.x.values.chunks(rows.x.cols);
-    let x = NumericMatrix {
-        values: lines.flat_map(|line| &line[..cols]).copied().collect(),
-        rows: rows.x.rows,
-        cols,
-    };
-    with_features(rows, x)
+    with_features(rows, pick_columns(&rows.x, 0..rows.x.cols - 1))
 }
 
 /// The same features, with other rows or columns in each view.

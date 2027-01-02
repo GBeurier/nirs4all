@@ -9,8 +9,10 @@ use crate::native_workspace::runs::tests::cells;
 use crate::open_model::OpenModel;
 use crate::open_results::OpenResults;
 use crate::run_output::RunOutput;
+use crate::test_fixture::{dataset, request};
 use crate::test_results::{numbers, Run};
-use dag_ml_core::StatesBeside;
+use crate::trained::Trained;
+use dag_ml_core::TrainingOutcome;
 use dag_ml_results::store::ModelRole;
 use dag_ml_results::table::Answer;
 
@@ -23,8 +25,17 @@ mod sources;
 
 type Rows = BTreeMap<String, Vec<f64>>;
 
-fn sealed(record: &Value) -> OwnedN4a {
-    recipe_archive(record, N4aMemoryBudget::default()).unwrap()
+fn sealed(model: &Trained) -> OwnedN4a {
+    recipe_archive(model, N4aMemoryBudget::default()).unwrap()
+}
+
+fn outcome(model: &Trained) -> &TrainingOutcome {
+    model.outcome.as_ref().unwrap()
+}
+
+/// The warnings of a full training, as one text.
+fn told(output: &RunOutput) -> String {
+    outcome(&output.runs[0].models[0]).warnings.join(" ")
 }
 
 fn runtime<T>(call: impl FnOnce(NativeRuntime<'_>) -> T) -> T {
@@ -38,8 +49,7 @@ fn runtime<T>(call: impl FnOnce(NativeRuntime<'_>) -> T) -> T {
 
 /// The values of the training rows by sample, and the warnings.
 fn replayed(archive: &OwnedN4a, data: &Value) -> Result<(Rows, Vec<String>), String> {
-    let bytes = serde_json::to_vec(data).unwrap();
-    let prediction = predicted(archive, &bytes)?;
+    let prediction = predicted(archive, data)?;
     let (block, warnings) = match prediction.replay {
         FacetMethodsReplayOutcome::Predictor(mut replay) => {
             (replay.outputs[0].predictions.remove(0), replay.warnings)
@@ -52,13 +62,13 @@ fn replayed(archive: &OwnedN4a, data: &Value) -> Result<(Rows, Vec<String>), Str
     Ok((ids.zip(block.values.to_rows()).collect(), warnings))
 }
 
-fn predicted(archive: &OwnedN4a, record: &[u8]) -> Result<ModelPrediction, String> {
+fn predicted(archive: &OwnedN4a, data: &Value) -> Result<ModelPrediction, String> {
     let stored = crate::n4a_owner_portable::read_stored_training(archive, Default::default());
     let stored = stored.map_err(|error| error.to_string())?;
     let prediction = runtime(|runtime| {
         let request = NativeActionRequest {
             entrypoint: "predict-external",
-            record,
+            record: &dataset(data),
             source_id: &stored.source_id,
             partition: "train",
             request_id: "request:recipe",
@@ -72,11 +82,12 @@ fn predicted(archive: &OwnedN4a, record: &[u8]) -> Result<ModelPrediction, Strin
 }
 
 /// The training rows as new rows of the model in the session of the run.
-fn by_the_record(record: &Value, data: &Value) -> Rows {
-    let request = json!({"model": record, "sample_ids": data["dataset"]["sample_ids"],
+fn in_memory(model: &Trained, data: &Value) -> Rows {
+    let rows = request(json!({"sample_ids": data["dataset"]["sample_ids"],
         "x": data["dataset"]["sources"][0]["array"]["values"],
-        "metadata": data["dataset"]["metadata"]});
-    let answer = crate::pipeline_workflow::predict(&request, &library(), "dsl-replay").unwrap();
+        "metadata": data["dataset"]["metadata"]}));
+    let answer = crate::pipeline_workflow::predict(model, &rows, &library(), "dsl-replay");
+    let answer = answer.unwrap();
     let block = &answer["outputs"][0]["predictions"][0];
     let ids: Vec<String> = serde_json::from_value(block["sample_ids"].clone()).unwrap();
     let values: Vec<Vec<f64>> = serde_json::from_value(block["values"].clone()).unwrap();
@@ -124,7 +135,7 @@ fn again(archive: &OwnedN4a, data: &Value, mode: RetrainMode) -> Result<Again, S
         let request = NativeRetrainRequest {
             random_state: None,
             mode,
-            record: &serde_json::to_vec(data).unwrap(),
+            record: &dataset(data),
             runtime,
             run_id: "run:again",
             container_id: "again",
@@ -155,7 +166,7 @@ fn an_archive_predicts_and_retrains_as_the_run() {
         let archive = sealed(&record);
         let (values, warnings) =
             replayed(&archive, &data).unwrap_or_else(|e| panic!("{steps}: {e}"));
-        assert_eq!(values, by_the_record(&record, &data), "{steps}");
+        assert_eq!(values, in_memory(&record, &data), "{steps}");
         let first_models =
             steps[0].get("residual").is_some() || steps[1] == json!({"merge": "predictions"});
         if !first_models {
@@ -256,9 +267,8 @@ fn the_models_of_a_host_are_members_with_their_library() {
         let first = toy("toy");
         let record = hosted(&first, steps.clone(), &data, json!({})).unwrap();
         let archive = sealed(&record);
-        let states = record["package"]["execution_bundle"]["refit_artifacts"]
-            .as_array()
-            .unwrap();
+        let states = json!(record.package().unwrap().execution_bundle.refit_artifacts);
+        let states = states.as_array().unwrap();
         let states = states
             .iter()
             .map(|state| &state["artifact"])
@@ -415,20 +425,15 @@ fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
         for (first, second) in [(&named, &others), (&grouped("a"), &grouped("b"))] {
             let run = run(steps.clone(), first).unwrap();
             let again = |rows: &Value| {
-                let made = crate::retrain(
-                    json!({"model": &*run, "dataset": rows}),
-                    &library(),
-                    "folds-again",
-                )
-                .unwrap();
-                made.record["training_outcome"]["warnings"].to_string()
+                let rows = request(json!({"dataset": rows, "mode": "full"}));
+                told(&crate::retrain(&run, rows, &library(), "folds-again").unwrap())
             };
-            let told = again(second);
-            assert!(told.contains("the dataset has other samples"), "{told}");
-            let told = retrain(&sealed(&run), second, RetrainMode::Full).warnings;
+            let other = again(second);
+            assert!(other.contains("the dataset has other samples"), "{other}");
+            let other = retrain(&sealed(&run), second, RetrainMode::Full).warnings;
             assert!(
-                told.join(" ").contains("does not name the samples"),
-                "{told:?}"
+                other.join(" ").contains("does not name the samples"),
+                "{other:?}"
             );
             assert!(!again(first).contains("These folds belong"));
         }
@@ -451,13 +456,8 @@ fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
             }
         }
         for (rows, reason) in [(&one, "other samples than"), (&turned, "in another order")] {
-            let made = crate::retrain(
-                json!({"model": &*first, "dataset": rows}),
-                &library(),
-                "folds-again",
-            )
-            .unwrap();
-            let told = made.record["training_outcome"]["warnings"].to_string();
+            let rows = request(json!({"dataset": rows, "mode": "full"}));
+            let told = told(&crate::retrain(&first, rows, &library(), "folds-again").unwrap());
             assert!(told.contains(reason), "{told}");
         }
         let same = retrain(&archive, &old, RetrainMode::Full)
@@ -478,34 +478,29 @@ fn a_training_again_takes_another_seed() {
         crate::test_results::run(&record, "", &library(), "archive-seed").unwrap()
     };
     let (first, other) = (seeded(None), seeded(Some(3)));
-    let scores = |run: &Value| run["training_outcome"]["score_set"]["reports"].clone();
+    let scores = |run: &Trained| json!(outcome(run).score_set.as_ref().unwrap().reports);
     assert_ne!(scores(&first), scores(&other));
     let seed = json!(3);
     let again = |seed: Option<&Value>| {
-        let made = retrain(
-            json!({"model": &*first, "dataset": data, "random_state": seed}),
-            &library(),
-            "seed-again",
-        );
-        scores(&made.unwrap().record)
+        let rows = json!({"dataset": data, "mode": "full", "random_state": seed});
+        let made = retrain(&first, request(rows), &library(), "seed-again");
+        scores(&made.unwrap().runs[0].models[0])
     };
     assert_eq!(again(None), scores(&first));
     assert_eq!(again(Some(&seed)), scores(&other));
 
     let archive = sealed(&first);
-    let bytes = serde_json::to_vec(&data).unwrap();
+    let rows = dataset(&data);
     let trained = |archive: &OwnedN4a, mode| {
         let source = ModelSource::Archive(archive);
-        let made = retrain_model(source, &bytes, mode, Some(3), &library(), "run:seed");
+        let made = retrain_model(source, &rows, mode, Some(3), &library(), "run:seed");
         made.and_then(Again::of).map_err(|error| error.to_string())
     };
     let made = trained(&archive, RetrainMode::Full).unwrap();
-    assert_eq!(scores(&made.run.unwrap().record), scores(&other));
+    assert_eq!(scores(&made.run.unwrap().runs[0].models[0]), scores(&other));
     let file = recipe_record(&made.container).unwrap();
-    assert_eq!(
-        file["package"]["execution_bundle"]["scores"]["reports"],
-        scores(&other)
-    );
+    let kept = &file.package().unwrap().execution_bundle.scores;
+    assert_eq!(json!(kept.as_ref().unwrap().reports), scores(&other));
     let transfer = RetrainMode::Transfer { new_model: None };
     let refused = trained(&archive, transfer).err().unwrap();
     assert!(refused.contains("the seed of a full training"), "{refused}");
@@ -535,12 +530,8 @@ fn listed_folds_are_kept_for_the_same_samples_only() {
     let steps = json!([{"split": split}, SCALE, {"model": ridge()}]);
     let told = |first: &Value, second: &Value| {
         let run = run(steps.clone(), first).unwrap();
-        let made = retrain(
-            json!({"model": &*run, "dataset": second}),
-            &library(),
-            "folds-again",
-        )
-        .unwrap();
+        let rows = request(json!({"dataset": second, "mode": "full"}));
+        let made = retrain(&run, rows, &library(), "folds-again").unwrap();
         let file = again(&sealed(&run), second, RetrainMode::Full)
             .unwrap()
             .warnings
@@ -552,7 +543,7 @@ fn listed_folds_are_kept_for_the_same_samples_only() {
             changed,
             "{file}"
         );
-        made.record["training_outcome"]["warnings"].to_string()
+        told(&made)
     };
     let named = called(&old, &|row| format!("lot {row}"));
     assert!(!told(&named, &named).contains("These folds belong"));
@@ -599,18 +590,18 @@ fn listed_folds_are_kept_for_the_same_samples_only() {
     assert!(told(&bare, &other).contains("other samples than"));
 }
 
-/// A host gives the record of a run or the bytes of a file, and the rows. Core says what the
+/// A host gives the model of a run or the bytes of a file, and the rows. Core says what the
 /// file holds and answers as `predict` does.
 #[test]
 fn a_model_outside_its_run_is_trained_again_and_predicts_as_the_run() {
     let data = data();
     let host = toy("toy");
     let record = hosted(&host, json!([SCALE, LINE]), &data, json!({})).unwrap();
-    let bytes = serde_json::to_vec(&data).unwrap();
+    let first = dataset(&data);
     let transfer = |source: ModelSource<'_>, new_model: Option<Value>| {
         let mode = RetrainMode::Transfer { new_model };
         with_toys(&[&host], || {
-            retrain_model(source, &bytes, mode, None, &library(), "run:transfer")
+            retrain_model(source, &first, mode, None, &library(), "run:transfer")
         })
         .and_then(NativeRetrained::file)
         .unwrap_or_else(|error| panic!("{error}"))
@@ -641,9 +632,8 @@ fn a_model_outside_its_run_is_trained_again_and_predicts_as_the_run() {
         .as_array_mut()
         .unwrap()
         .reverse();
-    let new_bytes = serde_json::to_vec(&new).unwrap();
     let answer = with_toys(&[&host], || {
-        predict_model(&made, &new_bytes, "predict", &library(), "run:predict")
+        predict_model(&made, &dataset(&new), "predict", &library(), "run:predict")
     });
     let answer = answer
         .unwrap_or_else(|error| panic!("{error}"))
@@ -718,13 +708,12 @@ fn without_the_host_the_archive_can_be_read_and_names_what_it_needs() {
     let web = crate::n4a::open_n4a_bytes(&bytes, budget).unwrap();
     let stored = crate::n4a_owner_portable::read_stored_training(&web, budget).unwrap();
     let scores = &stored.fit.scored().unwrap().execution_bundle.scores;
-    assert_eq!(json!(scores), record["training_outcome"]["score_set"]);
-    // The record comes back with the recipe, and without the outcome of the training.
+    assert_eq!(json!(scores), json!(outcome(&record).score_set));
+    // The model comes back with the recipe, and without the outcome of the training.
     let opened = recipe_record(&archive).unwrap();
-    for part in ["schema", "config", "states"] {
-        assert_eq!(opened[part], record[part]);
-    }
-    assert!(opened.get("training_outcome").is_none());
+    assert_eq!(opened.config, record.config);
+    assert_eq!(states(&sealed(&opened)), states(&archive));
+    assert!(opened.outcome.is_none());
     assert_eq!(
         later(&[&toy("toy")], &opened),
         later(&[&toy("toy")], &record)
@@ -800,7 +789,7 @@ fn a_base_model_of_a_stack_answers_from_its_file() {
     let steps =
         json!([scale_y, {"branch": [[SNV, pls], [SCALE, last]]}, {"merge": "predictions"}, last]);
     let run_of = run(steps, &data).unwrap();
-    let results = OpenResults::of_run(run_of.0.clone(), StatesBeside::new());
+    let results = OpenResults::of_run(run_of.0.clone());
     let models = run_of.store().models.iter();
     let bases = Vec::from_iter(models.filter(|model| model.role == ModelRole::Input));
     assert_eq!(bases.len(), 2);
@@ -810,8 +799,8 @@ fn a_base_model_of_a_stack_answers_from_its_file() {
     {
         let expected = in_the_run(&run(alone, &data).unwrap());
         let record = run_of.0.model(Some(&base.id)).unwrap();
-        series::close(&by_the_record(&record, &data), &expected);
-        assert_eq!(record["config"], run_of["config"]);
+        series::close(&in_memory(&record, &data), &expected);
+        assert_eq!(record.config, run_of.config);
         let archive = results.model(Some(&base.id)).unwrap().file().unwrap();
         series::close(&replayed(&archive, &data).unwrap().0, &expected);
         let again_all = again(&archive, &data, RetrainMode::Full).unwrap();
@@ -876,7 +865,7 @@ fn a_prediction_reads_one_partition() {
         new["dataset"]["partitions"]["values"][row] = json!("test");
         new["fold_ids"][row] = Value::Null;
     }
-    let ask = |rows: Value| predict_rows(&archive, &rows, &library(), "run:rows");
+    let ask = |rows: Value| predict_rows(&archive, &request(rows), None, &library(), "run:rows");
     let cells = |answer: &Value| {
         let block = &answer["outputs"][0]["predictions"][0];
         let ids = block["sample_ids"].as_array().unwrap().iter().cloned();
@@ -921,9 +910,8 @@ fn the_rows_of_a_matrix_have_the_names_that_io_reads() {
         if !metadata.is_null() {
             rows["metadata"] = metadata;
         }
-        let mut asked = rows.clone();
-        asked["model"] = (*record).clone();
-        let shown = transform_rows(&archive, rows.clone(), &library(), "run:rows").unwrap();
+        let rows = request(rows);
+        let shown = transform_rows(&archive, rows.clone(), None, &library(), "run:rows").unwrap();
         assert_eq!(shown["tables"][0]["sample_ids"], *names);
         let unnamed = if names == &numbers {
             numbers.clone()
@@ -931,8 +919,8 @@ fn the_rows_of_a_matrix_have_the_names_that_io_reads() {
             json!([])
         };
         for answer in [
-            crate::pipeline_workflow::predict(&asked, &library(), "rows").unwrap(),
-            predict_rows(&archive, &rows, &library(), "run:rows").unwrap(),
+            crate::pipeline_workflow::predict(&record, &rows, &library(), "rows").unwrap(),
+            predict_rows(&archive, &rows, None, &library(), "run:rows").unwrap(),
         ] {
             let ids = &answer["outputs"][0]["predictions"][0]["sample_ids"];
             assert_eq!(ids, names);
@@ -959,10 +947,11 @@ fn a_model_predicts_the_same_in_every_copy_of_the_run() {
     let folder = tempfile::tempdir().unwrap();
     let place = folder.path().join("run");
     crate::run_folder::save(&run.0, &place).unwrap();
-    let in_memory = OpenResults::of_run(run.0.clone(), StatesBeside::new());
+    let results = OpenResults::of_run(run.0.clone());
     let in_folder = OpenResults::open(&place).unwrap();
-    let rows = json!({"sample_ids": data["dataset"]["sample_ids"],
-        "x": data["dataset"]["sources"][0]["array"]["values"], "metadata": data["dataset"]["metadata"]});
+    let rows = request(json!({"sample_ids": data["dataset"]["sample_ids"],
+        "x": data["dataset"]["sources"][0]["array"]["values"],
+        "metadata": data["dataset"]["metadata"]}));
     let predicted = |model: &OpenModel| {
         let answer = model.predict(rows.clone(), None, &library(), "run:copy");
         answer.unwrap()["outputs"][0]["predictions"][0]["values"].take()
@@ -970,7 +959,7 @@ fn a_model_predicts_the_same_in_every_copy_of_the_run() {
     let mut refitted = 0;
     for model in &run.store().models {
         let id = Some(model.id.as_str());
-        let Ok(first) = in_memory.model(id) else {
+        let Ok(first) = results.model(id) else {
             // The run refits its three best recipes, and the heavy ridge is the last one.
             assert_eq!(model.params["alpha"], 1e8);
             let refused = in_folder.model(id).err().unwrap();
@@ -1019,7 +1008,7 @@ fn the_choices_of_a_fitted_method_are_in_the_results() {
         let question = serde_json::from_value(json!({"ask": what})).unwrap();
         let in_folder = OpenResults::open(&place).unwrap().ask(&question).unwrap();
         assert_eq!(in_folder.tables, found.tables);
-        let model = OpenResults::of_run(run.0.clone(), StatesBeside::new());
+        let model = OpenResults::of_run(run.0.clone());
         let file = folder.path().join("model.n4a");
         let contents = Contents::try_from(json!("results")).unwrap();
         model.model(None).unwrap().export(&file, &contents).unwrap();
@@ -1099,7 +1088,7 @@ fn each_refit_and_the_model_of_a_holdout_have_their_choices() {
         "validation_sample_ids": ids[..4]});
     let held = json!({"folds": [fold], "refit_scope": "holdout_train"});
     let held = run_with(chained(json!(3)), &data, held).unwrap();
-    let diagnostics = &held["training_outcome"]["diagnostics"];
+    let diagnostics = &outcome(&held).diagnostics;
     assert_eq!(diagnostics["final_model_of_fold"]["fold_id"], "fold0");
     let found = entries_of(&held.ask(json!([]), what).unwrap());
     let methods = found.iter().map(|(method, ..)| method.as_str());
@@ -1115,10 +1104,10 @@ fn each_refit_and_the_model_of_a_holdout_have_their_choices() {
 
 #[test]
 fn a_second_save_replaces_the_run_and_no_other_folder() {
-    let request = json!({"dataset": data(), "pipeline":
-        {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [SNV, LINE]}});
+    let asked = request(json!({"dataset": data(), "pipeline":
+        {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [SNV, LINE]}}));
     let run = |run_id: &str| {
-        let run = || crate::pipeline_workflow::run(&request, "spectra", &library(), run_id);
+        let run = || crate::pipeline_workflow::run(&asked, "spectra", &library(), run_id);
         with_toys(&[&toy("toy")], run).unwrap()
     };
     let folder = tempfile::tempdir().unwrap();

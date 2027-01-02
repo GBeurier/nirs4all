@@ -1,10 +1,9 @@
 //! The models of a question: filters, orders and choices, applied one after the other.
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use dag_ml_core::{HostMetric, MetricObjective, RegressionMetricKind, Undefined};
-use dag_ml_results::files::Part;
 use dag_ml_results::store::{
     Basis, Metric, Model, ModelRole, Partition, Predictor, RunStore, Score, ScoreKey, Task, Unit,
 };
@@ -37,19 +36,16 @@ pub struct Scoring {
 pub(crate) const OUTLIER_LEVEL: f64 = 0.95;
 
 impl Scoring {
-    /// What one prediction is made for. Without declared scans, a row is a sample. A file without
-    /// its samples does not say whether scans were declared.
+    /// What one prediction is made for. Without declared scans, a row is a sample.
     pub fn unit(&self, store: &RunStore) -> Unit {
-        let declared = store.samples.sample.is_some() || store.left_out(Part::Samples);
         match (&self.joining, self.unit) {
             (Some(_), _) => Unit::Sample,
-            (None, Some(Unit::Sample)) if !declared => Unit::Scan,
+            (None, Some(Unit::Sample)) if store.samples.sample.is_none() => Unit::Scan,
             (None, asked) => asked.unwrap_or_else(|| store.unit()),
         }
     }
 
-    /// What one prediction is made for, with the way to join the scans.
-    pub fn scans(&self, store: &RunStore) -> Scans {
+    fn scans(&self, store: &RunStore) -> Scans {
         match &self.joining {
             Some(joining) => Scans::Joined(joining.clone()),
             None => store.scans(self.unit(store)),
@@ -67,8 +63,6 @@ pub struct Selected<'a> {
     pub notes: Vec<String>,
     /// The last order, with its evidence. A later filter keeps it.
     pub ranking: Option<Ranking>,
-    /// The partitions whose scores filtered or ordered the models.
-    pub chosen_on: BTreeSet<Partition>,
     /// The question named the models that others read: they are ranked too.
     pub with_inputs: bool,
     /// The question has operations: it is on a part of the results.
@@ -98,7 +92,6 @@ impl<'a> Selected<'a> {
             scoring: Scoring::default(),
             notes: Vec::new(),
             ranking: None,
-            chosen_on: BTreeSet::new(),
             with_inputs: false,
             narrowed: !operations.is_empty(),
             on_common_rows: false,
@@ -249,11 +242,9 @@ impl<'a> Selected<'a> {
                     ..ranked.own.clone()
                 };
             }
-            if group.score.partition == name.partition {
-                return match &group.common {
-                    Some(rows) => score_on(self, place, name, rows),
-                    None => self.score_by_unit(place, name, group.unit),
-                };
+            let common = group.common.as_ref();
+            if let Some(rows) = common.filter(|_| group.score.partition == name.partition) {
+                return score_on(self, place, name, rows);
             }
         }
         self.own_score(place, name)
@@ -305,32 +296,17 @@ impl<'a> Selected<'a> {
         unit: Option<Unit>,
     ) -> Result<Score, String> {
         let store = self.store(place);
+        let mut wanted = self.wanted(place, name.partition, None)?;
         let target = self.target(place)?;
         if let Some(reason) = self.no_refit(place, name) {
             return Err(reason);
         }
         if let Some(unit) = unit.filter(|unit| *unit != self.scoring.unit(store)) {
-            let wanted = self.wanted_by(place, name.partition, None, Some(unit))?;
+            wanted.scans = store.scans(unit);
             return Ok(store.score(&wanted, name.basis, &name.metric, target, None));
         }
-        let wanted = self.wanted(place, name.partition, None)?;
-        Ok(self.score_of(place, &wanted, name.basis, &name.metric, target))
-    }
-
-    /// One score of a model. A file without its samples has no reader for them, and still holds
-    /// the scores of its run.
-    pub fn score_of(
-        &self,
-        place: Place,
-        wanted: &Wanted,
-        basis: Basis,
-        metric: &Metric,
-        target: Option<u32>,
-    ) -> Score {
-        match self.reader(place) {
-            Ok(reader) => reader.score(wanted, basis, metric, target),
-            Err(_) => self.store(place).score(wanted, basis, metric, target, None),
-        }
+        let reader = self.reader(place)?;
+        Ok(reader.score(&wanted, name.basis, &name.metric, target))
     }
 
     /// Why no refit gives this score, when folds give another one that the text then names.
@@ -419,24 +395,12 @@ impl<'a> Selected<'a> {
         partition: Partition,
         predictor: Option<Predictor>,
     ) -> Result<Wanted, String> {
-        self.wanted_by(place, partition, predictor, None)
-    }
-
-    /// [`Self::wanted`] by scan or by sample.
-    pub fn wanted_by(
-        &self,
-        place: Place,
-        partition: Partition,
-        predictor: Option<Predictor>,
-        unit: Option<Unit>,
-    ) -> Result<Wanted, String> {
-        let store = self.store(place);
         Ok(Wanted {
             model: place.model,
             output: self.output(place)?,
             partition,
             predictor,
-            scans: unit.map_or_else(|| self.scoring.scans(store), |unit| store.scans(unit)),
+            scans: self.scoring.scans(self.store(place)),
         })
     }
 
@@ -458,7 +422,6 @@ impl<'a> Selected<'a> {
         sorted.models.clone_from(&self.models);
         sorted.scoring = self.scoring.clone();
         sorted.notes.clone_from(&self.notes);
-        sorted.chosen_on.clone_from(&self.chosen_on);
         (sorted.with_inputs, sorted.narrowed) = (self.with_inputs, self.narrowed);
         sorted.sort(order)?;
         Ok(sorted)
@@ -470,8 +433,6 @@ impl<'a> Selected<'a> {
         let ranked = ranking.groups.iter().flat_map(|group| &group.ranked);
         self.models = ranked.map(|ranked| ranked.place).collect();
         self.notes.extend(ranking.notes.iter().cloned());
-        let scores = ranking.groups.iter().map(|group| &group.score);
-        self.chosen_on.extend(scores.map(|score| score.partition));
         self.ranking = Some(ranking);
         self.on_common_rows = true;
         Ok(())
@@ -656,18 +617,6 @@ impl<'a> Selected<'a> {
                 _ => fields.push((Field::parse(self, name)?, condition)),
             }
             self.with_inputs |= name == "input_of" || name == "role";
-        }
-        for (field, _) in &fields {
-            let text = match field {
-                Field::Score(text) => Some(text.as_str()),
-                // The score of the run made this choice.
-                Field::Of("chosen" | "selected_by") => None,
-                _ => continue,
-            };
-            for store in self.stores() {
-                let score = self.score_name(Place { store, model: 0 }, text)?;
-                self.chosen_on.insert(score.partition);
-            }
         }
         let mut kept = Vec::new();
         for place in &self.models {

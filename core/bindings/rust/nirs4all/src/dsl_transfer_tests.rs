@@ -326,7 +326,7 @@ fn a_search_that_cannot_run_says_what_to_change() {
 fn the_comparison_alone_is_the_one_of_the_run() {
     let data = two_instruments();
     let options = listed(json!({"top_k": 2, "merge": true}))[0]["auto_transfer_preproc"].clone();
-    let request = json!({"dataset": data, "options": options});
+    let request = crate::test_fixture::request(json!({"dataset": data, "options": options}));
     let mut alone = crate::pipeline_workflow::transfer_choice(&request, &library()).unwrap();
     let alone = alone.as_object_mut().unwrap();
     assert_eq!(alone.remove("warnings").unwrap(), json!([]));

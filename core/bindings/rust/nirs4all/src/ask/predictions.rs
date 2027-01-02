@@ -874,7 +874,7 @@ impl<'s, 'a> Predictions<'s, 'a> {
                     line
                 });
         let unpredicted = unpredicted.collect::<Vec<_>>();
-        let shared = not_independent(store, &self.selected.scoring.scans(store));
+        let shared = not_independent(store);
         let shared = shared
             .iter()
             .filter(|(partition, _)| self.partitions.contains(partition));

@@ -24,7 +24,8 @@ impl Workspace<'_> {
                 "destination": absolute(values, "destination")?,
             }),
             "workspace-import" => {
-                json!({"name": "add", "folder": absolute(values, "input")?})
+                json!({"name": "add", "results": absolute(values, "input")?,
+                    "project": text(values, "project")?})
             }
             "workspace-remove-run" => return self.remove_run(id("run-id")?),
             "workspace-remove-predictions" => json!({
@@ -35,7 +36,7 @@ impl Workspace<'_> {
                 "name": "merge", "source": absolute(values, "input")?,
                 "dataset": text(values, "dataset")?,
             }),
-            _ => json!({"name": "backup", "destination": absolute(values, "destination")?}),
+            _ => json!({"name": "backup", "path": absolute(values, "destination")?}),
         };
         Ok(call(self.root, None, operation)?["result"].take())
     }
@@ -78,7 +79,7 @@ fn save_recipe(values: &Values) -> Result<Value> {
         "description": text(values, "description")?, "replace": flag(values, "replace")?,
     });
     if let Some(input) = values.get("input") {
-        operation["pipeline"] = document(Path::new(input))?;
+        operation["recipe"] = document(Path::new(input))?;
     }
     if let Some(tags) = text(values, "tags")? {
         operation["tags"] = json!(listed(tags));

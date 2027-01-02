@@ -4,11 +4,10 @@ use crate::model_contents::{parts, Contents};
 use crate::n4a::OwnedN4a;
 use crate::open_model::OpenModel;
 use crate::open_results::OpenResults;
-use crate::run_states::beside;
 use crate::run_store::tests::{data, folds, ridges, RIDGE, SCALE, TEST};
+use crate::test_fixture::request;
 use crate::test_results::Run;
-use dag_ml_core::StatesBeside;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::sync::Arc;
 
 const SNV: &str = "n4m:preprocessing.scatter.snv";
@@ -35,20 +34,17 @@ fn kept(dsl: Value, data: &Value, extra: Value) -> Result<(Run, OpenResults), St
     for (name, value) in extra.as_object().unwrap() {
         match value.is_null() {
             true => record.as_object_mut().unwrap().shift_remove(name),
-            false => record
-                .as_object_mut()
-                .unwrap()
-                .insert(name.clone(), value.clone()),
+            false => record.as_object_mut().unwrap().insert(name.clone(), value.clone()),
         };
     }
     let run = crate::test_results::run(&record, "spectra", &library(), "run:kept");
     let run = run.map_err(|error| error.to_string())?;
-    let results = OpenResults::of_run(run.0.clone(), StatesBeside::default());
+    let results = OpenResults::of_run(run.0.clone());
     Ok((run, results))
 }
 
 /// The test rows of `data` alone, without their measured values.
-fn test_rows(data: &Value) -> Value {
+pub(crate) fn test_rows(data: &Value) -> Value {
     let take = |list: &mut Value| {
         let own = TEST.iter().map(|row| list[*row].clone());
         *list = own.collect();
@@ -64,18 +60,14 @@ fn test_rows(data: &Value) -> Value {
         source["array"]["shape"][0] = json!(TEST.len());
     }
     let metadata = dataset.get_mut("metadata").and_then(Value::as_object_mut);
-    metadata
-        .into_iter()
-        .flatten()
-        .for_each(|(_, cells)| take(cells));
+    metadata.into_iter().flatten().for_each(|(_, cells)| take(cells));
     dataset["y"] = Value::Null;
-    dataset["partitions"] =
-        json!({"dtype": "<U7", "shape": [3], "values": ["predict", "predict", "predict"]});
+    dataset["partitions"] = json!({"dtype": "<U7", "shape": [3], "values": ["predict", "predict", "predict"]});
     rows
 }
 
 fn answer(model: &OpenModel, rows: &Value, predictor: Option<&str>) -> Result<Value, String> {
-    let request = json!({"dataset": rows, "predictor": predictor});
+    let request = request(json!({"dataset": rows, "predictor": predictor}));
     let answer = model.predict(request, None, &library(), "run:new");
     answer.map_err(|error| error.to_string())
 }
@@ -102,11 +94,7 @@ fn same_as_the_results(run: &Run, id: &str, model: &OpenModel, rows: &Value) {
         match line["probabilities"].is_null() {
             true => assert_eq!(found["y_pred"], line["predicted"], "{fold}"),
             false => {
-                assert_eq!(
-                    as_text(&found["y_pred"]),
-                    as_text(&line["predicted"]),
-                    "{fold}"
-                );
+                assert_eq!(as_text(&found["y_pred"]), as_text(&line["predicted"]), "{fold}");
                 let names = as_text(&found["class_names"]);
                 let own = as_text(&line["probabilities"]["classes"]);
                 for (given, wanted) in found["y_proba"]
@@ -137,23 +125,6 @@ fn two_targets() -> Value {
     data["dataset"]["y"] =
         json!({"dtype": "float64", "shape": [12, 2], "values": y.collect::<Vec<_>>()});
     data["dataset"]["target_names"] = json!(["a", "b"]);
-    data
-}
-
-fn two_sources() -> Value {
-    let mut data = data();
-    let mut second = data["dataset"]["sources"][0].clone();
-    second["name"] = json!("other");
-    for (row, cells) in second["array"]["values"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .enumerate()
-    {
-        cells[0] = json!((row * row) as f64 * 0.1);
-    }
-    let sources = data["dataset"]["sources"].as_array_mut().unwrap();
-    sources.push(second);
     data
 }
 
@@ -193,12 +164,6 @@ fn the_models_of_the_folds_predict_as_the_results_say() {
     ]);
     let by_fold = json!({"predictions": "all", "test_aggregation": "weighted_mean"});
     let split = json!({"split": "kfold", "n_splits": 3, "shuffle": true, "n_repeats": 2});
-    let steps = json!([{"class": SCALE}, ridge(0.5)]);
-    let sources = json!([
-        {"branch": {"by_source": true, "steps": steps}},
-        {"merge": "predictions"},
-        ridge(0.5),
-    ]);
     let listed = json!({});
     let split_alone = json!({"folds": null, "random_state": 5});
     let one_fold = json!({"folds": [folds()[0]], "refit_scope": "holdout_train"});
@@ -206,53 +171,22 @@ fn the_models_of_the_folds_predict_as_the_results_say() {
     for (name, dsl, data, extra) in [
         ("scaled", scaled.clone(), data(), &listed),
         ("branch", features, data(), &listed),
-        (
-            "classes",
-            json!([{"class": SNV}, lda]),
-            text_classes(),
-            &listed,
-        ),
-        (
-            "repeated",
-            json!([split, {"class": SCALE}, ridge(0.5)]),
-            data(),
-            &split_alone,
-        ),
+        ("classes", json!([{"class": SNV}, lda]), text_classes(), &listed),
+        ("repeated", json!([split, {"class": SCALE}, ridge(0.5)]), data(), &split_alone),
         ("two targets", scaled, two_targets(), &listed),
-        (
-            "stack",
-            stack(json!("predictions"), ridge(0.5)),
-            data(),
-            &listed,
-        ),
-        (
-            "stack of folds",
-            stack(by_fold, ridge(0.5)),
-            data(),
-            &listed,
-        ),
-        ("sources", sources, two_sources(), &listed),
+        ("stack", stack(json!("predictions"), ridge(0.5)), data(), &listed),
+        ("stack of folds", stack(by_fold, ridge(0.5)), data(), &listed),
         ("choice", ridges(), data(), &listed),
-        (
-            "one fold",
-            json!([{"class": SCALE}, ridge(0.5)]),
-            data(),
-            &one_fold,
-        ),
+        ("one fold", json!([{"class": SCALE}, ridge(0.5)]), data(), &one_fold),
     ] {
-        let (run, results) =
-            kept(dsl, &data, extra.clone()).unwrap_or_else(|why| panic!("{name}: {why}"));
+        let (run, results) = kept(dsl, &data, extra.clone()).unwrap_or_else(|why| panic!("{name}: {why}"));
         println!("{name}");
         let model = results.model(None).unwrap();
-        let chosen = &run.store().models
-            [run.store().selection.as_ref().unwrap().effective.unwrap() as usize];
+        let chosen = &run.store().models[run.store().selection.as_ref().unwrap().effective.unwrap() as usize];
         same_as_the_results(&run, &chosen.id, &model, &test_rows(&data));
         // The final model answers by default, and the run says what it keeps.
         let rows = test_rows(&data);
-        let (usual, refit) = (
-            answer(&model, &rows, None),
-            answer(&model, &rows, Some("refit")),
-        );
+        let (usual, refit) = (answer(&model, &rows, None), answer(&model, &rows, Some("refit")));
         assert_eq!(usual.unwrap()["y_pred"], refit.unwrap()["y_pred"]);
         assert_eq!(run.store().run.extra["keep_models"], "all");
     }
@@ -281,9 +215,7 @@ fn the_parts_of_a_run_answer_with_their_folds() {
     let (run, results) = kept(stack(json!("predictions"), ridge(0.5)), &data(), json!({})).unwrap();
     let rows = test_rows(&data());
     let models = &run.store().models;
-    let bases = models
-        .iter()
-        .filter(|model| model.role == dag_ml_results::store::ModelRole::Input);
+    let bases = models.iter().filter(|model| model.role == dag_ml_results::store::ModelRole::Input);
     let bases = bases.collect::<Vec<_>>();
     assert_eq!(bases.len(), 2);
     for base in &bases {
@@ -303,14 +235,8 @@ fn the_parts_of_a_run_answer_with_their_folds() {
             crate::test_results::numbers(&run.line(wanted)["predicted"])
         };
         let (first, second) = (of(bases[0]), of(bases[1]));
-        for (row, value) in crate::test_results::numbers(&found["y_pred"])
-            .iter()
-            .enumerate()
-        {
-            assert!(
-                (value - (first[row] + second[row]) / 2.0).abs() < 1e-12,
-                "{fold}"
-            );
+        for (row, value) in crate::test_results::numbers(&found["y_pred"]).iter().enumerate() {
+            assert!((value - (first[row] + second[row]) / 2.0).abs() < 1e-12, "{fold}");
         }
     }
 }
@@ -327,46 +253,23 @@ fn a_run_without_a_refit_predicts_with_its_folds() {
     let (model, rows) = (results.model(None).unwrap(), test_rows(&data));
     let chosen = run.store().selection.as_ref().unwrap().effective.unwrap();
     same_as_the_results(&run, &run.store().models[chosen as usize].id, &model, &rows);
-    let (usual, mean) = (
-        answer(&model, &rows, None).unwrap(),
-        answer(&model, &rows, Some("average")).unwrap(),
-    );
+    let (usual, mean) = (answer(&model, &rows, None).unwrap(), answer(&model, &rows, Some("average")).unwrap());
     assert_eq!(usual["y_pred"], mean["y_pred"]);
     assert_eq!(usual["predictor"], "average");
-    assert!(
-        usual["warnings"]
-            .to_string()
-            .contains("this run has no refit"),
-        "{usual}"
-    );
+    assert!(usual["warnings"].to_string().contains("this run has no refit"), "{usual}");
     assert!(!mean["warnings"].to_string().contains("no refit"));
-    let request = json!({"dataset": rows, "predictor": "weighted_average"});
-    let table = model
-        .predictions(request, None, &library(), "run:new")
-        .unwrap();
-    assert_eq!(
-        table.results().stores[0].run.extra["predictor"],
-        "weighted_average"
-    );
+    let asked = request(json!({"dataset": rows, "predictor": "weighted_average"}));
+    let table = model.predictions(asked, None, &library(), "run:new").unwrap();
+    assert_eq!(table.results().stores[0].run.extra["predictor"], "weighted_average");
     let refused = |answer: Result<Value, String>, text: &str| {
         let error = answer.unwrap_err();
         assert!(error.contains(text), "{error}");
     };
-    refused(
-        answer(&model, &rows, Some("refit")),
-        "run the recipe with `refit: true`",
-    );
-    let transform = model.transform(json!({"dataset": rows}), None, &library(), "run:steps");
-    refused(
-        transform.map_err(|error| error.to_string()),
-        "`transform` needs the model fitted on all the training rows",
-    );
-    let archive =
-        |contents: Value| model.archive(&serde_json::from_value(contents).unwrap(), Vec::new());
-    refused(
-        archive(json!("model")).map(|_| Value::Null),
-        "add the part `folds` to `contents`",
-    );
+    refused(answer(&model, &rows, Some("refit")), "run the recipe with `refit: true`");
+    let transform = model.transform(request(json!({"dataset": rows})), None, &library(), "run:steps");
+    refused(transform.map_err(|error| error.to_string()), "`transform` needs the model fitted on all the training rows");
+    let archive = |contents: Value| model.archive(&serde_json::from_value(contents).unwrap(), Vec::new());
+    refused(archive(json!("model")).map(|_| Value::Null), "add the part `folds` to `contents`");
 
     // Its folder and its file predict too.
     let folder = tempfile::tempdir().unwrap();
@@ -375,10 +278,7 @@ fn a_run_without_a_refit_predicts_with_its_folds() {
     let read = OpenResults::open(&path).unwrap();
     let whole = archive(json!("all")).unwrap();
     for other in [read.model(None).unwrap(), opened(whole)] {
-        assert_eq!(
-            answer(&other, &rows, None).unwrap()["y_pred"],
-            usual["y_pred"]
-        );
+        assert_eq!(answer(&other, &rows, None).unwrap()["y_pred"], usual["y_pred"]);
     }
 }
 
@@ -388,16 +288,9 @@ fn opened(file: OwnedN4a) -> OpenModel {
 
 /// The states of the folds in a file.
 fn fold_states(file: &OwnedN4a) -> usize {
-    let (record, _) = beside(Vec::new(), || {
-        crate::n4a_owner_native::recipe_record(file).unwrap()
-    });
-    let states = record["package"]["execution_bundle"]["refit_artifacts"]
-        .as_array()
-        .unwrap();
-    states
-        .iter()
-        .filter(|state| !state["fold_id"].is_null())
-        .count()
+    let model = crate::n4a_owner_native::recipe_record(file).unwrap();
+    let states = &model.package().unwrap().execution_bundle.refit_artifacts;
+    states.iter().filter(|state| state.fold_id.is_some()).count()
 }
 
 #[test]
@@ -415,10 +308,7 @@ fn a_file_has_the_models_of_the_folds_when_the_user_asks_for_them() {
     let small = archive(&model, json!("model"));
     assert_eq!(fold_states(&small), 0);
     let error = answer(&opened(small), &rows, Some("average")).unwrap_err();
-    assert!(
-        error.contains("write `keep_models=\"all\"` in `run`"),
-        "{error}"
-    );
+    assert!(error.contains("write `keep_models=\"all\"` in `run`"), "{error}");
 
     let whole = archive(&model, json!(["model", "folds"]));
     assert!(parts(&whole).unwrap().contains_key("folds"));
@@ -428,9 +318,7 @@ fn a_file_has_the_models_of_the_folds_when_the_user_asks_for_them() {
         let name = format!("\"{}\"", name.as_str().unwrap());
         for member in &whole.manifest().members {
             let bytes = whole.member(&member.path).unwrap().bytes;
-            let found = bytes
-                .windows(name.len())
-                .any(|part| part == name.as_bytes());
+            let found = bytes.windows(name.len()).any(|part| part == name.as_bytes());
             assert!(!found, "{} names {name}", member.path);
         }
     }
@@ -456,19 +344,13 @@ fn each_refit_has_the_models_of_its_folds() {
         return;
     }
     let data = data();
-    let recipe =
-        json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": ridges(), "refit": {"top_k": 2}});
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": ridges(), "refit": {"top_k": 2}});
     let (run, results) = kept(ridges(), &data, json!({"pipeline": recipe})).unwrap();
     let refits = &run.store().selection.as_ref().unwrap().refits;
     assert_eq!(refits.len(), 2);
     for refit in refits {
         let id = &run.store().models[refit.model as usize].id;
-        same_as_the_results(
-            &run,
-            id,
-            &results.model(Some(id)).unwrap(),
-            &test_rows(&data),
-        );
+        same_as_the_results(&run, id, &results.model(Some(id)).unwrap(), &test_rows(&data));
     }
 }
 
@@ -482,16 +364,8 @@ fn a_run_that_has_no_fold_model_to_keep_is_refused() {
         let error = made.expect_err(text);
         assert!(error.contains(text), "{error}");
     };
-    refused(
-        json!([{"class": SCALE}]),
-        json!({"folds": null}),
-        "the recipe has no model",
-    );
+    refused(json!([{"class": SCALE}]), json!({"folds": null}), "the recipe has no model");
     let names = json!({"prediction_names": ["risk"]});
     refused(json!([ridge(0.5)]), names, "leave `keep_models` out");
-    refused(
-        json!([ridge(0.5)]),
-        json!({"keep_models": "some"}),
-        "refits",
-    );
+    refused(json!([ridge(0.5)]), json!({"keep_models": "some"}), "refits");
 }

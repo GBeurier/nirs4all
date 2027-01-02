@@ -3,15 +3,16 @@
 use super::*;
 use crate::methods::host::{HostRows, LABELLED_ROWS, READS_VIEWS};
 use crate::methods::{
-    AxisRef, Columns, DomainMode, FitDeclarations, MethodsDatasetOperands, NotGiven, RowOperand,
-    SourceColumns,
+    metadata_column, word_ranks, AxisRef, Columns, DomainMode, FitDeclarations,
+    MethodsDatasetOperands, NotGiven, ReferenceRows, RowOperand, SourceColumns,
 };
 use crate::methods_contracts::N4mManifestMethod;
 use dag_ml_core::SampleId;
-use nirs4all_io_core::bands::{in_unit, undeclared_positions};
+use nirs4all_io_core::dataset::{in_unit, undeclared_positions, Column};
 use nirs4all_io_core::public_dataset::is_reserved;
 use serde_json::Value;
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 fn invalid(reason: impl Into<String>) -> DagMlError {
     DagMlError::RuntimeValidation(reason.into())
@@ -43,15 +44,17 @@ pub(super) struct Layout {
     pub data: Arc<MethodsDatasetOperands>,
     /// The one row whose masks make up this prediction batch.
     pub(super) masked: Option<SampleId>,
-    pub(super) columns: Option<Vec<String>>,
+    pub(super) columns: Option<Arc<[String]>>,
     // Physical coordinates from the fitted owner are distinct from raw feature IDs.
     pub(super) derived_axis: Option<Arc<(String, Vec<f64>)>>,
     blocks: Option<Vec<i64>>,
     /// The sources that a step can still read alone: those of the data or of a join of
     /// sources, or the only one that these columns come from.
     pub(super) sources: Vec<SourceColumns>,
-    parents: BTreeMap<String, String>,
-    paired: BTreeMap<String, Arc<BTreeMap<String, Vec<f64>>>>,
+    /// The row that each copy comes from.
+    parents: Arc<HashMap<SampleId, SampleId>>,
+    /// The rows of the paired domains and of the partitions, after the same steps.
+    paired: BTreeMap<String, ReferenceRows>,
 }
 
 /// Whether a step reads the positions of the columns without their unit: its other parameters
@@ -69,13 +72,16 @@ fn ends(values: impl Iterator<Item = f64>) -> (f64, f64) {
     })
 }
 
+fn missing(id: &SampleId) -> DagMlError {
+    invalid(format!("missing requested operand for sample {id}"))
+}
+
 impl Layout {
     pub fn raw(data: Arc<MethodsDatasetOperands>, rows: &NumericView) -> Result<Self> {
         let width = rows.x.cols;
-        let columns = if data.feature_ids.is_empty() {
-            (0..width).map(|i| format!("x{i}")).collect()
-        } else {
-            data.feature_ids.clone()
+        let columns = match data.feature_ids.is_empty() {
+            true => (0..width).map(|i| format!("x{i}")).collect::<Arc<[_]>>(),
+            false => data.feature_ids.as_slice().into(),
         };
         if columns.len() != width {
             return Err(invalid("feature identity width mismatch"));
@@ -88,50 +94,31 @@ impl Layout {
                 return Err(invalid("the columns of the sources differ from the matrix"));
             }
         }
-        let mut layout = Self {
-            data,
+        let apart = |name: &String| data.domains[name].mode == DomainMode::Independent;
+        let paired = data.references.iter().filter(|(name, _)| !apart(name));
+        let paired = paired.map(|(name, rows)| (name.clone(), rows.clone()));
+        let paired = paired.collect();
+        Ok(Self {
+            paired,
             columns: Some(columns),
             blocks: Some(blocks),
             sources,
+            data,
             ..Self::default()
-        };
-        for (name, domain) in &layout.data.domains {
-            match domain.mode {
-                DomainMode::Paired => {}
-                DomainMode::Independent => continue,
-                DomainMode::Partition => {
-                    let rows = Arc::new(domain.rows.clone());
-                    layout.paired.insert(name.clone(), rows);
-                    continue;
-                }
-            }
-            let mut selected = BTreeMap::new();
-            for id in &rows.sample_ids {
-                // Rows removed by subsequent masks or filters need no paired observation.
-                if let Ok(row) = layout.get(&domain.rows, id) {
-                    selected.insert(id.to_string(), row.clone());
-                }
-            }
-            layout.paired.insert(name.clone(), Arc::new(selected));
-        }
-        Ok(layout)
+        })
     }
 
     /// The layout of one of the sources, which has the columns `range`.
     pub(super) fn source(&self, position: usize, range: std::ops::Range<usize>) -> Self {
         let source = self.sources[position].clone();
         let mut layout = self.clone();
-        let columns = layout
-            .columns
-            .map(|columns| columns[range.clone()].to_vec());
-        layout.columns = columns;
+        let columns = layout.columns;
+        layout.columns = columns.map(|columns| Arc::from(&columns[range.clone()]));
         layout.blocks = Some(vec![range.len() as i64]);
         layout.derived_axis = source.axis.clone();
         layout.sources = vec![source];
         for table in layout.paired.values_mut() {
-            let rows = table.iter();
-            let rows = rows.map(|(id, row)| (id.clone(), row[range.clone()].to_vec()));
-            *table = Arc::new(rows.collect());
+            table.x = pick_columns(&table.x, range.clone());
         }
         layout
     }
@@ -149,7 +136,9 @@ impl Layout {
     pub(super) fn add_presence(&mut self, before: &Self) {
         let name = before.columns.as_ref().and_then(|columns| columns.last());
         match (&mut self.columns, name) {
-            (Some(columns), Some(name)) => columns.push(name.clone()),
+            (Some(columns), Some(name)) => {
+                *columns = columns.iter().chain([name]).cloned().collect();
+            }
             (columns, _) => *columns = None,
         }
         if let Some([.., last]) = self.blocks.as_deref_mut() {
@@ -293,21 +282,21 @@ impl Layout {
         }
         for (name, table) in &mut layout.paired {
             let apart = layout.data.domains[name].mode == DomainMode::Partition;
-            let ids = match apart {
-                true => table.keys().map(String::as_str).collect(),
+            let places = |id| layout.data.of_row(&table.places, id).copied();
+            let (ids, x) = match apart {
+                true => (Arc::clone(&table.places), table.x.clone()),
                 false => {
-                    let ids = fit.sample_ids.iter().map(|id| id.as_str());
-                    ids.filter(|id| table.contains_key(*id)).collect::<Vec<_>>()
+                    let ids = fit.sample_ids.iter();
+                    let ids = ids.filter_map(|id| Some((id.to_string(), places(id)?)));
+                    let (ids, places): (Vec<_>, Vec<_>) = ids.unzip();
+                    let ids = Arc::new(ids.into_iter().zip(0..).collect());
+                    (ids, pick_lines(&table.x, &places))
                 }
             };
-            if ids.is_empty() {
+            if x.rows == 0 {
                 continue;
             }
-            let flat = ids
-                .iter()
-                .flat_map(|id| table[*id].iter().copied())
-                .collect::<Vec<_>>();
-            let x = MatrixRef::row_major(&flat, ids.len(), fit.x.cols)
+            let x = MatrixRef::row_major(&x.values, x.rows, fit.x.cols)
                 .map_err(|e| native_error("paired feature space", e))?;
             let result = estimator
                 .transform(ctx, x)
@@ -317,9 +306,10 @@ impl Layout {
                     "paired source {name} has incompatible output width"
                 )));
             }
-            let rows = ids.iter().zip(result.data.chunks(result.cols));
-            let rows = rows.map(|(id, row)| (id.to_string(), row.to_vec()));
-            *table = Arc::new(rows.collect());
+            *table = ReferenceRows {
+                places: ids,
+                x: owned(result),
+            };
         }
         Ok(layout)
     }
@@ -334,7 +324,7 @@ impl Layout {
                 aligned = false;
             }
             if let Some(ids) = &branch.layout.columns {
-                for id in ids {
+                for id in ids.iter() {
                     aligned &= names.insert(id);
                     columns.push(id.clone());
                 }
@@ -350,7 +340,7 @@ impl Layout {
         Ok(Self {
             data: first.data.clone(),
             masked: first.masked.clone(),
-            columns: aligned.then_some(columns),
+            columns: aligned.then(|| columns.into()),
             blocks: Some(branches.iter().map(|b| b.fit.x.cols as i64).collect()),
             parents: first.parents.clone(),
             sources,
@@ -379,56 +369,40 @@ impl Layout {
     }
 
     pub fn append(&mut self, generated: &[SampleId], parents: &[SampleId]) {
-        self.parents.extend(
-            generated
-                .iter()
-                .zip(parents)
-                .map(|(g, p)| (g.to_string(), p.to_string())),
-        );
+        let copies = generated.iter().cloned().zip(parents.iter().cloned());
+        Arc::make_mut(&mut self.parents).extend(copies);
     }
 
     /// The row that a copy of a training row comes from. A mix of two rows has none.
-    pub(super) fn copied_row(&self, id: &SampleId) -> Option<&str> {
-        self.parents.get(id.as_str()).map(String::as_str)
+    pub(super) fn copied_row(&self, id: &SampleId) -> Option<&SampleId> {
+        self.parents.get(id)
     }
 
-    fn key<'a>(&'a self, id: &'a SampleId) -> &'a str {
-        self.copied_row(id).unwrap_or(id.as_str())
+    /// The row of the dataset that a row is, or that it copies.
+    pub(super) fn key<'a>(&'a self, id: &'a SampleId) -> &'a SampleId {
+        self.copied_row(id).unwrap_or(id)
     }
 
     fn get<'a, T>(&self, table: &'a BTreeMap<String, T>, id: &SampleId) -> Result<&'a T> {
-        let key = self.key(id);
-        table
-            .get(key)
-            .or_else(|| {
-                self.data
-                    .observations
-                    .get(key)
-                    .and_then(|obs| table.get(obs))
-            })
-            .or_else(|| {
-                self.data
-                    .origins
-                    .get(key)
-                    .and_then(|origin| table.get(origin))
-            })
-            .ok_or_else(|| invalid(format!("missing requested operand for sample {id}")))
+        let found = self.data.of_row(table, self.key(id));
+        found.ok_or_else(|| missing(id))
     }
 
     /// The words of one column of a table, by sample.
     pub(super) fn words(&self, name: &str, sample_ids: &[SampleId]) -> Vec<Option<&str>> {
-        let Some(column) = self.data.metadata.get(name) else {
+        let rows = &self.data.rows;
+        let Some(Column::Text(words)) = rows.columns().get(name) else {
             return Vec::new();
         };
         let ids = sample_ids.iter();
-        ids.map(|id| self.get(column, id).ok()?.as_str()).collect()
+        ids.map(|id| words.text(rows.place(self.key(id))?))
+            .collect()
     }
 
     /// The independent unit of a row of the dataset, or of the row that a copy comes from.
-    fn unit(&self, key: &str) -> Option<&str> {
-        let units = self.data.metadata.get(dag_ml_core::INDEPENDENT_UNIT_KEY)?;
-        let origin = || units.get(self.data.origins.get(key)?);
-        units.get(key).or_else(origin)?.as_str()
+    fn unit(&self, key: &SampleId) -> Option<&str> {
+        let unit = self.data.cell(key, dag_ml_core::INDEPENDENT_UNIT_KEY);
+        unit?.as_str()
     }
 
     /// Refuse units with different numbers of rows in the fit of a method without weights. With
@@ -457,11 +431,14 @@ impl Layout {
         )))
     }
 
-    fn metadata(&self, name: &str) -> Result<&BTreeMap<String, Value>> {
-        self.data
-            .metadata
-            .get(name)
-            .ok_or_else(|| invalid(format!("missing metadata {name}")))
+    /// The cells of these rows in a metadata column.
+    fn metadata<'a>(&'a self, name: &'a str, ids: &[SampleId]) -> Result<Vec<&'a Value>> {
+        if !self.data.metadata.contains_key(name) && self.data.rows.cells(name).next().is_none() {
+            return Err(invalid(format!("missing metadata {name}")));
+        }
+        let cell = |id| self.data.cell(self.key(id), name);
+        let cells = ids.iter().map(|id| cell(id).ok_or_else(|| missing(id)));
+        cells.collect()
     }
 
     pub fn numbers(
@@ -470,11 +447,11 @@ impl Layout {
         rows: &NumericView,
         weight: bool,
     ) -> Result<Vec<f64>> {
-        if weight && !self.data.influence.is_empty() && !matches!(spec, RowOperand::Influence(true))
-        {
+        let influence = matches!(spec, RowOperand::Influence(true));
+        if weight && self.data.rows.weighted && !influence {
             return Err(invalid("explicit weights conflict with fit influence"));
         }
-        if weight && self.data.influence.is_empty() && matches!(spec, RowOperand::Influence(true)) {
+        if weight && !self.data.rows.weighted && influence {
             // A row without a unit is one by itself.
             let units = rows.sample_ids.iter().map(|id| {
                 let unit = self.unit(self.key(id));
@@ -482,29 +459,35 @@ impl Layout {
             });
             return Ok(dag_ml_core::equal_unit_weights(&Vec::from_iter(units)));
         }
-        rows.sample_ids
-            .iter()
-            .map(|id| {
-                let value = match spec {
-                    RowOperand::Values(values) => *self.get(values, id)?,
-                    RowOperand::Metadata(name) => {
-                        // The columns of a dataset record hold text.
-                        let cell = self.get(self.metadata(name)?, id)?;
-                        let read = |text: &str| text.trim().parse().ok();
-                        let found = cell.as_f64().or_else(|| cell.as_str().and_then(read));
-                        found.ok_or_else(|| {
-                            invalid(format!("metadata `{name}` of sample {id} is not a number"))
-                        })?
-                    }
-                    RowOperand::Influence(true) if weight => *self.get(&self.data.influence, id)?,
-                    _ => return Err(invalid("incompatible numerical operand")),
+        let ids = &rows.sample_ids;
+        let values = match spec {
+            RowOperand::Values(values) => {
+                let values = ids.iter().map(|id| self.get(values, id).copied());
+                values.collect::<Result<Vec<_>>>()?
+            }
+            RowOperand::Metadata(name) => {
+                let cells = self.metadata(name, ids)?.into_iter().zip(ids);
+                let number = |(cell, id): (&Value, &SampleId)| {
+                    // The columns of a dataset record hold text.
+                    let read = |text: &str| text.trim().parse().ok();
+                    let found = cell.as_f64().or_else(|| cell.as_str().and_then(read));
+                    found.ok_or_else(|| {
+                        invalid(format!("metadata `{name}` of sample {id} is not a number"))
+                    })
                 };
-                value
-                    .is_finite()
-                    .then_some(value)
-                    .ok_or_else(|| invalid("non-finite operand"))
-            })
-            .collect()
+                cells.map(number).collect::<Result<_>>()?
+            }
+            RowOperand::Influence(true) if weight => {
+                let weight = |id| self.data.rows.row(self.key(id))?.sample_influence_weight;
+                let weights = ids.iter().map(|id| weight(id).ok_or_else(|| missing(id)));
+                weights.collect::<Result<_>>()?
+            }
+            _ => return Err(invalid("incompatible numerical operand")),
+        };
+        match values.iter().all(|value| value.is_finite()) {
+            true => Ok(values),
+            false => Err(invalid("non-finite operand")),
+        }
     }
 
     fn codes(&self, spec: &RowOperand<i64>, rows: &NumericView, folds: bool) -> Result<Vec<i64>> {
@@ -514,10 +497,11 @@ impl Layout {
                 .iter()
                 .map(|id| self.get(values, id).copied())
                 .collect::<Result<Vec<_>>>()?,
-            RowOperand::Relations(true) if !folds => ids
-                .iter()
-                .map(|id| Ok(self.data.group_codes[self.get(&self.data.groups, id)?]))
-                .collect::<Result<_>>()?,
+            RowOperand::Relations(true) if !folds => {
+                let rank = |id| self.data.rows.group_rank(self.key(id));
+                let ranks = ids.iter().map(|id| rank(id).ok_or_else(|| missing(id)));
+                ranks.collect::<Result<_>>()?
+            }
             RowOperand::InnerCv(spec) if folds => {
                 use dag_ml_core::fold::{FoldAssignment, NestedCvSpec};
                 let assignment = FoldAssignment {
@@ -529,14 +513,12 @@ impl Layout {
                 let mut groups = BTreeMap::new();
                 for id in ids {
                     let key = self.key(id);
-                    let unit = self
-                        .data
-                        .groups
-                        .get(key)
-                        .map(String::as_str)
+                    let known = &self.data.rows;
+                    let unit = known
+                        .group(key)
                         .or_else(|| self.unit(key))
-                        .or_else(|| self.data.origins.get(key).map(String::as_str))
-                        .unwrap_or(key);
+                        .or_else(|| known.sample(key))
+                        .unwrap_or(key.as_str());
                     groups.insert(id.clone(), dag_ml_core::GroupId::new(unit)?);
                 }
                 if !matches!(spec, NestedCvSpec::GroupKFold(_))
@@ -566,32 +548,27 @@ impl Layout {
                     .collect::<Result<_>>()?
             }
             RowOperand::Metadata(name) => {
-                let column = self.metadata(name)?;
-                let groups = column
-                    .values()
-                    .filter_map(Value::as_str)
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, g)| (g, i as i64))
-                    .collect::<BTreeMap<_, _>>();
-                ids.iter()
-                    .map(|id| {
-                        let value = self.get(column, id)?;
-                        if !folds && !groups.is_empty() {
-                            return value.as_str().map(|s| groups[s]).ok_or_else(|| {
-                                invalid(format!(
-                                    "the column `{name}` of groups mixes words and numbers"
-                                ))
-                            });
-                        }
-                        value.as_i64().ok_or_else(|| {
+                let cells = self.metadata(name, ids)?;
+                let given = self.data.metadata.get(name).into_iter();
+                let all = given.flat_map(BTreeMap::values);
+                let all = all.chain(self.data.rows.cells(name));
+                let words = all.filter_map(Value::as_str).collect::<BTreeSet<_>>();
+                let words = words.into_iter().zip(0..).collect::<BTreeMap<_, i64>>();
+                let code = |value: &Value| {
+                    if !folds && !words.is_empty() {
+                        return value.as_str().map(|s| words[s]).ok_or_else(|| {
                             invalid(format!(
-                                "the column `{name}` must hold whole numbers, not {value}"
+                                "the column `{name}` of groups mixes words and numbers"
                             ))
-                        })
+                        });
+                    }
+                    value.as_i64().ok_or_else(|| {
+                        invalid(format!(
+                            "the column `{name}` must hold whole numbers, not {value}"
+                        ))
                     })
-                    .collect::<Result<_>>()?
+                };
+                cells.into_iter().map(code).collect::<Result<_>>()?
             }
             RowOperand::Folds(parts) if folds => {
                 let mut table = BTreeMap::new();
@@ -619,11 +596,11 @@ impl Layout {
             }
             let mut units = BTreeMap::new();
             for (id, number) in ids.iter().zip(&values) {
-                let key = self.key(id);
+                let (key, known) = (self.key(id), &self.data.rows);
                 for unit in [
-                    Some(("sample", key)),
-                    self.data.origins.get(key).map(|s| ("sample", s.as_str())),
-                    self.data.groups.get(key).map(|s| ("group", s.as_str())),
+                    Some(("sample", key.as_str())),
+                    known.sample(key).map(|sample| ("sample", sample)),
+                    known.group(key).map(|group| ("group", group)),
                     self.unit(key).map(|unit| ("unit", unit)),
                 ]
                 .into_iter()
@@ -820,26 +797,31 @@ impl Layout {
     }
 
     /// The metadata columns of the user that have a cell for each of these rows.
-    pub fn host_metadata<'a>(
-        &'a self,
-        sample_ids: &[SampleId],
-    ) -> BTreeMap<&'a str, Vec<&'a Value>> {
-        let of_rows = |column: &'a BTreeMap<String, Value>| {
-            let values = sample_ids.iter().map(|id| self.get(column, id));
-            values.collect::<Result<Vec<_>>>().ok()
-        };
+    pub fn host_metadata(&self, sample_ids: &[SampleId]) -> BTreeMap<&str, Column> {
         // The names of IO itself say nothing to an operator.
-        let metadata = self.data.metadata.iter();
-        let metadata =
-            metadata.filter(|(name, _)| !is_reserved(name) && self.is_given(name, sample_ids));
-        let metadata =
-            metadata.filter_map(|(name, column)| Some((name.as_str(), of_rows(column)?)));
-        metadata.collect()
+        let is_read = |name: &str| !is_reserved(name) && self.is_given(name, sample_ids);
+        let keys = || sample_ids.iter().map(move |id| self.key(id));
+        let mut read = BTreeMap::new();
+        let places = keys().map(|id| Some(self.data.rows.place(id)? as u32));
+        if let Some(places) = places.collect::<Option<Vec<_>>>() {
+            let columns = self.data.rows.columns().iter();
+            let columns = columns.map(|(name, cells)| (name.as_str(), cells));
+            let columns = columns.filter(|(name, _)| is_read(name));
+            read.extend(columns.map(|(name, cells)| (name, cells.at(&places))));
+        }
+        let given = self.data.metadata.keys().map(String::as_str);
+        for name in given.filter(|name| is_read(name)) {
+            let cells = keys().map(|id| self.data.cell(id, name));
+            if let Some(cells) = cells.collect::<Option<Vec<_>>>() {
+                read.insert(name, metadata_column(&cells));
+            }
+        }
+        read
     }
 
     /// Whether the user gave this column of [`NotGiven`] with every one of these rows.
     pub fn is_given(&self, column: &str, sample_ids: &[SampleId]) -> bool {
-        let rows = sample_ids.iter().map(|id| self.key(id));
+        let rows = sample_ids.iter().map(|id| self.key(id).as_str());
         self.data.not_given.has(column, rows)
     }
 
@@ -850,7 +832,7 @@ impl Layout {
             return None;
         }
         let names = sample_ids.iter();
-        let names = names.map(|id| Some(self.get(groups, id).ok()?.as_str()));
+        let names = names.map(|id| groups.text(self.data.rows.place(self.key(id))?));
         names
             .collect::<Option<Vec<_>>>()
             .filter(|names| !names.is_empty())
@@ -872,13 +854,17 @@ impl Layout {
             (Some(spec), _) => Some(self.codes(spec, rows, false)?),
             _ if self.group_names(&rows.sample_ids).is_none() => None,
             (None, Some(groups)) => Some(groups.to_vec()),
-            (None, None) if !self.data.unread_groups.is_empty() => {
-                let groups = self.data.unread_groups.values().map(String::as_str);
-                let ranks = dag_ml_core::group_ranks(groups);
-                let names = self.group_names(&rows.sample_ids);
-                names.map(|names| names.iter().map(|name| ranks[name]).collect())
-            }
-            (None, None) => self.codes(&RowOperand::Relations(true), rows, false).ok(),
+            (None, None) => match &self.data.unread_groups {
+                Some(groups) => {
+                    let ranks = word_ranks(groups);
+                    let rank = |id| {
+                        let place = self.data.rows.place(self.key(id))?;
+                        ranks.get(groups.rows()[place] as usize).copied()
+                    };
+                    rows.sample_ids.iter().map(rank).collect()
+                }
+                None => self.codes(&RowOperand::Relations(true), rows, false).ok(),
+            },
         };
         let own = groups.is_some() && decl.groups.is_none() && split_groups.is_none();
         let named = own || method.capabilities.contains(LABELLED_ROWS);
@@ -935,12 +921,10 @@ impl Layout {
         seed: u32,
     ) -> Result<Vec<usize>> {
         let labels = rows.sample_ids.iter().map(|id| {
-            let key = self.key(id);
-            let origin = self.data.origins.get(key);
-            let group = self.data.groups.get(key);
-            let origin = origin.map(|origin| ("sample", origin.as_str()));
-            let group = group.map(|group| ("group", group.as_str()));
-            let own = Some(("sample", key));
+            let (key, known) = (self.key(id), &self.data.rows);
+            let origin = known.sample(key).map(|origin| ("sample", origin));
+            let group = known.group(key).map(|group| ("group", group));
+            let own = Some(("sample", key.as_str()));
             let unit = self.unit(key).map(|unit| ("unit", unit));
             [own, origin, group, unit].into_iter().flatten().collect()
         });
@@ -952,6 +936,28 @@ impl Layout {
                 .collect::<Vec<_>>()
         });
         dag_ml_core::watching_rows(share, &Vec::from_iter(labels), classes.as_deref(), seed)
+    }
+
+    /// The rows of a domain for a fit on these samples.
+    fn target_domain(&self, name: &str, sample_ids: &[SampleId]) -> Result<NumericMatrix> {
+        let apart = self.data.references.get(name);
+        let apart = apart.ok_or_else(|| invalid("missing target domain"))?;
+        let table = self.paired.get(name);
+        match self.data.domains[name].mode {
+            DomainMode::Paired => {
+                let table = table.ok_or_else(|| invalid("paired feature mapping unavailable"))?;
+                let places = sample_ids.iter();
+                let places = places.map(|id| self.get(&table.places, id).copied());
+                Ok(pick_lines(&table.x, &places.collect::<Result<Vec<_>>>()?))
+            }
+            DomainMode::Partition => {
+                let table = table.ok_or_else(|| {
+                    invalid("the rows of `target_partition` do not pass a branch")
+                })?;
+                Ok(table.x.clone())
+            }
+            DomainMode::Independent => Ok(apart.x.clone()),
+        }
     }
 
     /// The caller has already restricted supervised rows to observed targets.
@@ -1134,46 +1140,9 @@ impl Layout {
                 method.method_id
             )));
         }
-        let target = decl
-            .target_domain
-            .as_ref()
-            .map(|name| -> Result<NumericMatrix> {
-                let domain = self
-                    .data
-                    .domains
-                    .get(name)
-                    .ok_or_else(|| invalid("missing target domain"))?;
-                let (values, n) = match domain.mode {
-                    DomainMode::Paired => {
-                        let table = self
-                            .paired
-                            .get(name)
-                            .ok_or_else(|| invalid("paired feature mapping unavailable"))?;
-                        let mut values = Vec::new();
-                        for id in &rows.sample_ids {
-                            values.extend_from_slice(self.get(table, id)?);
-                        }
-                        (values, rows.x.rows)
-                    }
-                    DomainMode::Partition => {
-                        let table = self.paired.get(name);
-                        let table = table.ok_or_else(|| {
-                            invalid("the rows of `target_partition` do not pass a branch")
-                        })?;
-                        (table.values().flatten().copied().collect(), table.len())
-                    }
-                    DomainMode::Independent => {
-                        let data = domain.rows.values().flatten().copied().collect();
-                        (data, domain.rows.len())
-                    }
-                };
-                Ok(NumericMatrix {
-                    cols: values.len() / n,
-                    rows: n,
-                    values: values.into(),
-                })
-            })
-            .transpose()?;
+        let target = decl.target_domain.as_ref();
+        let target = target.map(|name| self.target_domain(name, &rows.sample_ids));
+        let target = target.transpose()?;
         let draws = decl
             .draws
             .as_ref()
@@ -1264,7 +1233,23 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dag_ml_core::{ObservationId, SampleRelation, SampleRelationSet};
+    use dag_ml_data_crate::Codes;
     use serde_json::json;
+
+    fn relation(id: &str) -> SampleRelation {
+        SampleRelation::new(ObservationId::new(id).unwrap(), SampleId::new(id).unwrap())
+    }
+
+    fn layout(rows: &[SampleRelation]) -> Layout {
+        let mut data = MethodsDatasetOperands::default();
+        let records = rows.to_vec();
+        data.prepare(&SampleRelationSet { records }.into()).unwrap();
+        Layout {
+            data: Arc::new(data),
+            ..Layout::default()
+        }
+    }
 
     fn view(ids: &[&str]) -> NumericView {
         NumericView {
@@ -1315,14 +1300,13 @@ mod tests {
 
     #[test]
     fn inner_cv_is_built_by_dag_on_effective_physical_units() {
-        let mut layout = Layout::default();
-        let data = Arc::make_mut(&mut layout.data);
-        data.groups = BTreeMap::from([
-            ("a".into(), "lot1".into()),
-            ("b".into(), "lot1".into()),
-            ("c".into(), "lot2".into()),
-            ("d".into(), "lot2".into()),
-        ]);
+        let groups = [("a", "lot1"), ("b", "lot1"), ("c", "lot2"), ("d", "lot2")];
+        let mut layout = layout(&groups.map(|(id, group)| {
+            let group = dag_ml_core::GroupId::new(group).unwrap();
+            let mut row = relation(id);
+            row.group_id = Some(group);
+            row
+        }));
         let rows = view(&["c", "a", "b", "d", "generated"]);
         layout.append(&rows.sample_ids[4..], &rows.sample_ids[1..2]);
         let spec = serde_json::from_value(json!({"inner_cv":{"kind":"group_kfold","n_splits":2}}))
@@ -1399,12 +1383,77 @@ mod tests {
     fn reference_population_excludes_retained_rows_and_origin_aliases() {
         let mut data:MethodsDatasetOperands=serde_json::from_value(json!({"feature_ids":["b","a"],
             "domains":{"library":{"mode":"independent","feature_ids":["a","b"],"rows":{"r":[1,2]},"origins":{"r":"held_out"}}}})).unwrap();
-        data.population.insert("held_out".into());
-        let relations = dag_ml_core::SampleRelationSet { records: vec![] };
+        let relations = SampleRelationSet {
+            records: vec![relation("held_out")],
+        };
+        let relations = relations.into();
         assert!(data.prepare(&relations).is_err());
         data.domains.get_mut("library").unwrap().origins.clear();
         data.prepare(&relations).unwrap();
-        assert_eq!(data.domains["library"].rows["r"], [2., 1.]);
+        let rows = &data.references["library"];
+        assert_eq!(rows.x.values[rows.places["r"] * 2..], [2., 1.]);
         assert!(contiguous(&[1, 2, 1]).is_err());
+    }
+
+    /// A step removed `b`, and `a+` is a copy of `a`.
+    #[test]
+    fn the_host_reads_the_cells_of_the_rows_that_a_fit_still_has() {
+        let rows = [("a", "1"), ("b", "2"), ("c", "2")].map(|(id, lot)| {
+            let mut row = relation(id);
+            let cells = [("lot", json!(lot)), ("origin_id", json!(id))];
+            let cells = cells.map(|(name, cell)| (name.to_owned(), cell));
+            row.metadata = BTreeMap::from(cells);
+            row
+        });
+        let mut layout = layout(&rows);
+        let fit = view(&["c", "a", "a+"]);
+        layout.append(&fit.sample_ids[2..], &fit.sample_ids[1..2]);
+        let data = Arc::make_mut(&mut layout.data);
+        let ages = [("a", json!(3)), ("c", json!(1.5))];
+        let ages = ages.map(|(id, age)| (id.to_owned(), age));
+        data.metadata.insert("age".into(), ages.into());
+        // No cell of the user for a row of this fit.
+        let short = [("b".to_owned(), json!(0))];
+        data.metadata.insert("short".into(), short.into());
+        let given = layout.host_metadata(&fit.sample_ids);
+        let given = given.iter().map(|(name, cells)| {
+            let cells = cells.cells().map(|cell| cell.json());
+            (*name, cells.collect::<Vec<_>>())
+        });
+        let expected = [
+            ("age", vec![json!(1.5), json!(3), json!(3)]),
+            ("lot", vec![json!("2"), json!("1"), json!("1")]),
+        ];
+        assert_eq!(Vec::from_iter(given), expected);
+        // Each row is its own sample, so no group is known, until the folds leave some unread.
+        assert!(layout.group_names(&fit.sample_ids).is_none());
+        let data = Arc::make_mut(&mut layout.data);
+        data.unread_groups = Some(Codes::of([Some("g2"), Some("g9"), Some("g1")]));
+        let names = layout.group_names(&fit.sample_ids).unwrap();
+        assert_eq!(names, ["g1", "g2", "g2"]);
+    }
+
+    #[test]
+    fn the_rows_of_a_domain_are_not_copied_for_a_fit_in_their_order() {
+        let mut data: MethodsDatasetOperands = serde_json::from_value(json!({
+            "domains": {
+                "other": {"mode": "paired", "feature_ids": ["x"], "rows": {"a": [1], "b": [2]}},
+                "apart": {"mode": "partition", "feature_ids": ["x"], "rows": {"t": [3]}},
+            }
+        }))
+        .unwrap();
+        let records = ["a", "b"].map(relation).to_vec();
+        data.prepare(&SampleRelationSet { records }.into()).unwrap();
+        let data = Arc::new(data);
+        let layout = Layout::raw(data.clone(), &view(&["a", "b"])).unwrap();
+        let rows = |domain: &str, ids: &[&str]| {
+            let rows = layout.target_domain(domain, &view(ids).sample_ids);
+            rows.unwrap().values
+        };
+        let own = |domain: &str| data.references[domain].x.values.as_ptr();
+        assert_eq!(rows("other", &["a", "b"]).as_ptr(), own("other"));
+        assert_eq!(rows("other", &["b", "a"])[..], [2., 1.]);
+        assert_eq!(rows("apart", &["a"]).as_ptr(), own("apart"));
+        assert_eq!(rows("apart", &["a"])[..], [3.]);
     }
 }

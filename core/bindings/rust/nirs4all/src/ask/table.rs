@@ -15,7 +15,7 @@ use super::select::{failure, Place, Selected};
 use super::ScoreName;
 
 /// The fields that every model has, as columns and as filters.
-const FIELDS: [&str; 33] = [
+const FIELDS: [&str; 29] = [
     "id",
     "name",
     "operator",
@@ -30,7 +30,6 @@ const FIELDS: [&str; 33] = [
     "run",
     "recipe_id",
     "task",
-    "metric",
     "role",
     "input_of",
     "refitted",
@@ -46,9 +45,6 @@ const FIELDS: [&str; 33] = [
     "variant",
     "node",
     "rank",
-    "ranked_by",
-    "rank_score",
-    "rank_count",
 ];
 
 /// A column of the table of models, which is also a filter.
@@ -152,7 +148,6 @@ impl Field {
             "run" => json!(store.run.id),
             "recipe_id" => json!(model.recipe_id),
             "task" => json!(store.run.task),
-            "metric" => json!(selected.usual_score(place).metric.to_string()),
             "role" => json!(model.role),
             "input_of" => {
                 let readers = readers_of(selected, place);
@@ -203,19 +198,10 @@ impl Field {
             }
             "variant" => json!(model.variant),
             "node" => json!(model.node),
-            _ => {
-                let ranking = selected.ranking.as_ref();
-                let found = ranking.and_then(|ranking| ranking.find(place));
-                let Some((group, Some(line))) = found else {
-                    return Value::Null;
-                };
-                match name {
-                    "ranked_by" => json!(group.score.to_string()),
-                    "rank_score" => json!(line.value),
-                    "rank_count" => json!(line.count),
-                    _ => json!(ranking.and_then(|ranking| ranking.rank(place))),
-                }
-            }
+            _ => json!(selected
+                .ranking
+                .as_ref()
+                .and_then(|ranking| ranking.rank(place))),
         }
     }
 
@@ -466,8 +452,7 @@ pub fn unit_name(unit: Unit) -> &'static str {
 pub fn notes_on(selected: &Selected, partitions: &BTreeSet<Partition>) -> Vec<String> {
     let mut notes = selected.notes.clone();
     for store in selected.stores() {
-        let store = &selected.results.stores[store];
-        for (partition, text) in not_independent(store, &selected.scoring.scans(store)) {
+        for (partition, text) in not_independent(&selected.results.stores[store]) {
             if partitions.contains(&partition) && !notes.contains(&text) {
                 notes.push(text);
             }
@@ -624,8 +609,7 @@ pub fn ranking_record(selected: &Selected, ranking: &Ranking) -> Value {
         });
         json!({
             "each": group.each.iter().cloned().collect::<serde_json::Map<_, _>>(),
-            "score": group.score.to_string(), "unit": group.unit.map(unit_name),
-            "descending": group.descending,
+            "score": group.score.to_string(), "descending": group.descending,
             "common_rows": common, "ranked": ranked.collect::<Vec<_>>(),
             "excluded": excluded.collect::<Vec<_>>(),
         })

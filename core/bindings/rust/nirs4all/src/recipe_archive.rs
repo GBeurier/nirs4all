@@ -1,39 +1,41 @@
-//! The `.n4a` of a model of a DSL recipe: written from the record of its run without the samples
-//! that trained it, read back as a record that predicts, and trained again on new data.
-use std::borrow::Cow;
+//! The `.n4a` of a model of a DSL recipe: written from its run without the samples that trained it,
+//! read back as a model that predicts, and trained again on new data.
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use super::*;
 use crate::methods_contracts::READ_SOURCES;
-use crate::n4a::N4aMemberBytes;
-use crate::native_pipeline_contract::validate_pipeline;
+use crate::n4a::{open_owned_n4a_bytes, N4aMemberBytes};
 use crate::pipeline_workflow::dsl_pipeline::{
     fit_dsl_pipeline, DslFit, CLASS_VALUES, LEARNED_TASK,
 };
 use crate::pipeline_workflow::dsl_repetitions::sources_before;
 use crate::pipeline_workflow::dsl_rows::{recipe_for_rows, EXCLUDED_ROWS};
 use crate::pipeline_workflow::dsl_unscored::OUTPUTS;
-use crate::pipeline_workflow::{recipe_of_file, run, tell};
-use crate::run_states::stored_record;
+use crate::pipeline_workflow::{recipe_of_file, run, tell, IDENTITY, PARENT};
+use crate::request::Request;
 use crate::run_store::{RANDOM_STATE, TRANSFER_CHOICE};
+use crate::trained::{Fitted, Trained};
 use dag_ml_core::{
     DslExcludeStep, DslTrainingRecipe, ExecutionPlan, GraphSpec, HostRecord,
     InitialFullRefitPackage, NodeKind, SampleId, StateBytes, DSL_TRAINING_RECIPE_SCHEMA,
 };
-use nirs4all_io_core::public_dataset::UNNAMED_TARGETS;
+use nirs4all_io_core::dataset::{Dataset, Source};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 fn untrained(error: impl std::fmt::Display) -> NativeActionError {
     NativeActionError::Producer(NativePipelineProducerError::Training(error.to_string()))
 }
 
 /// What the campaign keeps in a file: what a prediction or a new training reads. The other entries
-/// name the samples of the training, or are digests of their values.
+/// name the samples of the training.
 const KEPT_METADATA: &[&str] = &[
     CLASS_VALUES,
     "native_pipeline_target_names",
     "raw_source_schema",
+    IDENTITY,
+    PARENT,
     UNNAMED_TARGETS,
     LEARNED_TASK,
     CUT_POINTS,
@@ -133,16 +135,15 @@ pub(crate) fn unscored_archive(
 
 /// The archive of the model of a run: its recipe, its fitted states, its outputs and its scores. It
 /// names no sample of the training and has none of their values.
-pub fn recipe_archive(record: &Value, budget: N4aMemoryBudget) -> ActionResult<OwnedN4a> {
-    let unscored = crate::pipeline_workflow::dsl_unscored::archive_of(record);
-    if let Some(bytes) = unscored.map_err(untrained)? {
-        return Ok(crate::n4a::open_owned_n4a_bytes(bytes.into(), budget)?);
+pub fn recipe_archive(model: &Trained, budget: N4aMemoryBudget) -> ActionResult<OwnedN4a> {
+    if let Some(Fitted::File(file)) = &model.fitted {
+        return Ok(open_owned_n4a_bytes(file.to_vec().into(), budget)?);
     }
-    let package = validate_pipeline(record).map_err(untrained)?;
+    let package = model.package().map_err(untrained)?;
     let plan = &package.effective_plan;
     let trained = plan.fold_set.as_ref();
     let trained = trained.map_or(&[][..], |folds| &folds.sample_ids);
-    let (recipe, notes) = recipe_for_file(&record["config"]["pipeline"], plan, trained)?;
+    let (recipe, notes) = recipe_for_file(&model.config["pipeline"], plan, trained)?;
     let package = package.without_samples(HostRecord {
         metadata_keys: KEPT_METADATA,
         recipe: Some((&recipe, &notes)),
@@ -192,14 +193,21 @@ pub(crate) fn attachment(id: &str, schema: &str, paths: Vec<String>, sha256: &st
     }
 }
 
-/// The record of the model of this archive, for the functions that predict, explain and train
-/// with the model of a run.
-pub fn recipe_record<C: N4aMemberBytes>(container: &C) -> ActionResult<Value> {
+/// The model of this archive, for the functions that predict, explain and train with the model of a
+/// run.
+pub fn recipe_record<C: N4aMemberBytes>(container: &C) -> ActionResult<Trained> {
     let stored = read_stored_training(container, container.metadata().memory_budget())?;
-    let package = stored.fit.scored()?;
-    let (_, source_id) = stored.recipe.bindings(&package.template.campaign)?;
-    let config = stored.recipe.config(&package.template.campaign, source_id);
-    Ok(stored_record(config, package))
+    let campaign = &stored.fit.scored()?.template.campaign;
+    let (_, source_id) = stored.recipe.bindings(campaign)?;
+    let config = Arc::new(stored.recipe.config(campaign, source_id));
+    let StoredFit::Scored(package) = stored.fit else {
+        unreachable!("a fit without folds is refused above")
+    };
+    Ok(Trained {
+        config,
+        outcome: None,
+        fitted: Some(Fitted::Package(Arc::new(*package))),
+    })
 }
 
 /// The pipeline of the winner, with its model or `new_model`.
@@ -287,43 +295,61 @@ fn kept_states(stored: &StoredTraining, graph: &GraphSpec) -> Result<UnscoredRet
 }
 
 /// The new rows with the sources of the model, by name and in its order.
-fn trained_sources<'a>(
+fn trained_sources(
     stored: &StoredTraining,
-    value: &'a Value,
-) -> Result<Cow<'a, Value>, String> {
+    given: &CheckedDataset,
+) -> Result<CheckedDataset, String> {
     let config = stored.config();
     let Some(trained) = config["sources"].as_array() else {
-        return Ok(Cow::Borrowed(value));
+        return Ok(given.clone());
     };
-    let given = value["dataset"]["sources"].as_array();
-    let given = given.ok_or("the dataset has no source")?;
-    let names = |sources: &[Value]| Vec::from_iter(sources.iter().map(|s| s["name"].clone()));
     let wanted = match sources_before(&config) {
-        Some(names) => names.into_iter().map(Value::from).collect(),
-        None if config["repetitions"].is_null() => names(trained),
-        None if !stored.source_id.is_empty() || given.len() == 1 => {
-            return Ok(Cow::Borrowed(value));
+        Some(names) => names,
+        None if config["repetitions"].is_null() => {
+            let names = trained.iter().filter_map(|one| one["name"].as_str());
+            names.map(str::to_owned).collect()
+        }
+        None if !stored.source_id.is_empty() || given.sources.len() == 1 => {
+            return Ok(given.clone());
         }
         None => {
             return Err(format!(
                 "the model reads the repetitions of 1 source, and the dataset has {}: give the same source",
-                given.len()
+                given.sources.len()
             ));
         }
     };
-    if names(given) == wanted {
-        return Ok(Cow::Borrowed(value));
+    let as_trained = |sources: &[Source]| {
+        let names = sources.iter().map(|source| &*source.name);
+        names.eq(wanted.iter().map(String::as_str))
+    };
+    if as_trained(&given.sources) {
+        return Ok(given.clone());
     }
-    let kept = wanted.into_iter().map(|name| {
-        let source = given.iter().find(|source| source["name"] == name);
-        source.cloned().ok_or_else(|| {
-            format!("the model reads the source {name}, and the dataset has none with this name")
-        })
-    });
-    let kept = kept.collect::<Result<Vec<_>, _>>()?;
-    let mut value = value.clone();
-    value["dataset"]["sources"] = json!(kept);
-    Ok(Cow::Owned(value))
+    let kept = |sources: &[Source]| {
+        let kept = wanted.iter().map(|name| {
+            let source = sources.iter().find(|source| *source.name == **name);
+            source.cloned().ok_or_else(|| {
+                format!(
+                    "the model reads the source {name:?}, and the dataset has none with this name"
+                )
+            })
+        });
+        kept.collect::<Result<Vec<_>, _>>()
+    };
+    let same = |sources: &[Source]| {
+        let names = |sources: &[Source]| Vec::from_iter(sources.iter().map(|one| one.name.clone()));
+        names(sources) == names(&given.sources)
+    };
+    let mut rows = Dataset::clone(given);
+    // The rows apart have the same sources, or those of another instrument.
+    for domain in rows.domains.values_mut() {
+        if same(&domain.sources) {
+            domain.sources = kept(&domain.sources)?;
+        }
+    }
+    rows.sources = kept(&given.sources)?;
+    given.changed(rows)
 }
 
 /// Fit the pipeline of the winner once on every new row, without folds and scores. `rows`
@@ -331,7 +357,7 @@ fn trained_sources<'a>(
 fn refit(
     stored: &StoredTraining,
     recipe: &Value,
-    rows: &Value,
+    rows: &CheckedDataset,
     request: &NativeRetrainRequest<'_>,
 ) -> ActionResult<NativeRetrained> {
     let new_model = match &request.mode {
@@ -345,12 +371,12 @@ fn refit(
         true => kept_states(stored, graph),
         false => Ok(UnscoredRetrain::default()),
     };
-    let mut record = json!({"dataset": rows, "pipeline": recipe});
+    let mut fields = Map::from_iter([("pipeline".to_owned(), recipe)]);
     if let Some(names) = stored.fit.plan().campaign.metadata.get(OUTPUTS) {
-        record["prediction_names"] = names.clone();
+        fields.insert("prediction_names".into(), names.clone());
     }
     let fit = fit_dsl_pipeline(
-        &record,
+        &Request::on(fields, rows),
         &stored.source_id,
         request.runtime.library,
         request.run_id,
@@ -387,9 +413,8 @@ pub(super) fn retrain(
     request: NativeRetrainRequest<'_>,
 ) -> ActionResult<NativeRetrained> {
     let recipe = &stored.recipe.0;
-    let value = decode_record(request.record, request.memory_budget)?;
-    normalized_record(&value)?;
-    let rows = trained_sources(stored, &value).map_err(NativeActionError::Record)?;
+    let given = request.record;
+    let rows = trained_sources(stored, given).map_err(NativeActionError::Record)?;
     let graph = &stored.fit.plan().graph_plan.graph;
     crate::n4a_owner_native::keep_trained(graph, &stored.fit.states());
     configure_attested_methods_runtime(request.runtime.library, request.runtime.expected_sha256)?;
@@ -402,9 +427,10 @@ pub(super) fn retrain(
     }
     let recipe = seeded(recipe, request.random_state).map_err(untrained)?;
     let campaign = &stored.fit.plan().campaign;
-    let (recipe, told) = recipe_of_file(campaign, &recipe, &value, &rows).map_err(untrained)?;
+    let (recipe, told) = recipe_of_file(campaign, &recipe, given, &rows).map_err(untrained)?;
+    let fields = Map::from_iter([("pipeline".to_owned(), recipe)]);
     let mut run = run(
-        &json!({"dataset": rows, "pipeline": recipe}),
+        &Request::on(fields, &rows),
         &stored.source_id,
         request.runtime.library,
         request.run_id,
@@ -412,8 +438,8 @@ pub(super) fn retrain(
     .map_err(untrained)?;
     tell(&mut run, told);
     if let Some(node) = &stored.inner_output {
-        let inner = crate::run_output::with_output(&run.record, node.as_str());
-        run.record = inner.map_err(untrained)?;
+        let model = &mut run.runs[0].models[0];
+        *model = model.with_output(node).map_err(untrained)?;
     }
     let warnings = run.stores.iter().flat_map(|store| &store.run.warnings);
     Ok(NativeRetrained {

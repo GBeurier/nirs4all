@@ -11,15 +11,17 @@ use n4m::explain::{
     ShapOptions, AFFINE_TOLERANCE,
 };
 use n4m::{Context, Matrix, MatrixRef};
-use nirs4all_io_core::public_dataset as io;
+use nirs4all_io_core::dataset::SourceSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::dsl_sources::{Columns, NewRows};
+use super::dsl_sources::{column, Columns, NewRows};
 use super::{read_rows, FittedPipeline};
 use crate::charts::explanation;
 use crate::methods::host::{host_session, HostAction, HostCall, HostRows, HostTask};
 use crate::methods::{n4m_controller_id, N4mRole};
+use crate::request::Request;
+use crate::trained::Trained;
 
 /// Methods enumerates every coalition of at most this many groups.
 const EXACT_GROUPS: usize = 16;
@@ -169,21 +171,17 @@ impl Model<'_> {
     fn masked(&mut self, x: NumericMatrix, row: &Mask) -> Result<Predicted, String> {
         let count = x.rows;
         let repeat = |value: &String| vec![value.clone(); count];
-        let metadata = row
-            .metadata
-            .iter()
-            .map(|(name, cell)| (name.clone(), Value::Array(vec![cell.clone(); count])));
+        let metadata = row.metadata.iter().map(|(name, cell)| {
+            let cells = column(std::slice::from_ref(cell))?;
+            Ok((name.clone(), cells.at(&vec![0; count])))
+        });
         let masks = NewRows {
             sample_ids: (0..count).map(|row| format!("explain:{row}")).collect(),
             numbered_rows: row.numbered_rows,
             units: row.unit.as_ref().map(repeat),
             groups: row.group.as_ref().map(repeat),
-            x,
-            metadata: if row.metadata.is_empty() {
-                Value::Null
-            } else {
-                Value::Object(metadata.collect())
-            },
+            matrix: x,
+            metadata: metadata.collect::<Result<_, String>>()?,
             warnings: Vec::new(),
             columns: Columns::default(),
         };
@@ -191,7 +189,7 @@ impl Model<'_> {
     }
 
     fn predict(&mut self, rows: NewRows, masked: Option<&str>) -> Result<Predicted, String> {
-        let count = rows.x.rows;
+        let count = rows.matrix.rows;
         let places = rows
             .sample_ids
             .iter()
@@ -452,11 +450,17 @@ fn refusal(message: String) -> n4m::Error {
 #[cfg(target_arch = "wasm32")]
 use std::convert::{identity as native, identity as refusal};
 
-/// Explain rows with a stored model: `model` and the rows as `predict` takes
-/// them, and `options`. The answer is a `nirs4all.explanation.v1` record.
-pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
-    let mut options = record.get("options").cloned().unwrap_or(json!({}));
-    let given = &record["options"];
+/// Explain rows with a stored model: the rows as `predict` takes them, and `options`. The answer is a
+/// `nirs4all.explanation.v1` record.
+pub fn explain(
+    trained: &Trained,
+    request: &Request,
+    library: &Path,
+    run_id: &str,
+) -> Result<Value, String> {
+    let fields = &request.fields;
+    let mut options = fields.get("options").cloned().unwrap_or(json!({}));
+    let given = &fields["options"];
     let engine = given["engine"].as_str().unwrap_or("n4m");
     let package = engine != "n4m";
     let method = given["method"].as_str().unwrap_or("auto");
@@ -506,16 +510,17 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
             _ => return Err("engine='shap' takes permutation, kernel or exact. The default engine has `linear`.".into()),
         };
     }
-    let sources = record["model"]["config"]["sources"]
+    let sources = trained.config["sources"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
-    if let Some(table) = sources.iter().find(|one| io::is_table(one)) {
+    let has_words = |one: &&Value| SourceSchema::deserialize(*one).is_ok_and(|one| one.words);
+    if let Some(table) = sources.iter().find(has_words) {
         return Err(format!(
             "an explanation changes numbers, and the source {} has words or empty cells; give the model a table of numbers to explain it",
             table["name"]
         ));
     }
-    let pipeline = FittedPipeline::open(&record["model"], library, run_id)?;
+    let pipeline = FittedPipeline::open(trained, library, run_id)?;
     let package = pipeline.package();
     let joins = package
         .effective_plan
@@ -523,7 +528,8 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
     if joins.map_err(|error| error.to_string())? {
         return Err("an explanation changes the columns of one row, and the final model of this stack reads one prediction of each source for all the rows of a sample: explain a base model of the stack, which reads one row alone".into());
     }
-    let rows = read_rows(record, "explain", &["options"], None)?;
+    let dataset = request.datasets.given(&fields["dataset"])?;
+    let rows = read_rows(trained, fields, dataset, "explain", &["options"], None)?;
     let external = options.engine.as_deref().filter(|name| *name != "n4m");
     if let Some(engine) = external {
         if rows.columns.starts.len() > 1 {
@@ -541,11 +547,11 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
             .iter()
             .any(|node| node.metadata.contains_key("dsl_branch_view_plan"));
     let mut model = Model { pipeline, run_id };
-    let columns = rows.x.cols;
+    let columns = rows.matrix.cols;
     if columns == 0 {
         return Err("give at least one row to explain, and as many columns in every row".into());
     }
-    let x = rows.x.values.chunks(columns).collect::<Vec<_>>();
+    let x = rows.matrix.values.chunks(columns).collect::<Vec<_>>();
     let mut warnings = rows.warnings.clone();
     let explained = checked_rows("sample_indices", options.sample_indices.as_ref(), x.len())?;
     let population = checked_rows(
@@ -585,7 +591,7 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
             &explained,
             sources,
         )?;
-        profile["model_name"] = json!(crate::run_output::model_name(&record["model"]));
+        profile["model_name"] = json!(trained.name());
         draw(&mut profile, figures)?;
         return Ok(profile);
     }
@@ -610,16 +616,14 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
     let row_of = |part: &[usize]| {
         let at = part[0];
         let value = |column: &Option<Vec<String>>| Some(column.as_ref()?[at].clone());
-        let metadata = rows.metadata.as_object().filter(|_| by_row);
+        let metadata = rows.metadata.iter().filter(|_| by_row);
         Mask {
             numbered_rows: !named || rows.numbered_rows,
             sample_id: named.then(|| rows.sample_ids[at].clone()),
             unit: value(&rows.units).filter(|_| named),
             group: value(&rows.groups).filter(|_| named),
             metadata: metadata
-                .into_iter()
-                .flatten()
-                .map(|(name, cells)| (name.clone(), cells[at].clone()))
+                .map(|(name, cells)| (name.clone(), cells.cell(at).json()))
                 .collect(),
         }
     };
@@ -835,7 +839,7 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
         .collect::<Vec<_>>();
     let mut record = json!({
         "schema": "nirs4all.explanation.v1",
-        "model_name": crate::run_output::model_name(&record["model"]),
+        "model_name": trained.name(),
         "kind": kind,
         "engine": engine,
         "exactness": if exact { "exact" } else if external == Some("lime") { "surrogate" } else { "sampled" },
@@ -1074,13 +1078,14 @@ fn kind(method: ShapMethod) -> &'static str {
 
 /// A batch requested by a host explainer.
 pub(super) fn predict_masks(
-    record: &Value,
+    model: &Trained,
+    request: &Value,
     x: NumericMatrix,
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
-    let row = Mask::deserialize(&record["mask"]).map_err(|e| e.to_string())?;
-    let pipeline = FittedPipeline::open(&record["model"], library, run_id)?;
+    let row = Mask::deserialize(&request["mask"]).map_err(|e| e.to_string())?;
+    let pipeline = FittedPipeline::open(model, library, run_id)?;
     let predicted = Model { pipeline, run_id }.masked(x, &row)?;
     Ok(json!({"values": predicted.values.data}))
 }
@@ -1231,7 +1236,7 @@ fn importance(
     use dag_ml_core::NodeKind;
     use n4m::roles::{Estimator, FitInputs, RolePipeline};
 
-    let ids = crate::methods_library::matrix_sample_ids(rows.sample_ids, rows.x.rows)
+    let ids = crate::methods_library::matrix_sample_ids(rows.sample_ids, rows.matrix.rows)
         .map_err(|error| error.to_string())?;
     let plan = &package.effective_plan.graph_plan;
     let nodes = &plan.graph.nodes;
@@ -1311,11 +1316,15 @@ fn importance(
         .collect::<Vec<_>>();
     let mut pipeline = RolePipeline::new(context, &steps).map_err(native)?;
     pipeline.import_states(context, &states).map_err(native)?;
-    let x = rows.x.values.chunks(rows.x.cols).collect::<Vec<_>>();
+    let x = rows
+        .matrix
+        .values
+        .chunks(rows.matrix.cols)
+        .collect::<Vec<_>>();
     let selected = || Matrix {
         data: explained.iter().flat_map(|&i| x[i]).copied().collect(),
         rows: explained.len(),
-        cols: rows.x.cols,
+        cols: rows.matrix.cols,
     };
     let mut warnings = rows.warnings;
     let kind = match options.method {
@@ -1337,10 +1346,10 @@ fn importance(
         let (coef, offsets) = pipeline
             .input_affine_coefficients(context)
             .map_err(|error| format!("`{method}` has no raw coefficients: {}", native(error)))?;
-        if coef.rows != rows.x.cols {
+        if coef.rows != rows.matrix.cols {
             return Err(format!(
                 "The model needs {} columns, and the data has {}.",
-                coef.rows, rows.x.cols
+                coef.rows, rows.matrix.cols
             ));
         }
         settings["intercept"] = json!(origin + scale * offsets[output]);
@@ -1382,7 +1391,7 @@ fn importance(
         }
     }
     let columns = values.len();
-    let measured = raw || aligned && columns == rows.x.cols;
+    let measured = raw || aligned && columns == rows.matrix.cols;
     let labels_x = if measured {
         &rows.columns
     } else {

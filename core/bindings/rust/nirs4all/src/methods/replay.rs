@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::methods::{
-    methods_native_controller_ids, register_host_feature_store, FeatureStore,
+    methods_native_controller_ids, pick_lines, register_host_feature_store, FeatureStore,
     MethodsDatasetOperands, MethodsOperandBindings, MethodsRuntime, NotGiven, SourceColumns,
     SourceForm, METHODS_FEATURE_JOIN_CONTROLLER, METHODS_RESIDUAL_FUSION_CONTROLLER,
     N4M_TAG_CONTROLLERS, N4M_TARGET_CONTROLLER,
@@ -17,12 +17,13 @@ use dag_ml_core::replay::{
     OpenPredictor, PredictorAnswer, PredictorBatch, TrainingReplayOutcome, TrainingReplayRequest,
 };
 use dag_ml_core::runtime::{
-    DataMaterializationRequest, DataViewRequest, NumericMatrix, NumericView, NumericViewData,
-    NumericViewRequest, RuntimeControllerRegistry, RuntimeDataProvider,
+    DataMaterializationRequest, DataViewRequest, NumericView, NumericViewData, NumericViewRequest,
+    RuntimeControllerRegistry, RuntimeDataProvider,
 };
 use dag_ml_core::training::{LoadedPredictor, PortablePredictorPackage};
 use dag_ml_core::{
-    ControllerId, DagMlError, FoldId, HandleRef, Phase, Result, RunId, SampleId, SampleRelationSet, Shared,
+    ControllerId, DagMlError, FoldId, HandleRef, Phase, Result, RunId, SampleId, SampleRelationSet,
+    Shared,
 };
 
 /// The package of Methods that is opened once and answers for any number of
@@ -181,6 +182,7 @@ impl MethodsPredictor {
     ) -> Result<T> {
         // The bindings of one recipe share one source, thus the same relations.
         let rows = cohort.envelopes.values().filter_map(new_relations);
+        let rows = rows.map(|rows| &**rows);
         self.store.bind_rows(&rows.collect::<Vec<_>>())?;
         let numbered = cohort.numbered_rows;
         if self.labelled || numbered || !self.sources.is_empty() {
@@ -203,11 +205,12 @@ impl MethodsPredictor {
 }
 
 /// The relations of the rows that an envelope brings to a prediction.
-pub(crate) fn new_relations(envelope: &ExternalDataPlanEnvelope) -> Option<&SampleRelationSet> {
+pub(crate) fn new_relations(
+    envelope: &ExternalDataPlanEnvelope,
+) -> Option<&Shared<SampleRelationSet>> {
     let new = envelope.predict_cohort.as_ref();
     let new = new.map(|new| &new.relations);
     new.or(envelope.coordinator_relations.as_ref())
-        .map(|new| &**new)
 }
 
 /// Whether a prediction of this graph reads the groups or the metadata of its rows.
@@ -424,20 +427,8 @@ impl RuntimeDataProvider for MethodsPortableReplayProvider {
         let (sample_ids, x) = match positions {
             None => (dataset.sample_ids.clone(), dataset.x.clone()),
             Some(positions) => {
-                let cols = dataset.x.cols;
-                let rows = positions.iter();
-                let values = rows.clone().flat_map(|row| {
-                    dataset.x.values[row * cols..(row + 1) * cols]
-                        .iter()
-                        .copied()
-                });
-                let x = NumericMatrix {
-                    values: values.collect(),
-                    rows: positions.len(),
-                    cols,
-                };
-                let sample_ids = rows.map(|row| dataset.sample_ids[*row].clone());
-                (sample_ids.collect(), x)
+                let sample_ids = positions.iter().map(|row| dataset.sample_ids[*row].clone());
+                (sample_ids.collect(), pick_lines(&dataset.x, &positions))
             }
         };
         Ok(NumericViewData {
@@ -457,7 +448,7 @@ impl RuntimeDataProvider for MethodsPortableReplayProvider {
 mod cohort_identity_tests {
     use super::*;
     use dag_ml_core::data::{DataBinding, DataRequestPartition, DataViewPolicy};
-    use dag_ml_core::runtime::DataProviderViewSpec;
+    use dag_ml_core::runtime::{DataProviderViewSpec, NumericMatrix};
     use dag_ml_core::{NodeId, ObservationId, SampleRelation, SampleRelationSet};
 
     fn fixture() -> (MethodsPortableReplayProvider, NumericViewRequest) {

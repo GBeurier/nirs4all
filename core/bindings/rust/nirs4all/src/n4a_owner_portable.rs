@@ -10,19 +10,21 @@
 //! closed WASM profile is added only by the `*_portable` entrypoints below.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::methods_contracts::TrainingFacts;
 use dag_ml_core::artifact_facets::*;
 use dag_ml_core::{
     numeric_predict_feature_content_fingerprint, ArtifactLoadMode, ExecutionPlan,
-    ExternalDataPlanEnvelope, InitialFullRefitPackage, NodeId, NumericMatrix, NumericView, Phase,
+    ExternalDataPlanEnvelope, InitialFullRefitPackage, NodeId, NumericView, Phase,
     PortablePredictorPackage, PredictCohortConstructionRequest, PredictCohortRole,
-    RefitArtifactRecord, SampleId, SampleRelationSet, Shared, SplitFoldIndices, StateBytes,
-    TrainingReplayRequest, TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
+    RefitArtifactRecord, StateBytes, TrainingReplayRequest, TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
 };
-use nirs4all_io_core::{canonical_json::parse_json_value, public_dataset as io};
-use nirs4all_io_dagml::{methods_pls_predict_cohort, DatasetPackage, PackageProvider};
+use dag_ml_data_crate::REPRESENTATION_TABULAR_NUMERIC;
+use nirs4all_io_core::canonical_json::parse_json_value;
+use nirs4all_io_core::dataset::{
+    matrix_of, CheckedDataset, Dataset, SourceSchema, CONTENT_PROFILE,
+};
 use serde_json::{json, Value};
 
 use crate::archive_codec::sha256;
@@ -34,12 +36,18 @@ use crate::native_pipeline_contract::validate_package;
 // File-relative path: this helper follows the module into every crate mounting it.
 #[path = "io_package_provider.rs"]
 pub mod io_package_provider;
-use io_package_provider::DatasetPackageMethodsProvider;
+use io_package_provider::{described, names_of, numeric, relations_of, sources_of, RunProvider};
 #[path = "stored_recipe.rs"]
 mod stored_recipe;
-use crate::pipeline_workflow::dsl_series::{has_series, tables};
-use crate::pipeline_workflow::dsl_sources::{as_read, with_training_bands};
+use crate::pipeline_workflow::dsl_series::has_series;
+use crate::pipeline_workflow::dsl_sources::{as_read, with_training_bands, AsRead};
 pub(crate) use stored_recipe::{StoredRecipe, RECIPE_MEMBER};
+
+/// The owner of a dataset in the links of a file, and the written form that it reads.
+const DATASETS: FacetDatasetContract<'static> = FacetDatasetContract {
+    owner: "nirs4all-io",
+    content_types: &[("nirs4all.dataset.v4", 4)],
+};
 
 /// Outputs of a model whose response columns are not what it predicts.
 pub(crate) const PREDICTION_NAMES_METADATA: &str = "native_pipeline_prediction_names";
@@ -134,7 +142,7 @@ pub(crate) type ActionResult<T> = Result<T, NativeActionError>;
 #[derive(Clone, Copy)]
 pub(crate) struct ActionInput<'a> {
     pub(crate) entrypoint: &'a str,
-    /// The new rows, as the JSON of an IO record.
+    /// The new rows, as the JSON of a dataset.
     pub(crate) record: &'a [u8],
     pub(crate) source_id: &'a str,
     pub(crate) partition: &'a str,
@@ -189,68 +197,53 @@ fn scan_owner_json(
     }
 }
 
-pub(crate) fn decode_record(bytes: &[u8], budget: N4aMemoryBudget) -> ActionResult<Value> {
+/// The dataset that these bytes write.
+pub(crate) fn decode_record(bytes: &[u8], budget: N4aMemoryBudget) -> ActionResult<CheckedDataset> {
     scan_owner_json(bytes, budget, NativeActionError::Record)?;
-    // The sole dataset decoder is IO. The scanner creates no dataset Value.
     let text = std::str::from_utf8(bytes).map_err(|e| NativeActionError::Record(e.to_string()))?;
-    parse_json_value(text).map_err(|e| NativeActionError::Record(e.to_string()))
+    let record = parse_json_value(text).map_err(|e| NativeActionError::Record(e.to_string()))?;
+    let read = Dataset::from_record(&record).and_then(|built| built.dataset.check());
+    read.map_err(NativeActionError::Record)
 }
 
-pub(crate) fn normalized_record(value: &Value) -> ActionResult<Value> {
-    let normalized = io::normalize_dataset(value).map_err(NativeActionError::Record)?;
-    let schema = normalized["schema"].as_str().unwrap_or("");
-    let version = normalized["schema_version"].as_u64().unwrap_or(0);
-    if !io::PUBLIC_RECORD_CONTENT_TYPES
-        .iter()
-        .any(|(id, v)| *id == schema && u64::from(*v) == version)
-    {
-        return Err(unsupported("IO record content type/version"));
-    }
-    Ok(normalized)
-}
-
-fn compare_schema(normalized: &Value, source: &str, anchor: &Value) -> ActionResult<()> {
-    let current =
-        io::public_source_schema(normalized, source).map_err(NativeActionError::Schema)?;
-    if io::canonical_content_bytes(&current).map_err(NativeActionError::Schema)?
-        != io::canonical_content_bytes(anchor).map_err(NativeActionError::Schema)?
-    {
-        return Err(NativeActionError::Schema(format!(
-            "the schema of the source `{source}` differs from the one of the training"
-        )));
-    }
-    Ok(())
-}
-
-/// The rows of `value` as the model of `config` reads them, and what a reader has to know.
-/// Several sources come joined. `signed` is the schema of the only source of other models.
-fn rows_as_read<'a>(
+/// The rows of `dataset` as the model of `config` reads them, and whether the file says what its
+/// sources must have. `signed` is the schema of the only source of a model.
+fn rows_as_read(
     config: &Value,
     signed: Option<&Value>,
-    value: &'a Value,
-) -> ActionResult<(Cow<'a, Value>, Vec<String>)> {
-    if let Cow::Owned(value) = tables(value, config).map_err(NativeActionError::Record)? {
-        let (read, warnings) = rows_as_read(config, signed, &value)?;
-        return Ok((Cow::Owned(read.into_owned()), warnings));
-    }
-    let Some(schemas) = config["sources"].as_array() else {
-        let Some(signed) = signed else {
-            return Ok((Cow::Borrowed(value), Vec::new()));
-        };
-        let read =
-            with_training_bands(config, signed, value, false).map_err(NativeActionError::Schema)?;
-        return Ok((Cow::Owned(read.0), read.1));
+    dataset: &CheckedDataset,
+) -> ActionResult<(AsRead, bool)> {
+    let several = config["sources"].as_array();
+    let (signed, trained) = match several {
+        Some(schemas) => (&Value::Null, schemas.as_slice()),
+        None => {
+            let source_id = config["source_id"].as_str().unwrap_or_default();
+            if dataset.sources.len() != 1 {
+                return Err(unsupported("single source IO record required"));
+            }
+            if dataset.source(source_id).is_none() {
+                return Err(NativeActionError::Schema("Unknown selected source".into()));
+            }
+            let schemas = signed.map_or(&[][..], std::slice::from_ref);
+            (signed.unwrap_or(&Value::Null), schemas)
+        }
     };
-    let read = as_read(config, &Value::Null, value, false).map_err(NativeActionError::Record)?;
-    for schema in schemas {
-        let name = schema["name"].as_str().unwrap_or_default();
-        compare_schema(&read.record, name, schema)?;
-    }
-    let record = match schemas.as_slice() {
-        [_] if config["repetitions"].is_u64() => read.record,
-        _ => read.joined().map_err(NativeActionError::Record)?,
+    let refused = match several {
+        Some(_) => NativeActionError::Record,
+        None => NativeActionError::Schema,
     };
-    Ok((Cow::Owned(record), read.warnings))
+    let read = as_read(config, signed, dataset, false).map_err(refused)?;
+    for (source, schema) in read.dataset.sources.iter().zip(trained) {
+        let trained = serde_json::from_value::<SourceSchema>(schema.clone());
+        let trained = trained.map_err(|e| NativeActionError::Schema(e.to_string()))?;
+        if !trained.accepts(&source.schema()) {
+            return Err(NativeActionError::Schema(format!(
+                "the schema of the source `{}` differs from the one of the training",
+                trained.name
+            )));
+        }
+    }
+    Ok((read, !trained.is_empty()))
 }
 
 pub(crate) struct Prepared {
@@ -432,13 +425,16 @@ impl StoredTraining {
             .config(&self.fit.plan().campaign, &self.source_id)
     }
 
-    /// `record` with the bands of the training in each source, and what the user has to know.
-    pub(crate) fn with_training_bands(&self, record: &Value) -> ActionResult<(Value, Vec<String>)> {
+    /// `dataset` with the bands of the training in each source, and what the user has to know.
+    pub(crate) fn with_training_bands(
+        &self,
+        dataset: &CheckedDataset,
+    ) -> ActionResult<(CheckedDataset, Vec<String>)> {
         let signed = self.metadata("raw_source_schema");
         with_training_bands(
             &self.config(),
             signed.unwrap_or(&Value::Null),
-            record,
+            dataset,
             false,
         )
         .map_err(|e| {
@@ -665,10 +661,7 @@ pub(crate) fn prepare_action(
         &entry.input_artifacts,
         entry.requirements.as_ref().map(|r| r.artifact_id.as_str()),
         &snapshot.graph,
-        &FacetDatasetContract {
-            owner: io::OWNER_ID,
-            content_types: io::PUBLIC_RECORD_CONTENT_TYPES,
-        },
+        &DATASETS,
     )?;
     let FacetEntrypointRole::ExternalPredict { root_id, .. } = role else {
         return Err(unsupported("an archive predicts new rows only"));
@@ -713,88 +706,38 @@ pub(crate) fn prepare_action(
     if let Some(package) = proof.predictor_package() {
         validate_closed_native_profile(package, &recipe, source_id)?;
     }
-    let raw = decode_record(request.record, request.memory_budget)?;
-    if has_series(&raw, source_id) {
+    let given = decode_record(request.record, request.memory_budget)?;
+    if has_series(&given, request.source_id) {
         (request.runtime)()?;
     }
-    let metadata_anchor = campaign.metadata.get("raw_source_schema");
-    let (mut value, warnings) = rows_as_read(&config, metadata_anchor, &raw)?;
-    let normalized = normalized_record(&value)?;
-    // A measurement written as text needs the same cut before IO builds the prediction package.
-    if nirs4all_io_core::training_record::is_task_undeclared(&value)
-        && campaign
-            .metadata
-            .contains_key(crate::pipeline_workflow::dsl_cut_target::CUT_POINTS)
-    {
-        value = recipe.with_learned_target(campaign, value)?;
-    }
-    if normalized["dataset"]["sources"]
-        .as_array()
-        .is_none_or(|sources| sources.len() != 1)
-    {
-        return Err(unsupported("single source IO record required"));
-    }
-    let mut schema_validation = "unavailable";
-    if let Some(anchor) = metadata_anchor {
-        compare_schema(&normalized, source_id, anchor)?;
-        schema_validation = "io_source_schema";
-    }
-    let (dataset, _) =
-        io::masked_matrix_dataset_package(&value, source_id).map_err(NativeActionError::Record)?;
-    let provider = PackageProvider::from_built_source(&dataset, source_id)
-        .map_err(|e| NativeActionError::Record(e.to_string()))?;
-    if requirement.feature_set_id.as_deref() != Some(provider.feature_set_id())
-        || requirement.output_representation
-            != provider.envelope().plan.output_representation.as_str()
+    let signed = campaign.metadata.get("raw_source_schema");
+    let (read, known_schema) = rows_as_read(&config, signed, &given)?;
+    if requirement.feature_set_id.as_deref() != Some(read.read.name.as_str())
+        || requirement.output_representation != REPRESENTATION_TABULAR_NUMERIC
     {
         return Err(mismatch(
             "IO feature set/representation differs from owner requirement",
         ));
     }
-    let physical =
-        methods_pls_predict_cohort(&dataset.to_assembled(), request.partition, source_id)
-            .map_err(|e| NativeActionError::Record(e.to_string()))?;
-    let x = NumericMatrix {
-        rows: physical.rows,
-        cols: physical.cols,
-        values: physical.values.into(),
-    };
-    if physical.data_content_profile != "n4a-matrix-f64-le.v1"
-        || numeric_predict_feature_content_fingerprint(&x)? != physical.data_content_fingerprint
-    {
-        return Err(mismatch("IO/Methods matrix content identity differs"));
+    let dataset = &read.dataset;
+    let rows = dataset.rows.of_partition(request.partition);
+    if rows.is_empty() {
+        return Err(NativeActionError::Record(format!(
+            "cannot emit Methods PLS PREDICT cohort: unknown partition `{}`",
+            request.partition
+        )));
     }
-    let all_relations = provider.envelope().coordinator_relations.as_ref();
-    let all_relations =
-        all_relations.ok_or_else(|| NativeActionError::Identity("IO relations absent".into()))?;
-    let ids: BTreeSet<_> = physical.sample_ids.iter().map(String::as_str).collect();
-    let relations = Shared::from(SampleRelationSet {
-        records: all_relations
-            .records
-            .iter()
-            .filter(|r| ids.contains(r.sample_id.as_str()))
-            .cloned()
-            .collect(),
-    });
-    relations
-        .validate()
-        .map_err(dag_ml_core::DagMlError::from)?;
-    if relations
-        .records
-        .iter()
-        .map(|r| r.sample_id.as_str())
-        .collect::<BTreeSet<_>>()
-        != ids
-    {
-        return Err(mismatch(
-            "selected partition relations differ from actual IO samples",
-        ));
-    }
+    let sources = sources_of(dataset, &read.read);
+    let x = matrix_of(&sources, read.read.presence, &rows).map_err(NativeActionError::Record)?;
+    let x = numeric(x);
+    // The executing host compares the matrix with this fingerprint of the signed envelope.
+    let content = numeric_predict_feature_content_fingerprint(&x)?;
+    let relations = relations_of(&described(dataset), &rows);
     let cohort = PredictCohortConstructionRequest {
         role: PredictCohortRole::Inference,
         relations: relations.clone(),
         target_names: target_names.clone(),
-        data_content_fingerprint: physical.data_content_fingerprint.clone(),
+        data_content_fingerprint: content.clone(),
         target_content_fingerprint: None,
     }
     .derive()?;
@@ -812,28 +755,29 @@ pub(crate) fn prepare_action(
         schema_fingerprint: requirement.schema_fingerprint.clone(),
         plan_fingerprint: requirement.plan_fingerprint.clone(),
         relation_fingerprint,
-        data_content_fingerprint: Some(physical.data_content_fingerprint),
+        data_content_fingerprint: Some(content),
         target_content_fingerprint: None,
         coordinator_relations: Some(relations),
         predict_cohort: Some(cohort),
     };
     envelope.validate()?;
     let (binding_id, target_names) = (binding_id.clone(), target_names.clone());
-    // IO physical order for the selected partition, kept before the dataset
-    // below consumes the IDs.
-    let sample_ids = physical.sample_ids.clone();
+    let names = names_of(dataset, &rows);
+    let sample_ids = names.iter().map(ToString::to_string).collect();
     let cohort_keys = requirements.iter().map(|r| r.key()).collect();
     let cohort = NumericView {
-        sample_ids: physical
-            .sample_ids
-            .into_iter()
-            .map(SampleId::new)
-            .collect::<Result<_, _>>()
-            .map_err(dag_ml_core::DagMlError::from)?,
+        sample_ids: names,
         x,
         y: None,
         target_names,
         y_validity_masks: None,
+    };
+    let identity = dataset.identity();
+    let identity = identity.iter().map(|byte| format!("{byte:02x}"));
+    let identity = identity.collect::<String>();
+    let schema_validation = match known_schema {
+        true => "io_source_schema",
+        false => "unavailable",
     };
     let receipt = NativeActionReceipt {
         binding: NativeBindingReceipt {
@@ -843,8 +787,9 @@ pub(crate) fn prepare_action(
             root_id: root_id.clone(),
         },
         record_sha256: sha256(request.record),
-        io_content_identity: io::labelled_dataset_content_identity(&value)
-            .map_err(NativeActionError::Identity)?,
+        io_content_identity: json!({
+            "profile": CONTENT_PROFILE, "algorithm": "sha256", "fingerprint": identity,
+        }),
         schema_validation: schema_validation.into(),
         envelope,
         authenticity: "not_established".into(),
@@ -857,7 +802,7 @@ pub(crate) fn prepare_action(
         cohort,
         receipt,
         sample_ids,
-        warnings,
+        warnings: read.warnings,
     })
 }
 
@@ -955,139 +900,28 @@ pub(crate) fn parse_closed_json<T: serde::de::DeserializeOwned>(
     serde_json::from_value(value).map_err(|e| refuse(e.to_string()))
 }
 
-/// IO audit order restricted to the training relations: declared-fold index domain.
-fn training_input_sample_ids(
-    dataset: &DatasetPackage,
-    relations: &SampleRelationSet,
-) -> Result<Option<Vec<String>>, String> {
-    let train_ids: BTreeSet<_> = relations
-        .records
-        .iter()
-        .map(|record| record.sample_id.as_str())
-        .collect();
-    dataset
-        .audits
-        .iter()
-        .find_map(|audit| audit.get("input_sample_ids"))
-        .map(|value| {
-            let ids: Vec<String> =
-                serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-            Ok(ids
-                .into_iter()
-                .filter(|id| train_ids.contains(id.as_str()))
-                .collect())
-        })
-        .transpose()
-}
-
-pub(crate) fn training_facts(
-    dataset: &DatasetPackage,
-    provider: &DatasetPackageMethodsProvider,
-) -> Result<TrainingFacts, String> {
-    let input_sample_ids = training_input_sample_ids(dataset, provider.relations())?;
-    let mixed = provider
-        .provider
-        .envelope()
-        .coordinator_relations
-        .as_ref()
-        .is_some_and(|relations| relations.records.len() != provider.relations().records.len());
-    let of_dataset = !dataset.folds.is_empty() && !provider.renames_folds();
-    if of_dataset {
-        // IO fold positions are train-relative in the row order of the dataset.
-        // Check them against the declared observation IDs, through the relations.
-        if mixed && input_sample_ids.is_none() {
-            return Err("Mixed native folds require IO input sample order".into());
-        }
-        let rows = provider.relations().records.iter();
-        let ids: Vec<_> = rows.map(|record| record.sample_id.as_str()).collect();
-        let samples_by_observation: BTreeMap<_, _> = provider
-            .relations()
-            .records
-            .iter()
-            .map(|record| (record.observation_id.as_str(), record.sample_id.as_str()))
-            .collect();
-        let resolve = |indices: &[i64]| -> Result<Vec<&str>, String> {
-            indices
-                .iter()
-                .map(|index| {
-                    usize::try_from(*index)
-                        .ok()
-                        .and_then(|position| ids.get(position))
-                        .copied()
-                        .ok_or("Declared fold index outside native training cohort".into())
-                })
-                .collect()
-        };
-        let provenance_samples = |observations: &[String]| -> Result<Vec<&str>, String> {
-            observations
-                .iter()
-                .map(|id| {
-                    samples_by_observation
-                        .get(id.as_str())
-                        .copied()
-                        .ok_or("Declared fold provenance outside native training cohort".into())
-                })
-                .collect()
-        };
-        if dataset.folds.len() != dataset.fold_provenance.len() {
-            return Err("Declared folds disagree with IO fold provenance".into());
-        }
-        for ((train, validation), provenance) in dataset.folds.iter().zip(&dataset.fold_provenance)
-        {
-            if resolve(train)? != provenance_samples(&provenance.train_observation_ids)?
-                || resolve(validation)?
-                    != provenance_samples(&provenance.validation_observation_ids)?
-            {
-                return Err("Declared folds disagree with IO fold provenance".into());
-            }
-        }
-    }
-    let (mut declared_folds, declared_fold_ids) =
-        provider.listed_folds(input_sample_ids.as_deref());
-    if of_dataset {
-        // `resolve` has found each row, so no place is negative.
-        let places = |rows: &[i64]| rows.iter().map(|row| *row as usize).collect();
-        for (train, validation) in &dataset.folds {
-            declared_folds.push(SplitFoldIndices {
-                train: places(train),
-                validation: places(validation),
-                repetition: 0,
-            });
-        }
-    }
-    Ok(TrainingFacts {
+/// What the compiler of a recipe has to know of the rows of a run.
+pub(crate) fn training_facts(provider: &RunProvider) -> TrainingFacts {
+    let (declared_folds, declared_fold_ids) = provider.listed_folds();
+    let rows = provider.relations().records.iter();
+    TrainingFacts {
         envelope: provider.external_envelope().clone(),
         relations: provider.relations().clone(),
-        feature_set_id: provider.provider.feature_set_id().to_string(),
+        feature_set_id: provider.source_id().to_string(),
         source_id: provider.source_id().to_string(),
-        target_names: provider.provider.target_names().to_vec(),
+        target_names: provider.target_names().to_vec(),
         class_labels: provider.class_labels(),
-        input_sample_ids,
+        input_sample_ids: Some(rows.map(|row| row.sample_id.to_string()).collect()),
         declared_folds,
         declared_fold_ids,
-    })
+    }
 }
 
-/// Only IO's canonical producer supplies this audit. Do not accept a
-/// caller-created DatasetPackage audit as a schema declaration here.
-pub(crate) fn raw_source_schema(
-    dataset: &DatasetPackage,
-    source_id: &str,
-) -> Result<Value, String> {
-    let mut audits = dataset
-        .audits
-        .iter()
-        .filter(|audit| audit.get("selected_source").and_then(Value::as_str) == Some(source_id));
-    let schema = audits
-        .next()
-        .and_then(|audit| audit.get("raw_source_schema"))
-        .filter(|schema| !schema.is_null())
-        .ok_or("canonical IO producer did not retain raw_source_schema")?
-        .clone();
-    if audits.next().is_some() {
-        return Err("canonical IO producer returned ambiguous source audits".into());
-    }
-    Ok(schema)
+/// What a model file says of the only source that the model reads. None for several sources: each
+/// one has its schema in the entry that names them.
+pub(crate) fn raw_source_schema(dataset: &CheckedDataset, source_id: &str) -> Option<Value> {
+    let source = dataset.source(source_id)?;
+    Some(json!(source.schema()))
 }
 
 /// One charged, fallible copy: `archive_bytes` is the caller's and stays borrowed.
@@ -1229,3 +1063,7 @@ fn storage_view(metadata: &N4aMetadata, semantics: Value, training_view: Value) 
         "executability": "not_evaluated",
     })
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "n4a_owner_portable_tests.rs"]
+mod tests;

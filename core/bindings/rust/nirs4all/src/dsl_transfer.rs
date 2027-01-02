@@ -10,11 +10,13 @@ use std::path::Path;
 use dag_ml_core::runtime::NumericMatrix;
 use dag_ml_core::DslTransferStep;
 use n4m::transfer::{default_candidates, Measures, TransferChoiceOptions, MEASURE_NAMES};
-use nirs4all_io_core::public_dataset as io;
+use nirs4all_io_core::dataset::{CheckedDataset, Source};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::methods::apply_steps;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::request::Request;
 
 const STEP: &str = "auto_transfer_preproc";
 /// What to write in place of the options of nirs4all 1.6.
@@ -298,6 +300,9 @@ fn applied(
 
 /// The columns of all the parts, row by row.
 fn beside(parts: &[NumericMatrix]) -> NumericMatrix {
+    if let [part] = parts {
+        return part.clone();
+    }
     let rows = parts.first().map_or(0, |part| part.rows);
     let row = |row| {
         let parts = parts.iter();
@@ -351,28 +356,21 @@ fn view(x: &NumericMatrix) -> Result<n4m::MatrixRef<'_>, n4m::Error> {
     n4m::MatrixRef::row_major(&x.values, x.rows, x.cols)
 }
 
-/// The rows of a partition of the source, without a target.
-fn rows(record: &Value, source: &Value, partition: &str) -> Result<NumericMatrix, String> {
-    let partitions = record["dataset"]["partitions"]["values"].as_array();
-    let is = |row: usize| match partitions {
-        Some(partitions) => partitions.get(row).is_some_and(|value| value == partition),
-        None => partition == "train",
-    };
-    let values = source["array"]["values"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate();
-    let kept = values
-        .filter(|(row, _)| is(*row) && record["copy_of"][*row].is_null())
-        .map(|(_, row)| row.clone());
-    let kept: Vec<Vec<f64>> = serde_json::from_value(kept.collect()).map_err(|_| {
-        format!("`{STEP}` needs spectra with the same columns in every row and no empty cell")
-    })?;
+/// These rows of a source that has one row of numbers for each sample.
+fn spectra(source: &Source, rows: &[u32]) -> Result<NumericMatrix, String> {
+    let refused =
+        || format!("`{STEP}` needs spectra with the same columns in every row and no empty cell");
+    if source.axes.len() != 1 || source.is_series() || source.has_words() {
+        return Err(refused());
+    }
+    let cells = source.matrix(rows)?;
+    if cells.values().iter().any(|cell| cell.is_nan()) {
+        return Err(refused());
+    }
     Ok(NumericMatrix {
-        rows: kept.len(),
-        cols: kept.first().map_or(0, Vec::len),
-        values: kept.concat().into(),
+        rows: cells.len(),
+        cols: cells.width(),
+        values: cells.into_numbers(),
     })
 }
 
@@ -390,7 +388,7 @@ pub(super) struct Choice {
 /// that the models read, or nothing for a recipe that the run refuses with its reason.
 pub(super) fn choose(
     asked: &DslTransferStep,
-    dataset: &Value,
+    data: &CheckedDataset,
     source_id: &str,
     library: &Path,
     read: &dyn Fn(&[String]) -> BTreeSet<String>,
@@ -412,27 +410,24 @@ pub(super) fn choose(
     if options.top_k == Some(0) || options.side_by_side == Some(0) {
         return Err(format!("`{STEP}`: `top_k` and `side_by_side` start at 1"));
     }
-    let record = io::normalize_dataset(dataset)?;
-    let sources = record["dataset"]["sources"].as_array();
-    let sources = sources
-        .into_iter()
-        .flatten()
-        .filter(|source| source_id.is_empty() || source["name"] == source_id)
-        .collect::<Vec<_>>();
-    let names = sources.iter().filter_map(|source| source["name"].as_str());
-    let names = names.map(str::to_owned).collect::<Vec<_>>();
-    let read = read(&names);
-    let is_read = |source: &&Value| {
-        let name = source["name"].as_str();
-        name.is_some_and(|name| read.contains(name))
-    };
-    let sources = sources.into_iter().filter(is_read);
-    let sources = sources.map(|source| {
-        Ok((
-            rows(&record, source, "train")?,
-            rows(&record, source, "test")?,
-        ))
+    let sources = data.sources.iter();
+    let sources = sources.filter(|source| source_id.is_empty() || *source.name == *source_id);
+    let mut sources = sources.collect::<Vec<_>>();
+    let names = sources.iter().map(|source| source.name.to_string());
+    let read = read(&names.collect::<Vec<_>>());
+    sources.retain(|source| read.contains(&*source.name));
+    // The rows that every source has, without the copies.
+    let [train, test] = ["train", "test"].map(|partition| {
+        let mut rows = data.rows.of_partition(partition);
+        rows.retain(|row| {
+            let row = *row as usize;
+            let mut sources = sources.iter();
+            data.rows.copied(row).is_none() && sources.all(|source| source.line(row).is_some())
+        });
+        rows
     });
+    let sources = sources.into_iter();
+    let sources = sources.map(|source| Ok((spectra(source, &train)?, spectra(source, &test)?)));
     let sources = sources.collect::<Result<Vec<_>, String>>()?;
     let Some((train, test)) = sources.first() else {
         return Err(format!("`{STEP}`: the dataset has no source {source_id:?}"));
@@ -588,12 +583,9 @@ pub(super) fn choose(
 /// Compare the candidates alone, without a run: `dataset`, `options` of the step and the
 /// name of a source in `source_id`. The answer also has the steps to write in a recipe.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn transfer_choice(request: &Value, library: &Path) -> Result<Value, String> {
-    let mut keys = request
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(key, _)| key);
+pub fn transfer_choice(request: &Request, library: &Path) -> Result<Value, String> {
+    let fields = &request.fields;
+    let mut keys = fields.as_object().into_iter().flatten().map(|(key, _)| key);
     if let Some(key) = keys.find(|key| !["dataset", "options", "source_id"].contains(&key.as_str()))
     {
         return Err(format!(
@@ -601,19 +593,48 @@ pub fn transfer_choice(request: &Value, library: &Path) -> Result<Value, String>
         ));
     }
     let asked = DslTransferStep {
-        options: request["options"].clone(),
+        options: fields["options"].clone(),
         views: vec![Vec::new()],
     };
-    let source_id = request["source_id"].as_str().unwrap_or_default();
+    let source_id = fields["source_id"].as_str().unwrap_or_default();
     let Choice {
         steps,
         mut record,
         warnings,
         ..
-    } = choose(&asked, &request["dataset"], source_id, library, &|names| {
-        names.iter().cloned().collect()
-    })?;
+    } = choose(
+        &asked,
+        request.dataset("dataset")?,
+        source_id,
+        library,
+        &|names| names.iter().cloned().collect(),
+    )?;
     record["pipeline"] = json!(steps);
     record["warnings"] = json!(warnings);
     Ok(record)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pipeline_workflow::dsl_rows::tests::rows;
+    use nirs4all_io_core::dataset::Values;
+
+    #[test]
+    fn spectra_have_one_number_in_every_cell() {
+        let data = rows(&["a", "b", "c"], &["train"; 3]);
+        let found = spectra(&data.sources[0], &[2, 0]).unwrap();
+        assert_eq!((found.rows, found.cols), (2, 1));
+        assert_eq!(found.values.to_vec(), [2.0, 0.0]);
+        let cells = dag_ml_core::Matrix::new(vec![1.0, f64::NAN, 2.0], 3).unwrap();
+        let empty = Source {
+            values: Values::Numbers(cells.into()),
+            ..data.sources[0].clone()
+        };
+        let refused = spectra(&empty, &[0, 1]).unwrap_err();
+        assert!(
+            refused.ends_with("in every row and no empty cell"),
+            "{refused}"
+        );
+    }
 }

@@ -414,15 +414,14 @@ fn friedman_over_datasets_in_full_agreement() {
 fn two_runs_are_matched_by_the_names_of_their_rows() {
     let side = |names: &[&str], measured: &[f64]| Side {
         keys: (0..names.len() as u32).map(|row| (row, 0)).collect(),
-        draws: vec![0; names.len()],
         names: names.iter().map(|name| (*name).into()).collect(),
         measured: measured.to_vec(),
         predicted: vec![0.0; names.len()],
     };
     let one = side(&["a", "b", "c"], &[1.0, 2.0, f64::NAN]);
     let other = side(&["c", "b", "a", "d"], &[3.0, 2.0, 1.0, 4.0]);
-    assert_eq!(matched(&one, &other, false).lines, [[0, 2], [1, 1]]);
-    assert_eq!(matched(&one, &one, true).lines, [[0, 0], [1, 1]]);
+    assert_eq!(matched(&one, &other, false), [[0, 2], [1, 1]]);
+    assert_eq!(matched(&one, &one, true), [[0, 0], [1, 1]]);
 }
 
 /// A run whose folds predict these rows of `measured` zeros with these errors.
@@ -473,17 +472,10 @@ fn repeated_predictions_are_matched_by_their_fold() {
     near(&table, "n_groups", 2.0);
 
     // Without a common fold, no error of the row 0 goes with one of the other run.
-    let apart = drawn(
-        "corn",
-        3,
-        &[(&[0, 2], &[5.0, 1.0]), (&[0, 1, 2], &[7.0, 3.0, 1.0])],
-    );
+    let apart = drawn("corn", 3, &[(&[0, 2], &[5.0, 1.0]), (&[0, 1, 2], &[7.0, 3.0, 1.0])]);
     let table = of_two_runs(one, apart);
     near(&table, "n_groups", 2.0);
-    assert!(table
-        .columns
-        .iter()
-        .all(|(name, _)| name != "residual_correlation"));
+    assert!(table.columns.iter().all(|(name, _)| name != "residual_correlation"));
 }
 
 #[test]
@@ -530,9 +522,7 @@ fn scans_without_a_sample_count_one_by_one() {
     let uneven = drawn("corn", 4, &[]);
     let mut uneven = cross_validated(uneven, &[&[0], &[1, 2, 3]]);
     uneven.samples.sample.clone_from(&store.samples.sample);
-    assert!(test_train_ratio(&uneven)
-        .unwrap_err()
-        .contains("1 to 3 samples"));
+    assert!(test_train_ratio(&uneven).unwrap_err().contains("1 to 3 samples"));
 }
 
 /// Keep the models whose score is at most `max`.
@@ -558,10 +548,7 @@ fn a_filter_by_a_score_is_a_choice_on_its_partition() {
     };
     assert_eq!(chosen_on(&[], Partition::Test), (3, false));
     assert_eq!(chosen_on(&[], Partition::Cv), (3, true));
-    assert_eq!(
-        chosen_on(&[at_most("test.rmse", 2.0)], Partition::Test),
-        (2, true)
-    );
+    assert_eq!(chosen_on(&[at_most("test.rmse", 2.0)], Partition::Test), (2, true));
     // A later order does not undo the first choice.
     let top = json!({"op": "top", "n": 2, "by": "test.rmse"});
     let sort = json!({"op": "sort", "by": "test.mae"});
@@ -577,7 +564,7 @@ fn friedman_refuses_rows_that_are_not_independent() {
         ..Compare::default()
     };
     if methods_library() {
-        // No error is above 9, and the filter still is a choice on the test.
+        // Nothing of the four recipes is above 9, and the filter still is a choice on the test.
         let selected = Selected::of(&results, &[at_most("test.rmse", 9.0)]).unwrap();
         let answer = compare(&selected, &asked).unwrap();
         near(&answer.tables[0], "exploratory", 1.0);
@@ -592,8 +579,5 @@ fn friedman_refuses_rows_that_are_not_independent() {
     wood.seal();
     let refused = compare(&Selected::of(&results, &[]).unwrap(), &asked);
     let refused = refused.unwrap_err();
-    assert!(
-        refused.contains("wood") && refused.contains("not independent"),
-        "{refused}"
-    );
+    assert!(refused.contains("wood") && refused.contains("not independent"), "{refused}");
 }

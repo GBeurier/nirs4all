@@ -1,6 +1,7 @@
 //! Check the same observations through the array and model reports.
 use super::*;
 use crate::diagnostics::diagnostics;
+use crate::test_fixture::{dataset, request};
 use crate::test_results::{line_score, Run};
 
 #[test]
@@ -19,17 +20,72 @@ fn declared_negative() {
     }
 }
 
+/// A dataset with these measured values, or lists of them. `origins` has the sample of each row.
+fn labelled(
+    names: &[String],
+    mut truth: Value,
+    targets: &[String],
+    origins: Value,
+    partitions: Value,
+    copies: Value,
+) -> CheckedDataset {
+    let count = names.len();
+    let rows = truth.as_array_mut().unwrap();
+    let shape = match rows[0].as_array() {
+        Some(row) => vec![count, row.len()],
+        None => vec![count],
+    };
+    // Numbers beside a number that is written as a text are texts too.
+    for column in 0..shape.get(1).copied().unwrap_or(1) {
+        let cells = rows.iter_mut().map(|row| match row {
+            Value::Array(row) => &mut row[column],
+            cell => cell,
+        });
+        let cells = cells.collect::<Vec<_>>();
+        if cells.iter().any(|cell| cell.is_string()) {
+            let numbers = cells.into_iter().filter(|cell| cell.is_number());
+            numbers.for_each(|cell| *cell = cell.to_string().into());
+        }
+    }
+    dataset(&json!({
+        "schema": "nirs4all.dataset.v4", "schema_version": 4,
+        "origin_ids": origins, "fold_ids": vec![Value::Null; count], "copy_of": copies,
+        "dataset": {
+            "name": "scored", "sample_ids": names, "groups": null, "target_names": targets,
+            "sources": [{
+                "name": "x", "sample_ids": names, "representation_id": "signal_1d",
+                "axes": ["sample", "wavelength"], "feature_names": null, "axis_units": {},
+                "axis_coordinates": {},
+                "array": {"dtype": "float64", "shape": [count, 1], "values": vec![[0.]; count]},
+            }],
+            "y": {"dtype": "object", "shape": shape, "values": truth},
+            "partitions": {"dtype": "<U5", "shape": [count], "values": partitions},
+        },
+    }))
+}
+
+fn named(classes: &[Value]) -> Option<Column> {
+    let points = json!({"sample_ids": [], "values": [], "labels": classes});
+    Points::deserialize(points).unwrap().labels
+}
+
 fn read(truth: Value, mut points: Points, copies: Value) -> (Observed, Vec<Value>) {
     points.sample_ids = (0..points.values.len()).map(|i| i.to_string()).collect();
     let names = points
         .target_names
         .clone()
         .unwrap_or_else(|| vec!["y".into()]);
-    let record = json!({"dataset":{"sample_ids":points.sample_ids,"y":{"values":truth},
-        "target_names":names},"origin_ids":points.sample_ids,"copy_of":copies});
+    // A copy is of the sample of its row.
+    let origins = points.sample_ids.iter().enumerate();
+    let origins = origins.map(|(row, name)| match &copies[row] {
+        Value::Null => json!(name),
+        copied => copied.clone(),
+    });
+    let (origins, parts) = (origins.collect(), json!(vec!["train"; points.values.len()]));
+    let data = labelled(&points.sample_ids, truth, &names, origins, parts, copies);
     let mut options = no_intervals();
-    let seen = points.rows(&record, None, &mut options, &[]).unwrap();
-    let scores = metrics(&seen, &points.targets(&record), &options.classes).unwrap();
+    let seen = points.rows(&data, None, &mut options, &[]).unwrap();
+    let scores = metrics(&seen, &points.targets(&data), &options.classes).unwrap();
     (seen, scores)
 }
 
@@ -40,11 +96,16 @@ fn a_selector_counts_the_copies_it_leaves_out() {
         sample_ids: ["a", "b", "c", "d"].map(String::from).to_vec(),
         ..Default::default()
     };
-    let record = json!({"dataset":{"sample_ids":points.sample_ids,"y":{"values":[1., 2., 3., 4.]},"target_names":["y"],
-        "partitions":{"values":["train","train","test","test"]}},
-        "origin_ids":["a","b","c","c"],"copy_of":[null, null, null, "c"]});
-    let rows = |selector: Value| points.rows(&record, Some(&selector), &mut no_intervals(), &[]);
-    let seen = rows(json!({"partition":"test"})).unwrap();
+    let data = labelled(
+        &points.sample_ids,
+        json!([1., 2., 3., 3.]),
+        &["y".into()],
+        json!(["a", "b", "c", "c"]),
+        json!(["test", "test", "train", "train"]),
+        json!([null, null, null, "c"]),
+    );
+    let rows = |selector: Value| points.rows(&data, Some(&selector), &mut no_intervals(), &[]);
+    let seen = rows(json!({"partition":"train"})).unwrap();
     assert_eq!(seen.rows.sample_ids, ["c"]);
     assert_eq!(
         seen.rows.warnings,
@@ -93,7 +154,7 @@ fn class_order() {
         (
             json!([2, null]),
             vec![vec![]; 2],
-            Some(vec![json!(2); 2]),
+            named(&[json!(2), json!(2)]),
             1,
         ),
     ] {
@@ -214,7 +275,11 @@ fn arrays_and_robustness_match_sklearn() {
                 for column in 0..points.values[0].len() {
                     let pairs = truth.iter().zip(predicted);
                     let (y, p): (Vec<_>, Vec<_>) = pairs
-                        .filter_map(|(a, b)| Some((measured_value(&a[column])?, &b[column])))
+                        .filter_map(|(a, b)| {
+                            let text = |text: &str| text.parse().ok();
+                            let measured = a[column].as_str().map_or(a[column].as_f64(), text);
+                            Some((measured?, &b[column]))
+                        })
                         .unzip();
                     let got =
                         diagnostics(&json!({"task":"regression","truth":y,"predicted":p})).unwrap();
@@ -232,7 +297,7 @@ fn arrays_and_robustness_match_sklearn() {
             points.values = probabilities(case);
             let mut array = case.clone();
             if points.values.is_empty() {
-                points.labels = Some(predicted.clone());
+                points.labels = named(predicted);
                 points.values = vec![vec![]; truth.len()];
             } else {
                 array["prediction_kind"] = json!("probabilities");
@@ -507,9 +572,9 @@ fn recipe(case: &Value) -> (Value, Value) {
         json!({"class":format!("n4m:models.classification.{model}"),"params":params})
     };
     steps.push(json!({"model":model}));
-    let (mut item, _) =
-        crate::dataset_read::read_dataset(json!({"rows":raw,"matrices":[case["x"]]})).unwrap();
-    let mut data = item["dataset"].take();
+    let read = json!({"rows":raw,"matrices":[case["x"]]});
+    let (read, _) = crate::dataset_read::read_dataset(read).unwrap();
+    let mut data = read.record();
     data["fold_ids"] = json!(vec![Value::Null; 12]);
     for i in 0..9 {
         data["fold_ids"][i] = json!(format!("f{}", i / 3));
@@ -646,14 +711,20 @@ fn check_calibration(case: &Value, calibration: Value, prediction: &Value) {
     }
 }
 
+/// The rows of a written dataset in one partition.
+fn part(data: &Value, name: &str) -> Value {
+    let rows = selected(&dataset(data), Some(&json!({ "partition": name })));
+    rows.unwrap().record()
+}
+
 fn check_operations(case: &Value, library: &Path) {
     use crate::n4a_owner_native::{predict_rows, recipe_archive};
     use crate::pipeline_uncertainty::calibrate;
     use crate::run_folder::ModelPlace;
     let (data, pipeline) = recipe(case);
     let name = case["name"].as_str().unwrap();
-    let request = json!({"dataset":data,"pipeline":pipeline});
-    let run = crate::test_results::run(&request, "spectra", library, "scores");
+    let asked = json!({"dataset":data,"pipeline":pipeline});
+    let run = crate::test_results::run(&asked, "spectra", library, "scores");
     if case["kind"] == "both" {
         let error = run.unwrap_err().to_string();
         assert!(error.contains("one target"), "{name} run: {error}");
@@ -662,15 +733,15 @@ fn check_operations(case: &Value, library: &Path) {
     let run = run.unwrap();
     check_run(case, &run);
     use crate::pipeline_workflow as workflow;
-    let test = selected(&data, Some(&json!({"partition":"test"}))).unwrap();
+    let test = part(&data, "test");
     // Repeat the extra fits once per kind of class label and for both regression widths.
     let repeat = case["model"] == "ridge"
         || case["model"] == "pls_logistic" && case["classes"].as_array().unwrap().len() == 2;
     if repeat {
-        let again =
-            workflow::retrain(json!({"model":run,"dataset":data}), library, "again").unwrap();
+        let asked = request(json!({"dataset":data}));
+        let again = workflow::retrain(&run, asked, library, "again").unwrap();
         check_run(case, &Run(again));
-        let mut train = selected(&data, Some(&json!({"partition":"train"}))).unwrap();
+        let mut train = part(&data, "train");
         train["fold_ids"] = json!(vec![Value::Null; 9]);
         let (metric, space) = if case["model"] == "ridge" {
             ("rmse", json!({"alpha":[0.3]}))
@@ -680,10 +751,11 @@ fn check_operations(case: &Value, library: &Path) {
         let mut search = json!({"dataset":train,"pipeline":pipeline,"score_data":test});
         search["pipeline"]["tuning"] =
             json!({"engine":"n4m","sampler":"grid","metric":metric,"space":space});
-        let searched = workflow::run(&search, "spectra", library, "search");
-        let trial = &searched.unwrap().record["training_outcome"]["variant_records"][0];
+        let searched = crate::test_results::run(&search, "spectra", library, "search");
+        let searched = searched.unwrap();
+        let trials = &searched.outcome.as_ref().unwrap().variant_records;
         check(
-            trial,
+            &json!(trials[0]),
             &json!({"score":case["expected"]["final"][metric]}),
             name,
         );
@@ -692,9 +764,10 @@ fn check_operations(case: &Value, library: &Path) {
     let path = dir.path().join("model.n4a");
     let archive = recipe_archive(&run, Default::default()).unwrap();
     std::fs::write(&path, archive.archive_bytes()).unwrap();
-    let pred = predict_rows(&archive, &json!({"dataset":test}), library, "p").unwrap();
+    let new = request(json!({"dataset":test}));
+    let pred = predict_rows(&archive, &new, None, library, "p").unwrap();
     if repeat {
-        let why = workflow::explain(&json!({"model":run,"dataset":test}), library, "why");
+        let why = workflow::explain(&run, &new, library, "why");
         match why {
             Err(err) => assert!(
                 case["model"] == "pls_lda" && err.contains("no probability"),
@@ -808,7 +881,7 @@ fn check_operations(case: &Value, library: &Path) {
                 json!(["second"])
             };
             let (other, _) = recipe(&held);
-            let query = selected(&other, Some(&json!({"partition":"test"}))).unwrap();
+            let query = part(&other, "test");
             let measured = &query["dataset"];
             let scored = crate::scoring_targets(&json!({
                 "prediction":pred, "values":measured["y"]["values"], "target_names":measured["target_names"]
@@ -839,13 +912,10 @@ fn check_operations(case: &Value, library: &Path) {
         .enumerate()
     {
         let destination = dir.path().join(format!("calibrated-{i}.n4a"));
-        let mut request = json!({"dataset":test,"scenarios":[]});
-        if file.is_none() {
-            request["model"] = (*run).clone();
-        }
+        let model = || file.map_or_else(|| ModelAt::from(&*run), ModelAt::Place);
         let report = robustness(
-            &request.to_string(),
-            file,
+            model(),
+            &request(json!({"dataset":test,"scenarios":[]})),
             library,
             "robust",
             Default::default(),
@@ -860,11 +930,9 @@ fn check_operations(case: &Value, library: &Path) {
                 &format!("{name} robustness {file:?}"),
             );
         }
-        request.as_object_mut().unwrap().remove("scenarios");
-        request["options"] = json!({"coverages":[0.5]});
         let calibration = calibrate(
-            &request.to_string(),
-            file,
+            model(),
+            &request(json!({"dataset":test,"options":{"coverages":[0.5]}})),
             file.map(|_| destination.as_path()),
             library,
             "cal",

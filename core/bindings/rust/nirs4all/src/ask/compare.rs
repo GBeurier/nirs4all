@@ -1,7 +1,6 @@
 //! Models two by two, on the rows that both predict. A difference is described by default. A test
 //! is asked for, runs in the Methods library, and is refused when its conditions are absent.
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::hash::{DefaultHasher, Hash, Hasher};
 
 use dag_ml_core::{MetricObjective, RegressionMetricKind as Kind};
 use dag_ml_results::store::{Basis, Column, Labels, Metric, Partition, Predictor, RunStore, Task};
@@ -153,11 +152,9 @@ impl Loss {
 }
 
 /// The predictions of one model for one target, by row of its store and repetition of the
-/// cross-validation. The lines of one row are side by side.
+/// cross-validation.
 struct Side {
     keys: Vec<(u32, u32)>,
-    /// What the fold of each line has in common with the same fold of another run.
-    draws: Vec<u64>,
     names: Vec<String>,
     /// Not a number is a hidden value.
     measured: Vec<f64>,
@@ -165,13 +162,7 @@ struct Side {
 }
 
 impl Side {
-    /// `draws` has one number for each fold of the store.
-    fn read(
-        selected: &Selected,
-        place: Place,
-        name: &ScoreName,
-        draws: &[u64],
-    ) -> Result<Self, String> {
+    fn read(selected: &Selected, place: Place, name: &ScoreName) -> Result<Self, String> {
         let predictor = match name.basis {
             Basis::Average => Some(Predictor::Average),
             Basis::WeightedAverage => Some(Predictor::WeightedAverage),
@@ -190,21 +181,15 @@ impl Side {
             }
         };
         let folds = &selected.store(place).folds;
-        let fold = |line: usize| Some(rows.fold.as_ref()?[line] as usize);
-        let mut keys: Vec<(u32, u32)> = Vec::with_capacity(rows.places.len());
-        for (line, row) in rows.places.iter().enumerate() {
-            let repetition = match fold(line).and_then(|fold| folds.get(fold)) {
-                Some(fold) => fold.cv_repetition,
-                // The folds of one repetition together: the lines of a row follow the repetitions.
-                None => match keys.last() {
-                    Some((last, repetition)) if last == row => repetition + 1,
-                    _ => 0,
-                },
-            };
-            keys.push((*row, repetition));
-        }
-        let draw = |line| fold(line).and_then(|fold| draws.get(fold)).copied();
-        let draws = (0..keys.len()).map(|line| draw(line).unwrap_or_default());
+        let repetition = |line: usize| {
+            let fold = rows
+                .fold
+                .as_ref()
+                .and_then(|of| folds.get(of[line] as usize));
+            fold.map_or(0, |fold| fold.cv_repetition)
+        };
+        let keys = rows.places.iter().enumerate();
+        let keys = keys.map(|(line, place)| (*place, repetition(line)));
         let measured = rows.measured.iter().enumerate().map(|(line, cells)| {
             let known = rows
                 .mask
@@ -218,8 +203,7 @@ impl Side {
             }
         });
         Ok(Self {
-            draws: draws.collect(),
-            keys,
+            keys: keys.collect(),
             measured: measured.collect(),
             predicted: rows.predicted.iter().map(|cells| cells[target]).collect(),
             names: rows.names,
@@ -231,89 +215,37 @@ impl Side {
     }
 }
 
-/// A number for each fold of a store: the same in two runs when it predicts the same samples. The
-/// second fold with the same samples has another number than the first one.
-fn draws_of(store: &RunStore) -> Vec<u64> {
-    let mut known = HashMap::new();
-    let draws = store.folds.iter().map(|fold| {
-        let names = fold.predicted.iter();
-        let mut names = Vec::from_iter(names.map(|row| store.samples.names.get(*row as usize)));
-        names.sort_unstable();
-        let count = known.entry(names.clone()).or_insert(0_usize);
-        *count += 1;
-        let mut hash = DefaultHasher::new();
-        (names, *count).hash(&mut hash);
-        hash.finish()
-    });
-    draws.collect()
-}
-
 /// The lines of two models for the same measured rows.
-#[derive(Debug, Default, PartialEq)]
-struct Matched {
-    /// The predictions two by two: those of one row in one repetition, and of one fold when there
-    /// are several.
-    lines: Vec<[usize; 2]>,
-    /// One line of each model for the rows that both predict, in no common fold.
-    apart: Vec<[usize; 2]>,
-}
-
-fn matched(model: &Side, reference: &Side, one_store: bool) -> Matched {
-    fn join<'s, K: Hash + Eq>(
-        sides: [&'s Side; 2],
-        sample: impl Fn(&'s Side, usize) -> K,
-    ) -> Matched {
-        // The lines of one row in one repetition.
-        let [model, reference] = sides.map(|side| {
-            let lines = Vec::from_iter(0..side.keys.len());
-            let same = lines.chunk_by(|one, next| side.keys[*one] == side.keys[*next]);
-            let same = same.map(|lines| {
-                let key = (sample(side, lines[0]), side.keys[lines[0]].1);
-                (key, lines[0]..lines[0] + lines.len())
-            });
-            same.collect::<Vec<_>>()
-        });
-        let reference = reference.into_iter().collect::<HashMap<_, _>>();
-        let mut found = Matched::default();
-        for (key, lines) in model {
-            let Some(others) = reference.get(&key) else {
-                continue;
-            };
-            let first = [lines.start, others.start];
-            if lines.len() == 1 && others.len() == 1 {
-                found.lines.push(first);
-                continue;
-            }
-            let before = found.lines.len();
-            for line in lines {
-                let draw = sides[0].draws[line];
-                let mut others = others.clone();
-                let other = others.find(|other| sides[1].draws[*other] == draw);
-                found.lines.extend(other.map(|other| [line, other]));
-            }
-            if found.lines.len() == before {
-                found.apart.push(first);
-            }
-        }
-        found
-    }
-    let mut found = if one_store && model.keys == reference.keys && model.draws == reference.draws {
-        Matched {
-            lines: (0..model.keys.len()).map(|line| [line, line]).collect(),
-            apart: Vec::new(),
-        }
-    } else if one_store {
-        join([model, reference], |side, line| side.keys[line].0)
-    } else {
-        // Two runs number their rows in their own way: the name says which sample it is.
-        join([model, reference], |side, line| side.names[line].as_str())
-    };
+fn matched(model: &Side, reference: &Side, one_store: bool) -> Vec<[usize; 2]> {
     let known = |lines: &[usize; 2]| {
         !model.measured[lines[0]].is_nan() && !reference.measured[lines[1]].is_nan()
     };
-    found.lines.retain(known);
-    found.apart.retain(known);
-    found
+    if one_store && model.keys == reference.keys {
+        let same = (0..model.keys.len()).map(|line| [line, line]);
+        return same.filter(known).collect();
+    }
+    fn join<K: std::hash::Hash + Eq>(
+        model: impl Iterator<Item = K>,
+        reference: impl Iterator<Item = K>,
+    ) -> Vec<[usize; 2]> {
+        let at = reference.zip(0..).collect::<HashMap<K, usize>>();
+        let found = model.enumerate();
+        found
+            .filter_map(|(line, key)| Some([line, *at.get(&key)?]))
+            .collect()
+    }
+    let mut lines = if one_store {
+        join(model.keys.iter().copied(), reference.keys.iter().copied())
+    } else {
+        // Two runs number their rows in their own way: the name says which sample it is.
+        fn named(side: &Side) -> impl Iterator<Item = (&str, u32)> {
+            let names = side.names.iter().zip(&side.keys);
+            names.map(|(name, (_, repetition))| (name.as_str(), *repetition))
+        }
+        join(named(model), named(reference))
+    };
+    lines.retain(known);
+    lines
 }
 
 /// What makes two rows depend on each other, from the weakest.
@@ -325,14 +257,13 @@ enum Kinship {
 }
 
 /// The independent unit of each row of a store: the rows that a group, a sample or an origin
-/// links, directly or through other rows, or the row alone.
+/// links, one after the other, or the row alone.
 struct Units {
     kinship: Kinship,
     codes: Vec<i64>,
 }
 
 impl Units {
-    /// The declared links, and the ones of a column of the question beside them.
     fn of(store: &RunStore, column: Option<&str>) -> Result<Self, String> {
         let samples = &store.samples;
         let found = column.map(|name| samples.metadata.iter().find(|(own, _)| own == name));
@@ -347,8 +278,13 @@ impl Units {
                 codes: own.collect(),
             }
         });
-        let asked = match (column, found.flatten()) {
-            (_, Some((_, cells))) => Some(coded(cells)),
+        let declared = [
+            (Kinship::Group, samples.group.as_ref()),
+            (Kinship::Group, origin.as_ref()),
+            (Kinship::Sample, samples.sample.as_ref()),
+        ];
+        let (kinship, codes) = match (column, found.flatten()) {
+            (_, Some((_, cells))) => (Kinship::Group, coded(cells)),
             (Some(name), None) if name != "group" || samples.group.is_none() => {
                 let names = samples.metadata.iter().map(|(name, _)| name.as_str());
                 let names = names.collect::<Vec<_>>().join(", ");
@@ -357,27 +293,28 @@ impl Units {
                     store.run.dataset
                 ));
             }
-            _ => None,
+            _ => {
+                let declared = declared.into_iter();
+                let declared = declared.filter_map(|(kind, labels)| Some((kind, labels?)));
+                let (kinds, labels): (Vec<_>, Vec<_>) = declared.unzip();
+                (
+                    kinds.into_iter().max().unwrap_or(Kinship::None),
+                    linked(&labels, samples.names.len()),
+                )
+            }
         };
-        let links = [
-            (Kinship::Group, asked),
-            (Kinship::Group, samples.group.as_ref().map(labelled)),
-            (Kinship::Group, origin.as_ref().map(labelled)),
-            (Kinship::Sample, samples.sample.as_ref().map(labelled)),
-        ];
-        let links = links.into_iter();
-        let links = links.filter_map(|(kind, codes)| Some((kind, codes?)));
-        let (kinds, columns): (Vec<_>, Vec<_>) = links.unzip();
+        // A row without a group is alone in its own.
+        let alone = |(row, code): (usize, Option<i64>)| code.unwrap_or(-1 - row as i64);
         Ok(Self {
-            kinship: kinds.into_iter().max().unwrap_or(Kinship::None),
-            codes: linked(&columns, samples.names.len()),
+            kinship,
+            codes: codes.into_iter().enumerate().map(alone).collect(),
         })
     }
 }
 
-/// The rows that share a value in one of the columns, directly or through other rows, have one
-/// number: the first of them. A row without a value is linked to none.
-fn linked(columns: &[Vec<Option<i64>>], rows: usize) -> Vec<i64> {
+/// The rows that share a label in one of the columns, directly or through other rows, have one
+/// number: the first of them.
+fn linked(columns: &[&Labels], rows: usize) -> Vec<Option<i64>> {
     fn first(of: &mut [usize], mut row: usize) -> usize {
         while of[row] != row {
             of[row] = of[of[row]];
@@ -386,16 +323,18 @@ fn linked(columns: &[Vec<Option<i64>>], rows: usize) -> Vec<i64> {
         row
     }
     let mut of = Vec::from_iter(0..rows);
-    for column in columns {
+    for labels in columns {
         let mut known = BTreeMap::new();
-        let coded = column.iter().enumerate();
-        for (row, code) in coded.filter_map(|(row, code)| Some((row, (*code)?))) {
-            let other = *known.entry(code).or_insert(row);
+        let coded = labels.codes.iter().enumerate();
+        for (row, code) in coded.filter(|(_, code)| **code != Labels::NONE) {
+            let other = *known.entry(*code).or_insert(row);
             let (one, other) = (first(&mut of, row), first(&mut of, other));
             of[one.max(other)] = one.min(other);
         }
     }
-    (0..rows).map(|row| first(&mut of, row) as i64).collect()
+    (0..rows)
+        .map(|row| Some(first(&mut of, row) as i64))
+        .collect()
 }
 
 fn labelled(labels: &Labels) -> Vec<Option<i64>> {
@@ -592,10 +531,18 @@ fn student(pairs: &[f64], ratio: f64, level: f64) -> Result<Tested, String> {
 /// The rows of validation for each training row, for the corrected test. Its correction holds for
 /// folds of one size: the rest of a division may make them differ by one sample.
 fn test_train_ratio(store: &RunStore) -> Result<f64, String> {
-    let samples = store.samples.sample.iter().map(labelled);
-    let samples = linked(&Vec::from_iter(samples), store.samples.names.len());
+    let units = Units {
+        kinship: Kinship::Sample,
+        codes: match &store.samples.sample {
+            Some(labels) => labelled(labels)
+                .into_iter()
+                .map(|code| code.unwrap_or(-1))
+                .collect(),
+            None => (0..store.samples.names.len() as i64).collect(),
+        },
+    };
     let count = |rows: &[u32]| {
-        let codes = rows.iter().map(|row| samples[*row as usize]);
+        let codes = rows.iter().map(|row| units.codes[*row as usize]);
         codes.collect::<BTreeSet<_>>().len()
     };
     let folds = store.folds.iter().filter(|fold| !fold.held_out);
@@ -742,7 +689,7 @@ fn find(selected: &Selected, id: &str) -> Result<Place, String> {
     })
 }
 
-/// Whether the scores on a partition chose one of these models, in its run or in the question.
+/// Whether the rows of a partition chose one of these models, in its run or in the question.
 fn chose(selected: &Selected, stores: &[usize], partition: Partition) -> bool {
     let of_run = |store: &usize| {
         let place = Place {
@@ -753,7 +700,8 @@ fn chose(selected: &Selected, stores: &[usize], partition: Partition) -> bool {
         selected.results.stores[*store].selection.is_some()
             && usual.is_ok_and(|name| name.partition == partition)
     };
-    selected.chosen_on.contains(&partition) || stores.iter().any(of_run)
+    let mut asked = selected.ranking.iter().flat_map(|ranking| &ranking.groups);
+    stores.iter().any(of_run) || asked.any(|group| group.score.partition == partition)
 }
 
 /// Keep the predictions of the models: of each one for every pair, or of the reference alone.
@@ -762,8 +710,6 @@ struct Sides<'s, 'a> {
     name: ScoreName,
     keep: bool,
     known: HashMap<Place, Result<std::rc::Rc<Side>, String>>,
-    /// The number of each fold, by store.
-    draws: HashMap<usize, Vec<u64>>,
 }
 
 impl Sides<'_, '_> {
@@ -771,9 +717,7 @@ impl Sides<'_, '_> {
         if let Some(side) = self.known.get(&place) {
             return side.clone();
         }
-        let draws = self.draws.entry(place.store);
-        let draws = draws.or_insert_with(|| draws_of(self.selected.store(place)));
-        let side = Side::read(self.selected, place, &self.name, draws).map(std::rc::Rc::new);
+        let side = Side::read(self.selected, place, &self.name).map(std::rc::Rc::new);
         if keep || self.keep {
             self.known.insert(place, side.clone());
         }
@@ -831,8 +775,7 @@ pub fn compare(selected: &Selected, asked: &Compare) -> Result<Answer, String> {
     if let Some(test) = test {
         admit(test, &name, classes)?;
         for store in &stores {
-            let store = &selected.results.stores[*store];
-            let shared = not_independent(store, &selected.scoring.scans(store));
+            let shared = not_independent(&selected.results.stores[*store]);
             if let Some(why) = shared.get(&name.partition) {
                 return Err(format!("no {} here: {why}", test.name()));
             }
@@ -862,11 +805,9 @@ pub fn compare(selected: &Selected, asked: &Compare) -> Result<Answer, String> {
         name: name.clone(),
         keep: all,
         known: HashMap::new(),
-        draws: HashMap::new(),
     };
     let mut found = Vec::new();
     let mut unread = BTreeSet::new();
-    let mut apart = false;
     for (model, reference) in pairs {
         let mut line = Line::new(model, reference);
         let common = common_rows(selected, &[model, reference], &name)?;
@@ -890,9 +831,7 @@ pub fn compare(selected: &Selected, asked: &Compare) -> Result<Answer, String> {
         let read = read.and_then(|reference| Ok((sides.get(model, false)?, reference)));
         match read {
             Ok((left, right)) => {
-                let found = matched(&left, &right, model.store == reference.store);
-                apart |= !found.apart.is_empty();
-                let lines = found.lines;
+                let lines = matched(&left, &right, model.store == reference.store);
                 let differ = |[at, other]: &[usize; 2]| {
                     let (one, two) = (left.measured[*at], right.measured[*other]);
                     (one - two).abs() > 1e-9 * one.abs().max(two.abs())
@@ -914,14 +853,15 @@ pub fn compare(selected: &Selected, asked: &Compare) -> Result<Answer, String> {
                     return Err(kin[0].0.as_ref().err().cloned().unwrap_or_default());
                 };
                 let keys = [&left.keys, &right.keys][side];
-                let code = |lines: &[usize; 2]| own.codes[keys[lines[side]].0 as usize];
-                let codes = Vec::from_iter(lines.iter().map(code));
-                let others = found.apart.iter().map(code);
+                let codes = lines
+                    .iter()
+                    .map(|lines| own.codes[keys[lines[side]].0 as usize]);
+                let codes = Vec::from_iter(codes);
                 let rows = Pairs {
                     model: &left,
                     reference: &right,
                     lines: &lines,
-                    n_units: BTreeSet::from_iter(codes.iter().copied().chain(others)).len(),
+                    n_units: codes.iter().collect::<BTreeSet<_>>().len(),
                     units: codes,
                 };
                 line.n_groups = Some(rows.n_units);
@@ -966,11 +906,7 @@ pub fn compare(selected: &Selected, asked: &Compare) -> Result<Answer, String> {
             "the residuals and the groups of some pairs are not known: {why}"
         ));
     }
-    if apart {
-        notes.push("the folds of some models predict other rows: `residual_correlation` is on the predictions of the folds that both models have".into());
-    }
     let limits = found.iter().any(|line| line.has_limits());
-    let reasons = test.is_some() || found.iter().any(|line| line.reason.is_some());
     let columns = [
         "model",
         "reference",
@@ -1021,7 +957,7 @@ pub fn compare(selected: &Selected, asked: &Compare) -> Result<Answer, String> {
             }
             cells.push(("exploratory", json!(exploratory)));
         }
-        if reasons {
+        if test.is_some() || found.iter().any(|line| line.reason.is_some()) {
             cells.push(("reason", json!(line.reason)));
         }
         lines.push(cells);
@@ -1219,14 +1155,6 @@ fn friedman(selected: &Selected, asked: &Compare, adjust: Adjust) -> Result<Answ
                 group.score
             ));
         }
-        let stores = group.ranked.iter().map(|one| one.place.store);
-        for store in stores.collect::<BTreeSet<_>>() {
-            let store = &selected.results.stores[store];
-            let shared = not_independent(store, &selected.scoring.scans(store));
-            if let Some(why) = shared.get(&group.score.partition) {
-                return Err(format!("no friedman with the dataset `{name}`: {why}"));
-            }
-        }
         partitions.insert(group.score.partition);
         scores.insert(group.score.to_string());
         for (id, recipe) in &recipes {
@@ -1287,7 +1215,10 @@ fn friedman(selected: &Selected, asked: &Compare, adjust: Adjust) -> Result<Answ
         };
         all.filter(kept).collect()
     });
-    let exploratory = !selected.chosen_on.is_disjoint(&partitions);
+    let order = selected.ranking.iter().flat_map(|ranking| &ranking.groups);
+    let exploratory = order
+        .into_iter()
+        .any(|group| partitions.contains(&group.score.partition));
     let mut lines = Lines::default();
     for (at, (one, other)) in pairs.into_iter().enumerate() {
         let (reference, model) = match control == Some(other) {

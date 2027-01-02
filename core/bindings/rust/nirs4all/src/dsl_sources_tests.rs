@@ -2,7 +2,9 @@
 //! steps that learn come from an independent reference
 //! (`conformance/tools/derive_source_scenarios.py`). These tests check the rows and columns.
 use super::*;
+use crate::test_fixture::request;
 use crate::test_results::line_score;
+use crate::trained::Trained;
 
 const NOISE: &str = "n4m:augmentation.noise.multiplicative_noise";
 
@@ -66,14 +68,20 @@ fn fit(dsl: Value, data: &Value) -> Result<Run, String> {
     run.map_err(String::from)
 }
 
-fn ask(record: &Value, data: &Value) -> Result<Value, String> {
-    let stored = crate::native_pipeline_contract::read_pipeline(&record.to_string());
-    let request = json!({"model": stored?, "dataset": data});
-    let replay = crate::pipeline_workflow::predict(&request, &library(), "sources-replay")?;
+fn ask(model: &Trained, data: &Value) -> Result<Value, String> {
+    let asked = request(json!({ "dataset": data }));
+    let replay = crate::pipeline_workflow::predict(model, &asked, &library(), "sources-replay")?;
     Ok(replay["outputs"][0]["predictions"][0]["values"].clone())
 }
 
-fn same(left: &Value, right: &Value) {
+/// The predictions of a matrix without names for its columns.
+fn ask_matrix(model: &Trained, names: &Value, x: &Value) -> Result<Value, String> {
+    let asked = request(json!({"sample_ids": names, "x": x}));
+    let replay = crate::pipeline_workflow::predict(model, &asked, &library(), "matrix-replay")?;
+    Ok(replay["outputs"][0]["predictions"][0].clone())
+}
+
+fn same(left: &Trained, right: &Trained) {
     for (left, right) in oof(left).iter().zip(oof(right)) {
         assert_eq!(left.len(), 12);
         for (id, row) in left {
@@ -113,7 +121,7 @@ fn a_step_prepares_each_source_alone() {
         let [a, b] = [&predicted, &expected].map(|values| values[i][0].as_f64().unwrap());
         assert!((a - b).abs() < 1e-9, "{a} != {b}");
     }
-    let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
+    let again = json!({"dataset": data, "pipeline": record.config["pipeline"]});
     let again = crate::test_results::run(&again, "", &library(), "sources-again").unwrap();
     assert_eq!(oof(&again), oof(&record));
 }
@@ -228,17 +236,9 @@ fn new_rows_need_the_sources_of_the_training() {
     let record = fit(json!([{"class": SNV}, ridge()]), &data).unwrap();
     // The columns of the sources side by side, in the order of the training, are the same rows.
     let joined = &super::data()["dataset"]["sources"][0];
-    let request = json!({
-        "model": record, "sample_ids": joined["sample_ids"], "x": joined["array"]["values"],
-    });
-    let given = crate::pipeline_workflow::predict(&request, &library(), "sources-replay").unwrap();
-    assert_eq!(
-        given["outputs"][0]["predictions"][0]["values"],
-        ask(&record, &data).unwrap()
-    );
-    let request = json!({"model": record, "sample_ids": ["q"], "x": [[1, 2, 3, 4]]});
-    let error =
-        crate::pipeline_workflow::predict(&request, &library(), "sources-replay").unwrap_err();
+    let given = ask_matrix(&record, &joined["sample_ids"], &joined["array"]["values"]);
+    assert_eq!(given.unwrap()["values"], ask(&record, &data).unwrap());
+    let error = ask_matrix(&record, &json!(["q"]), &json!([[1, 2, 3, 4]])).unwrap_err();
     let text = r#"["swir","nir"], and the matrix has 4 columns where the sources of the training have 3 + 4; give a dataset"#;
     assert!(error.contains(text), "{error}");
     let refused = |change: &dyn Fn(&mut Value), text: &str| {
@@ -273,13 +273,17 @@ fn one_source_keeps_its_request() {
     if !crate::methods::test_runtime::available() {
         return;
     }
-    let steps = json!([{"class": SNV}, ridge()]);
-    let named = run(steps.clone(), &data()).unwrap();
-    let request = |record: &Value| record["training_outcome"]["request_fingerprint"].clone();
-    let record = fit(steps, &data()).unwrap();
-    assert_eq!(request(&record), request(&named));
-    assert_eq!(record["config"], named["config"]);
-    assert!(record["config"].get("sources").is_none());
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"class": SNV}, ridge()]});
+    let given = json!({"dataset": data(), "pipeline": recipe});
+    let [named, alone] = ["spectra", ""]
+        .map(|name| crate::test_results::run(&given, name, &library(), "one-source").unwrap());
+    let asked = |run: &Trained| {
+        let outcome = run.outcome.as_ref().unwrap();
+        outcome.training_request_fingerprint.clone()
+    };
+    assert_eq!(asked(&alone), asked(&named));
+    assert_eq!(alone.config, named.config);
+    assert!(alone.config.get("sources").is_none());
 }
 
 /// Sources inside branches of rows, views, stacks, candidates and copies.
@@ -343,14 +347,10 @@ fn copies_change_each_source_alone() {
             {"class": SNV}, ridge()])
     };
     let record = fit(copies(json!({})), &data).unwrap();
-    for node in record["training_outcome"]["lineage"].as_array().unwrap() {
-        if let Some(rows) = node["metrics"]["native_fit_rows"].as_f64() {
-            let expected = if node["fold_id"].is_null() {
-                36.0
-            } else {
-                24.0
-            };
-            assert_eq!(rows, expected);
+    for node in &record.outcome.as_ref().unwrap().lineage {
+        if let Some(rows) = node.metrics.get("native_fit_rows") {
+            let expected = if node.fold_id.is_none() { 36.0 } else { 24.0 };
+            assert_eq!(*rows, expected);
         }
     }
     assert_ne!(
@@ -395,39 +395,32 @@ fn a_scenario_changes_the_sources_that_it_names() {
     rows.unwrap().pop();
     data["dataset"]["sources"][1]["array"]["shape"][0] = json!(11);
     data["dataset"]["source_alignment"] = json!("left");
-    let before = nirs4all_io_core::public_dataset::normalize_dataset(&data).unwrap();
-    let ask = |more: Value| {
-        let mut request =
-            json!({"datasets": [data], "scenario": {"kind": "spectral_offset", "severity": 0.5}});
-        for (key, value) in more.as_object().unwrap() {
-            request[key] = value.clone();
-        }
-        change_spectra(&request.to_string(), &library())
+    let before = crate::test_fixture::dataset(&data);
+    let rows = Vec::from_iter(0..12);
+    let ask = |names: Value| {
+        let scenario = json!({"kind": "spectral_offset", "severity": 0.5});
+        let asked = json!({"datasets": [data], "scenario": scenario, "sources": names});
+        change_spectra(&request(asked), &library())
     };
-    let ids = before["dataset"]["sample_ids"].as_array().unwrap();
     for (names, touched) in [(Value::Null, [true, true]), (json!(["nir"]), [false, true])] {
-        let after = ask(json!({"sources": names})).unwrap();
+        let after = crate::test_fixture::dataset(&ask(names).unwrap()["datasets"][0]);
         for (source, touched) in touched.into_iter().enumerate() {
-            let cells = |record: &Value, row: usize| {
-                let array = &record["dataset"]["sources"][source]["array"]["values"][row];
-                serde_json::from_value::<Vec<Option<f64>>>(array.clone()).unwrap()
-            };
-            for (row, id) in ids.iter().enumerate() {
-                let added = match touched && !(source == 1 && *id == absent) {
-                    true => 0.5,
-                    false => 0.0,
-                };
-                for (old, new) in cells(&before, row)
-                    .iter()
-                    .zip(cells(&after["datasets"][0], row))
-                {
-                    let (old, new) = (old.unwrap_or_default(), new.unwrap_or_default());
-                    assert!((new - old - added).abs() < 1e-12, "{source} {id}");
+            let [old, new] = [&before, &after].map(|data| &data.sources[source]);
+            let [old_cells, new_cells] = [old, new].map(|source| source.matrix(&rows).unwrap());
+            for (row, id) in before.rows.names.iter().enumerate() {
+                let gone = source == 1 && absent == id.as_str();
+                assert_eq!(
+                    [old, new].map(|source| source.line(row).is_none()),
+                    [gone; 2]
+                );
+                let added = if touched && !gone { 0.5 } else { 0.0 };
+                for (old, new) in old_cells[row].iter().zip(&new_cells[row]) {
+                    assert!((new - old - added).abs() < 1e-12, "{source} {id:?}");
                 }
             }
         }
     }
-    let refused = ask(json!({"sources": ["mir"]})).unwrap_err();
+    let refused = ask(json!(["mir"])).unwrap_err();
     assert_eq!(refused, "a dataset has no source mir");
 }
 
@@ -441,8 +434,8 @@ fn an_explanation_reads_each_source() {
     let (joined, apart) = (data(), two());
     let explain = |data: &Value, options: Value| {
         let model = fit(json!([{"class": SCALE}, ridge()]), data).unwrap();
-        let request = json!({"model": model, "dataset": data, "options": options});
-        crate::pipeline_workflow::explain(&request, &library(), "explain")
+        let asked = request(json!({"dataset": data, "options": options}));
+        crate::pipeline_workflow::explain(&model, &asked, &library(), "explain")
     };
     let explained = |data: &Value, options: Value| explain(data, options).unwrap();
     let refused = explain(&apart, json!({"visualizations": ["spectral"]})).unwrap_err();
@@ -478,8 +471,9 @@ fn fitted_importance_and_shap_keep_ranges_in_one_source() {
     .unwrap();
     for method in ["vip", "linear"] {
         let explain = |ranges: Value| {
-            let request = json!({"model":model,"dataset":data,"options":{"method":method,"group_ranges":ranges}});
-            crate::pipeline_workflow::explain(&request, &library(), "explain")
+            let options = json!({"method": method, "group_ranges": ranges});
+            let asked = request(json!({"dataset": data, "options": options}));
+            crate::pipeline_workflow::explain(&model, &asked, &library(), "explain")
         };
         explain(json!([[1, 3], [3, 5]])).unwrap();
         let error = explain(json!([[2, 4]])).unwrap_err();
@@ -555,12 +549,11 @@ fn a_source_can_lack_samples() {
         json!([{"_or_": [stack_of_sources(json!([scale, ridge()])), [scale, filled(), ridge()]]}]),
     ] {
         let record = fit(steps.clone(), &data).unwrap_or_else(|error| panic!("{steps}: {error}"));
-        let warnings = record["package"]["warnings"].to_string();
-        let said = warnings.contains("has no row for 2 of 12 samples")
-            || record
-                .to_string()
-                .contains("has no row for 2 of 12 samples");
-        assert!(said, "{steps}");
+        let told = record.store().run.warnings.join("\n") + &warnings(&record).join("\n");
+        assert!(
+            told.contains("has no row for 2 of 12 samples"),
+            "{steps}: {told}"
+        );
         // The hidden rows of new data change nothing, and a source can be absent from all of them.
         let all = ask(&record, &incomplete(&(0..12).collect::<Vec<_>>())).unwrap();
         let complete = ask(&record, &two()).unwrap();
@@ -622,7 +615,7 @@ fn a_model_of_each_source_is_a_candidate_that_needs_this_source_alone() {
     let record = fit(dsl.clone(), &data).unwrap();
     let finals = (0..2).map(|i| fit(json!([snv, ridge()]), &alone(i)).unwrap());
     let finals = finals.collect::<Vec<_>>();
-    let error = |record: &Value| {
+    let error = |record: &Trained| {
         let y = data["dataset"]["y"]["values"].as_array().unwrap();
         let ids = data["dataset"]["sample_ids"].as_array().unwrap();
         let target = |id: &String| y[ids.iter().position(|other| other == id).unwrap()].as_f64();
@@ -641,11 +634,7 @@ fn a_model_of_each_source_is_a_candidate_that_needs_this_source_alone() {
     assert_eq!(ask(&record, &data).unwrap(), expected);
     assert_eq!(ask(&record, &alone(best)).unwrap(), expected);
     let source = &data["dataset"]["sources"][best];
-    let request = json!({
-        "model": record, "sample_ids": source["sample_ids"], "x": source["array"]["values"],
-    });
-    let given = crate::pipeline_workflow::predict(&request, &library(), "one-source").unwrap();
-    let given = &given["outputs"][0]["predictions"][0];
+    let given = ask_matrix(&record, &source["sample_ids"], &source["array"]["values"]).unwrap();
     let place = |id: &Value| {
         let ids = data["dataset"]["sample_ids"].as_array().unwrap();
         ids.iter().position(|other| other == id).unwrap()
@@ -917,7 +906,7 @@ fn a_step_that_fits_against_a_source_reads_the_other() {
         let named = crate::test_results::run(&record, read, &library(), "sources-test").unwrap();
         let found = fit(steps(json!(position)), &data).unwrap();
         assert_eq!(oof(&found), oof(&named));
-        assert_eq!(found["config"]["source_id"], read);
+        assert_eq!(found.config["source_id"], read);
     }
     let error = fit(steps(json!(2)), &data).unwrap_err();
     assert!(error.contains("the position, 0 or 1"), "{error}");

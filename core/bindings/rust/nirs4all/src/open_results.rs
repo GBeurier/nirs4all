@@ -4,7 +4,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use dag_ml_core::StatesBeside;
 use dag_ml_results::store::{FitState, ModelRole, RunStore};
 use dag_ml_results::table::Answer;
 use serde_json::{json, Value};
@@ -16,15 +15,15 @@ use crate::model_contents;
 use crate::n4a::{open_owned_n4a_bytes, N4aMemoryBudget, OwnedN4a};
 use crate::open_model::OpenModel;
 use crate::pipeline_workflow::dsl_pipeline::KEEP_MODELS;
-use crate::pipeline_workflow::dsl_unscored::archive_of;
 use crate::run_folder::{Call, Folder};
 use crate::run_output::{another_program, effective, node_inside, RunOutput};
+use crate::trained::Fitted;
 
 /// Where the fitted models of results are.
 #[derive(Clone)]
 enum Models {
-    /// In memory, after a run, with the bytes of their states.
-    Run(Arc<RunOutput>, Arc<StatesBeside>),
+    /// In memory, after a run.
+    Run(Arc<RunOutput>),
     /// Beside the results of a call of `run`, which are the second part.
     Folder(Folder, Vec<Arc<RunStore>>),
     /// A model file, with its name for a message.
@@ -56,18 +55,20 @@ fn has_fold_models(run: &RunStore, model: u32) -> bool {
 }
 
 impl OpenResults {
-    pub fn of_run(output: RunOutput, states: StatesBeside) -> Self {
+    pub fn of_run(output: RunOutput) -> Self {
         let results = output.results();
-        let models = vec![Models::Run(Arc::new(output), Arc::new(states))];
+        let models = vec![Models::Run(Arc::new(output))];
         Self { results, models }
     }
 
-    /// The answer of a recipe without a model: the rows after its steps.
-    pub fn rows(&self) -> Option<&Value> {
-        match &self.models[..] {
-            [Models::Run(output, _)] if output.stores.is_empty() => Some(&output.record),
+    /// The rows after the steps of each recipe without a model, in the order of the runs.
+    pub fn rows(&self) -> Vec<&Value> {
+        let outputs = self.models.iter().filter_map(|models| match models {
+            Models::Run(output) => Some(&output.runs),
             _ => None,
-        }
+        });
+        let rows = outputs.flatten().filter_map(|run| run.rows.as_ref());
+        rows.collect()
     }
 
     /// What [`Self::save`] wrote, or a model file with the results that it holds.
@@ -125,6 +126,20 @@ impl OpenResults {
         Ok(Self {
             results: results.map_err(|error| error.to_string())?,
             models: vec![Models::Workspace(root)],
+        })
+    }
+
+    /// The predictions that a workspace keeps under `name`, for the readers of `pins`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn of_saved_predictions(
+        root: &Path,
+        pins: &crate::native_workspace::Pins,
+        name: &str,
+    ) -> Result<Self, String> {
+        let results = crate::native_workspace::load_predictions(root, pins, name);
+        Ok(Self {
+            results: results.map_err(|error| error.to_string())?,
+            models: Vec::new(),
         })
     }
 
@@ -302,9 +317,8 @@ impl OpenResults {
     /// The files of these results and of their models, for a page.
     pub fn files(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
         match &self.models[..] {
-            [Models::Run(output, states)] if self.are(&output.stores) => {
-                let given = states.values().cloned().collect();
-                crate::run_states::beside(given, || crate::run_folder::files_of(output)).0
+            [Models::Run(output)] if self.are(&output.stores) => {
+                crate::run_folder::files_of(output)
             }
             [Models::Folder(Folder::Files(files), stores)] if self.are(stores) => {
                 let files = files.iter();
@@ -323,7 +337,7 @@ impl OpenResults {
                 };
                 for models in &self.models {
                     match models {
-                        Models::Run(output, _) => call.add(Call::of(output)),
+                        Models::Run(output) => call.add(Call::of(output)),
                         Models::Folder(folder, _) => call.add(folder.call()?),
                         _ => {}
                     }
@@ -423,16 +437,8 @@ fn same_predictions(one: &RunStore, other: &RunStore) -> bool {
 
 /// The number of parts that the files of a run do not hold.
 fn parts_left_out(store: &RunStore) -> usize {
-    use dag_ml_results::files::Part::*;
-    let parts = [
-        Samples,
-        Measured,
-        Predictions,
-        Folds,
-        Searches,
-        Identity,
-        Messages,
-    ];
+    use dag_ml_results::files::Part::{Folds, Measured, Messages, Predictions, Samples, Searches};
+    let parts = [Samples, Measured, Predictions, Folds, Searches, Messages];
     parts.iter().filter(|part| store.left_out(**part)).count()
 }
 
@@ -450,18 +456,12 @@ impl Models {
     /// `results` has the runs of these models.
     fn model(&self, id: Option<&str>, results: &Results) -> Result<OpenModel, String> {
         match self {
-            Self::Run(output, states) => {
-                let given = states.values().cloned().collect();
-                let (record, archive) = crate::run_states::beside(given, || {
-                    let record = output.model(id)?;
-                    let archive = archive_of(&record)?;
-                    Ok::<_, String>((record, archive))
-                })
-                .0?;
-                if let Some(archive) = archive {
-                    return OpenModel::of_bytes(archive, None, "the model of this run");
+            Self::Run(output) => {
+                let model = output.model(id)?;
+                if let Some(Fitted::File(file)) = &model.fitted {
+                    return OpenModel::of_bytes(file.to_vec(), None, "the model of this run");
                 }
-                Ok(OpenModel::of_run(record, states))
+                Ok(OpenModel::of_run(model))
             }
             Self::Folder(folder, _) => {
                 let (name, node) = folder.model(id)?;

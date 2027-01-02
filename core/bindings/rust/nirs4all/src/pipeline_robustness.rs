@@ -5,26 +5,29 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use dag_ml_data_crate::Matrix;
 use n4m::roles::{self, FitInputs, ParamValue};
 use n4m::{Context, MatrixRef};
-use nirs4all_io_core::{public_dataset as io, training_record::measured_value};
+use nirs4all_io_core::dataset::{matrix_of, CheckedDataset, Column, Representation, Source};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::conformal::CALIBRATION_MEMBER;
 use crate::conformal_rows::{
-    calibrate_predictions, label, ConformalOptions, PredictionCalibration, RowIdentity,
+    calibrate_predictions, label, labels, Bounds, ConformalOptions, PredictionCalibration,
+    RowIdentity,
 };
 use crate::methods_library::configure_methods_runtime_for_source;
 use crate::n4a::N4aMemoryBudget;
 use crate::n4m_roles::{recipe_step, uses_axis};
 use crate::pipeline_uncertainty::{
-    know_units, names, selected, unit_of_scans, Model, ModelAt, Observed, Points,
+    know_units, selected, unit_of_scans, Model, ModelAt, Observed, Points,
 };
+use crate::pipeline_workflow::dsl_rows::are_numbered;
 use crate::pipeline_workflow::dsl_series::tables;
-use crate::pipeline_workflow::dsl_sources::with_training_bands;
+use crate::pipeline_workflow::dsl_sources::{side_by_side, with_training_bands};
 use crate::pipeline_workflow::retrain;
-use crate::run_folder::ModelPlace;
+use crate::request::{Datasets, Request};
 
 const KINDS: &str =
     "spectral_noise, spectral_offset, spectral_slope, spectral_scale, spectral_shift, prediction_noise or prediction_bias";
@@ -128,19 +131,22 @@ impl Scenario {
                     "scenario {id} changes numbers, and the model predicts classes"
                 ));
             }
-            let across = |rows: &[Vec<f64>]| {
-                let column = |at| rows.iter().map(|row| row[at]).collect::<Vec<_>>();
-                (0..rows.first().map_or(0, Vec::len))
-                    .map(column)
-                    .collect::<Vec<_>>()
-            };
-            points.values = across(&self.change(&across(&points.values), None)?);
+            let (rows, targets) = (
+                points.values.len(),
+                points.values.first().map_or(0, Vec::len),
+            );
+            let of_target = |at: usize| points.values.iter().map(move |row| row[at]);
+            let across = (0..targets).flat_map(of_target).collect::<Vec<_>>();
+            let changed = self.change(&across, targets, None)?;
+            let column = |row: usize| changed[row..].iter().step_by(rows.max(1)).copied();
+            points.values = (0..rows).map(|row| column(row).collect()).collect();
         }
         Ok(())
     }
 
-    fn change(&self, x: &[Vec<f64>], axis: Option<&[f64]>) -> Result<Vec<Vec<f64>>, String> {
-        let columns = x.first().map_or(0, Vec::len);
+    /// Change `rows` spectra, one after the other in `x`.
+    fn change(&self, x: &[f64], rows: usize, axis: Option<&[f64]>) -> Result<Vec<f64>, String> {
+        let columns = x.len() / rows.max(1);
         let context = Context::new().map_err(text)?;
         let (method, mut params) = recipe_step(&context, &self.step(columns)?)?;
         if !method.starts_with("augmentation.") {
@@ -154,8 +160,7 @@ impl Scenario {
             let seed = ParamValue::Int(self.random_state.unwrap_or_default().into());
             params.set("seed", &seed).map_err(text)?;
         }
-        let flat = x.concat();
-        let matrix = MatrixRef::row_major(&flat, x.len(), columns).map_err(text)?;
+        let matrix = MatrixRef::row_major(x, rows, columns).map_err(text)?;
         let mut inputs = FitInputs::new(matrix);
         // A kind counts in columns; an operator reads the axis of the source.
         if let Some(axis) = axis.filter(|_| self.operator.is_some() && uses_axis(&info)) {
@@ -164,31 +169,26 @@ impl Scenario {
         let changed = roles::run_procedure(&context, &method, Some(&params), &inputs);
         let changed = changed.and_then(|changed| changed.double_matrix("X"));
         let changed = changed.map_err(|e| format!("scenario {}: {e}", self.id))?;
-        if (changed.rows, changed.cols) != (x.len(), columns) {
+        if (changed.rows, changed.cols) != (rows, columns) {
             return Err(format!("scenario {}: {method} changes the shape", self.id));
         }
-        let rows = changed.data.chunks_exact(columns.max(1));
-        Ok(rows.map(<[f64]>::to_vec).collect())
+        Ok(changed.data)
     }
 
     /// Change the spectra of `datasets` as one matrix: every row has its own draw, and what an
     /// operator draws once is the same in every dataset.
     pub(crate) fn apply(
         &self,
-        datasets: &[&Value],
+        datasets: &[&CheckedDataset],
         sources: Option<&[String]>,
-    ) -> Result<Vec<Value>, String> {
-        let records = datasets
-            .iter()
-            .map(|dataset| io::normalize_dataset(dataset));
-        let mut records = records.collect::<Result<Vec<_>, _>>()?;
+    ) -> Result<Vec<CheckedDataset>, String> {
+        let mut changed = datasets.iter().copied().cloned().collect::<Vec<_>>();
         if self.on_predictions() {
-            return Ok(records);
+            return Ok(changed);
         }
-        let first = &records.first().ok_or("give a dataset")?["dataset"]["sources"];
-        let first = first.as_array().ok_or("the dataset has no source")?;
-        let name = |source: &Value| source["name"].as_str().unwrap_or_default().to_owned();
-        let signal = |source: &&Value| source["representation_id"] == "signal_1d";
+        let first = &changed.first().ok_or("give a dataset")?.sources;
+        let name = |source: &Source| source.name.to_string();
+        let signal = |source: &&Source| source.representation == Representation::Signal;
         let names = match (sources, first.as_slice()) {
             (Some(names), _) => names.to_vec(),
             (None, [only]) => vec![name(only)],
@@ -198,39 +198,48 @@ impl Scenario {
             return Err("no source holds spectra; name the `sources` to change".into());
         }
         for name in names {
-            let place = |record: &Value| {
-                let sources = record["dataset"]["sources"].as_array();
-                let place = sources.and_then(|all| all.iter().position(|s| s["name"] == *name));
-                place.ok_or_else(|| format!("a dataset has no source {name}"))
-            };
-            let places = records.iter().map(place).collect::<Result<Vec<_>, _>>()?;
-            let (mut x, mut cells) = (Vec::new(), Vec::new());
-            for (at, (record, place)) in records.iter().zip(&places).enumerate() {
-                let source = &record["dataset"]["sources"][*place];
-                let rows = source["array"]["values"].as_array().into_iter().flatten();
-                let present = &source["presence_mask"]["values"];
-                for (row, values) in rows.enumerate().filter(|(row, _)| present[*row] != false) {
-                    let values = serde_json::from_value::<Vec<f64>>(values.clone());
-                    x.push(values.map_err(|_| {
-                        format!("the source {name} has no complete row of numbers for each sample")
-                    })?);
-                    cells.push((at, *place, row));
-                }
+            self.change_source(&mut changed, &name)?;
+        }
+        Ok(changed)
+    }
+
+    /// Change the source `name` of each dataset, for the rows that it has.
+    fn change_source(&self, datasets: &mut [CheckedDataset], name: &str) -> Result<(), String> {
+        let refused =
+            || format!("the source {name} has no complete row of numbers for each sample");
+        let mut x = Vec::new();
+        // The place of the source in each dataset, and its first and last rows in `x`.
+        let (mut parts, mut rows) = (Vec::new(), 0);
+        for data in &*datasets {
+            let place = data.sources.iter().position(|source| *source.name == *name);
+            let place = place.ok_or_else(|| format!("a dataset has no source {name}"))?;
+            let source = &data.sources[place];
+            if source.axes.len() != 1 || source.has_words() {
+                return Err(refused());
             }
-            let source = &records[0]["dataset"]["sources"][places[0]];
-            let axis = source["axes"][1].as_str().unwrap_or_default();
-            let axis = source["axis_coordinates"][axis].as_array();
-            let axis =
-                axis.and_then(|axis| axis.iter().map(Value::as_f64).collect::<Option<Vec<_>>>());
-            for ((at, place, row), values) in
-                cells.into_iter().zip(self.change(&x, axis.as_deref())?)
-            {
-                let array = &mut records[at]["dataset"]["sources"][place]["array"];
-                array["dtype"] = json!("float64");
-                array["values"][row] = json!(values);
+            let present = (0..data.len() as u32).filter(|row| source.line(*row as usize).is_some());
+            let own = source.matrix(&present.collect::<Vec<_>>())?;
+            if own.values().iter().any(|cell| cell.is_nan()) {
+                return Err(refused());
+            }
+            x.extend_from_slice(own.values());
+            parts.push((place, rows..rows + own.len()));
+            rows += own.len();
+        }
+        let Some((place, _)) = parts.first().filter(|_| rows > 0) else {
+            return Err(refused());
+        };
+        let axis = datasets[0].sources[*place].axes.first();
+        let axis = axis.and_then(|axis| axis.places.as_ref()?.numbers().cloned());
+        let changed = self.change(&x, rows, axis.as_ref().map(|axis| &axis[..]))?;
+        let changed = Matrix::new(changed, rows).ok_or_else(refused)?;
+        for (data, (place, part)) in datasets.iter_mut().zip(parts) {
+            if !part.is_empty() {
+                let source = data.sources[place].with_numbers(changed.slice(part))?;
+                *data = data.with_source(place, source)?;
             }
         }
-        Ok(records)
+        Ok(())
     }
 }
 
@@ -250,43 +259,66 @@ pub(crate) enum Mode {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Cohort {
+    /// See [`Audit::cohort`].
     dataset: Value,
     selector: Option<Value>,
     options: ConformalOptions,
-    /// The repeated scans that `dataset` declares, see [`unit_of_scans`].
-    #[serde(default)]
-    repetition: Value,
 }
 
 /// What to read on each scenario.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Audit {
+struct Asked {
     #[serde(default)]
     mode: Mode,
     #[serde(default)]
     random_state: u32,
-    /// The labelled rows to predict.
+    /// See [`Audit::dataset`].
     dataset: Value,
     selector: Option<Value>,
     /// Metadata columns: each combination of their values has its own results.
     #[serde(default)]
     slice_by: Vec<String>,
     calibration: Option<Cohort>,
-    /// A calibration that exists already, for `clean_frozen`.
+    /// See [`Audit::calibrated`].
     calibrated: Option<Value>,
     /// Samples that trained the model, when it does not say it. Without them nobody can check
     /// whether the model has seen the rows, and the report says so.
     training_ids: Option<BTreeSet<String>>,
 }
 
+struct Audit {
+    asked: Asked,
+    /// The labelled rows to predict.
+    dataset: CheckedDataset,
+    /// The dataset of `calibration`.
+    cohort: Option<CheckedDataset>,
+    /// A calibration that exists already, for `clean_frozen`.
+    calibrated: Option<PredictionCalibration>,
+}
+
 /// The predictions of a model for the rows of a dataset, which is given beside them.
-type Predicted = (Points, Value);
+type Predicted = (Points, CheckedDataset);
 
 impl Audit {
+    fn read(fields: Map<String, Value>, datasets: &Datasets) -> Result<Self, String> {
+        let mut asked = Asked::deserialize(Value::from(fields)).map_err(text)?;
+        let cohort = asked.calibration.as_ref();
+        let cohort = cohort.map(|cohort| datasets.of(&cohort.dataset).cloned());
+        let calibrated = asked.calibrated.take();
+        Ok(Self {
+            dataset: datasets.of(&asked.dataset)?.clone(),
+            cohort: cohort.transpose()?,
+            calibrated: calibrated
+                .map(PredictionCalibration::from_value)
+                .transpose()?,
+            asked,
+        })
+    }
+
     fn check(&self, scenarios: &mut [Scenario]) -> Result<(), String> {
         for scenario in &mut *scenarios {
-            scenario.complete(self.random_state);
+            scenario.complete(self.asked.random_state);
         }
         let mut ids = BTreeSet::new();
         if let Some(twice) = scenarios.iter().find(|scenario| !ids.insert(&scenario.id)) {
@@ -296,13 +328,13 @@ impl Audit {
             ));
         }
         let on_predictions = scenarios.iter().find(|scenario| scenario.on_predictions());
-        if let Some(scenario) = on_predictions.filter(|_| self.mode != Mode::CleanFrozen) {
+        if let Some(scenario) = on_predictions.filter(|_| self.asked.mode != Mode::CleanFrozen) {
             let id = &scenario.id;
             return Err(format!(
                 "scenario {id} changes the predictions alone: use the mode clean_frozen"
             ));
         }
-        match (self.mode, &self.calibration, &self.calibrated) {
+        match (self.asked.mode, &self.asked.calibration, &self.calibrated) {
             (Mode::MatchedRecalibration, None, _) => {
                 Err("matched_recalibration needs `calibration`: the labelled rows to change and to calibrate with".into())
             }
@@ -319,17 +351,16 @@ impl Audit {
         predicted: Option<Predicted>,
         known: Option<&BTreeSet<String>>,
     ) -> Result<Option<PredictionCalibration>, String> {
-        let (Some(cohort), Some((points, record))) = (&self.calibration, predicted) else {
-            let stored = self.calibrated.clone();
-            return stored.map(PredictionCalibration::from_value).transpose();
+        let (Some(cohort), Some((points, dataset))) = (&self.asked.calibration, predicted) else {
+            return Ok(self.calibrated.clone());
         };
         let mut options = cohort.options.clone();
-        unit_of_scans(&mut options, &record, &cohort.repetition);
+        unit_of_scans(&mut options, &dataset);
         options.training_ids = points.named_training(options.training_ids.as_ref());
         let part = cohort.selector.as_ref();
-        let rows = points.rows(&record, part, &mut options, &[])?.rows;
+        let rows = points.rows(&dataset, part, &mut options, &[])?.rows;
         if let Some(known) = known {
-            know_units(&mut options, &record, known);
+            know_units(&mut options, &dataset, known);
             let all = options.training_ids.get_or_insert_with(BTreeSet::new);
             all.extend(known.iter().cloned());
         }
@@ -339,63 +370,64 @@ impl Audit {
     /// The results of one scenario. `shifted` says that the calibration saw other spectra.
     fn read(
         &self,
-        (points, record): &Predicted,
+        (points, dataset): &Predicted,
         calibration: Option<&PredictionCalibration>,
         known: Option<&BTreeSet<String>>,
         shifted: bool,
     ) -> Result<(Value, Vec<String>), String> {
+        let slice_by = &self.asked.slice_by;
         let mut options = calibration.map_or_else(no_intervals, |c| c.options.clone());
-        let part = self.selector.as_ref();
-        let seen = points.rows(record, part, &mut options, &self.slice_by)?;
-        let every = (0..seen.rows.sample_ids.len()).collect::<Vec<_>>();
-        let targets = points.targets(record);
+        let part = self.asked.selector.as_ref();
+        let seen = points.rows(dataset, part, &mut options, slice_by)?;
+        let every = (0..seen.rows.sample_ids.len() as u32).collect::<Vec<_>>();
+        let targets = points.targets(dataset);
         let mut warnings = seen.rows.warnings.clone();
-        let mut read = |at: &[usize]| {
+        let mut read = |at: &[u32]| {
             let seen = seen.take(at);
             let mut intervals = Vec::new();
             let mut result = json!({"n_samples": at.len(), "metrics": metrics(&seen, &targets, &options.classes)?,
                 "sample_ids": seen.rows.sample_ids, "point_predictions": seen.rows.predictions});
             if let Some(calibration) = calibration {
-                let mut applied = calibration.apply(&seen.rows)?;
-                for note in names(&applied["warnings"]) {
+                let found = calibration.evaluate(&seen.rows)?;
+                for note in found.warnings {
                     if !warnings.contains(&note) {
                         warnings.push(note);
                     }
                 }
-                for level in applied["results"].as_array_mut().into_iter().flatten() {
-                    if let Some(cells) = level
-                        .as_object_mut()
-                        .and_then(|level| level.remove("cells"))
-                    {
+                for level in &found.levels {
+                    if let Bounds::Intervals(interval) = &level.bounds {
                         intervals.push(json!({
-                            "columns": level["columns"], "coverage": level["coverage"], "cells": cells
+                            "columns": level.columns, "coverage": level.coverage, "cells": interval.cells
                         }));
                     }
                 }
+                let grouped = !calibration.options.group_by.is_empty();
+                let levels = found.levels.iter().map(|level| level.results(grouped));
                 let guarantee = match shifted {
-                    true => json!("invalidated"),
-                    false => applied["guarantee"].clone(),
+                    true => "invalidated",
+                    false => &calibration.guarantee,
                 };
-                result["conformal"] = json!({"results": applied["results"], "guarantee": guarantee,
-                    "training_overlap": applied["training_overlap"]});
+                result["conformal"] = json!({"results": levels.collect::<Vec<_>>(), "guarantee": guarantee,
+                    "training_overlap": calibration.training_overlap});
             }
             result["intervals"] = Value::Array(intervals);
             Ok::<_, String>(result)
         };
         let mut result = read(&every)?;
-        let mut slices = BTreeMap::<String, Vec<usize>>::new();
-        for at in every.iter().filter(|_| !self.slice_by.is_empty()) {
-            let cells = self.slice_by.iter().map(|name| &seen.others[name][*at]);
-            slices
-                .entry(json!(cells.collect::<Vec<_>>()).to_string())
-                .or_default()
-                .push(*at);
+        let cell = |name: &String, at: u32| seen.others[name].cell(at as usize).json();
+        let mut slices = BTreeMap::<String, Vec<u32>>::new();
+        for at in every.iter().filter(|_| !slice_by.is_empty()) {
+            let cells = slice_by.iter().map(|name| cell(name, *at));
+            let slice = Value::from_iter(cells).to_string();
+            slices.entry(slice).or_default().push(*at);
         }
         let mut parts = Vec::new();
         for at in slices.values() {
             let mut part = read(at)?;
-            let cell = |name: &String| (name.clone(), seen.others[name][at[0]].clone());
-            part["slice"] = self.slice_by.iter().map(cell).collect::<Map<_, _>>().into();
+            let cells = slice_by
+                .iter()
+                .map(|name| (name.clone(), cell(name, at[0])));
+            part["slice"] = cells.collect::<Map<_, _>>().into();
             parts.push(part);
         }
         result["slices"] = json!(parts);
@@ -416,7 +448,7 @@ impl Audit {
     }
 
     fn report(&self, reference: Value, scenarios: Vec<Value>, warnings: Vec<String>) -> Value {
-        json!({"schema": "nirs4all.robustness.report.v1", "mode": self.mode, "slice_by": self.slice_by,
+        json!({"schema": "nirs4all.robustness.report.v1", "mode": self.asked.mode, "slice_by": self.asked.slice_by,
             "reference": reference, "scenarios": scenarios, "warnings":warnings})
     }
 }
@@ -443,37 +475,44 @@ fn metrics(seen: &Observed, targets: &[String], classes: &[Value]) -> Result<Vec
         .truth
         .as_ref()
         .ok_or("the evaluated dataset needs its measured targets")?;
-    let predicted = seen.predicted_classes(classes)?;
-    if predicted.is_empty() {
-        let read = |(column, name): (usize, &String)| {
-            let pairs = truth.iter().zip(&seen.rows.predictions);
-            let (truth, points): (Vec<_>, Vec<_>) = pairs
-                .filter_map(|(row, point)| Some((measured_value(&row[column])?, point[column])))
-                .unzip();
+    let Some(predicted) = seen.predicted_classes(classes)? else {
+        let read = |(name, cells): (&String, (usize, &Column))| {
+            let (column, cells) = (cells.0, cells.1.measured());
+            let pairs = cells.iter().zip(&seen.rows.predictions);
+            let pairs = pairs.filter(|(truth, _)| !truth.is_nan());
+            let pairs = pairs.map(|(truth, point)| (*truth, point[column]));
+            let (truth, points): (Vec<_>, Vec<_>) = pairs.unzip();
             scores(
                 name,
                 json!({"task":"regression","truth":truth,"predicted":points}),
             )
         };
-        return targets.iter().enumerate().map(read).collect();
-    }
-    let mut names = classes.iter().map(label).collect::<Result<Vec<_>, _>>()?;
-    let mut class = |value: &Value| {
-        if classes.is_empty() {
-            return Ok::<_, String>(value.clone());
-        }
-        let name = label(value)?;
-        if !names.contains(&name) {
-            names.push(name.clone());
-        }
-        Ok(Value::String(name))
+        return targets
+            .iter()
+            .zip(truth.iter().enumerate())
+            .map(read)
+            .collect();
     };
-    let pairs = truth
-        .iter()
-        .zip(predicted)
-        .filter(|(row, _)| !row[0].is_null());
-    let pairs = pairs.map(|(row, point)| Ok((class(&row[0])?, class(&point)?)));
-    let (observed, predicted): (Vec<_>, Vec<_>) = pairs.collect::<Result<_, String>>()?;
+    let truth = &truth[0];
+    let measured = (0..truth.len() as u32).filter(|row| truth.has(*row as usize));
+    let measured = measured.collect::<Vec<_>>();
+    let pairs = [truth.at(&measured), predicted.at(&measured)];
+    let mut names = classes.iter().map(label).collect::<Result<Vec<_>, _>>()?;
+    let [observed, predicted] = if classes.is_empty() {
+        pairs.map(|cells| cells.cells().map(|cell| cell.json()).collect::<Value>())
+    } else {
+        let [observed, predicted] = pairs.map(|cells| labels(&cells));
+        let found = [observed?, predicted?];
+        for name in found.iter().flat_map(|found| found.words()) {
+            if !names.iter().any(|known| **known == **name) {
+                names.push(name.to_string());
+            }
+        }
+        found.map(|found| {
+            let texts = (0..found.rows().len()).map(|row| json!(found.text(row)));
+            texts.collect::<Value>()
+        })
+    };
     // Only a complete class list defines the order of the columns.
     if names.len() > classes.len() {
         if classes[0].is_number() {
@@ -506,9 +545,8 @@ fn scores(target: &str, mut request: Value) -> Result<Value, String> {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct ModelRobustness {
+struct ModelRobustness {
     callback: Option<Callback>,
-    model: Option<Value>,
     #[serde(flatten)]
     audit: Map<String, Value>,
     scenarios: Vec<Scenario>,
@@ -519,150 +557,131 @@ pub(crate) struct ModelRobustness {
     operands: Option<Value>,
 }
 
-/// Read the model of a run on the rows of a labelled dataset, as they are and after each
-/// scenario. With `archive`, a `.n4a` file or a folder of results holds the model, and the file its
-/// calibration if any.
+/// Read a model on the rows of a labelled dataset, as they are and after each scenario. A model in a
+/// file has its calibration, if any, there.
 pub fn robustness(
-    request: &str,
-    archive: Option<ModelPlace>,
-    library: &Path,
-    run_id: &str,
-    budget: N4aMemoryBudget,
-) -> Result<Value, String> {
-    let request = serde_json::from_str(request).map_err(text)?;
-    model_robustness(request, archive.into(), library, run_id, budget)
-}
-
-/// See [`robustness`].
-pub(crate) fn model_robustness(
-    mut request: ModelRobustness,
-    at: ModelAt,
+    model: ModelAt,
+    request: &Request,
     library: &Path,
     run_id: &str,
     budget: N4aMemoryBudget,
 ) -> Result<Value, String> {
     let _runtime = configure_methods_runtime_for_source(library).map_err(text)?;
-    let audit = std::mem::take(&mut request.audit);
-    let mut audit: Audit = serde_json::from_value(audit.into()).map_err(text)?;
-    audit.check(&mut request.scenarios)?;
-    if let Some(callback) = request.callback {
-        if !matches!(at, ModelAt::Request) || request.model.is_some() {
+    let mut asked = ModelRobustness::deserialize(&request.fields).map_err(text)?;
+    let mut audit = Audit::read(asked.audit, &request.datasets)?;
+    audit.check(&mut asked.scenarios)?;
+    let mode = audit.asked.mode;
+    let refit = mode == Mode::StructuralRefit;
+    if let Some(callback) = asked.callback {
+        if !matches!(model, ModelAt::Host) {
             return Err("give a callback or a model".into());
         }
-        if request.training.is_some()
-            || request.operands.is_some()
-            || audit.mode == Mode::StructuralRefit
-        {
+        if asked.training.is_some() || asked.operands.is_some() || refit {
             return Err(
                 "structural_refit needs a model trained by run, whose recipe can be fitted again"
                     .into(),
             );
         }
-        return audit.callback(callback, request.scenarios, request.sources.as_deref());
+        return audit.callback(callback, asked.scenarios, asked.sources.as_deref());
     }
-    let (mut opened, file) = Model::open(request.model, at, library, run_id, budget)?;
+    let (mut opened, file) = Model::open(model, library, run_id, budget)?;
     if let Some(file) = file.filter(|file| {
         file.member(CALIBRATION_MEMBER).is_some()
-            && audit.mode == Mode::CleanFrozen
-            && audit.calibration.is_none()
+            && mode == Mode::CleanFrozen
+            && audit.cohort.is_none()
             && audit.calibrated.is_none()
     }) {
-        audit.calibrated = Some(json!(PredictionCalibration::of_file(&*file)?));
+        audit.calibrated = Some(PredictionCalibration::of_file(&*file)?);
     }
-    let refit = audit.mode == Mode::StructuralRefit;
-    if refit != request.training.is_some() {
+    if refit != asked.training.is_some() {
         return Err("`training` is the dataset that structural_refit fits again; give it with this mode alone".into());
     }
-    // `fitted`: the dataset that fitted the model.
-    let known = |pipeline: &Model, rows: &Predicted, fitted: Option<&Value>| {
-        let names = rows.0.every_name(&rows.1);
-        let same = rows.0.row_identity.is_of(fitted);
-        let numbers = &rows.0.row_identity.numbered_rows;
-        let known = pipeline
-            .known(&(names.as_slice(), numbers), same)
-            .into_iter();
-        let given = rows.0.named_training(audit.training_ids.as_ref());
-        known.chain(given).reduce(|mut all, more| {
-            all.extend(more);
-            all
-        })
-    };
+    let training = asked.training.as_ref();
+    let training = training.map(|training| request.datasets.of(training).cloned());
+    let mut training = training.transpose()?;
     // A scenario changes the columns in their order, which is the one of the model.
     let signed = &opened.plan().campaign.metadata;
     let signed = signed.get("raw_source_schema").cloned().unwrap_or_default();
     let mut warnings = Vec::new();
     // The datasets are compared before a change, which keeps the names.
     let mut contents = Vec::new();
-    let datasets = std::iter::once(&mut audit.dataset)
-        .chain(audit.calibration.as_mut().map(|cohort| &mut cohort.dataset))
-        .chain(&mut request.training);
-    for dataset in datasets {
+    let datasets = std::iter::once(&mut audit.dataset);
+    for dataset in datasets.chain(&mut audit.cohort).chain(&mut training) {
         let given = tables(dataset, opened.config())?;
         contents.push(RowIdentity::dataset_of(&given));
         let read = with_training_bands(opened.config(), &signed, &given, false)?;
         *dataset = read.0;
         warnings.extend(read.1);
     }
-    let evaluation = audit.selector.take();
-    let calibration_part = audit.calibration.as_mut().and_then(|c| c.selector.take());
-    let predict = |opened: &mut Model, dataset: (usize, &Value), step: &str| {
-        let part = if dataset.0 == 0 {
-            evaluation.as_ref()
-        } else {
-            calibration_part.as_ref()
-        };
-        let mut rows = Points::of(opened, dataset.1, part, &format!("{run_id}:{step}"))?;
-        rows.0.row_identity.dataset.clone_from(&contents[dataset.0]);
+    let calibration_part = audit.asked.calibration.as_mut();
+    let calibration_part = calibration_part.and_then(|cohort| cohort.selector.take());
+    let selectors = [audit.asked.selector.take(), calibration_part];
+    // `of`: 0 for the rows to evaluate, 1 for those that calibrate.
+    let predict = |opened: &mut Model, of: usize, dataset: &CheckedDataset, step: &str| {
+        let part = selectors[of].as_ref();
+        let mut rows = Points::of(opened, dataset, part, &format!("{run_id}:{step}"))?;
+        rows.0.row_identity.dataset.clone_from(&contents[of]);
         Ok::<_, String>(rows)
     };
-    let cohort = audit.calibration.as_ref().map(|cohort| &cohort.dataset);
-    let parent = opened.parent().cloned();
-    let of_run = parent.as_ref();
-    let rows = cohort
-        .map(|dataset| predict(&mut opened, (1, dataset), "calibration"))
-        .transpose()?;
+    // `fitted`: the dataset that fitted the model.
+    let known = |pipeline: &Model, rows: &Predicted, fitted: Option<&str>| {
+        let names = rows.0.every_name(&rows.1);
+        let same = rows.0.row_identity.is_of(fitted);
+        let numbers = &rows.0.row_identity.numbered_rows;
+        let known = pipeline
+            .known(&(names.as_slice(), numbers), same)
+            .into_iter();
+        let given = rows.0.named_training(audit.asked.training_ids.as_ref());
+        known.chain(given).reduce(|mut all, more| {
+            all.extend(more);
+            all
+        })
+    };
+    let parent = opened.parent().map(str::to_owned);
+    let of_run = parent.as_deref();
+    let cohort = audit.cohort.as_ref();
+    let rows = cohort.map(|dataset| predict(&mut opened, 1, dataset, "calibration"));
+    let rows = rows.transpose()?;
     let trained = rows.as_ref();
     let trained = trained.and_then(|rows| known(&opened, rows, of_run));
     let calibration = audit.calibrate(rows, trained.as_ref())?;
-    let clean = predict(&mut opened, (0, &audit.dataset), "reference")?;
+    let clean = predict(&mut opened, 0, &audit.dataset, "reference")?;
     let trained = known(&opened, &clean, of_run);
     let (reference, notes) = audit.read(&clean, calibration.as_ref(), trained.as_ref(), false)?;
     warnings.extend(notes);
+    let recalibrated = cohort.filter(|_| mode != Mode::CleanFrozen);
+    let datasets = std::iter::once(&audit.dataset);
+    let datasets = datasets.chain(recalibrated).chain(&training);
+    let datasets = datasets.collect::<Vec<_>>();
     let mut results = Vec::new();
-    for (at, scenario) in request.scenarios.iter().enumerate() {
-        let recalibrated = cohort.filter(|_| audit.mode != Mode::CleanFrozen);
-        let datasets = std::iter::once(&audit.dataset);
-        let datasets = datasets.chain(recalibrated).chain(&request.training);
-        let datasets = datasets.collect::<Vec<_>>();
-        let changed = scenario.apply(&datasets, request.sources.as_deref())?;
+    for (at, scenario) in asked.scenarios.iter().enumerate() {
+        let changed = scenario.apply(&datasets, asked.sources.as_deref())?;
         let mut refitted = match refit {
             true => {
-                let model = opened.record();
+                let model = opened.of_run();
                 let model = model.ok_or("structural_refit needs the model of a run")?;
-                let rows = &changed[datasets.len() - 1];
+                let operands = asked.operands.clone();
+                let fields = operands.map(|operands| ("operands".to_string(), operands));
+                let input = Request::on(fields.into_iter().collect(), &changed[datasets.len() - 1]);
                 let run = format!("{run_id}:refit:{at}");
-                let mut input = json!({"model": model, "dataset": rows});
-                if let Some(operands) = &request.operands {
-                    input["operands"] = operands.clone();
-                }
-                let model = retrain(input, library, &run)?;
-                Some(Model::run(model.record, library, &run)?)
+                let output = retrain(model, input, library, &run)?;
+                Some(Model::run(output.model(None)?, library, &run)?)
             }
             false => None,
         };
         let opened = refitted.as_mut().unwrap_or(&mut opened);
         // The new model learned the rows of `training`, which is the last dataset.
         let learned = contents.last().filter(|_| refit);
-        let learned = learned.map_or(of_run, Option::as_ref);
+        let learned = learned.map_or(of_run, Option::as_deref);
         let own = match recalibrated {
             Some(_) => {
-                let rows = predict(opened, (1, &changed[1]), &format!("calibration:{at}"))?;
+                let rows = predict(opened, 1, &changed[1], &format!("calibration:{at}"))?;
                 let trained = known(opened, &rows, learned);
                 audit.calibrate(Some(rows), trained.as_ref())?
             }
             None => None,
         };
-        let mut rows = predict(opened, (0, &changed[0]), &format!("scenario:{at}"))?;
+        let mut rows = predict(opened, 0, &changed[0], &format!("scenario:{at}"))?;
         scenario.disturb(&mut rows.0)?;
         let shifted = own.is_none();
         let trained = known(opened, &rows, learned);
@@ -698,21 +717,21 @@ struct HostRobustness {
 
 /// The report of [`robustness`] from the predictions of a model that Core does not
 /// run. The host predicts the datasets of [`change_spectra`].
-pub fn robustness_report(request: &str, library: &Path) -> Result<Value, String> {
+pub fn robustness_report(request: &Request, library: &Path) -> Result<Value, String> {
     let _runtime = configure_methods_runtime_for_source(library).map_err(text)?;
-    let request: HostRobustness = serde_json::from_str(request).map_err(text)?;
-    let audit: Audit = serde_json::from_value(request.audit.into()).map_err(text)?;
-    if audit.mode == Mode::StructuralRefit {
+    let asked = HostRobustness::deserialize(&request.fields).map_err(text)?;
+    let audit = Audit::read(asked.audit, &request.datasets)?;
+    if audit.asked.mode == Mode::StructuralRefit {
         return Err(
             "structural_refit needs a model trained by run, whose recipe can be fitted again"
                 .into(),
         );
     }
-    let scenarios = request.scenarios.iter().map(|case| case.scenario.clone());
+    let scenarios = asked.scenarios.iter().map(|case| case.scenario.clone());
     let scenarios = scenarios.collect::<Option<Vec<_>>>();
     let mut scenarios = scenarios.ok_or("give the `scenario` of each prediction")?;
     audit.check(&mut scenarios)?;
-    report_on_points(&audit, request.reference, &scenarios, request.scenarios)
+    report_on_points(&audit, asked.reference, &scenarios, asked.scenarios)
 }
 
 /// A host keeps the predictor in its own process. It asks for one change at a time
@@ -732,16 +751,16 @@ impl Audit {
         sources: Option<&[String]>,
     ) -> Result<Value, String> {
         let held = |at| {
-            self.calibration
-                .as_ref()
-                .filter(|_| at == 0 || self.mode == Mode::MatchedRecalibration)
+            let cohort = self.cohort.as_ref().zip(self.asked.calibration.as_ref());
+            cohort.filter(|_| at == 0 || self.asked.mode == Mode::MatchedRecalibration)
         };
+        let part = self.asked.selector.as_ref();
         match callback {
             Callback::Batch(at) => {
                 // Draw on evaluation then calibration rows, as for a run. Predict in the opposite order.
                 let cohort = held(at);
                 let mut datasets = vec![&self.dataset];
-                datasets.extend(cohort.map(|c| &c.dataset));
+                datasets.extend(cohort.map(|cohort| cohort.0));
                 let changed;
                 if at > 0 {
                     let scenario = scenarios.get(at - 1).ok_or("no such scenario")?;
@@ -749,10 +768,10 @@ impl Audit {
                     datasets = changed.iter().collect();
                 }
                 let mut predict = Vec::new();
-                if let Some(c) = cohort {
-                    predict.push(prediction_rows(datasets[1], c.selector.as_ref())?);
+                if let Some((_, asked)) = cohort {
+                    predict.push(prediction_rows(datasets[1], asked.selector.as_ref())?);
                 }
-                predict.push(prediction_rows(datasets[0], self.selector.as_ref())?);
+                predict.push(prediction_rows(datasets[0], part)?);
                 let mut answer = json!({"predict":predict});
                 if at < scenarios.len() {
                     answer["next"] = json!(at + 1);
@@ -760,9 +779,9 @@ impl Audit {
                 Ok(answer)
             }
             Callback::Answers(points) => {
-                let evaluation = Points::requested(&self.dataset, self.selector.as_ref())?;
+                let evaluation = Points::requested(&self.dataset, part)?;
                 let calibration = held(0)
-                    .map(|c| Points::requested(&c.dataset, c.selector.as_ref()))
+                    .map(|(data, asked)| Points::requested(data, asked.selector.as_ref()))
                     .transpose()?;
                 let mut answers = points.into_iter();
                 let mut next = |ids: &[String]| {
@@ -801,20 +820,15 @@ fn report_on_points(
     cases: Vec<HostCase>,
 ) -> Result<Value, String> {
     // Each scenario predicts the same rows, even when their spectra change.
-    let dataset = |data: &Value| {
-        let record = io::normalize_dataset(data)?;
-        let identity = RowIdentity::of_dataset(&record);
-        Ok::<_, String>(move |mut points: Points| {
+    let dataset = |data: &CheckedDataset| {
+        let (identity, data) = (RowIdentity::of_dataset(data), data.clone());
+        move |mut points: Points| {
             points.row_identity.clone_from(&identity);
-            (points, record.clone())
-        })
+            (points, data.clone())
+        }
     };
-    let evaluated = dataset(&audit.dataset)?;
-    let cohort = audit
-        .calibration
-        .as_ref()
-        .map(|cohort| dataset(&cohort.dataset))
-        .transpose()?;
+    let evaluated = dataset(&audit.dataset);
+    let cohort = audit.cohort.as_ref().map(dataset);
     let calibrate = |points: Option<Points>| {
         if points.is_some() != cohort.is_some() {
             return Err("a calibration needs its dataset and the predictions of its rows".into());
@@ -824,17 +838,17 @@ fn report_on_points(
             .map(|(points, rows)| rows(points));
         let known = predicted
             .as_ref()
-            .and_then(|(points, _)| points.named_training(audit.training_ids.as_ref()));
+            .and_then(|(points, _)| points.named_training(audit.asked.training_ids.as_ref()));
         audit.calibrate(predicted, known.as_ref())
     };
     let calibration = calibrate(reference.calibration)?;
     let clean = evaluated(reference.points);
-    let known = clean.0.named_training(audit.training_ids.as_ref());
+    let known = clean.0.named_training(audit.asked.training_ids.as_ref());
     let known = known.as_ref();
     let (reference, mut warnings) = audit.read(&clean, calibration.as_ref(), known, false)?;
     let mut results = Vec::new();
     for (scenario, case) in scenarios.iter().zip(cases) {
-        let shifted = audit.mode == Mode::CleanFrozen;
+        let shifted = audit.asked.mode == Mode::CleanFrozen;
         let own = match shifted {
             true => None,
             false => calibrate(case.calibration)?,
@@ -855,63 +869,101 @@ fn report_on_points(
 }
 
 /// The selected rows in the host's matrix and the columns beside them.
-pub(crate) fn prediction_rows(record: &Value, part: Option<&Value>) -> Result<Value, String> {
-    let selected = selected(record, part)?;
-    let joined = io::join_sources(&selected, false)?;
-    let data = &joined["dataset"];
-    let sources = selected["dataset"]["sources"].as_array().unwrap();
+pub(crate) fn prediction_rows(
+    dataset: &CheckedDataset,
+    part: Option<&Value>,
+) -> Result<Value, String> {
+    let selected = selected(dataset, part)?;
+    let names = &selected.rows.names;
+    let sources = selected.sources.iter().collect::<Vec<_>>();
+    let incomplete = sources.iter().find_map(|source| source.incomplete(names));
+    if let Some(reason) = incomplete {
+        return Err(reason);
+    }
+    let (beside, joined) = side_by_side(&selected, false)?;
     let columns = match sources.as_slice() {
-        [source] => &source["feature_names"],
-        _ => &data["sources"][0]["feature_names"],
+        [source] => source.features.as_deref(),
+        _ => Some(&joined.names[..]),
     };
-    Ok(
-        json!({"x":data["sources"][0]["array"]["values"], "sample_ids":data["sample_ids"],
-                "feature_names":columns, "metadata":data["metadata"], "groups":data["groups"]["values"],
-                "numbered_rows": crate::pipeline_workflow::dsl_rows::are_numbered(&selected)}),
-    )
+    let columns = columns.map(|names| names.iter().map(|name| &**name).collect::<Vec<_>>());
+    let cells = |cells: &Column| cells.cells().map(|cell| cell.json()).collect::<Value>();
+    let metadata = beside.metadata.iter();
+    let metadata = metadata.map(|(name, column)| (name.clone(), cells(column)));
+    let metadata = (!beside.metadata.is_empty()).then(|| metadata.collect::<Map<_, _>>());
+    let every = (0..selected.len() as u32).collect::<Vec<_>>();
+    let names = names.iter().map(|name| name.as_str()).collect::<Vec<_>>();
+    Ok(json!({
+        "x": matrix_of(&sources, false, &every)?,
+        "sample_ids": names,
+        "feature_names": columns,
+        "metadata": metadata,
+        "groups": selected.rows.groups.as_ref().map(cells),
+        "numbered_rows": are_numbered(&selected),
+    }))
 }
 
-/// `datasets` after a `scenario`, as one matrix, for a host that predicts them itself.
-pub fn change_spectra(request: &str, library: &Path) -> Result<Value, String> {
-    let _runtime = configure_methods_runtime_for_source(library).map_err(text)?;
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Request {
-        datasets: Vec<Value>,
-        scenario: Option<Scenario>,
-        #[serde(default)]
-        random_state: u32,
-        selectors: Option<Vec<Option<Value>>>,
-        sources: Option<Vec<String>>,
-        /// Each dataset as a JSON text, for a language whose values do not keep every record.
-        #[serde(default)]
-        as_text: bool,
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpectraChange {
+    datasets: Vec<Value>,
+    scenario: Option<Scenario>,
+    #[serde(default)]
+    random_state: u32,
+    /// The rows to predict of each dataset, as one matrix.
+    selectors: Option<Vec<Option<Value>>>,
+    sources: Option<Vec<String>>,
+    /// Each dataset as a JSON text, for a language whose values do not keep every record.
+    #[serde(default)]
+    as_text: bool,
+}
+
+impl SpectraChange {
+    /// The datasets after the scenario, which gets its random state.
+    fn apply(&mut self, request: &Request, library: &Path) -> Result<Vec<CheckedDataset>, String> {
+        let _runtime = configure_methods_runtime_for_source(library).map_err(text)?;
+        let datasets = self.datasets.iter().map(|data| request.datasets.of(data));
+        let datasets = datasets.collect::<Result<Vec<_>, _>>()?;
+        let Some(scenario) = &mut self.scenario else {
+            return Ok(datasets.into_iter().cloned().collect());
+        };
+        scenario.complete(self.random_state);
+        scenario.apply(&datasets, self.sources.as_deref())
     }
-    let mut request: Request = serde_json::from_str(request).map_err(text)?;
-    let datasets = request.datasets.iter().collect::<Vec<_>>();
-    let changed = match request.scenario.as_mut() {
-        Some(scenario) => {
-            scenario.complete(request.random_state);
-            scenario.apply(&datasets, request.sources.as_deref())?
-        }
-        None => request.datasets,
-    };
-    if let Some(parts) = request.selectors {
+}
+
+/// `datasets` after a `scenario`, and the complete scenario.
+pub(crate) fn changed_datasets(
+    request: &Request,
+    library: &Path,
+) -> Result<(Vec<CheckedDataset>, Value), String> {
+    let mut asked = SpectraChange::deserialize(&request.fields).map_err(text)?;
+    if asked.selectors.is_some() {
+        return Err("`selectors` gives rows, and not datasets".into());
+    }
+    let changed = asked.apply(request, library)?;
+    Ok((changed, json!(asked.scenario)))
+}
+
+/// `datasets` after a `scenario`, for a host that predicts them itself. With `selectors`, one matrix
+/// for each dataset.
+pub fn change_spectra(request: &Request, library: &Path) -> Result<Value, String> {
+    let mut asked = SpectraChange::deserialize(&request.fields).map_err(text)?;
+    let changed = asked.apply(request, library)?;
+    if let Some(parts) = asked.selectors {
         if changed.len() != parts.len() {
             return Err("give a selector or null for each dataset".into());
         }
-        let rows = changed
-            .iter()
-            .zip(parts)
-            .map(|(record, part)| prediction_rows(record, part.as_ref()))
-            .collect::<Result<Vec<_>, _>>()?;
-        return Ok(json!({"datasets":rows, "scenario":request.scenario}));
+        let rows = changed.iter().zip(parts);
+        let rows = rows.map(|(data, part)| prediction_rows(data, part.as_ref()));
+        let rows = rows.collect::<Result<Vec<_>, _>>()?;
+        return Ok(json!({"datasets":rows, "scenario":asked.scenario}));
     }
-    let changed = match request.as_text {
-        true => Value::from_iter(changed.iter().map(Value::to_string)),
-        false => json!(changed),
+    let record = |data: &CheckedDataset| match asked.as_text {
+        true => data.record().to_string().into(),
+        false => data.record(),
     };
-    Ok(json!({"scenario": request.scenario, "datasets": changed}))
+    let changed = changed.iter().map(record).collect::<Value>();
+    Ok(json!({"scenario": asked.scenario, "datasets": changed}))
 }
 
 #[cfg(test)]
@@ -922,7 +974,8 @@ mod scoring_tests;
 mod tests {
     use super::*;
     use crate::pipeline_uncertainty::calibrate;
-    use crate::test_fixture::dense_training_record;
+    use crate::run_folder::ModelPlace;
+    use crate::test_fixture::{dense_training_record, request};
 
     #[test]
     fn only_augmentation_operators_change_spectra() {
@@ -932,8 +985,8 @@ mod tests {
         let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
         let data = dense_training_record();
         let apply = |scenario: Value| {
-            let request = json!({"datasets":[data],"scenario":scenario});
-            change_spectra(&request.to_string(), Path::new(&library))
+            let asked = json!({"datasets":[data],"scenario":scenario});
+            change_spectra(&request(asked), Path::new(&library))
         };
         let drift = json!({"class":"n4m:augmentation.drift.linear_drift",
             "params":{"offset_min":0.2,"offset_max":0.2,"slope_min":0.0,"slope_max":0.0}});
@@ -970,8 +1023,8 @@ mod tests {
         }
     }
 
-    fn place(path: &Path) -> ModelPlace<'_> {
-        ModelPlace { path, id: None }
+    fn place(path: &Path) -> ModelAt<'_> {
+        ModelAt::Place(ModelPlace { path, id: None })
     }
 
     #[test]
@@ -1001,15 +1054,15 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let model = dir.path().join("model.n4a");
             let calibrated = dir.path().join("calibrated.n4a");
-            let request = json!({"dataset":rows(""),"pipeline":recipe});
-            let run = crate::pipeline_workflow::run(&request, "spectra", library, "train").unwrap();
-            let archive = crate::n4a_owner_native::recipe_archive(&run.record, budget).unwrap();
+            let asked = json!({"dataset":rows(""),"pipeline":recipe});
+            let run = crate::test_results::run(&asked, "spectra", library, "train").unwrap();
+            let archive = crate::n4a_owner_native::recipe_archive(&run, budget).unwrap();
             std::fs::write(&model, archive.archive_bytes()).unwrap();
-            let request = json!({"dataset":rows("cal."),"options":{"coverages":[0.8],
+            let asked = json!({"dataset":rows("cal."),"options":{"coverages":[0.8],
                 "multi_target_policy":"marginal","small_sample_policy":"error"}});
             calibrate(
-                &request.to_string(),
-                Some(place(&model)),
+                place(&model),
+                &request(asked),
                 Some(&calibrated),
                 library,
                 "calibrate",
@@ -1017,20 +1070,19 @@ mod tests {
             )
             .unwrap();
             let query = rows("fresh.");
-            let request = json!({"dataset":query});
+            let asked = json!({"dataset":query});
             let prediction = calibrate(
-                &request.to_string(),
-                Some(place(&calibrated)),
+                place(&calibrated),
+                &request(asked),
                 None,
                 library,
                 "predict",
                 budget,
             )
             .unwrap();
-            let request =
-                json!({"dataset":query,"mode":"clean_frozen","scenarios":[scenario]}).to_string();
-            let report =
-                |path| robustness(&request, Some(place(path)), library, "report", budget).unwrap();
+            let asked = json!({"dataset":query,"mode":"clean_frozen","scenarios":[scenario]});
+            let asked = request(asked);
+            let report = |path| robustness(place(path), &asked, library, "report", budget).unwrap();
             assert!(report(&model)["reference"].get("conformal").is_none());
             let found = report(&calibrated);
             let reference = &found["reference"];

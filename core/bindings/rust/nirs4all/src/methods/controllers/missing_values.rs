@@ -11,12 +11,11 @@ pub(super) fn filled(task: &NodeTask, features: Arc<FeatureSet>) -> Arc<FeatureS
         return features;
     };
     let view = |rows: &NumericView| {
-        let cells = rows.x.values.iter();
-        let cells = cells.map(|cell| if cell.is_nan() { fill } else { *cell });
-        let x = NumericMatrix {
-            values: cells.collect(),
-            ..rows.x
-        };
+        let mut x = rows.x.clone();
+        if x.values.iter().any(|cell| cell.is_nan()) {
+            let cells = x.values.to_mut().iter_mut();
+            cells.for_each(|cell| *cell = if cell.is_nan() { fill } else { *cell });
+        }
         with_features(rows, x)
     };
     Arc::new(FeatureSet {
