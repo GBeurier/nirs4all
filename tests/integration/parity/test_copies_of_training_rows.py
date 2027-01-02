@@ -26,6 +26,7 @@ from sklearn.preprocessing import FunctionTransformer, StandardScaler
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.data.config import DatasetConfigs
+from tests._core_reads import lines
 
 from ._datasets import dataset_path
 
@@ -131,9 +132,9 @@ RECIPES: dict[str, tuple[list[Any], dict[str, Any]]] = {
 def test_a_recipe_with_copies_gives_the_scores_of_scikit_learn(data: tuple[np.ndarray, ...], name: str, tmp_path: Path) -> None:
     steps, by_hand = RECIPES[name]
     result = nirs4all.run(steps, dataset_path("regression"), save_charts=False, verbose=0)
-    assert (result.cv_best_score, result.best_rmse) == pytest.approx(_scores(data, **by_hand), abs=1e-8)
-    predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), data[2]).y_pred
-    assert root_mean_squared_error(data[3], np.ravel(predicted)) == pytest.approx(result.best_rmse, abs=1e-8)
+    assert (result.best.score(), result.best.score("test.rmse")) == pytest.approx(_scores(data, **by_hand), abs=1e-8)
+    predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), data[2]).predicted
+    assert root_mean_squared_error(data[3], np.ravel(predicted)) == pytest.approx(result.best.score("test.rmse"), abs=1e-8)
 
 
 @pytest.mark.parametrize("first", [False, True], ids=["choice after the copies", "choice before the copies"])
@@ -144,11 +145,11 @@ def test_the_best_of_two_steps_is_chosen_on_rows_without_copies(data: tuple[np.n
     result = nirs4all.run([*steps, FOLDS, {"model": _pls()}], dataset_path("regression"), refit=refit, save_charts=False, verbose=0)
     by_hand = [{"before": step, "after": _pls} if first else {"before": _same, "after": lambda step=step: make_pipeline(step(), _pls())} for step in (_snv, StandardScaler)]
     errors = [_scores(data, **one, final=False)[0] for one in by_hand]
-    assert result.cv_best_score == pytest.approx(min(errors), abs=1e-8)
+    assert result.best.score() == pytest.approx(min(errors), abs=1e-8)
     if refit:
-        assert result.best_rmse == pytest.approx(_scores(data, **by_hand[int(np.argmin(errors))])[1], abs=1e-8)
+        assert result.best.score("test.rmse") == pytest.approx(_scores(data, **by_hand[int(np.argmin(errors))])[1], abs=1e-8)
     else:
-        assert {row["partition"] for row in result.predictions.filter_predictions()} == {"train", "val", "test"}
+        assert {row["partition"] for row in lines(result)} == {"train", "val", "test"}
 
 
 @pytest.mark.parametrize("before", ["nothing", "a scaler", "copies and a scaler"])
@@ -161,10 +162,10 @@ def test_a_model_before_the_copies_does_not_learn_from_them(data: tuple[np.ndarr
     plain = np.empty(len(y))
     for train, validation in FOLDS.split(x):
         plain[validation] = np.ravel(_pls().fit(x[train], y[train]).predict(x[validation]))
-    assert result.models["PLSRegression"]["cv_score"] == pytest.approx(root_mean_squared_error(y, plain), abs=1e-8)
+    assert result.models.filter(name="PLSRegression")[0].score() == pytest.approx(root_mean_squared_error(y, plain), abs=1e-8)
     if before != "copies and a scaler":
         expected = _scores(data, StandardScaler if between else _same, Ridge, final=False)[0]
-        assert result.models["Ridge"]["cv_score"] == pytest.approx(expected, abs=1e-8)
+        assert result.models.filter(name="Ridge")[0].score() == pytest.approx(expected, abs=1e-8)
         return
     # The scaler learned from the first copies, so its scale is read from the originals.
     held_out = np.empty(len(y))
@@ -176,7 +177,7 @@ def test_a_model_before_the_copies_does_not_learn_from_them(data: tuple[np.ndarr
         assert np.abs(rows[:2 * count].mean(axis=0)).max() < 1e-9  # The scaled originals and first copies.
         assert 1e-3 < (rows[2 * count:] - rows[:count]).std() < 1e-2
         held_out[validation] = Ridge().fit(rows, targets).predict(x[validation] * scale + shift)
-    assert result.models["Ridge"]["cv_score"] == pytest.approx(root_mean_squared_error(y, held_out), abs=1e-6)
+    assert result.models.filter(name="Ridge")[0].score() == pytest.approx(root_mean_squared_error(y, held_out), abs=1e-6)
 
 
 def test_the_copies_of_resampled_rows() -> None:
@@ -194,7 +195,7 @@ def test_the_copies_of_resampled_rows() -> None:
         return FunctionTransformer(lambda rows: np.array([np.interp(target, axis, row) for row in rows]))
 
     expected = _scores((x[:16], y[:16], x[16:], y[16:]), resampled, Ridge, folds=KFold(2))
-    assert (result.cv_best_score, result.best_rmse) == pytest.approx(expected, abs=1e-8)
+    assert (result.best.score(), result.best.score("test.rmse")) == pytest.approx(expected, abs=1e-8)
 
 
 def test_copies_made_before_the_split_leave_the_groups_of_their_rows() -> None:
@@ -209,4 +210,4 @@ def test_copies_made_before_the_split_leave_the_groups_of_their_rows() -> None:
     result = nirs4all.run(steps, dataset, save_charts=False, verbose=0)
     folds = SimpleNamespace(split=lambda rows: GroupKFold(3).split(rows, groups=batch[:16]))
     expected = _scores((x[:16], y[:16], x[16:], y[16:]), _same, Ridge, folds=folds)
-    assert (result.cv_best_score, result.best_rmse) == pytest.approx(expected, abs=1e-8)
+    assert (result.best.score(), result.best.score("test.rmse")) == pytest.approx(expected, abs=1e-8)

@@ -170,7 +170,6 @@ intersphinx_mapping = {
 nitpick_ignore = [
     ("py:class", "Predictions"),
     ("py:class", "SignalType"),
-    ("py:class", "RunResult"),
 ]
 
 # Suppress nitpicky mode for missing references that are intentionally simplified

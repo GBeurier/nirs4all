@@ -126,8 +126,8 @@ result = session.run(
 
 print("\nSession run complete")
 print(f"  Is trained: {session.is_trained}")
-print(f"  Predictions: {result.num_predictions}")
-print(f"  Best RMSE: {result.best_rmse:.4f}")
+print(f"  Models: {len(result.models)}")
+print(f"  Test RMSE: {result.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Section 3: Making Predictions
@@ -149,8 +149,8 @@ before passing data to the model.
 predictions = session.predict("sample_data/regression.yaml")
 
 print("\nPredictions on new data:")
-print(f"  Model: {predictions.model_name}")
-print(f"  Predictions shape: {predictions.shape}")
+print(f"  Number of predictions: {len(predictions)}")
+print(f"  First 3: {predictions.predicted[:3]}")
 
 # =============================================================================
 # Section 4: Session Introspection
@@ -236,8 +236,8 @@ With mode="transfer", the fitted preprocessing stays and only the model learns a
 retrain_result = session.retrain("sample_data/regression.yaml")
 
 print("\nSession retrained:")
-print(f"  Predictions: {retrain_result.num_predictions}")
-print(f"  Best RMSE: {retrain_result.best_rmse:.4f}")
+print(f"  Models: {len(retrain_result.models)}")
+print(f"  Test RMSE: {retrain_result.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Section 8: Context Manager Usage
@@ -270,8 +270,8 @@ with nirs4all.session(verbose=0, save_artifacts=False) as s:
         session=s
     )
     print("\nContext manager comparison:")
-    print(f"  PLS(5):  RMSE = {r1.best_rmse:.4f}")
-    print(f"  PLS(10): RMSE = {r2.best_rmse:.4f}")
+    print(f"  PLS(5):  RMSE = {r1.best.score('test.rmse'):.4f}")
+    print(f"  PLS(10): RMSE = {r2.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Summary

@@ -382,7 +382,8 @@ fn a_summary_has_one_score_for_all_its_models() {
     // A model without rows in the partition does not count.
     let tested = json!({"what": "summary", "scores": "test.rmse"});
     let tested = asked(&joined([usual.clone()]), json!([]), tested).unwrap();
-    assert_eq!(cells(&tested, "n"), [0]);
+    assert_eq!(cells(&tested, "n"), [1]);
+    assert_eq!(cells(&tested, "test.rmse.n"), [0]);
 }
 
 #[test]
@@ -472,7 +473,10 @@ fn two_trained_models_compare_on_their_samples() {
     let summary =
         json!({"what": "summary", "each": "id", "scores": ["cv.rmse", "cv.r2"], "folds": true});
     let summary = run.ask(json!([]), summary).unwrap();
-    assert_eq!(cells(&summary, "n"), [3, 3]);
+    assert_eq!(cells(&summary, "n"), [1, 1]);
+    assert_eq!(cells(&summary, "cv.rmse.n"), [3, 3]);
+    // The last fold predicts one row, which has no R2.
+    assert_eq!(cells(&summary, "cv.r2.n"), [2, 2]);
     for (line, model) in cells(&summary, "id").into_iter().enumerate() {
         let folds = ["f0", "f1", "f2"]
             .map(|fold| rmse(&run.line(json!({"model": model, "partition": "cv", "fold": fold}))));
@@ -725,7 +729,8 @@ fn the_folds_of_two_runs_are_summed_up_apart_and_do_not_choose_the_model() {
         cells(&folds, "branch"),
         ["light", "strong", "strong", "light"]
     );
-    assert_eq!(cells(&folds, "n"), [3, 3, 3, 3]);
+    assert_eq!(cells(&folds, "n"), [1, 1, 1, 1]);
+    assert_eq!(cells(&folds, "cv.rmse.n"), [3, 3, 3, 3]);
     let expected = [
         6.870668263731427,
         7.214545991818306,

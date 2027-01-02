@@ -19,6 +19,7 @@ import nirs4all
 from nirs4all import open_workspace
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.residual import ResidualModel
+from tests._core_reads import lines, numbers
 
 RNG = np.random.default_rng(21)
 X, NEW = RNG.normal(size=(60, 7)), RNG.normal(size=(9, 7))
@@ -59,12 +60,12 @@ def test_two_stacks_of_one_run_have_their_own_files(tmp_path: Path) -> None:
         seen = held_out(model, Y).reshape(60, -1)
         expected[name] = Ridge(0.5).fit(seen, Y).predict(model.fit(X, Y).predict(NEW).reshape(9, -1))
     with nirs4all.run(recipe, (X, Y)) as result:
-        assert result.best["model_name"] == "good"  # The first of the two stacks.
+        assert result.best.name == "good"  # The first of the two stacks.
         for name in stacks:
-            row, = result.filter(model_name=name, fold_id="avg", partition="val")
-            scores[name] = row["val_score"]
-            np.testing.assert_allclose(nirs4all.predict(result.export(tmp_path / f"{name}.n4a", source=row), NEW).y_pred.ravel(), expected[name], atol=1e-9)
-        np.testing.assert_allclose(nirs4all.predict(result.export(tmp_path / "best.n4a"), NEW).y_pred.ravel(), expected["good"], atol=1e-9)
+            row, = lines(result, name=name, fold="folds", partition="cv")
+            scores[name] = row["score"]
+            np.testing.assert_allclose(np.ravel(numbers(nirs4all.predict(row["model"].export(tmp_path / f"{name}.n4a"), NEW).predicted)), expected[name], atol=1e-9)
+        np.testing.assert_allclose(np.ravel(numbers(nirs4all.predict(result.export(tmp_path / "best.n4a"), NEW).predicted)), expected["good"], atol=1e-9)
     assert scores["good"] < scores["poor"]
 
 
@@ -80,7 +81,7 @@ def test_each_branch_gives_its_mean_probability_of_each_class(tmp_path: Path) ->
     assert new.shape == (9, 6)
     learner = LogisticRegression(C=0.5).fit(seen, y)
     answer = nirs4all.predict(path, NEW)
-    np.testing.assert_allclose(answer.y_proba, learner.predict_proba(new), atol=1e-4)
+    np.testing.assert_allclose(answer.probabilities, learner.predict_proba(new), atol=1e-4)
     # Another order of the classes or of the branches changes the answer more.
     assert min(np.abs(learner.predict_proba(new[:, order]) - learner.predict_proba(new)).max() for order in ([3, 4, 5, 0, 1, 2], [1, 0, 2, 4, 3, 5])) > 1e-2
 
@@ -93,7 +94,7 @@ def test_models_without_a_positive_r2_count_equally(tmp_path: Path) -> None:
     for rule in ("weighted_mean", "mean"):
         entry = {"branch": 0, "aggregate": rule, "metric": "r2"} if rule == "weighted_mean" else {"branch": 0, "aggregate": rule}
         with nirs4all.run([SPLIT, {"branch": [models]}, {"merge": {"predictions": [entry]}}, {"model": Ridge(0.1)}], (X, y)) as result:
-            predicted[rule] = nirs4all.predict(result.export(tmp_path / f"{rule}.n4a"), NEW).y_pred.ravel()
+            predicted[rule] = np.ravel(numbers(nirs4all.predict(result.export(tmp_path / f"{rule}.n4a"), NEW).predicted))
     seen = np.mean([held_out(model, y) for model in models], axis=0).reshape(-1, 1)
     new = np.mean([model.fit(X, y).predict(NEW) for model in models], axis=0).reshape(-1, 1)
     for said in predicted.values():
@@ -109,7 +110,7 @@ def test_an_opened_stack_has_each_prediction_beside_its_sample(tmp_path: Path) -
         pass
     base = make_pipeline(SelectKBest(f_regression, k=2), Ridge(1.0))
     with open_workspace(tmp_path) as workspace:
-        rows = [row for row in workspace.predictions().filter_predictions(partition="val") if row["model_name"] == "stack"]
+        rows = [row for row in lines(workspace.results(), partition="cv") if row["name"] == "stack"]
     for number, (train, out) in enumerate(split.split(X)):
         ordered = np.array(sorted(train, key=lambda row: names[row]))
         seen = np.empty((len(train), 1))
@@ -118,10 +119,10 @@ def test_an_opened_stack_has_each_prediction_beside_its_sample(tmp_path: Path) -
             seen[inside, 0] = base.fit(X[ordered[~inside]], Y[ordered[~inside]]).predict(X[ordered[inside]])
         stack = Ridge(0.1).fit(seen, Y[ordered])
         said = dict(zip((names[row] for row in out), stack.predict(base.fit(X[train], Y[train]).predict(X[out]).reshape(-1, 1)), strict=True))
-        fold, = [row for row in rows if row["fold_id"] == f"fold{number}"]
+        fold, = [row for row in rows if row["fold"] == f"fold{number}"]
         assert sorted(fold["sample_ids"]) == sorted(said)
-        np.testing.assert_allclose(np.ravel(fold["y_pred"]), [said[name] for name in fold["sample_ids"]], atol=1e-9)
-        np.testing.assert_allclose(np.ravel(fold["y_true"]), [Y[names.index(name)] for name in fold["sample_ids"]])
+        np.testing.assert_allclose(np.ravel(fold["predicted"]), [said[name] for name in fold["sample_ids"]], atol=1e-9)
+        np.testing.assert_allclose(np.ravel(fold["measured"]), [Y[names.index(name)] for name in fold["sample_ids"]])
 
 
 def test_an_opened_run_of_two_targets_has_the_error_of_each(tmp_path: Path) -> None:
@@ -130,30 +131,30 @@ def test_an_opened_run_of_two_targets_has_the_error_of_each(tmp_path: Path) -> N
     with nirs4all.run([SPLIT, ResidualModel(base=PLSRegression(2), learner=KNeighborsRegressor(3), gate=False, name="whole")], data, workspace_path=tmp_path):
         pass
     with open_workspace(tmp_path) as workspace:
-        rows = list(workspace.predictions().filter_predictions(partition="val", model_name="whole"))
-    assert {row["fold_id"] for row in rows} == {"fold0", "fold1", "fold2", "avg", "w_avg"}
+        rows = list(lines(workspace.results(), partition="cv", name="whole"))
+    assert {row["fold"] for row in rows} == {"fold0", "fold1", "fold2", "folds"}
     for row in rows:
         order = [99 - int(name[1:]) for name in row["sample_ids"]]
-        truth, said = np.asarray(row["y_true"]), np.asarray(row["y_pred"])
+        truth, said = np.asarray(row["measured"]), np.asarray(row["predicted"])
         np.testing.assert_allclose(truth, targets[order])
         errors = [rmse(truth[:, column], said[:, column]) for column in (0, 1)]
-        assert row["val_score"] == pytest.approx(np.mean(errors))
+        assert row["score"] == pytest.approx(np.mean(errors))
         assert max(errors) < 4  # A swap of the columns, or the correction alone, gives 50.
 
 
 def test_a_saved_recipe_learns_another_cohort(tmp_path: Path) -> None:
     recipe = [StandardScaler(with_std=False), SPLIT, PLSRegression(3, scale=False)]
     with nirs4all.run(recipe, (X[:30], Y[:30]), workspace_path=tmp_path) as result:
-        run_id = result.run_id
+        run_id = result.best.run
     with open_workspace(tmp_path) as workspace:
-        workspace.save_recipe("mine", from_run=run_id)
+        workspace.save_recipe("mine", None, from_run=run_id)
         saved = workspace.recipe("mine")["pipeline"]
     x, y = 5 * X[36:], Y[36:]
     with nirs4all.run(saved, (x, y)) as result:
         for number, (train, out) in enumerate(SPLIT.split(x)):
-            fold, = result.filter(fold_id=f"fold{number}", partition="val")
+            fold, = lines(result, fold=f"fold{number}", partition="cv")
             told = PLSRegression(3, scale=False).fit(x[train], y[train]).predict(x[out]).ravel()
-            np.testing.assert_allclose(np.ravel(fold["y_pred"])[np.argsort(fold["sample_indices"])], told, atol=1e-9)
+            np.testing.assert_allclose(np.ravel(fold["predicted"])[np.argsort(fold["positions"])], told, atol=1e-9)
 
 
 def test_a_fitted_estimator_starts_each_trial_of_its_stack_unfitted() -> None:

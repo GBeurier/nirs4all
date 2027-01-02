@@ -63,8 +63,8 @@ result = nirs4all.run(
     verbose=0,
 )
 
-# Get best model
-best = result.top(n=1, rank_metric='rmse')[0]
+# The best model
+best = result.best
 
 # Run SHAP analysis
 shap_params = {
@@ -320,8 +320,8 @@ Check if SHAP values make chemical sense:
 
 ```python
 # Compare SHAP patterns across different models
-for final_row in result.top(3, score_scope='refit'):
-    shap_results = nirs4all.explain(final_row, dataset_config, **shap_params)
+for model in result.models.filter(refitted=True):       # with refit={"top_k": 3} in run
+    shap_results = nirs4all.explain(model, dataset_config, **shap_params)
     # Compare spectral patterns
 ```
 

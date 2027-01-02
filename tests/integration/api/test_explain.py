@@ -22,6 +22,7 @@ from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines, numbers
 
 pytestmark = pytest.mark.sklearn
 
@@ -145,7 +146,7 @@ def test_a_forest_and_a_nonlinear_step_are_sampled(tmp_path: Path) -> None:
         model = fitted(steps, x, y, tmp_path / name)
         result = explained(model, x, sample_indices=[2, 9], n_background=20)
         assert result.kind == "permutation_shap"
-        np.testing.assert_allclose(result.values.sum(axis=1) + result.base_value, np.ravel(nirs4all.predict(model, x).y_pred)[[2, 9]], atol=1e-9)
+        np.testing.assert_allclose(result.values.sum(axis=1) + result.base_value, numbers(nirs4all.predict(model, x).predicted)[[2, 9]], atol=1e-9)
         np.testing.assert_array_equal(result.values, explained(model, x, sample_indices=[2, 9], n_background=20).values)
         with pytest.raises(ValueError, match="affine"):
             explained(model, x, method="linear")
@@ -168,7 +169,7 @@ def test_a_classifier_is_explained_by_the_probability_of_a_class(engine: str, tm
     result = explained(model, x, engine=engine, output="wheat")
     record = result.to_explanation_v1()
     assert record["output"] == {"index": 1, "label": "wheat", "space": "class_probability"}
-    probabilities = nirs4all.predict(model, x).y_proba[:, 1]
+    probabilities = nirs4all.predict(model, x).probabilities[:, 1]
     np.testing.assert_allclose(result.values.sum(axis=1) + result.base_value, probabilities, atol=1e-9)
 
 
@@ -210,9 +211,9 @@ def test_a_stack_with_original_columns_is_explained_on_the_spectra(tmp_path):
     steps = [KFold(3), {"branch": {"scaled": [StandardScaler(), PLSRegression(2)], "raw": [KNeighborsRegressor(3), LinearRegression()]}},
              {"merge": {"predictions": [{"branch": "scaled"}, {"branch": "raw", "select": "best"}], "include_original": True}}, {"model": LinearRegression(), "name": "Last"}]
     run = nirs4all.run(steps, (x, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0)
-    row, = (row for row in run.predictions.filter_predictions(fold_id="final", partition="train") if row["model_name"] == "Last")
-    predicted = np.ravel(nirs4all.predict(run.export(tmp_path / "stack.n4a", source=row), x[:6]).y_pred)
-    for model in (row, tmp_path / "stack.n4a"):
+    row, = (row for row in lines(run, fold="refit", partition="train") if row["name"] == "Last")
+    predicted = numbers(nirs4all.predict(row["model"].export(tmp_path / "stack.n4a"), x[:6]).predicted)
+    for model in (row["model"], tmp_path / "stack.n4a"):
         result = explained(model, x[:6], method="kernel")
         assert np.shape(result.values) == (6, 5)
         np.testing.assert_allclose(np.sum(result.values, axis=1) + result.base_value, predicted, rtol=1e-6)
@@ -230,7 +231,7 @@ def test_packages_use_the_same_background_and_bands_as_methods(line, engine):
     record = result.to_explanation_v1()
     for key in ("background", "rows", "axis", "groups", "output", "prediction"):
         assert record[key] == native[key]
-    background = x[native["background"]["sample_indices"]]
+    background = x[native["background"]["positions"]]
     rows = x[[7, 2]]
     slopes = SLOPES
     if engine == "lime":

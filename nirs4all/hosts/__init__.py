@@ -74,9 +74,9 @@ class PythonHost:
 
         if role in ("loss", "callback"):
             return write_loss(operator)
-        if role != "chart_renderer":
-            operator = adapted(operator)
-        member = self.members[-1] if role == "chart_renderer" else self._owner(operator)
+        beside = role in ("chart_renderer", "metric")  # They are no step, and need no library.
+        operator = operator if beside else adapted(operator)
+        member = self.members[-1] if beside else self._owner(operator)
         if member is None:
             cls = operator if hasattr(operator, "__qualname__") else type(operator)
             raise UnsupportedRecipe(f"No library of this version runs `{cls.__module__}.{cls.__qualname__}` for Core. Give an operator with `fit` and `predict` or `transform`, "
@@ -93,7 +93,9 @@ class PythonHost:
 
     def __call__(self, fields: str, x: Any, y: Any, state: bytes | None) -> tuple[str, bytes | None]:
         """Give one call of Core to the member that runs its operator."""
-        return self._named(json.loads(fields)["operator"])(fields, x, y, state)
+        call = json.loads(fields)
+        member = self.members[-1] if call["task"]["role"] == "metric" else self._named(call["operator"])
+        return member(fields, x, y, state)
 
     def _owner(self, operator: Any) -> HostMember | None:
         return next((member for member in self.members if member.owns(operator)), None)
@@ -129,7 +131,7 @@ def _class_names(recipe: Any) -> Iterator[str]:
             if recipe["class"].startswith("python:"):  # Its host wrote it. An object in its parameters is no step.
                 return
         for key, item in recipe.items():
-            if key not in ("renderer", "loss", "custom_callbacks", "callbacks"):  # They are functions, and no step.
+            if key not in ("renderer", "metric", "loss", "custom_callbacks", "callbacks"):  # They are functions, and no step.
                 yield from _class_names(item)
     elif isinstance(recipe, list):
         for item in recipe:

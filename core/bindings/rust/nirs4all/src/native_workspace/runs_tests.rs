@@ -283,9 +283,9 @@ fn the_highest_accuracy_is_the_best() {
     let temp = tempfile::tempdir().unwrap();
     let root = create(temp.path(), "project");
     let classes = |values: &[f64]| Matrix::new(values.to_vec(), values.len()).unwrap();
-    for (id, predicted) in [
-        ("weak", [0.0, 1.0, 1.0, 0.0]),
-        ("good", [0.0, 1.0, 0.0, 1.0]),
+    for (id, predicted, score) in [
+        ("weak", [0.0, 1.0, 1.0, 0.0], 0.5),
+        ("good", [0.0, 1.0, 0.0, 1.0], 1.0),
     ] {
         let mut run = store(id, "corn", 1, &[0.0]);
         run.run.task = Task::Classification;
@@ -298,6 +298,7 @@ fn the_highest_accuracy_is_the_best() {
         let selection = run.selection.as_mut().unwrap();
         selection.score = "test.balanced_accuracy".into();
         selection.objective = Some(MetricObjective::Maximize);
+        selection.ranked[0].value = score;
         run.seal();
         save(&root, &files(&run, &[])).unwrap();
     }

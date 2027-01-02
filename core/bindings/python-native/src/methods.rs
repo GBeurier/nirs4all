@@ -43,10 +43,21 @@ pub(crate) fn fill_matrices(
             fill_matrices(py, item, matrices)?;
         }
     }
+    // The dataset that calibrates a model before its robustness.
+    if let Some(calibration) = request.get_mut("calibration") {
+        fill_matrices(py, calibration, matrices)?;
+    }
     let records = request.as_object_mut().into_iter();
     let records = records.flat_map(|item| item.iter_mut());
     let records = records.filter(|(name, _)| {
-        ["dataset", "score_data", "calibration_data", "test_data"].contains(&name.as_str())
+        let rows = [
+            "dataset",
+            "score_data",
+            "calibration_data",
+            "test_data",
+            "training",
+        ];
+        rows.contains(&name.as_str())
     });
     let sources =
         records.filter_map(|(_, record)| record.pointer_mut("/dataset/sources")?.as_array_mut());

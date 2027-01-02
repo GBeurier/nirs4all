@@ -13,7 +13,7 @@ nirs4all_retrain(
 )
 }
 \arguments{
-\item{source}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, a session, or the path of a \code{.n4a} file.}
+\item{source}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, one of its \link[=nirs4all_models]{models}, a session, or the path of a \code{.n4a} file.}
 
 \item{data}{The new data, with its target. Full training uses its folds, repetition and aggregate settings.}
 
@@ -25,7 +25,8 @@ fits the last model once on all the rows, without scores.}
 \item{random_state}{The seed of a full training. By default the one of the recipe.}
 }
 \value{
-A result as the one of \code{\link[=nirs4all_run]{nirs4all_run()}}, or after a transfer a model that predicts and that \code{\link[=nirs4all_export]{nirs4all_export()}} writes.
+After a full training the \link[=nirs4all_results]{results}. After a transfer, or for a recipe without folds, a
+\link[=nirs4all_models]{model}.
 }
 \description{
 Train a model again on new data

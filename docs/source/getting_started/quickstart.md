@@ -24,8 +24,9 @@ pipeline = [
 
 result = nirs4all.run(pipeline, "sample_data/regression.yaml", random_state=1)
 
-print(f"Cross-validation: RMSE {result.cv_best_score:.2f}")
-print(f"Test rows: RMSE {result.best_rmse:.2f}, R2 {result.best_r2:.2f}")
+best = result.best
+print(f"Cross-validation: RMSE {best.score('cv.rmse'):.2f}")
+print(f"Test rows: RMSE {best.score('test.rmse'):.2f}, R2 {best.score('test.r2'):.2f}")
 
 result.export("model.n4a")
 ```
@@ -42,10 +43,10 @@ The example `examples/user/01_getting_started/U01_hello_world.py` runs the same 
 ## What the run does
 
 1. It cuts the training rows into five parts. Five times, it learns the steps and the model on four parts and predicts
-   the fifth. `cv_best_score` is the error of these predictions.
+   the fifth. `cv.rmse` is the error of these predictions.
 2. It trains the final model on all the training rows.
-3. The final model predicts the test rows. `best_rmse` and `best_r2` are measured on them. Without test rows, they are
-   `nan`: use `cv_best_score`.
+3. The final model predicts the test rows. `test.rmse` and `test.r2` are measured on them. Without test rows, they are
+   `nan`: read `cv.rmse`.
 
 `random_state` makes the result the same at each run. A splitter that draws rows needs one too, as `KFold` above.
 
@@ -62,21 +63,21 @@ pipeline = [
 ]
 result = nirs4all.run(pipeline, "sample_data/regression.yaml", random_state=1)
 
-for row in result.top(3):
-    print(row["model_name"], row["params"]["n_components"], row["preprocessings"], round(row["val_score"], 2))
+result.models.top(3).table()          # the three best recipes, by the error of the cross-validation
 ```
 
-`top` gives one row for each recipe, the best cross-validation error first. A row is a dictionary:
+Each recipe gives one model. Ask it what you need:
 
-| Key | Content |
+| Call | Answer |
 | --- | --- |
-| `model_name`, `preprocessings`, `params` | The model, the steps before it, and its parameters |
-| `val_score`, `test_score`, `train_score` | The scores with the metric of `row["metric"]` |
-| `scores` | All the metrics: `row["scores"]["val"]["r2"]` |
-| `fold_id` | `avg` for the predictions of all the folds together, `fold0` for one fold, `final` for the final model |
-| `sample_ids`, `y_true`, `y_pred` | The predictions |
+| `model.name`, `model.preprocessings`, `model.params` | The model, the steps before it, and its parameters |
+| `model.score("cv.rmse")`, `model.score("test.r2")` | One score |
+| `model.scores()` | All the scores |
+| `model.predictions("cv").table()` | The measured and the predicted value of each sample |
+| `model.chart("measured_predicted", file="chart.svg")` | A chart |
 
-`result.best` is the row of the final model.
+`result.best` is the model that the cross-validation chose. Do not choose by the test score: it would no longer say how the model does on
+new samples. {doc}`/user_guide/predictions/analyzing_results` goes further.
 
 ## Predict new spectra
 
@@ -86,7 +87,7 @@ import numpy as np
 
 X_new = np.loadtxt("sample_data/regression/Xval.csv.gz", delimiter=";")  # one row for each sample
 prediction = nirs4all.predict("model.n4a", X_new)
-print(prediction.to_dataframe().head())
+print(prediction.table().head())
 ```
 
 Give the raw spectra: the file holds the fitted steps too. An array has no names of bands, so a warning asks you to check

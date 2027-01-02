@@ -37,6 +37,8 @@ mod dsl_units;
 pub(crate) mod dsl_unscored;
 #[path = "fitted_pipeline.rs"]
 mod fitted_pipeline;
+#[path = "fold_answers.rs"]
+pub(crate) mod fold_answers;
 #[path = "pipeline_explain.rs"]
 mod pipeline_explain;
 #[path = "pipeline_steps.rs"]
@@ -54,7 +56,7 @@ pub(crate) use pipeline_explain::explanation_summary;
 pub use pipeline_steps::{transform, transform_pipeline_matrix, STEP_ROWS_SCHEMA};
 pub use training_dataset::trained_on;
 pub(crate) use training_dataset::{
-    parent_of_plan, samples_of_plan, unnamed_of_plan, IDENTITY, PARENT,
+    is_dataset, of_record,    parent_of_plan, samples_of_plan, unnamed_of_plan, IDENTITY, PARENT,
 };
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -616,10 +618,10 @@ pub(crate) fn prediction_columns(answer: &mut Value) {
 /// Cold, target-free replay is executed entirely by native DAG controllers. A
 /// recipe with a branch by metadata needs its column in `metadata`; the other
 /// columns are not read. A `dataset` holds the rows with their sources and metadata;
-/// a model of several sources needs it.
+/// a model of several sources needs it. `predictor` names who answers, see [`fold_answers`].
 pub fn predict(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
     runtime_for_series(record, library)?;
-    let rows = read_rows(record, "predict", &[], None)?;
+    let rows = read_rows(record, "predict", &["predictor"], None)?;
     answer_rows(record, rows, library, run_id)
 }
 
@@ -631,12 +633,22 @@ fn answer_rows(
     run_id: &str,
 ) -> Result<Value, String> {
     let identity = RowIdentity::of_new_rows(record, rows.x.rows);
-    let mut answer =
-        FittedPipeline::open(&record["model"], library, run_id)?.answer(rows, run_id)?;
+    let predictor = asked_predictor(record)?;
+    let mut model = FittedPipeline::open_for(&record["model"], predictor, library, run_id)?;
+    let mut answer = model.answer(rows, run_id)?;
     identity.write_to(&mut answer);
     prediction_columns(&mut answer);
     answer["model_name"] = crate::run_output::model_name(&record["model"]).into();
     Ok(answer)
+}
+
+/// The `predictor` of a request.
+pub(crate) fn asked_predictor(request: &Value) -> Result<Option<&str>, String> {
+    match &request["predictor"] {
+        Value::Null => Ok(None),
+        Value::String(name) => Ok(Some(name)),
+        _ => Err("`predictor` is `refit`, `average`, `weighted_average` or the name of a fold".into()),
+    }
 }
 
 /// [`predict`] for a host that has the rows as a matrix, whatever `x` holds.
@@ -649,7 +661,7 @@ pub fn predict_pipeline_matrix(
     if record.get("mask").is_some() {
         return pipeline_explain::predict_masks(record, x, library, run_id);
     }
-    let rows = read_rows(record, "predict", &[], Some(x))?;
+    let rows = read_rows(record, "predict", &["predictor"], Some(x))?;
     answer_rows(record, rows, library, run_id)
 }
 

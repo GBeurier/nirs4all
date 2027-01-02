@@ -1,6 +1,6 @@
 function report = robustness(model, data, scenarios, varargin)
 %ROBUSTNESS The errors of a model on DATA, as it is and after each change of its spectra.
-%   MODEL is a run, a session, a transfer, a .n4a file or a function handle.
+%   MODEL is the result of nirs4all.run, one of its models, a session, the path of a .n4a file or a function handle.
 %   Core selects the rows before calling the function. Rows without names have numbers
 %   within this dataset. Scans of the same sample contribute one calibration score.
 %   The function takes X and optionally info (sample_ids, numbered_rows, groups and metadata).

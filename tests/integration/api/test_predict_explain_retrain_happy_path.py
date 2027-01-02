@@ -66,7 +66,7 @@ class TestPredictHappyPath:
                 results_path=tmpdir,
             )
 
-            assert result.num_predictions > 0
+            assert len(result.models) > 0
 
             # Export best model
             bundle_path = Path(tmpdir) / "model.n4a"
@@ -80,16 +80,16 @@ class TestPredictHappyPath:
             )
 
             # Assert result type and shape
-            assert isinstance(pred, nirs4all.PredictResult)
-            assert pred.y_pred is not None
-            assert len(pred.y_pred) == len(X_new)
-            assert np.all(np.isfinite(pred.y_pred))
+            assert isinstance(pred, nirs4all.Predictions)
+            assert pred.predicted is not None
+            assert len(pred.predicted) == len(X_new)
+            assert np.all(np.isfinite(pred.predicted))
 
             reset_logging()
             gc.collect()
 
-    def test_predict_returns_predict_result_type(self, regression_xy, simple_pipeline):
-        """predict() return value is a PredictResult with expected attributes."""
+    def test_predict_returns_predictions(self, regression_xy, simple_pipeline):
+        """predict() gives one named prediction for each row."""
         import nirs4all
         from nirs4all.core.logging import reset_logging
 
@@ -112,12 +112,9 @@ class TestPredictHappyPath:
                 data=X,
             )
 
-            # PredictResult contract
-            assert hasattr(pred, "y_pred")
-            assert hasattr(pred, "values")
-            assert hasattr(pred, "shape")
-            assert hasattr(pred, "model_name")
-            np.testing.assert_array_equal(pred.values, pred.y_pred)
+            assert isinstance(pred, nirs4all.Predictions)
+            assert len(pred) == len(pred.sample_ids) == len(X)
+            assert pred.measured is None
 
             reset_logging()
             gc.collect()
@@ -146,7 +143,7 @@ class TestPredictHappyPath:
                     model=str(bundle_path),
                     data=X[:n_samples],
                 )
-                assert len(pred.y_pred) == n_samples
+                assert len(pred.predicted) == n_samples
 
             reset_logging()
             gc.collect()
@@ -189,8 +186,8 @@ class TestRetrainHappyPath:
                 save_artifacts=False,
             )
 
-            assert isinstance(retrain_result, nirs4all.RunResult)
-            assert retrain_result.num_predictions > 0
+            assert isinstance(retrain_result, nirs4all.Results)
+            assert len(retrain_result.models) > 0
 
             reset_logging()
             gc.collect()
@@ -231,10 +228,10 @@ class TestRetrainHappyPath:
             gc.collect()
 
 # ---------------------------------------------------------------------------
-# RunResult.validate() after run()
+# Results.validate() after run()
 # ---------------------------------------------------------------------------
 
-class TestRunResultValidateAfterRun:
+class TestResultsValidateAfterRun:
     """validate() on a real run result must pass without raising."""
 
     def test_validate_passes_on_clean_run(self, regression_xy, simple_pipeline):
@@ -253,7 +250,7 @@ class TestRunResultValidateAfterRun:
         report = result.validate()  # Raises on failure
         assert report["valid"] is True
         assert report["nan_count"] == 0
-        assert report["total_count"] == result.num_predictions
+        assert report["total_count"] == len(result.models)
 
         reset_logging()
         gc.collect()

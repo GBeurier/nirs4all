@@ -200,7 +200,7 @@ nirs4all_trained <- function(object, predict = NULL, predict_proba = NULL, trans
       if (!is.null(functions$predict_proba)) functions$predict_proba(X) else functions$predict(X)), class = "nirs4all_controller")
 }
 
-# The predictions of a trained object alone, as those of a run.
+# The predictions of a trained object alone.
 .nirs4all_predict_trained <- function(held, data, sample_ids = NULL) {
   given <- if (is.matrix(data) || is.data.frame(data)) list(X = data) else data
   if (is.null(given$X)) stop("a trained R object predicts a matrix, or `list(X = X, sample_ids = ids)`", call. = FALSE)
@@ -209,8 +209,8 @@ nirs4all_trained <- function(object, predict = NULL, predict_proba = NULL, trans
   if (is.null(functions$predict) && is.null(functions$predict_proba)) stop("`", held$name, "` is a transformation: use it as a step of a recipe", call. = FALSE)
   scores <- if (!is.null(functions$predict_proba)) functions$predict_proba(X)
   found <- if (!is.null(functions$predict)) functions$predict(X) else colnames(scores)[max.col(scores, ties.method = "first")]
-  if (is.matrix(found) && ncol(found) == 1L || !is.matrix(found)) found <- if (is.factor(found)) as.character(found) else as.vector(found) else found <- unname(found)
-  ids <- .nirs4all_prediction_ids(X, if (is.null(sample_ids)) given$sample_ids else sample_ids)
-  structure(list(y_pred = found, raw_values = found, sample_ids = if (is.null(ids)) paste0("predict:", seq_len(nrow(X))) else as.character(ids),
-                 target_names = as.character(seq_len(NCOL(found)) - 1L), y_proba = scores, class_names = colnames(scores)), class = "nirs4all_prediction", unnamed_targets = TRUE)
+  if (NCOL(found) == 1L) found <- if (is.factor(found)) as.character(found) else as.vector(found)
+  targets <- if (NCOL(found) > 1L) if (is.null(colnames(found))) paste0("y", seq_len(ncol(found))) else colnames(found)
+  nirs4all_predictions(unname(found), .nirs4all_prediction_ids(X, if (is.null(sample_ids)) given$sample_ids else sample_ids),
+                       probabilities = scores, targets = targets, metadata = given$metadata, name = held$name)
 }

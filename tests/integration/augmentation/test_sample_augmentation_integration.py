@@ -16,6 +16,7 @@ from sklearn.model_selection import GroupKFold
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from tests._core_reads import lines
 from tests.fixtures.data_generators import TestDataManager
 
 
@@ -67,9 +68,9 @@ class TestSampleAugmentationIntegration:
 
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        assert result.num_predictions > 0
+        assert len(result.models) > 0
         later = nirs4all.run([*pipeline[1:2], "fold_chart", *pipeline[2:]], dataset_config, verbose=0)
-        assert later.best_rmse == result.best_rmse
+        assert later.best.score("test.rmse") == result.best.score("test.rmse")
 
     def test_augmentation_leak_prevention(self, test_data_manager, monkeypatch):
         """Test that augmentation doesn't leak into validation folds."""
@@ -104,11 +105,11 @@ class TestSampleAugmentationIntegration:
         monkeypatch.setattr(Ridge, "fit", capture_fit)
         expected = [sorted(np.repeat(targets, 4))]  # Full refit.
         with nirs4all.run(pipeline, dataset_folder, save_artifacts=False, verbose=0) as result:
-            rows = result.predictions.filter_predictions(partition="val")
+            rows = lines(result, partition="cv")
             for fold, (train, valid) in enumerate(GroupKFold(2).split(targets, groups=groups)):
-                row, = [r for r in rows if str(r["fold_id"]) == f"fold{fold}"]
-                indices = np.asarray(row["sample_indices"])
+                row, = [r for r in rows if str(r["fold"]) == f"fold{fold}"]
+                indices = np.asarray(row["positions"])
                 np.testing.assert_array_equal(np.sort(indices), valid)
-                np.testing.assert_array_equal(np.ravel(row["y_true"]), targets[indices])
+                np.testing.assert_array_equal(np.ravel(row["measured"]), targets[indices])
                 expected.append(sorted(np.repeat(targets[train], 4)))
         assert sorted(fitted) == sorted(expected)

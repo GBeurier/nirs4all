@@ -8,7 +8,8 @@
 - If fit/predict/export is missing, fix the owner; never write an algorithm, a rule of the recipe, a score or a file format in R.
 - What this package owns: the exchange of R values (`R/dataset.R`, `R/recipe.R`), and the controllers of the R packages, which
   Core calls through `nirs4all_host()` (`R/host.R`, `R/operators.R`).
-- `run.R`, `model.R`, `audit.R` and `workspace.R` hold the functions of the user. One name for one function: no alias, no second path.
+- `run.R`, `results.R`, `models.R`, `predictions.R`, `model.R`, `audit.R` and `workspace.R` hold the functions and the objects of the user.
+  `objects.R` is the way from an object to Core, and `frame.R` reads and writes its tables. One name for one function: no alias, no second path.
 - [Methods](../../nirs4all-methods/AGENTS.md) supplies the numerics, [Formats](../../nirs4all-formats/AGENTS.md) and
   [IO](../../nirs4all-io/AGENTS.md) read files. These sibling links are optional navigation.
 - [README](README.md) is the local entrypoint.

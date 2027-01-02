@@ -24,6 +24,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs, SpectroDataset
+from tests._core_reads import lines, numbers
 
 MISSING = [3, 10, 25, 40]
 OBSERVED = [index for index in range(60) if index not in MISSING]
@@ -95,10 +96,10 @@ def test_metadata_branches_and_augmentation_leave_out_the_rows_without_a_target(
         [{"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1}}, KFold(3), {"model": PLSRegression(3)}],
     ):
         result = _run(pipeline, dataset, random_state=0)
-        for row in result.predictions.filter_predictions():
-            assert not set(row["sample_indices"]) & set(MISSING)
+        for row in lines(result):
+            assert not set(row["positions"]) & set(MISSING)
         new = {"X": _features()[MISSING], "metadata": {"site": ["b", "a", "b", "a"]}}
-        assert np.isfinite(nirs4all.predict(result, new).y_pred).all()
+        assert np.isfinite(nirs4all.predict(result, new).predicted).all()
 
 
 def test_fold_files_ignore_held_out_samples(tmp_path) -> None:
@@ -112,11 +113,11 @@ def test_fold_files_ignore_held_out_samples(tmp_path) -> None:
     for train, held in ((range(30), range(30, 60)), (range(30, 60), range(30))):
         fit = [row for row in train if row not in MISSING]
         held_out[held] = np.ravel(PLSRegression(3).fit(features[fit], targets[fit]).predict(features[held]))
-    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - targets)[OBSERVED] ** 2)), rel=1e-6)
-    for row in result.predictions.filter_predictions():
-        assert not set(row["sample_indices"]) & set(MISSING)
+    assert result.best.score() == pytest.approx(np.sqrt(np.mean((held_out - targets)[OBSERVED] ** 2)), rel=1e-6)
+    for row in lines(result):
+        assert not set(row["positions"]) & set(MISSING)
     final = PLSRegression(3).fit(features[OBSERVED], targets[OBSERVED])
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(result, features[MISSING]).y_pred), np.ravel(final.predict(features[MISSING])), rtol=1e-6)
+    np.testing.assert_allclose(numbers(nirs4all.predict(result, features[MISSING]).predicted), np.ravel(final.predict(features[MISSING])), rtol=1e-6)
 
 
 def test_joined_repetitions_take_the_target_of_the_first_one_or_none() -> None:
@@ -127,7 +128,7 @@ def test_joined_repetitions_take_the_target_of_the_first_one_or_none() -> None:
     joined, first = np.hstack([_features()[::2], _features()[1::2]]), _regression_targets()[::2]
     known = ~np.isnan(first)
     held_out = cross_val_predict(Ridge(), joined[known], first[known], cv=KFold(3))
-    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - first[known]) ** 2)), rel=1e-6)
+    assert result.best.score() == pytest.approx(np.sqrt(np.mean((held_out - first[known]) ** 2)), rel=1e-6)
 
 
 def _new_samples(form: str, tmp_path: Path) -> Any:
@@ -159,11 +160,11 @@ def test_a_test_partition_without_targets_is_predicted_and_not_scored(tmp_path: 
     new = np.random.default_rng(8).normal(size=(10, 24))
     model = make_pipeline(StandardScaler(), Ridge())
     targets = _features()[:, :3].sum(axis=1)
-    (row,) = result.predictions.filter_predictions(partition="test", fold_id="final")
-    np.testing.assert_allclose(np.ravel(row["y_pred"]), model.fit(train, targets).predict(new), rtol=0, atol=1e-6)
-    assert row["test_score"] is None or np.isnan(row["test_score"])
+    (row,) = lines(result, partition="test", fold="refit")
+    np.testing.assert_allclose(np.ravel(row["predicted"]), model.fit(train, targets).predict(new), rtol=0, atol=1e-6)
+    assert row["score"] is None or np.isnan(row["score"])
     held_out = cross_val_predict(model, train, targets, cv=KFold(3))
-    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - targets) ** 2)), abs=1e-6)
+    assert result.best.score() == pytest.approx(np.sqrt(np.mean((held_out - targets) ** 2)), abs=1e-6)
 
 
 def test_targets_that_go_to_earlier_test_samples_are_refused() -> None:
@@ -183,7 +184,7 @@ def test_each_final_model_predicts_the_rows_without_a_target() -> None:
     recipes = [[KFold(3), {"name": f"ridge {alpha}", "model": Ridge(alpha)}] for alpha in (0.1, 500.0)]
     result = _run(recipes, {"X": X, "y": y, "sample_ids": names})
     absent = np.flatnonzero(np.isnan(y))
-    predictions = [nirs4all.predict(row, X[absent], sample_ids=names[absent]) for row in result.top(None, score_scope="refit")]
-    assert len(predictions) == 2 and all(prediction.sample_ids == [f"leaf{row}" for row in MISSING] for prediction in predictions)
+    predictions = [nirs4all.predict(model, X[absent], sample_ids=names[absent]) for model in result.models.filter(refitted=True)]
+    assert len(predictions) == 2 and all(list(prediction.sample_ids) == [f"leaf{row}" for row in MISSING] for prediction in predictions)
     expected = [Ridge(alpha).fit(X[OBSERVED], y[OBSERVED]).predict(X[MISSING]) for alpha in (0.1, 500.0)]
-    np.testing.assert_allclose([prediction.y_pred for prediction in predictions], expected, rtol=1e-8)
+    np.testing.assert_allclose([prediction.predicted for prediction in predictions], expected, rtol=1e-8)

@@ -12,7 +12,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all.api.core_run import RunResult, UnsupportedRecipe, run_on_core
+from nirs4all.api.core_run import Results, UnsupportedRecipe, run_on_core
 from nirs4all.data import DatasetConfigs, SpectroDataset
 
 RNG = np.random.default_rng(1)
@@ -33,9 +33,9 @@ def test_the_result_its_best_row_and_its_file_give_the_same_predictions(result, 
     path = result.export(tmp_path / "model.n4a")
     for model in (result, result.best, path):
         answer = nirs4all.predict(model, new)
-        np.testing.assert_allclose(answer.y_pred, expected, rtol=1e-10)
+        np.testing.assert_allclose(answer.predicted, expected, rtol=1e-10)
     named = nirs4all.predict(path, {"X": new, "sample_ids": list("abcde")})
-    assert named.sample_ids == list("abcde")
+    assert list(named.sample_ids) == list("abcde")
     # A name is a text, as in the training.
     assert nirs4all.predict(path, {"X": new, "sample_ids": [1, 2, 3, 4, "z"]}).sample_ids == ["1", "2", "3", "4", "z"]
 
@@ -56,18 +56,18 @@ def test_the_rows_of_a_matrix_have_the_names_of_the_column_sample_id(tmp_path):
     for model in (run, run.export(tmp_path / "named.n4a")):
         for metadata in (columns, pd.DataFrame(columns, index=[20, 22, 17])):
             answer = nirs4all.predict(model, {"X": X[:3], "metadata": metadata})
-            assert answer.sample_ids == names[:3]
-            np.testing.assert_allclose(answer.y_pred, expected)
+            assert answer.sample_ids.tolist() == names[:3]
+            np.testing.assert_allclose(answer.predicted, expected)
         other = nirs4all.predict(model, {"X": X[:3], "metadata": columns}, sample_ids=list("abc"))
-        assert other.sample_ids == list("abc")
-        np.testing.assert_allclose(other.y_pred, expected + 10)
-        assert nirs4all.predict(model, X[:3]).sample_ids is None
+        assert other.sample_ids.tolist() == list("abc")
+        np.testing.assert_allclose(other.predicted, expected + 10)
+        assert len(set(nirs4all.predict(model, X[:3]).sample_ids)) == 3
 
 
-def test_a_row_of_another_model_says_what_the_run_keeps():
+def test_a_model_without_a_refit_says_what_the_run_keeps():
     run = nirs4all.run([KFold(3), {"model": {"_or_": [Ridge(alpha=0.1), roles.PLSRegression(n_components=1)]}}], (X, Y, PARTS), save_artifacts=False)
-    other = next(row for row in run.top(None) if row["variant_id"] != run.best["variant_id"])
-    with pytest.raises(ValueError, match="has no final model of its own"):
+    (other,) = run.models.filter(refitted=False)
+    with pytest.raises(ValueError, match="has no refit, so it cannot predict new samples"):
         nirs4all.predict(other, X[:2])
 
 
@@ -75,14 +75,14 @@ def test_a_model_trains_again_on_new_rows(result, tmp_path):
     x, y = RNG.normal(size=(20, 6)), RNG.normal(size=20)
     path = result.export(tmp_path / "model.n4a")
     full = nirs4all.retrain(path, (x, y))
-    assert isinstance(full, RunResult)
+    assert isinstance(full, Results)
     expected = make_pipeline(StandardScaler(), Ridge(alpha=0.5)).fit(x, y).predict(X[:4])
-    np.testing.assert_allclose(nirs4all.predict(full, X[:4]).y_pred, expected, rtol=1e-10)
+    np.testing.assert_allclose(nirs4all.predict(full, X[:4]).predicted, expected, rtol=1e-10)
     # A transfer keeps the scaler of the first rows.
     scaler = StandardScaler().fit(X[:30])
     expected = Ridge(alpha=2.0).fit(scaler.transform(x), y).predict(scaler.transform(X[:4]))
     moved = nirs4all.retrain(path, (x, y), mode="transfer", new_model=Ridge(alpha=2.0))
-    np.testing.assert_allclose(moved.predict(X[:4])["outputs"][0]["predictions"][0]["values"], expected[:, None], rtol=1e-10)
+    np.testing.assert_allclose(moved.predict(X[:4]).predicted, expected, rtol=1e-10)
 
 
 def test_a_search_scores_the_rows_of_score_data_and_keeps_the_names_of_the_user(tmp_path):
@@ -94,18 +94,18 @@ def test_a_search_scores_the_rows_of_score_data_and_keeps_the_names_of_the_user(
     pipeline = make_pipeline(StandardScaler(), Ridge())
     kept = np.r_[0:20, 30:40]
     result = nirs4all.run(pipeline, (X[kept], Y[kept], {"train": 20}), tuning=tuning, save_artifacts=False)
-    assert isinstance(result, RunResult)
+    assert isinstance(result, Results)
 
     def score(alpha, seen, held):
         return np.sqrt(np.mean((make_pipeline(StandardScaler(), Ridge(alpha=alpha)).fit(X[seen], Y[seen]).predict(X[held]) - Y[held]) ** 2))
 
     scores = {alpha: score(alpha, slice(0, 20), slice(20, 30)) for alpha in alphas}
     best = min(scores, key=scores.__getitem__)
-    assert result.tuning_best_params == {"ridge__alpha": best}
-    assert result.tuning_best_value == pytest.approx(scores[best], rel=1e-10)
-    assert {trial["params"]["ridge__alpha"]: pytest.approx(trial["score"], rel=1e-10) for trial in result.searches[0]["trials"]} == scores
+    assert result.best.search["params"] == {"ridge__alpha": best}
+    assert result.best.search["score"] == pytest.approx(scores[best], rel=1e-10)
+    assert dict(zip(result.searches["params.ridge__alpha"], result.searches["score"], strict=True)) == pytest.approx(scores, rel=1e-10)
     # The final model learns from the training rows alone. The rows of the score only choose the parameters.
-    assert result.best_rmse == pytest.approx(score(best, slice(0, 20), slice(30, 40)), rel=1e-10)
+    assert result.best.score("test.rmse") == pytest.approx(score(best, slice(0, 20), slice(30, 40)), rel=1e-10)
     assert (tmp_path / "trials" / "ridge.json").is_file()
 
 
@@ -121,17 +121,17 @@ def _cohort(rows, name):
     return dataset
 
 
-@pytest.mark.parametrize("source", ["result", "row"])
-def test_a_calibration_on_the_rows_of_the_training_loses_its_guarantee(source):
+@pytest.mark.parametrize("source", ["result", "file"])
+def test_a_calibration_on_the_rows_of_the_training_loses_its_guarantee(source, tmp_path):
     """Two recipes on two datasets without names: each run knows the rows of its own dataset only, and says it for the other."""
     first, second = _cohort(slice(0, 20), "first"), _cohort(slice(20, 40), "second")
     result = nirs4all.run([[KFold(3), {"model": Ridge(alpha=alpha)}] for alpha in (0.1, 1.0)], [first, second], save_artifacts=False)
 
     def status(name, data):
-        run = result.per_dataset[name]
+        model, = result.models.filter(dataset=name, refitted=True)
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            calibration = nirs4all.calibrate(run if source == "result" else run.best, data)
+            calibration = nirs4all.calibrate(model if source == "result" else model.export(tmp_path / f"{name}.n4a"), data)
         return calibration["guarantee"], calibration["training_overlap"][:20], len(caught)
 
     assert status("first", first) == status("second", second) == ("invalidated", "20 of 20 calibration", 1)
@@ -174,15 +174,13 @@ def test_a_split_by_a_column_and_a_bare_model_of_n4m_run():
         run_on_core([[{"split": KFold(3), "group_by": "site"}, {"model": Ridge()}]], [(X, Y)])
     bare = nirs4all.run([KFold(3), roles.PLSRegression(n_components=2)], (X, Y, PARTS), save_artifacts=False)
     named = nirs4all.run([KFold(3), {"model": roles.PLSRegression(n_components=2)}], (X, Y, PARTS), save_artifacts=False)
-    assert isinstance(bare, RunResult)
-    assert np.isfinite(bare.best_rmse) and bare.best_rmse == named.best_rmse
+    assert isinstance(bare, Results)
+    assert np.isfinite(bare.best.score("test.rmse")) and bare.best.score("test.rmse") == named.best.score("test.rmse")
 
 
-def test_a_row_cannot_select_a_model_of_another_run(result):
-    row = result.filter(fold_id="final", partition="train")[0]
-    row["run_id"] = "another"
-    with pytest.raises(ValueError, match="no final model|no run"):
-        nirs4all.predict(row, X[:2])
+def test_an_unknown_id_selects_no_model(result):
+    with pytest.raises(ValueError, match="another"):
+        nirs4all.predict(result.models.get("another"), X[:2])
 
 
 @pytest.mark.parametrize("value", [False, 0])

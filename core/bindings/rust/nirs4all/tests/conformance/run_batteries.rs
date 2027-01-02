@@ -444,37 +444,32 @@ fn by_id(block: &Value) -> Result<ById> {
 
 /// What the pipeline reports: folds and out-of-fold predictions, by sample ID.
 fn reported(model: &RunOutput) -> Result<(Folds, ById)> {
-    let outcome = &model.record["training_outcome"];
-    if outcome.is_null() {
-        // A model without a score has its predictions in the results alone.
-        let store = &model.stores[0];
-        let named = |rows: &Places| {
-            let names = rows.iter().map(|&row| &store.samples.names[row as usize]);
-            names.cloned().collect::<BTreeSet<_>>()
-        };
-        let folds = store.folds.iter();
-        let folds = folds.map(|fold| [named(&fold.learned), named(&fold.predicted)]);
-        let wanted = Wanted {
-            partition: Partition::Cv,
-            predictor: Some(Predictor::Average),
-            ..Wanted::default()
-        };
-        let rows = store.rows(&wanted).map_err(|missing| missing.to_string())?;
-        let values = (&rows.predicted).into_iter().map(<[f64]>::to_vec);
-        return Ok((
-            folds.collect(),
-            rows.names.iter().cloned().zip(values).collect(),
-        ));
-    }
-    let mut averages = items(&outcome["oof_averages"]).map(|entry| &entry["predictions"]);
-    let average = averages.find(|b| b["partition"] == "validation" && b["fold_id"] == "avg");
-    let folds = items(&outcome["effective_plan"]["fold_set"]["folds"]);
-    let folds = folds.map(|fold| {
-        let (train, validation) = (&fold["train_sample_ids"], &fold["validation_sample_ids"]);
-        Ok([typed(train)?, typed(validation)?])
-    });
-    let folds = folds.collect::<Result<_>>()?;
-    Ok((folds, by_id(average.ok_or("no average")?)?))
+    let store = model.stores.first().ok_or("the run has no results")?;
+    let named = |rows: &Places| {
+        let names = rows.iter().map(|&row| &store.samples.names[row as usize]);
+        names.cloned().collect::<BTreeSet<_>>()
+    };
+    let folds = store.folds.iter();
+    let folds = folds.map(|fold| [named(&fold.learned), named(&fold.predicted)]);
+    let wanted = Wanted {
+        partition: Partition::Cv,
+        predictor: Some(Predictor::Average),
+        ..Wanted::default()
+    };
+    let rows = store.rows(&wanted).map_err(|missing| missing.to_string())?;
+    // The results number the classes, and the names of the classes are the numbers of the fixture.
+    let classes = store.samples.targets[0].classes.as_ref();
+    let value = |value: &f64| match classes {
+        Some(names) => Ok(names[*value as usize].parse()?),
+        None => Ok(*value),
+    };
+    let values = (&rows.predicted).into_iter();
+    let values = values.map(|row| row.iter().map(value).collect::<Result<Vec<f64>>>());
+    let values = values.collect::<Result<Rows>>()?;
+    Ok((
+        folds.collect(),
+        rows.names.iter().cloned().zip(values).collect(),
+    ))
 }
 
 /// The same sample IDs with equal values, in every bit or within the declared tolerance.

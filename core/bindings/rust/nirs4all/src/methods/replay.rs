@@ -22,7 +22,7 @@ use dag_ml_core::runtime::{
 };
 use dag_ml_core::training::{LoadedPredictor, PortablePredictorPackage};
 use dag_ml_core::{
-    ControllerId, DagMlError, HandleRef, Phase, Result, RunId, SampleId, SampleRelationSet, Shared,
+    ControllerId, DagMlError, FoldId, HandleRef, Phase, Result, RunId, SampleId, SampleRelationSet, Shared,
 };
 
 /// The package of Methods that is opened once and answers for any number of
@@ -48,9 +48,11 @@ pub(crate) struct MethodsCohort {
 }
 
 impl MethodsPredictor {
+    /// Load the final model, or the models of these `folds`.
     pub(crate) fn open(
         package: PortablePredictorPackage,
         runtime: MethodsRuntime,
+        folds: &[FoldId],
         run_id: &RunId,
     ) -> Result<Self> {
         let predictor = LoadedPredictor::new(package, BTreeMap::new())?;
@@ -94,6 +96,7 @@ impl MethodsPredictor {
             Arc::new(predictor),
             Arc::new(controllers),
             Phase::Predict,
+            folds,
             run_id,
         )?;
         Ok(Self {
@@ -125,6 +128,27 @@ impl MethodsPredictor {
     ) -> Result<PredictorAnswer> {
         self.on_rows(cohort, run_id, masked, |opened, batch| {
             opened.predict(batch)
+        })
+    }
+
+    /// The answer of each of these folds, for the same rows.
+    pub(crate) fn predict_folds(
+        &mut self,
+        cohort: MethodsCohort,
+        run_id: RunId,
+        folds: &[FoldId],
+    ) -> Result<Vec<PredictorAnswer>> {
+        self.on_rows(cohort, run_id, None, |opened, batch| {
+            let answers = folds.iter().map(|fold| {
+                opened.predict(&PredictorBatch {
+                    request: batch.request,
+                    fold: Some(fold),
+                    run_id: batch.run_id.clone(),
+                    data_provider: batch.data_provider,
+                    data_envelopes: batch.data_envelopes,
+                })
+            });
+            answers.collect()
         })
     }
 
@@ -169,6 +193,7 @@ impl MethodsPredictor {
             .with_sources(&self.sources);
         let batch = PredictorBatch {
             request: &cohort.request,
+            fold: None,
             run_id,
             data_provider: &provider,
             data_envelopes: &cohort.envelopes,

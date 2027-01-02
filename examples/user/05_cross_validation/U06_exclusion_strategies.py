@@ -94,7 +94,7 @@ result_single = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nSingle filter RMSE: {result_single.best_rmse:.4f}")
+print(f"\nSingle filter RMSE: {result_single.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Section 3: Multiple Filters - "any" Mode
@@ -136,7 +136,7 @@ result_any = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\n'any' mode RMSE: {result_any.best_rmse:.4f}")
+print(f"\n'any' mode RMSE: {result_any.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Section 4: Multiple Filters - "all" Mode
@@ -179,7 +179,7 @@ result_all = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\n'all' mode RMSE: {result_all.best_rmse:.4f}")
+print(f"\n'all' mode RMSE: {result_all.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Section 5: Y-Based vs X-Based Exclusion
@@ -229,8 +229,8 @@ result_x = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nY-based exclusion RMSE: {result_y.best_rmse:.4f}")
-print(f"X-based exclusion RMSE: {result_x.best_rmse:.4f}")
+print(f"\nY-based exclusion RMSE: {result_y.best.score('test.rmse'):.4f}")
+print(f"X-based exclusion RMSE: {result_x.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Section 6: Combined Tag + Exclude
@@ -274,7 +274,7 @@ result_combined = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nCombined approach RMSE: {result_combined.best_rmse:.4f}")
+print(f"\nCombined approach RMSE: {result_combined.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Section 7: Strategy Comparison
@@ -302,12 +302,12 @@ result_none = nirs4all.run(
 print("""
 Strategy Comparison:
 """)
-print(f"  No exclusion:          RMSE = {result_none.best_rmse:.4f}")
-print(f"  Single Y filter:       RMSE = {result_single.best_rmse:.4f}")
-print(f"  Any mode (Y or X):     RMSE = {result_any.best_rmse:.4f}")
-print(f"  All mode (Y and X):    RMSE = {result_all.best_rmse:.4f}")
-print(f"  Y-only:                RMSE = {result_y.best_rmse:.4f}")
-print(f"  X-only:                RMSE = {result_x.best_rmse:.4f}")
+print(f"  No exclusion:          RMSE = {result_none.best.score('test.rmse'):.4f}")
+print(f"  Single Y filter:       RMSE = {result_single.best.score('test.rmse'):.4f}")
+print(f"  Any mode (Y or X):     RMSE = {result_any.best.score('test.rmse'):.4f}")
+print(f"  All mode (Y and X):    RMSE = {result_all.best.score('test.rmse'):.4f}")
+print(f"  Y-only:                RMSE = {result_y.best.score('test.rmse'):.4f}")
+print(f"  X-only:                RMSE = {result_x.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Summary

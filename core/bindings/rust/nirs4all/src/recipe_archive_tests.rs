@@ -654,10 +654,10 @@ fn a_model_outside_its_run_is_trained_again_and_predicts_as_the_run() {
     assert_eq!(block["values"].as_array().unwrap().len(), 12);
 
     // The object of the host leaves alone; a model of Methods has none.
-    let state = host_model(&record).unwrap();
+    let state = host_model(&record, None).unwrap();
     assert!(!state.is_empty());
     let native = run(json!([SCALE, {"model": ridge()}]), &data).unwrap();
-    let error = host_model(&native).unwrap_err();
+    let error = host_model(&native, None).unwrap_err();
     assert!(
         error.contains("is a model of Methods") && error.contains("`export` writes it"),
         "{error}"

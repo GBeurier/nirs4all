@@ -253,10 +253,11 @@ fn a_model_and_its_file_know_the_dataset_that_trained_them() {
         let made = run(dsl, &data).unwrap();
         let archive = crate::n4a_owner_native::recipe_archive(&made, Default::default()).unwrap();
         let read = crate::n4a_owner_native::recipe_record(&archive).unwrap();
-        for model in [&*made, &read] {
-            for (given, expected) in [(&data, true), (&other, false)] {
-                assert_eq!(trained_on(model, given), Ok(expected));
-            }
+        // The run knows its dataset, and its file says nothing of it.
+        for (given, expected) in [(&data, true), (&other, false)] {
+            assert_eq!(trained_on(&made, given), Ok(expected));
+            let refused = trained_on(&read, given).unwrap_err();
+            assert!(refused.contains("`identity`"), "{refused}");
         }
     }
 }

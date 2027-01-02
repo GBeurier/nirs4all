@@ -22,7 +22,10 @@ nirs4all_run(
   progress = NULL,
   source_id = NULL,
   prediction_names = NULL,
-  test_data = NULL
+  test_data = NULL,
+  keep_predictions = NULL,
+  keep_models = NULL,
+  verbose = 1
 )
 }
 \arguments{
@@ -44,13 +47,16 @@ one, that you set with \code{\link[=nirs4all_set_active_workspace]{nirs4all_set_
 \item{save_charts}{Draw the chart steps of the recipe, in \verb{charts/} of the workspace.}
 
 \item{random_state}{The seed. By default the one of the recipe, or else one that Core sets.
-\code{result$run$random_state} has it, and the model file too.}
+\code{result$random_state} has it, and the model file too.}
 
 \item{refit}{\code{TRUE} trains the final model on all the training rows, \code{list(top_k = 3)} one for each of the three best variants,
 and \code{FALSE} none. By default what the recipe says, or \code{TRUE}.}
 
 \item{selection}{The score of the validation rows that chooses the variant, as \code{list(metric = "r2")}. By default
-\code{rmse}, or \code{balanced_accuracy} for classes.}
+\code{rmse}, or \code{balanced_accuracy} for classes. \code{metric} is also yours, with its \code{direction}:
+\code{list(metric = function(measured, predicted) max(abs(measured - predicted)), direction = "minimize")}. It is a function, a metric of
+\code{yardstick}, the name of a function as \code{"package::name"}, or a list with the function in \code{score} and its \code{name}. It receives a
+vector of numbers, or a factor for classes, and a table for several targets. \code{refit}, \code{tuning} and \code{finetune_params} take it too.}
 
 \item{tuning}{A search of the parameters of named steps, with \code{space}, \code{metric}, \code{n_trials} and its other options.
 \code{storage}, a folder, keeps the trials, and \code{resume = TRUE} goes on with them. \code{progress_callback}, a function, receives
@@ -72,11 +78,19 @@ and \code{folds_done} of \code{folds_total}. An error of this function stops the
 \item{prediction_names}{Names of the outputs of one fixed model that no target scores, as \code{"risk"} for a survival model.}
 
 \item{test_data}{A separate dataset of test rows.}
+
+\item{keep_predictions}{Which predictions the results keep. \code{"default"}: those of the validation and test rows, and of the
+training rows for the final models. \code{"all"}: also of the training rows of each fold. \code{"scores"}: of the final models alone, with
+the scores of all.}
+
+\item{keep_models}{\code{"refits"} keeps the final models. \code{"all"} also keeps the fitted models of their folds, for the \code{predictor} of
+\code{\link[=nirs4all_predict]{nirs4all_predict()}}, or those of the chosen model with \code{refit = FALSE}.}
+
+\item{verbose}{1 prints the results at the end, and 0 nothing.}
 }
 \value{
-The result: \code{\link[=nirs4all_results]{nirs4all_results()}} reads its scores, \code{\link[=nirs4all_predict]{nirs4all_predict()}} predicts with its model and
-\code{\link[=nirs4all_export]{nirs4all_export()}} writes it to a file. \code{run} has the seeds, the searches, the notices and the libraries. For several
-recipes or datasets, \code{failed} has those that did not run.
+The \link[=nirs4all_results]{results}: \code{result$best} is the chosen model and \code{result$models} all of them. \code{\link[=nirs4all_predict]{nirs4all_predict()}}
+predicts with it, and \code{\link[=nirs4all_export]{nirs4all_export()}} writes it to a file.
 }
 \description{
 Core makes the folds, trains each variant of the recipe, chooses the best one on the validation rows,
@@ -92,7 +106,7 @@ recipe <- list(
   list(split = "n4m:splitters.spxy_fold", params = list(n_splits = 3)),
   list(model = n4m::n4m_pls_regression(n_components = 5L)))
 result <- nirs4all_run(recipe, list(X = X, y = y))
-result
-nirs4all_predict(result, X[1:3, ])$y_pred
+result$best$score("cv.rmse")
+result$predict(X[1:3, ])$predicted
 }
 }

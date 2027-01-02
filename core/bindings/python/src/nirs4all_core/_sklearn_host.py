@@ -28,6 +28,7 @@ from numbers import Integral
 from typing import Any
 from uuid import uuid4
 
+from . import _metrics
 from ._host_worker import HostWorker
 from ._recipe import enum_member, enum_text, is_splitter, write_recipe
 
@@ -87,13 +88,13 @@ class SklearnHost:
 
         `role` is the one that the recipe asks for, as `transformer` for an `RFE` in a `preprocessing` step.
         """
-        if role == "chart_renderer":
-            own = value if inspect.isfunction(value) else type(value)
+        if role in ("chart_renderer", "metric"):
+            own = _definition(value)
             name = f"{own.__module__}.{own.__qualname__}"
-            if self._find(name, renderer=True) is not value:
+            if self._find(name, any_object=True) is not value:
                 name = f"object.{_digest(value)}.{name}"
                 self._objects[name] = value
-            return f"python:{name}"
+            return f"python:{name}" if role == "chart_renderer" else {"class": f"python:{name}", "name": _metrics.name_of(value)}
         if isinstance(value, type):
             return f"python:{self._name(value, role)}"
         try:
@@ -156,7 +157,7 @@ class SklearnHost:
         call = json.loads(fields)
         action, name, rows, fitted = call["action"], call["operator"], call["rows"], self._fitted.get(call["handle"])
         if action == "render":
-            draw = self._find(name, renderer=True)
+            draw = self._find(name, any_object=True)
             if not callable(draw):
                 raise ValueError(f"Python has no renderer named `{name}`")
             picture = draw(call["params"]["chart"])
@@ -168,6 +169,12 @@ class SklearnHost:
                 return json.dumps({"result": kind}), stream.getvalue()
             content = picture["content"]
             return json.dumps({"result": picture["format"]}), content.encode() if isinstance(content, str) else bytes(content)
+        if call["task"]["role"] == "metric":
+            metric = self._find(name, any_object=True)
+            if action == "describe":
+                known = None if metric is None else {"roles": [], "library": _library_of(_definition(metric))}
+                return json.dumps({"operator": known}), None
+            return json.dumps({"result": _metrics.value_of(_metrics.made(metric, call["params"]), rows, x, y)}), None
         if action == "open_study":
             from ._optuna_host import OptunaStudy
 
@@ -206,8 +213,12 @@ class SklearnHost:
         with _global_generators(seed, seeded):
             if action == "split":
                 groups = [] if rows["groups"] is None else [rows["groups"]]
-                splits = _seeded(self._make(name, call["params"]), seed, seeded).split(x, y, *groups)
+                splitter = _seeded(self._make(name, call["params"]), seed, seeded)
+                splits = splitter.split(x, y, *groups)
                 folds = [{"train": np.asarray(train).tolist(), "validation": np.asarray(test).tolist()} for train, test in splits]
+                if any(base.__name__ == "_RepeatedSplits" for base in type(splitter).__mro__):  # `RepeatedKFold` and `RepeatedStratifiedKFold`.
+                    count = len(folds) // splitter.n_repeats
+                    folds = [{**fold, "repetition": index // count} for index, fold in enumerate(folds)]
             elif action == "fit" and hasattr(found := self._find(name) if state is None else pickle.loads(state), "for_rows"):
                 # It was trained before the run. `found` is its class when the recipe names its file.
                 fitted = self._make(name, call["params"]) if state is None else found
@@ -324,8 +335,8 @@ class SklearnHost:
         points = [[float(point) for point in edges[1:-1]] for edges in getattr(fitted, "bin_edges_", ())]
         return {"handle": handle, "classes": classes, "seeded": seeded, "result": points or None, "components": _fewer_components(fitted), **({"note": note} if (note := getattr(fitted, "_run_note", None)) else {})}
 
-    def _find(self, name: str, *, renderer: bool = False) -> Any:
-        """The object or the class of a reference, or None. A module that exists and does not load raises its own error."""
+    def _find(self, name: str, *, any_object: bool = False) -> Any:
+        """The object or the class of a reference, or None. `any_object`: also a function that a module has. A module that exists and does not load raises its own error."""
         name = _bare(name)
         if name in self._objects:
             return self._objects[name]
@@ -339,7 +350,7 @@ class SklearnHost:
             if absent and not f"{module}.".startswith(f"{absent}."):  # A package that this module imports.
                 raise
             return None
-        return found if renderer or isinstance(found, type) else None
+        return found if any_object or isinstance(found, type) else None
 
     def _is_gone(self, name: str) -> bool:
         """Whether the name is that of an object of another session."""
@@ -511,7 +522,12 @@ def _packages() -> Mapping[str, list[str]]:
     return metadata.packages_distributions()
 
 
-def _library_of(cls: type) -> str | None:
+def _definition(value: Any) -> Any:
+    """What the code of a module has: a function, a class, or the class of an object."""
+    return value if inspect.isfunction(value) or isinstance(value, type) else type(value)
+
+
+def _library_of(cls: Any) -> str | None:
     """Name and version of the distribution of a class. The code of the user has none."""
     names = _packages().get(cls.__module__.partition(".")[0])
     return f"{names[0]} {metadata.version(names[0])}" if names else None

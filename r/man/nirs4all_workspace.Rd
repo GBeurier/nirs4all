@@ -11,43 +11,67 @@ nirs4all_workspace(path, operation, ..., read_only = FALSE)
 
 nirs4all_open_workspace(path)
 
-nirs4all_create_workspace(path, project_id = "workspace")
+nirs4all_create_workspace(path, name = "workspace")
 
 nirs4all_import_workspace(archive, path)
 }
 \arguments{
 \item{path}{The folder for its latest state, or an opened workspace for its revision. Reopen after a write.}
 
-\item{operation}{The operation of Core: \code{find_runs} (\code{dataset}), \code{import_experiment} (\code{artifact}), \code{export_model} (\code{run_id},
-\code{destination}), \code{remove_run} (\code{run_id}, \code{expected_revision}), \code{merge} (\code{source}), \code{backup} and \code{pack} (\code{destination}), \code{save_recipe}, \code{read_recipe} and
-\code{remove_recipe} (\code{recipe_id}), \code{find_recipes}, \code{read_record} and \code{read_records} (\code{profile}), \code{query_score_summaries} (\code{run_id}), and
-the others of \code{nirs4all_command("workspace-capabilities")}.}
+\item{operation}{The operation of Core: \code{nirs4all_command("workspace-capabilities")} lists them.}
 
 \item{...}{The fields of the operation. \code{expected_revision} refuses a workspace that changed since an answer:
 \code{attr(answer, "revision")} has the revision.}
 
 \item{read_only}{Open the workspace without the right to change it.}
 
-\item{project_id}{The name of a new workspace.}
+\item{name}{The name of a new workspace.}
 
-\item{archive}{A file that the operation \code{pack} wrote.}
+\item{archive}{A file that \code{export()} wrote.}
 }
 \value{
-\code{nirs4all_workspace()}: the answer of Core. The others: the workspace, for \code{\link[=nirs4all_results]{nirs4all_results()}}, which ranks all its runs
-together, and \code{\link[=nirs4all_model]{nirs4all_model()}}.
+\code{nirs4all_workspace()}: the answer of Core. The others: the workspace.
 }
 \description{
-A workspace is a folder that keeps runs, models, recipes, calibrations and reports. Python, R, Octave and
-JavaScript read the same one.
+A workspace is a folder that keeps runs, models, recipes, predictions, calibrations and reports. Python, R, Octave and
+JavaScript read the same one. Its methods change it and read it; \code{nirs4all_workspace()} gives the other operations of Core.
 }
+\section{Fields}{
+
+\code{path}, \code{workspace_id}, and \code{revision}, the state that the object reads. The methods that write read the new state after it. When another
+program changed the workspace, they refuse: open it again.
+}
+
+\section{Methods}{
+
+\itemize{
+\item \code{results(run = NULL, dataset = NULL, status = NULL, project = NULL, started = NULL)}: the \link[=nirs4all_results]{results} of the runs with
+these values. \code{started} takes limits, as \code{list(min = "2027-01-01")}.
+\item \code{add(results, project = NULL)}: keeps results, or a folder of \code{results$save()}. The answer is the ids of the runs.
+\item \code{remove_run(run)}, and \code{remove_predictions(run, models, dry_run = FALSE)}, which removes the predictions and the files of models but not
+their scores, and counts the bytes.
+\item \code{set_project(run, project)}, \code{projects()} and \code{rename_project(project, name)}.
+\item \code{save_predictions(predictions, name)}, \code{load_predictions(name)} and \code{saved_predictions()}, for the
+\link[=nirs4all_predictions]{predictions} of new samples.
+\item \code{save_recipe(name, recipe, ...)}, with \code{recipe = NULL} for the one of the run \code{from_run}, whose answer is the id of the recipe, \code{recipe(recipe_id)}, \code{remove_recipe(recipe_id)} and
+\code{find_recipes(category = NULL, tags = NULL, text = NULL)}. The options are \code{category}, \code{description}, \code{tags}, \code{from_run} and \code{replace}.
+\item \code{record(profile, record_id)} and \code{records(profile, offset = 0, limit = NULL)}: the other records, by their profile. Calibrations
+have \code{"nirs4all.python.conformal-result.v1"} and reports \code{"nirs4all.python.robustness-result.v1"}, in every language.
+\item \code{merge(source, dataset = NULL)}: copies what another workspace has and this one does not.
+\item \code{backup(path)} copies the workspace to a new folder, and \code{export(path)} writes it in one file for \code{nirs4all_import_workspace()}.
+\item \code{index()}: all the entries. \code{close()} does nothing more in R: no file stays open.
+}
+}
+
 \examples{
 \dontrun{
 workspace <- nirs4all_create_workspace(tempfile("workspace-"))
 X <- matrix(rnorm(300), 30)
 y <- X[, 1] - X[, 2]
-result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y), workspace_path = workspace$path)
-workspace <- nirs4all_open_workspace(workspace$path)
+result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y))
+workspace$add(result, project = "trial")
+workspace$projects()
+workspace$results(project = "trial")$models$top(5)$table()
 nirs4all_workspace(workspace, "find_runs")
-nirs4all_results(workspace, "top", n = 5)
 }
 }

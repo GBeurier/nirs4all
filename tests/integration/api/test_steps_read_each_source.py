@@ -24,6 +24,7 @@ import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.filters import SampleFilter
 from nirs4all.operators.models import ResidualModel
+from tests._core_reads import lines
 
 RNG = np.random.default_rng(11)
 N, TEST = 36, 9
@@ -69,16 +70,16 @@ def _run(steps: list[Any], blocks: list[np.ndarray], path: Path, **options: Any)
 def _validation(result: Any) -> np.ndarray:
     """The validation prediction of each training row."""
     rows = np.full(N, np.nan)
-    for entry in result.predictions.filter_predictions(partition="val"):
-        if str(entry["fold_id"]).removeprefix("fold").isdigit():
-            rows[np.asarray(entry["sample_indices"], int)] = np.ravel(entry["y_pred"])
+    for entry in lines(result, partition="cv"):
+        if str(entry["fold"]).removeprefix("fold").isdigit():
+            rows[np.asarray(entry["positions"], int)] = np.ravel(entry["predicted"])
     return rows
 
 
 def _final(result: Any) -> np.ndarray:
     """The predictions of the final model for the test rows."""
-    (entry,) = result.predictions.filter_predictions(partition="test", fold_id="final")
-    return np.ravel(entry["y_pred"])
+    (entry,) = lines(result, partition="test", fold="refit")
+    return np.ravel(entry["predicted"])
 
 
 def _join(chains: list[list[Any]], blocks: list[np.ndarray], train: np.ndarray, rows: np.ndarray) -> np.ndarray:
@@ -130,10 +131,10 @@ def test_a_step_reads_each_source_alone(shape: str, tmp_path: Path) -> None:
         final, model = _by_hand(chains, after, blocks, TRAIN, HELD)
         np.testing.assert_allclose(_final(result), final, rtol=1e-7)
         archive = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, {"X": [block[HELD] for block in blocks]}).y_pred), final, rtol=1e-5)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, {"X": [block[HELD] for block in blocks]}).predicted), final, rtol=1e-5)
     held = SpectroDataset("new")
     held.add_samples([block[HELD] for block in blocks], {"partition": "test"})
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, held).y_pred), final, rtol=1e-5)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, held).predicted), final, rtol=1e-5)
 
 
 def test_models_in_branches_read_their_own_steps_of_each_source(tmp_path: Path) -> None:
@@ -168,8 +169,8 @@ def test_a_first_step_equals_a_dataset_prepared_source_by_source(recipe: str, tm
     prepared = [Normalizer().transform(A), Normalizer().transform(B)]
     with _run([Normalizer(), *steps], [A, B], tmp_path / "raw") as raw, _run(steps, prepared, tmp_path / "prepared") as reference:
         np.testing.assert_allclose(_validation(raw), _validation(reference), rtol=1e-6)
-        assert raw.best_rmse == pytest.approx(reference.best_rmse, rel=1e-6)
-        assert raw.best["model_name"].split(".")[-1] == reference.best["model_name"].split(".")[-1]
+        assert raw.best.score("test.rmse") == pytest.approx(reference.best.score("test.rmse"), rel=1e-6)
+        assert raw.best.name.split(".")[-1] == reference.best.name.split(".")[-1]
 
 
 def test_the_features_of_branches_with_models_read_each_source(tmp_path: Path) -> None:
@@ -218,7 +219,7 @@ def test_augmented_rows_teach_the_steps_of_each_source(fused: bool, tmp_path: Pa
 def test_a_merge_of_sources_first_gives_the_joined_row(recipe: list[Any], tmp_path: Path) -> None:
     with _run([JOIN, *recipe], [A, B], tmp_path / "two") as two, _run(recipe, [np.hstack([A, B])], tmp_path / "one") as one:
         np.testing.assert_allclose(_validation(two), _validation(one), rtol=1e-6)
-        assert two.best_rmse == pytest.approx(one.best_rmse, rel=1e-6)
+        assert two.best.score("test.rmse") == pytest.approx(one.best.score("test.rmse"), rel=1e-6)
 
 
 def test_a_filter_reads_the_joined_row_and_its_steps_each_source(tmp_path: Path) -> None:
@@ -249,7 +250,7 @@ def test_an_archive_is_retrained_source_by_source(tmp_path: Path) -> None:
     def predicted(mode: str) -> np.ndarray:
         with nirs4all.retrain(archive, fresh, mode=mode, verbose=0, save_charts=False) as again:
             path = again.export(tmp_path / f"{mode}.n4a")
-        return np.ravel(nirs4all.predict(path, probe).y_pred)
+        return np.ravel(nirs4all.predict(path, probe).predicted)
 
     chain = [MinMaxScaler(), _pca()]
     learned = [make_pipeline(*map(clone, chain)).fit(block) for block in more]
@@ -272,4 +273,4 @@ def test_a_step_after_rep_to_sources_reads_each_scan(tmp_path: Path) -> None:
         expected[rows] = Ridge().fit(features[train], y[train]).predict(features[rows])
     steps = [{"rep_to_sources": {"column": "Sample_ID", "expected_reps": 3}}, KFold(4), roles.SNV(), Ridge()]
     with nirs4all.run(steps, dataset, verbose=0, save_charts=False, workspace_path=tmp_path) as result:
-        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((expected - y) ** 2)), rel=1e-6)
+        assert result.best.score() == pytest.approx(np.sqrt(np.mean((expected - y) ** 2)), rel=1e-6)

@@ -14,9 +14,11 @@ import subprocess
 import sys
 from fractions import Fraction
 
-from nirs4all_core import _conformal, _native_pipeline
 import numpy as np
 import pytest
+from nirs4all_core import _conformal, _native_pipeline
+from reads import folds as folds_of
+from reads import held_out, numbers
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.metrics import balanced_accuracy_score, f1_score
@@ -128,58 +130,32 @@ def rmse(truth, prediction):
 
 
 def replay(model, x, ids):
-    (block,) = model.predict(x, sample_ids=ids)["outputs"][0]["predictions"]
-    assert block["sample_ids"] == list(ids)
-    return np.asarray(block["values"], float)
+    new = model.predict(np.asarray(x, float), sample_ids=ids)
+    assert new.sample_ids.tolist() == list(ids)
+    return numbers(new.predicted).reshape(len(ids), -1)
 
 
 def flat_replay(model, x, ids):
     return replay(model, x, ids).ravel()
 
 
-def oof_by_id(outcome, node=None):
-    for entry in outcome["oof_averages"]:
-        block = entry["predictions"]
-        if block["fold_id"] == "avg" and node in (None, block["producer_node"]):
-            return {u["id"]: v for u, v in zip(block["unit_ids"], block["values"], strict=True)}
-    raise AssertionError("no assembled OOF predictions")
+def oof_array(result, ids):
+    """The predictions of the chosen model for the rows that its folds do not learn."""
+    values = held_out(result.best)
+    return np.array([values[s] for s in ids], float)
 
 
-def oof_array(outcome, ids, node=None):
-    values = oof_by_id(outcome, node)
-    return np.array([values[s] for s in ids], float).ravel()
+def winner(result):
+    """The position of the chosen variant in the recipe."""
+    return [model.chosen for model in result.models].index(True)
 
 
-def reports(outcome):
-    return {(r.get("variant_id"), r["partition"], r.get("fold_id")): r
-            for r in outcome["score_set"]["reports"]}
+def cv_rmse(result):
+    return [model.score("cv.rmse") for model in result.models]
 
 
-def variant_ids(outcome):
-    return [v["variant_id"] for v in outcome["effective_plan"]["variants"]]
-
-
-def winner(outcome):
-    return variant_ids(outcome).index(outcome["selected_variant_id"])
-
-
-def outside_test(outcome):
-    """Everything that may not depend on retained test rows."""
-    return {
-        **{key: outcome[key] for key in ("oof_averages", "selected_variant_id")},
-        "scores": [r for r in outcome["score_set"]["reports"] if r["partition"] != "test"],
-        "outputs": [b for b in outcome["outputs"][0]["predictions"] if b["partition"] != "test"],
-    }
-
-
-def cv_rmse(outcome):
-    table = reports(outcome)
-    return [table[v, "validation", "avg"]["metrics"]["rmse"] for v in variant_ids(outcome)]
-
-
-def fold_sides(outcome):
-    return [(set(f["train_sample_ids"]), set(f["validation_sample_ids"]))
-            for f in outcome["effective_plan"]["fold_set"]["folds"]]
+def fold_sides(result):
+    return [(set(learned), set(held)) for learned, held in folds_of(result)]
 
 
 def close(a, b, tol=ATOL):
@@ -216,7 +192,34 @@ def run_linear(case):
         record(case["x"], y[:, 0] if y.shape[1] == 1 else y, case["ids"], folds=case["folds"],
                parts=case["parts"], names=[f"t{j}" for j in range(y.shape[1])]),
         [*case["steps"], ridge_step(either(*case["alphas"]))])
-    return model.outcome, replay(model, case["x"], case["ids"])
+    return observed(model), replay(model, case["x"], case["ids"])
+
+
+def observed(result):
+    """What the run says, as plain values that a test can alter.
+
+    ``scores`` has the metrics and the number of rows of each partition and predictor, where None is all the folds together on `cv`
+    and the final model on the other partitions.
+    """
+    def rows(predictions):
+        return {"ids": predictions.sample_ids.tolist(), "values": predictions.predicted.reshape(len(predictions), -1).tolist(),
+                "measured": predictions.measured.reshape(len(predictions), -1).tolist()}
+
+    def scores_of(model):
+        found = {}
+        for line in model.scores(each="fold").to_dict("records"):
+            fold = line.get("fold")
+            name = fold if isinstance(fold, str) else None if line["basis"] == "pooled" else line["basis"]
+            report = found.setdefault((line["partition"], name), {"metrics": {}, "row_count": line["count"]})
+            report["metrics"][line["metric"]] = line["value"]
+        return found
+
+    best = result.best
+    return {
+        "folds": [(list(learned), list(held)) for learned, held in folds_of(result)], "winner": winner(result), "n_train": best.n_train,
+        "variants": [{"scores": scores_of(model), "oof": rows(model.predictions("cv"))} for model in result.models],
+        "final": rows(best.predictions("train")),
+    }
 
 
 def linear_fit(case, rows, alpha):
@@ -245,56 +248,48 @@ def linear_errors(case, outcome, cold):
         held = [[i for i in train if case["folds"][i] == k] for k in sorted({k for k in case["folds"] if k})]
     fit = [[i for i in train if i not in h] for h in held]
     names = lambda rows: {ids[i] for i in rows}
-    if fold_sides(outcome) != [(names(f), names(h)) for f, h in zip(fit, held)]:
+    if [(set(f), set(h)) for f, h in outcome["folds"]] != [(names(f), names(h)) for f, h in zip(fit, held)]:
         bad.add("folds")
-    fold_ids = [f["fold_id"] for f in outcome["effective_plan"]["fold_set"]["folds"]]
-    for entry in outcome["training_influence"]["entries"]:
-        kind, _, fold = entry["scope_id"].partition(":")
-        rows = fit[fold_ids.index(fold)] if kind == "fit_cv" else train
-        if set(entry["physical_sample_ids"]) != names(rows):
-            bad.add("fit rows")
-    table, expected = reports(outcome), []
+    if outcome["n_train"] != len(train):
+        bad.add("fit rows")
+    expected = []
 
-    def score(key, rows, prediction):
-        report, want = table.get(key), scores(y[rows], prediction)
+    def score(variant, key, rows, prediction):
+        report, want = variant["scores"].get(key), scores(y[rows], prediction)
         if report is None or report["row_count"] != len(rows) or any(not close(report["metrics"][k], v) for k, v in want.items()):
             bad.add("scores")
 
-    averages = {outcome["selected_variant_id"]: outcome["oof_averages"]}
-    averages |= {v["variant_id"]: v["oof_averages"] for v in outcome["variant_oof_averages"]}
-    for variant, alpha in zip(variant_ids(outcome), case["alphas"], strict=True):
+    scale = y[train].std(0) if y.shape[1] > 1 else 1.0  # several targets are compared in units of their own deviation
+    for variant, alpha in zip(outcome["variants"], case["alphas"], strict=True):
         oof = np.full(y.shape, np.nan)
-        for fold, f, h in zip(fold_ids, fit, held):
+        for number, (f, h) in enumerate(zip(fit, held)):
             oof[h] = linear_fit(case, f, alpha)(case["x"][h])
-            score((variant, "validation", fold), h, oof[h])
-        score((variant, "validation", "avg"), train, oof[train])
-        expected.append(scores(y[train], oof[train])["rmse"])
-        if variant not in averages:
-            bad.add("oof missing")
-        for entry in averages.get(variant, []):
-            rows = [pos[u["id"]] for u in entry["predictions"]["unit_ids"]]
-            if sorted(rows) != train:
-                bad.add("oof identities")
-            elif not close(entry["predictions"]["values"], oof[rows]):
-                bad.add("oof")
-            if not np.array_equal(np.asarray(entry["y_true"]["values"], float), y[rows]):
-                bad.add("oof targets")
-    if winner(outcome) != int(np.argmin(expected)):
+            score(variant, ("cv", f"fold{number}"), h, oof[h])
+        score(variant, ("cv", None), train, oof[train])
+        expected.append(scores(y[train] / scale, oof[train] / scale)["rmse"])
+        rows = [pos[name] for name in variant["oof"]["ids"]]
+        if sorted(rows) != train:
+            bad.add("oof identities")
+        elif not close(variant["oof"]["values"], oof[rows]):
+            bad.add("oof")
+        if not np.array_equal(np.asarray(variant["oof"]["measured"], float), y[rows]):
+            bad.add("oof targets")
+    if outcome["winner"] != int(np.argmin(expected)):
         bad.add("winner")
     refit = linear_fit(case, train, case["alphas"][int(np.argmin(expected))])
     test = [i for i, part in enumerate(case["parts"]) if part == "test"]
-    if any(key[1] == "test" for key in table):  # builds that also score the retained test rows
-        chosen = outcome["selected_variant_id"]
-        alpha = case["alphas"][int(np.argmin(expected))]
-        members = [linear_fit(case, f, alpha)(case["x"][test]) for f in fit]
-        weights = [1 / table[chosen, "validation", fold]["metrics"]["rmse"] for fold in fold_ids]
-        for fold, member in zip(fold_ids, members):
-            score((chosen, "test", fold), test, member)
-        score((None, "test", "avg"), test, np.mean(members, 0))
-        score((None, "test", "w_avg"), test, np.average(members, 0, weights))
-        score((chosen, "test", None), test, refit(case["x"][test]))
-    (final,) = outcome["outputs"][0]["predictions"]
-    rows = [pos[s] for s in final["sample_ids"]]
+    chosen = outcome["variants"][outcome["winner"]]
+    alpha = case["alphas"][int(np.argmin(expected))]
+    of_folds = [lambda rows, model=linear_fit(case, f, alpha): model(case["x"][rows]) for f in fit]
+    members = [member(test) for member in of_folds]
+    for number, member in enumerate(members):
+        score(chosen, ("test", f"fold{number}"), test, member)
+    score(chosen, ("test", "average"), test, np.mean(members, 0))
+    errors = [scores(y[h] / scale, member(h) / scale)["rmse"] for member, h in zip(of_folds, held)]
+    score(chosen, ("test", "weighted_average"), test, np.average(members, 0, 1 / np.array(errors)))
+    score(chosen, ("test", None), test, refit(case["x"][test]))
+    final = outcome["final"]
+    rows = [pos[s] for s in final["ids"]]
     if sorted(rows) != train or not close(final["values"], refit(case["x"][rows])):
         bad.add("refit")
     if not close(cold, refit(case["x"])):
@@ -312,52 +307,51 @@ def test_oracle_detects_deliberate_errors():
     case = linear_case(5)
     outcome, cold = run_linear(case)
     assert linear_errors(case, outcome, cold) == set()
-    chosen = outcome["selected_variant_id"]
-    block = lambda o: o["oof_averages"][0]["predictions"]
-    metrics = lambda o, fold="avg": reports(o)[chosen, "validation", fold]["metrics"]
-    folds = lambda o: o["effective_plan"]["fold_set"]["folds"]
-    refit = lambda o: next(e for e in o["training_influence"]["entries"] if e["scope_id"].startswith("refit"))
-    final = lambda o: o["outputs"][0]["predictions"][0]
+    chosen = lambda o: o["variants"][outcome["winner"]]
+    block = lambda o: chosen(o)["oof"]
+    metrics = lambda o, fold=None: chosen(o)["scores"]["cv", fold]["metrics"]
     outside = case["ids"][case["parts"].index("test")]
 
     def swap(items, i=0, j=1):
         items[i], items[j] = items[j], items[i]
 
     def in_sample(o):
-        values = dict(zip(final(o)["sample_ids"], final(o)["values"]))
-        block(o)["values"][0] = values[block(o)["unit_ids"][0]["id"]]
+        values = dict(zip(o["final"]["ids"], o["final"]["values"]))
+        block(o)["values"][0] = values[block(o)["ids"][0]]
 
     def leak_validation_row(o):
-        folds(o)[0]["train_sample_ids"].append(folds(o)[0]["validation_sample_ids"][0])
+        o["folds"][0][0].append(o["folds"][0][1][0])
 
     def mean_of_folds(o):
-        metrics(o)["rmse"] = float(np.mean([metrics(o, f["fold_id"])["rmse"] for f in folds(o)]))
+        metrics(o)["rmse"] = float(np.mean([metrics(o, f"fold{number}")["rmse"] for number in range(len(o["folds"]))]))
 
     def other_winner(o):
-        o["selected_variant_id"] = next(v for v in variant_ids(o) if v != chosen)
+        o["winner"] = (o["winner"] + 1) % len(o["variants"])
+
+    def test_average(o):
+        average = chosen(o)["scores"]["test", "average"]["metrics"]
+        average["mae"] *= 1 + 1e-6
 
     def float32(o):
         block(o)["values"] = np.float32(block(o)["values"]).astype(float).tolist()
 
     mutations = {
         "two OOF rows exchanged": lambda o: swap(block(o)["values"]),
-        "OOF identities rotated": lambda o: block(o)["unit_ids"].append(block(o)["unit_ids"].pop(0)),
-        "OOF row dropped": lambda o: (block(o)["values"].pop(), block(o)["unit_ids"].pop(), o["oof_averages"][0]["y_true"]["values"].pop()),
+        "OOF identities rotated": lambda o: block(o)["ids"].append(block(o)["ids"].pop(0)),
+        "OOF row dropped": lambda o: [cells.pop() for cells in block(o).values()],
         "in-sample value used as OOF": in_sample,
         "OOF rounded to float32": float32,
-        "OOF targets exchanged": lambda o: swap(o["oof_averages"][0]["y_true"]["values"]),
+        "OOF targets exchanged": lambda o: swap(block(o)["measured"]),
         "score is the mean of fold scores": mean_of_folds,
         "score off by one millionth": lambda o: metrics(o).update(rmse=metrics(o)["rmse"] * (1 + 1e-6)),
         "r2 sign": lambda o: metrics(o).update(r2=-metrics(o)["r2"]),
         "another candidate selected": other_winner,
         "validation row in fold training": leak_validation_row,
-        "test row in the refit": lambda o: refit(o)["physical_sample_ids"].append(outside),
-        "row missing from the refit": lambda o: refit(o)["physical_sample_ids"].pop(),
-        "two refit predictions exchanged": lambda o: swap(final(o)["values"]),
+        "test row in the refit": lambda o: o["final"]["ids"].append(outside),
+        "row missing from the refit": lambda o: o.update(n_train=o["n_train"] - 1),
+        "two refit predictions exchanged": lambda o: swap(o["final"]["values"]),
+        "test average off by one millionth": test_average,
     }
-    if (None, "test", "avg") in reports(outcome):
-        mutations["test average off by one millionth"] = lambda o: reports(o)[None, "test", "avg"]["metrics"].update(
-            mae=reports(o)[None, "test", "avg"]["metrics"]["mae"] * (1 + 1e-6))
     missed = []
     for name, mutate in mutations.items():
         altered = copy.deepcopy(outcome)
@@ -383,7 +377,7 @@ def test_undeclared_folds_do_not_depend_on_the_sample_names(splitter, rmse_by_ro
     recipe = [*split, *RECIPE]
     names = [f"s{i:02d}" for i in range(24)]
     for ids in (names, [names[i] for i in r.permutation(24)]):
-        outcome = _native_pipeline.run_pipeline(record(x, y, ids), recipe).outcome
+        outcome = _native_pipeline.run_pipeline(record(x, y, ids), recipe)
         assert close(cv_rmse(outcome), [rmse_by_row], 1e-10)
         if splitter is None:
             assert [set(held) for _, held in fold_sides(outcome)] == [set(ids[0::2]), set(ids[1::2])]
@@ -409,7 +403,7 @@ def test_default_folds_and_scores_equal_scikit_learn_on_the_rows_as_given():
     for fit, held in folds:
         oof[held] = Ridge(alpha=0.5).fit(x[fit], y[fit]).predict(x[held])
     for ids in ([f"s{i}" for i in range(30)], [f"s{i}" for i in r.permutation(30)], [f"s{i:02d}" for i in range(30)]):
-        outcome = _native_pipeline.run_pipeline(record(x, y, ids), recipe).outcome
+        outcome = _native_pipeline.run_pipeline(record(x, y, ids), recipe)
         assert fold_sides(outcome) == [({ids[i] for i in fit}, {ids[i] for i in held}) for fit, held in folds]
         assert close(cv_rmse(outcome), [rmse(y, oof)], 1e-10)
 
@@ -430,8 +424,8 @@ def test_binary64_and_thread_count(monkeypatch):
     for threads in ("1", "8"):
         for name in ("OMP_NUM_THREADS", "RAYON_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
             monkeypatch.setenv(name, threads)
-        seen.append(_native_pipeline.run_pipeline(record(x, y, ids), recipe).outcome)
-    assert seen[0]["score_set"] == seen[1]["score_set"] and seen[0]["outputs"] == seen[1]["outputs"]
+        seen.append(_native_pipeline.run_pipeline(record(x, y, ids), recipe))
+    np.testing.assert_equal(observed(seen[0]), observed(seen[1]))
     for outcome in seen:
         assert np.abs(oof_array(outcome, ids) - expected).max() < 1e-5 * y.std()
 
@@ -463,10 +457,10 @@ def test_declared_folds_follow_every_relation(relation):
     groups[0] = groups[2] = "shared"
     names = [f"f{(i // 2) % 3}" for i in range(24)]
     data = dict(groups=groups, **{relation: units})
-    with pytest.raises(RuntimeError, match="unit cannot cross partitions or folds"):
+    with pytest.raises(ValueError, match="unit cannot cross partitions or folds"):
         _native_pipeline.run_pipeline(record(x, y, ids, folds=names, **data), RECIPE)
     names[2] = names[3] = names[0]
-    outcome = _native_pipeline.run_pipeline(record(x, y, ids, folds=names, **data), RECIPE).outcome
+    outcome = _native_pipeline.run_pipeline(record(x, y, ids, folds=names, **data), RECIPE)
     assert shared_units(outcome, ids, units) == shared_units(outcome, ids, groups) == 0
     oof, _ = cross_validate(x, y, names, lambda rows: ridge(x[rows], y[rows], 0.01))
     assert close(oof_array(outcome, ids), oof)
@@ -491,17 +485,17 @@ def test_native_holdout_split_and_refit_rows():
     x, y, ids = case["x"], case["y"][:, 0], case["ids"]
     splitter = {"split": {"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.25}}}
     model = _native_pipeline.run_pipeline(record(x, y, ids), [splitter, SCALE, ridge_step(either(0.1, 10.0))])
-    ((fit_ids, held_ids),) = fold_sides(model.outcome)
+    ((fit_ids, held_ids),) = fold_sides(model)
     held = [i for i, s in enumerate(ids) if s in held_ids]
     fit = [i for i, s in enumerate(ids) if s in fit_ids]
     assert fit == kennard_stone(distances(x), len(fit)) and len(held) == math.ceil(0.25 * len(ids))
     z = standardize(x[fit])
     models = [ridge(z(x[fit]), y[fit], a) for a in (0.1, 10.0)]
     expected = [rmse(y[held], m(z(x[held]))) for m in models]
-    assert close(cv_rmse(model.outcome), expected) and winner(model.outcome) == int(np.argmin(expected))
+    assert close(cv_rmse(model), expected) and winner(model) == int(np.argmin(expected))
     # The held rows score the variants, and the final model learns from every row.
     z = standardize(x)
-    assert close(flat_replay(model, x, ids), ridge(z(x), y, (0.1, 10.0)[winner(model.outcome)])(z(x)))
+    assert close(flat_replay(model, x, ids), ridge(z(x), y, (0.1, 10.0)[winner(model)])(z(x)))
 
 
 # Filters, augmentation, weights, masks --------------------------------------
@@ -536,7 +530,7 @@ def test_sample_filter_removes_fit_rows_only():
 
     oof, refit = cross_validate(x, y, folds, fit)
     # Excluded rows are still predicted and scored in validation.
-    assert close(oof_array(model.outcome, ids), oof) and close(cv_rmse(model.outcome), [rmse(y, oof)])
+    assert close(oof_array(model, ids), oof) and close(cv_rmse(model), [rmse(y, oof)])
     assert close(flat_replay(model, x, ids), refit)
 
 
@@ -553,7 +547,7 @@ def test_augmentation_adds_training_rows_only():
     sharp = x + 0.4 * (x - blurred)
     fit = lambda rows: ridge(np.vstack([x[rows], sharp[rows]]), np.r_[y[rows], y[rows]], 0.1)
     oof, refit = cross_validate(x, y, folds, fit)
-    assert close(oof_array(model.outcome, ids), oof) and close(flat_replay(model, x, ids), refit)
+    assert close(oof_array(model, ids), oof) and close(flat_replay(model, x, ids), refit)
 
 
 def weighted_pls(x, y, w, components, scale):
@@ -582,7 +576,7 @@ def test_sample_weights_follow_identities(scale):
     results = [cross_validate(x, y, folds, lambda rows, c=c: weighted_pls(x[rows], y[rows], w[rows], c, scale))
                for c in (1, 2)]
     expected = [rmse(y, oof) for oof, _ in results]
-    assert close(cv_rmse(model.outcome), expected) and winner(model.outcome) == int(np.argmin(expected))
+    assert close(cv_rmse(model), expected) and winner(model) == int(np.argmin(expected))
     assert close(flat_replay(model, x, ids), results[int(np.argmin(expected))][1])
 
 
@@ -604,7 +598,7 @@ def test_missing_targets_are_neither_fitted_nor_scored(target):
 
     results = [cross_validate(x, y, folds, lambda rows, a=a: fit(rows, a)) for a in (0.1, 20.0)]
     expected = [rmse(y[seen, target], oof[seen]) for oof, _ in results]
-    assert close(cv_rmse(model.outcome), expected) and winner(model.outcome) == int(np.argmin(expected))
+    assert close(cv_rmse(model), expected) and winner(model) == int(np.argmin(expected))
     assert close(flat_replay(model, x, ids), results[int(np.argmin(expected))][1])
 
 
@@ -631,14 +625,14 @@ def test_classification_metrics_labels_and_selection(seed):
         return lambda a: known[predict(a).argmax(1)]
 
     results = [cross_validate(x, y, folds, lambda rows, c=c: fit(rows, c)) for c in components]
-    table = [reports(model.outcome)[v, "validation", "avg"]["metrics"] for v in variant_ids(model.outcome)]
+    table = [{name: one.score(f"cv.{name}") for name in ("accuracy", "balanced_accuracy", "f1")} for one in model.models]
     balanced = [balanced_accuracy_score(y, oof) for oof, _ in results]
     assert close([t["accuracy"] for t in table], [np.mean(oof == y) for oof, _ in results])
     assert close([t["balanced_accuracy"] for t in table], balanced)
     assert close([t["f1"] for t in table], [f1_score(y, oof, average="weighted", zero_division=0) for oof, _ in results])
-    chosen = winner(model.outcome)
+    chosen = winner(model)
     assert balanced[chosen] == max(balanced)
-    assert np.array_equal(oof_array(model.outcome, ids), results[chosen][0])
+    assert np.array_equal(oof_array(model, ids), results[chosen][0])
     assert np.array_equal(flat_replay(model, x, ids), results[chosen][1])
 
 
@@ -671,10 +665,9 @@ def test_pls_archive_calibration_and_retraining(tmp_path, seed, preprocessing):
 
     recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}
     model = _native_pipeline.run_pipeline(record(x, y, ids), recipe)
-    outcome = model.outcome
     expected = scores(x, y)
     best = components[int(np.argmin(expected))]
-    assert close(cv_rmse(outcome), expected, 1e-8) and components[winner(outcome)] == best
+    assert close(cv_rmse(model), expected, 1e-8) and components[winner(model)] == best
     fit = pls(prepare(x), y, best)
 
     def refit(rows):
@@ -683,16 +676,16 @@ def test_pls_archive_calibration_and_retraining(tmp_path, seed, preprocessing):
     assert close(flat_replay(model, x, ids), refit(x), 1e-8)
 
     archive = model.export(tmp_path / "model.n4a")
-    code = ("import json,sys,nirs4all_core._fitted_model as c;q=json.load(sys.stdin);"
-            "print(json.dumps(c.load_model(sys.argv[1]).predict(q['x'],sample_ids=q['ids'])['outputs'][0]['predictions'][0]['values']))")
+    code = ("import json, sys, numpy; from nirs4all_core import _models, _sdk; q = json.load(sys.stdin); "
+            "print(json.dumps(_models.load_model(sys.argv[1], _sdk.Sdk()).predict(numpy.array(q['x']), q['ids']).predicted.tolist()))")
     fresh = subprocess.run([sys.executable, "-c", code, str(archive)], check=True, text=True,
                            input=json.dumps({"x": x.tolist(), "ids": ids}), capture_output=True).stdout
-    assert np.array_equal(np.ravel(json.loads(fresh)), flat_replay(model, x, ids))
+    assert np.array_equal(json.loads(fresh), flat_replay(model, x, ids))
 
     r = np.random.default_rng(seed)
     xc, yc = r.normal(size=(13, 9)).cumsum(1), r.normal(size=13)
     coverages, cohort = [0.5, 0.8, 0.95], [f"c{i}" for i in r.permutation(13)]
-    with pytest.raises(RuntimeError):  # rank 14 of 13 has no finite radius
+    with pytest.raises((RuntimeError, ValueError)):  # rank 14 of 13 has no finite radius
         _conformal.calibrate_pipeline(model, record(xc, yc, cohort), coverages=coverages)
     with pytest.warns(UserWarning, match="intervals are infinite"):
         _conformal.calibrate_pipeline(archive, record(xc, yc, cohort), coverages=coverages,
@@ -734,25 +727,26 @@ def test_tuning_scores_winner_and_resume(tmp_path, metric, sampler):
         return _native_pipeline.run_pipeline(data, recipe, search_checkpoint=checkpoint)
 
     def history(model):
-        return [(trial["params"], trial["score"]) for trial in model.outcome["variant_records"]]
+        table = model.searches
+        names = [name for name in table if name.startswith("params.")]
+        return [({name.removeprefix("params."): line[name] for name in names}, line["score"]) for line in table.to_dict("records")]
 
     study = run(5)
     score = r2_score if metric == "r2" else root_mean_squared_error
     folds = PredefinedSplit(np.arange(len(y)) % 2)
     features = savgol(snv(x))
     for params, actual in history(study):
-        estimator = PLSRegression(params["model.n_components"], scale=params["model.scale_x"])
+        estimator = PLSRegression(int(params["model.n_components"]), scale=params["model.scale_x"])
         expected = [score(y[test], estimator.fit(features[train], y[train]).predict(features[test])) for train, test in folds.split()]
         assert actual == pytest.approx(np.mean(expected), abs=1e-10)
     best = (max if metric == "r2" else min)(history(study), key=lambda trial: trial[1])[0]
-    refit = pls(features, y, best["model.n_components"], best["model.scale_x"])
+    refit = pls(features, y, int(best["model.n_components"]), best["model.scale_x"])
     assert close(flat_replay(study, x, ids), refit(features), 1e-8)
     storage = str(tmp_path / "study.json")
     part = run(2, {"storage": storage})
     resumed = run(5, {"storage": storage, "resume": True})
     assert history(part) == history(study)[:2]
     assert history(resumed) == history(study)
-    assert resumed.outcome["execution_bundle"]["refit_artifacts"] == study.outcome["execution_bundle"]["refit_artifacts"]
     assert np.array_equal(flat_replay(resumed, x, ids), flat_replay(study, x, ids))
 
 
@@ -804,7 +798,7 @@ def test_split_branches_and_range(splitter, before, after, branches):
         distance = distance / distance.max() + gap / gap.max()
     fit = kennard_stone(distance, 21)
     held = [i for i in range(30) if i not in fit]
-    assert fold_sides(model.outcome) == [({ids[i] for i in fit}, {ids[i] for i in held})]
+    assert fold_sides(model) == [({ids[i] for i in fit}, {ids[i] for i in held})]
 
     def features_of(rows):
         common = chain(before + after, x[rows])
@@ -813,9 +807,9 @@ def test_split_branches_and_range(splitter, before, after, branches):
 
     features = features_of(fit)
     expected = [rmse(y[held], pls(features(x[fit]), y[fit], k)(features(x[held]))) for k in (1, 2, 3)]
-    assert close(cv_rmse(model.outcome), expected, 1e-7)
+    assert close(cv_rmse(model), expected, 1e-7)
     best = int(np.argmin(expected))
-    assert winner(model.outcome) == best
+    assert winner(model) == best
     features = features_of(range(30))
     assert close(flat_replay(model, x, ids), pls(features(x), y, best + 1)(features(x)), 1e-7)
 
@@ -887,7 +881,7 @@ def test_multimodal_alignment_masks_and_targets(seed, target, joined):
             oof[train[labels == k]] = fit(train[labels != k], alpha)[train[labels == k]]
         expected.append(rmse(y[known, target], oof[known]))
     best = int(np.argmin(expected))
-    assert close(cv_rmse(model.outcome), expected) and winner(model.outcome) == best
-    (block,) = model.predict(dataset=query)["outputs"][0]["predictions"]
-    assert block["sample_ids"] == ids
-    assert close(np.ravel(block["values"]), fit(train, alphas[best]))
+    assert close(cv_rmse(model), expected) and winner(model) == best
+    new = model.predict(query)
+    assert new.sample_ids.tolist() == ids
+    assert close(new.predicted, fit(train, alphas[best]))

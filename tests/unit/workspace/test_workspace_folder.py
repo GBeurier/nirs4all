@@ -19,7 +19,7 @@ def test_a_run_goes_to_the_folder_of_the_environment_or_of_the_call(tmp_path, mo
     nirs4all.run([KFold(2), Ridge()], data, save_charts=False, verbose=0).close()
     for name in ("new", "newer"):
         with open_workspace(tmp_path / name) as workspace:
-            assert len(workspace.runs()) == 1
+            assert len(workspace.results().runs) == 1
 
 
 def test_a_list_of_runs_does_not_load_the_training(tmp_path):
@@ -30,7 +30,7 @@ import sys
 from nirs4all import open_workspace
 
 with open_workspace(sys.argv[1]) as workspace:
-    assert len(workspace.find_runs()) == 1
+    assert len(workspace.results().runs) == 1
 assert not {"nirs4all.api", "sklearn"} & set(sys.modules)
 """
     subprocess.run([sys.executable, "-c", code, str(tmp_path / "project")], check=True, timeout=120)

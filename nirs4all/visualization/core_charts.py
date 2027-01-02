@@ -180,53 +180,42 @@ class Chart:
 
 def chart(
     name: str,
-    result: Any = None,
+    explanation: Any = None,
     dataset: Any = None,
     *,
     pipeline: Any = None,
     random_state: int | None = None,
     file: str | Path | None = None,
     renderer: Any = None,
-    by_repetition: bool | str | None = None,
-    repetition_method: str | None = None,
-    repetition_exclude_outliers: bool | None = None,
     **options: Any,
 ) -> Chart:
-    """Make a chart of a run or of a dataset. Core computes every number.
+    """Make a chart of a dataset, of a recipe or of an explanation. Core computes every number.
 
-    Charts of a ``result``: ``observed_predicted``, ``residuals``, ``top_models``, ``confusion_matrix``,
-    ``score_heatmap``, ``score_distribution``, ``candlestick``, ``branch_summary`` and ``pipeline_diagram``.
+    The results, the models and the predictions have their own charts: see ``result.models.chart``, ``result.best.chart`` and
+    ``predictions.chart``.
 
-    A fitted profile gives ``spectral``. A row explanation made with ``include_rows=True`` also gives ``beeswarm`` and ``waterfall``.
-    The options are ``bin_size``, ``bin_stride``, ``bin_aggregation`` and ``max_display``.
+    Charts of a ``dataset``: ``spectra``, ``spectral_distribution``, ``folds``, ``targets`` and ``exclusion_chart``.
 
-    Charts of a ``dataset``: ``spectra``, ``spectral_distribution``, ``folds``, ``targets`` and ``exclusion_chart``. With the ``result``
-    of a run too, ``spectral_distribution`` shows each fold and ``exclusion_chart`` the rows that the run removed.
-    ``augment_chart`` and ``augment_details_chart`` are steps of a recipe only. ``preprocessing_planes``,
-    ``preprocessing_measures`` and ``dataset_distances`` show the answer of ``nirs4all.compare_preprocessings``.
+    Charts of an ``explanation``: a fitted profile gives ``spectral``. A row explanation made with ``include_rows=True`` also gives
+    ``beeswarm`` and ``waterfall``. The options are ``bin_size``, ``bin_stride``, ``bin_aggregation`` and ``max_display``.
+    ``preprocessing_planes``, ``preprocessing_measures`` and ``dataset_distances`` show the answer of ``nirs4all.compare_preprocessings``.
+
+    ``augment_chart`` and ``augment_details_chart`` are steps of a recipe only.
 
     Args:
         name: The name of the chart.
-        result: A result of ``nirs4all.run``, or an experiment of a workspace. Of a run on several datasets, give one of
-            ``result.per_dataset``.
-        dataset: What ``nirs4all.run`` takes: ``(X, y)``, a file, a dictionary or a dataset. With a ``result``, a text is the name
-            of the dataset to show.
+        explanation: The answer of ``nirs4all.explain`` or of ``nirs4all.compare_preprocessings``.
+        dataset: What ``nirs4all.run`` takes: ``(X, y)``, a file, a dictionary or a dataset.
         pipeline: For ``folds``: the recipe, to see the folds of its run on ``dataset`` before a model is fitted.
         random_state: The random state of that run.
         file: Save the chart to this path. Core draws SVG and PNG.
         renderer: A host operator name or a function of one description returning a matplotlib Figure or file content.
-        by_repetition: Join the predictions of the scans of a specimen, as ``Predictions.top`` does.
-        repetition_method: ``"mean"``, ``"median"`` or ``"vote"``: by default the one that the dataset declares, or the mean.
-        repetition_exclude_outliers: Leave out the outliers of a specimen.
-        **options: ``metric``, ``rank_partition`` (``"val"`` by default), ``partition``, ``scope`` (``"refit"``,
-            ``"cv"``, ``"average"`` or ``"all"``), ``k`` models, ``model``, ``bins``, and for the heatmap ``x``, ``y``
-            (``dataset``, ``model``, ``steps``, ``config``, ``variant``, ``fold`` or ``partition``) and ``aggregate``
-            (``"mean"``, ``"median"``, ``"best"`` or ``"worst"``).
+        **options: The options of the chart, such as ``bins``.
 
     Examples:
         >>> from nirs4all import chart
-        >>> chart("top_models", result, k=3).save("top_models.svg")
-        >>> chart("score_heatmap", result, x="model", y="steps").figure()
+        >>> chart("spectra", dataset=(X, y)).save("spectra.svg")
+        >>> chart("spectral", nirs4all.explain(result, X_new)).figure()
     """
     from nirs4all_core._charts import chart as core_chart
     from nirs4all_io import DataProvider, Dataset, MultimodalDataset
@@ -234,8 +223,8 @@ def chart(
     from nirs4all.api.core_run import _as_written, _named_columns, _with_steps, in_text, item_of, methods_library
     from nirs4all.api.results import ExplainResult
 
-    if isinstance(result, ExplainResult):
-        result = result.explanation
+    if isinstance(explanation, ExplainResult):
+        explanation = explanation.explanation
 
     if random_state is not None:
         options["random_state"] = random_state
@@ -251,15 +240,10 @@ def chart(
         options["host"] = PythonHost()
         options.setdefault("methods_library_path", methods_library())
     record = isinstance(dataset, Dataset) or isinstance(dataset, dict) and "dataset" in dataset
-    name_only = result is not None and isinstance(dataset, str)
-    if dataset is not None and not record and not name_only:
+    if dataset is not None and not record:
         item = item_of(dataset)
         dataset = {**item, "dataset": in_text(item["dataset"])}
-    description = core_chart(
-        name, result, dataset, renderer=renderer, by_repetition=by_repetition,
-        repetition_method=repetition_method, repetition_exclude_outliers=repetition_exclude_outliers, **options,
-    )
-    drawing = Chart(description)
+    drawing = Chart(core_chart(name, explanation, dataset, renderer=renderer, **options))
     if file is not None:
         drawing.save(file)
     return drawing

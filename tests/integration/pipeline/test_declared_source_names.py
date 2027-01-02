@@ -44,7 +44,7 @@ def test_a_recipe_reads_the_sources_by_their_id(tmp_path: Path) -> None:
     named = nirs4all.run(_recipe(("nir", "snp")), data, workspace_path=tmp_path / "named", verbose=0)
     data.source_ids = []
     counted = nirs4all.run(_recipe(("source_0", "source_1")), data, workspace_path=tmp_path / "counted", verbose=0)
-    assert named.cv_best_score == counted.cv_best_score
+    assert named.best.score() == counted.best.score()
 
 
 @pytest.mark.parametrize("names", [("nir", "typo"), ("source_0", "source_1")], ids=["unknown", "positions"])

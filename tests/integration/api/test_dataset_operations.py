@@ -17,6 +17,7 @@ from nirs4all.api.core_run import record_of
 from nirs4all.api.core_tuning import Tuning
 from nirs4all.data import DatasetConfigs, SpectroDataset
 from nirs4all.data.inputs import read_dataset
+from tests._core_reads import numbers
 
 pytestmark = pytest.mark.filterwarnings("error:.*(no effect|not used)")
 ROWS = np.arange(12)
@@ -133,21 +134,21 @@ def test_operations(tmp_path, dtype):
             continue
         train = ([X[:, :1], X[:, 1:]] if name == "sources" else X, Y, {"groups": G + 10})
         run = n.run([GroupKFold(2), Ridge()], train, test_data=data, **OPTIONS)
-        close(run.cv_best_score, cv, name)
-        close(run.best["scores"]["test"]["rmse"], error, name)
+        close(run.best.score(), cv, name)
+        close(run.best.score("test.rmse"), error, name)
         score = score_data(name, data)
         tuning = {"metric": "rmse", "sampler": "grid", "space": {"model.alpha": [1.]}, "score_data": score}
-        close(n.run([Ridge()], train, tuning=tuning, **OPTIONS).tuning_best_value, error, name)
+        close(n.run([Ridge()], train, tuning=tuning, **OPTIONS).best.search["score"], error, name)
         view = read_dataset(data)
         names = view.rows()["sample"].tolist()
         pred = n.predict(run, data)
-        by_name = dict(zip(pred.sample_ids, pred.y_pred, strict=True))
+        by_name = dict(zip(pred.sample_ids, pred.predicted, strict=True))
         close([by_name[k] for k in record_of(data)["dataset"]["sample_ids"]], expected, name)
         grouped = name in ("groups", "mapping")
         model = run if grouped else plain
         if name == "sources":
             model = n.run([KFold(2), Ridge()], train[:2], **OPTIONS)
-        close(n.retrain(model, data).cv_best_score, cv if grouped else retrained, name)
+        close(n.retrain(model, data).best.score(), cv if grouped else retrained, name)
         radius = n.calibrate(run, data, coverages=.5)["calibrators"][0]["[]"]["radii"][0]["value"]
         close(radius, np.sort(abs(y - expected))[6], name)
         metrics = n.robustness(run, data)["reference"]["metrics"][0]
@@ -195,10 +196,10 @@ def test_named_tables():
     error = root_mean_squared_error(Y + 2, Ridge().fit(X, Y).predict(X + [1, 0]))
     for data in [(x, y), {"X": x, "y": y}, {"train_x": x, "train_y": y}, n.dataset(x, y)]:
         run = n.run([KFold(2), Ridge()], train, test_data=data, **OPTIONS)
-        close(run.best["scores"]["test"]["rmse"], error, "test_data")
+        close(run.best.score("test.rmse"), error, "test_data")
         score = data if isinstance(data, tuple) or isinstance(data, dict) and "X" in data else {"dataset": data, "selector": {}}
         tuning = {"metric": "rmse", "sampler": "grid", "space": {"model.alpha": [1.]}, "score_data": score}
-        close(n.run([Ridge()], train, tuning=tuning, **OPTIONS).tuning_best_value, error, "score_data")
+        close(n.run([Ridge()], train, tuning=tuning, **OPTIONS).best.search["score"], error, "score_data")
 
 
 @pytest.mark.parametrize("kind", ["csv", "declared", "tuple", "integer", "mapping", "frame", "default"])
@@ -236,7 +237,7 @@ def test_digit_headers(tmp_path, kind, reverse):
     if kind == "default" and reverse:
         query, truth = query[:, ::-1], truth[:, ::-1]
     expected = Ridge().fit(X, np.c_[Y, Y + 100]).predict(query)
-    close(run.best["scores"]["test"]["rmse"], root_mean_squared_error(truth, expected), kind)
+    close(run.best.score("test.rmse"), root_mean_squared_error(truth, expected), kind)
     record = record_of(train)["dataset"]
     assert record["target_names"] == (["y0", "y1"] if kind == "default" else ["0", "1"])
     assert bool(record.get("unnamed_targets")) == (kind == "default")
@@ -296,8 +297,7 @@ def test_scoring_targets_by_name(tmp_path):
     for source in [run, run.export(tmp_path / "cuts.n4a")]:
         pred = n.predict(source, x[24:])
         for names in [["high", "low"], ["low", "high"], ["low"]]:
-            observed = pred.scoring_targets(y[names].iloc[24:])["values"]
-            close(observed[:, names.index("low")], pred.y_pred, str(names))
+            close(numbers(pred.with_measured(y[names].iloc[24:]).measured), numbers(pred.predicted), str(names))
 
 
 def test_masks_in_a_run():
@@ -305,10 +305,10 @@ def test_masks_in_a_run():
     known = np.where(g.mask, "train rows without groups", G.astype(str))
     cv = root_mean_squared_error(Y, cross_val_predict(Ridge(), X, Y, groups=known, cv=GroupKFold(2)))
     for data in [{"X": X, "y": Y, "groups": g}, (X, Y, {"groups": g}), {"X": X, "y": Y, "metadata": {"leaf": g}, "groups": "leaf"}]:
-        close(n.run([GroupKFold(2), Ridge()], data, **OPTIONS).cv_best_score, cv, "groups")
+        close(n.run([GroupKFold(2), Ridge()], data, **OPTIONS).best.score(), cv, "groups")
     y = np.ma.array(np.where(ROWS == 11, 100.25, .25), mask=ROWS == 11)
     model = DummyRegressor(strategy="constant", constant=0.)
-    close(n.run([KFold(2), model], (X, y), **OPTIONS).cv_best_score, .25, "y")
+    close(n.run([KFold(2), model], (X, y), **OPTIONS).best.score(), .25, "y")
     with pytest.raises(ValueError, match="Input X contains NaN"):
         n.run([KFold(2), Ridge()], (np.ma.masked_equal(X, 11), Y), **OPTIONS)
     with pytest.raises(ValueError, match="weight.*not a number"):

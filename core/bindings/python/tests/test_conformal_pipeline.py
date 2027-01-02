@@ -5,9 +5,9 @@ from __future__ import annotations
 import os
 import warnings
 
-from nirs4all_core import _conformal, _native_pipeline, _robustness, _run_result, _sklearn_host
 import numpy as np
 import pytest
+from nirs4all_core import _conformal, _native_pipeline, _robustness, _sklearn_host
 
 pytest.importorskip("nirs4all_core._native")
 pytest.importorskip("sklearn")
@@ -92,7 +92,7 @@ def test_a_file_whose_training_rows_had_no_name_cannot_tell_new_rows(data, tmp_p
 
 def test_the_run_knows_the_samples_that_made_its_model(data):
     x, y = data["train"]
-    result = _run_result.RunResult(_native_pipeline.run_pipeline(record("t", x, y), [{"model": NATIVE}]))
+    result = _native_pipeline.run_pipeline(record("t", x, y), [{"model": NATIVE}])
     with pytest.warns(UserWarning, match="30 of 30 calibration samples were used to train or select"):
         calibration = _conformal.calibrate_pipeline(result, record("t", x, y))
     assert calibration["guarantee"] == "invalidated"

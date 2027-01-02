@@ -15,6 +15,7 @@ from sklearn.preprocessing import StandardScaler
 
 from nirs4all.hosts import PythonHost
 from nirs4all.utils.backend import framework, is_available
+from tests._core_reads import numbers
 
 from .test_networks import CLASSES, FOLDS, ROWS, X, Y, data, descent, held_out, predicted
 
@@ -77,9 +78,9 @@ def test_the_final_network_starts_from_the_weights_of_the_named_fold(model):
     """With a learning rate of 0, the final network is the one of the fold."""
     step = {"model": model, "params": {"epochs": 5, "batch_size": 64, "lr": 0.05}, "refit_params": {"warm_start": True, "warm_start_fold": "fold1", "epochs": 1, "lr": 0.0}}
     result = run([step])
-    numbers = predicted(result)
+    final = predicted(result)
     for fold, (_, held) in enumerate(FOLDS):
-        same = np.allclose(numbers[held], held_out(result)[held], atol=1e-5)
+        same = np.allclose(final[held], held_out(result)[held], atol=1e-5)
         assert same == (fold == 1)
 
 
@@ -136,12 +137,11 @@ def test_a_classifier_gives_the_classes_of_the_user(model, outputs, labels):
     end = {"activation": "softmax" if outputs == 2 else "sigmoid"} if model is keras_line else {}
     result = run([{"model": model, "params": {"epochs": 25, "batch_size": 4, "lr": 0.05, "outputs": outputs, **end}}], labels)
     answer = result.predict(X)
-    found = np.array(answer.get("labels") or answer["outputs"][0]["predictions"][0]["values"]).reshape(-1)
+    found = numbers(answer.predicted)
     assert np.mean(found == labels) > 0.9
-    block, = answer["classification_probabilities"]
-    shares = np.array(block["values"])
+    shares = answer.probabilities
     np.testing.assert_allclose(shares.sum(axis=1), 1)
-    names = np.array(answer.get("class_labels") or [int(name) for name in block["class_labels"]])
+    names = numbers(answer.classes)
     np.testing.assert_array_equal(names[shares.argmax(axis=1)], found)
 
 
@@ -152,10 +152,11 @@ def test_a_saved_network_predicts_and_retrains_in_another_process(model, tmp_pat
     np.save(tmp_path / "expected.npy", predicted(result))
     code = """
 import sys, numpy as np
-from nirs4all_core._native_pipeline import NativePipeline
+from nirs4all_core._models import load_model
+from nirs4all_core._sdk import Sdk
 from nirs4all.hosts import PythonHost
 from tests.unit.hosts.test_networks import data, predicted
-model = NativePipeline.load(f"{sys.argv[1]}/model.n4a", host=PythonHost())
+model = load_model(f"{sys.argv[1]}/model.n4a", Sdk(PythonHost()))
 expected = np.load(f"{sys.argv[1]}/expected.npy")
 np.testing.assert_allclose(predicted(model), expected, rtol=0, atol=1e-12)
 np.testing.assert_allclose(predicted(model.retrain(data())), expected, rtol=0, atol=1e-12)
@@ -178,7 +179,7 @@ def test_logits_are_read_with_the_loss_of_the_network():
         powers = np.exp(design @ weights)
         weights -= 0.5 / ROWS * design.T @ (powers / powers.sum(axis=1, keepdims=True) - truth)
     powers = np.exp(design @ weights)
-    shares = np.array(result.predict(X)["classification_probabilities"][0]["values"])
+    shares = result.predict(X).probabilities
     np.testing.assert_allclose(shares, powers / powers.sum(axis=1, keepdims=True), atol=1e-4)
     network = TensorFlowNetwork(f"{__name__}.keras_line", {"epochs": 1, "outputs": 2})
     network.seed = 1

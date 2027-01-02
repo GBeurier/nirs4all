@@ -222,9 +222,9 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
 - `variant_records` of the outcome gives each trial: its steps, its values, its status
   and its score. `diagnostics.tuning` gives the winner. The score of the winner is
   optimistic, because the search chose it: use test rows for an independent score.
-- `results.manifest.run.searches` gives the engine, the sampler, the pruner and the seed
-  that the search used, its best parameters, and the parameters, the state, the score and
-  the time of each trial.
+- `result.searches` is the table of the trials: the engine, the sampler and the seed that the search
+  used, and the parameters, the state, the score and the time of each trial. `result.best.params` has
+  the values of the winner.
 - `search_checkpoint` beside `pipeline`, the option `checkpoint` of the Python `run`,
   names a file that keeps the finished trials of
   `tuning`. A run that finds the file does not fit these trials again and tries the rest of
@@ -413,7 +413,7 @@ pipeline:
   sees the spectra of all training rows, and those of the test rows. The scores of the folds
   do not repeat it.
 - The model keeps the chosen steps: a later training on other rows does not choose again.
-  `results.manifest.run.transfer_choice` gives the measures and the rank of each chain.
+  The command `transfer-choice` below gives the measures and the rank of each chain.
 - Only plain steps can stand before it, and they are applied first. A candidate that needs
   the target is refused.
 - The command `transfer-choice --input request.json --methods-library LIB` compares the
@@ -510,18 +510,18 @@ they are. Do not sort or number them:
 The recipe is the same as for classes given as integers. The prediction holds the names:
 
 - Python: `model = nirs4all.run(recipe, data)`, then
-  `nirs4all.predict(model, X, sample_ids=ids).y_pred`
+  `nirs4all.predict(model, X, sample_ids=ids).predicted`
 - R: `result <- nirs4all_run(recipe, data)`, then
-  `nirs4all_predict(result, X, ids)$y_pred`. The classes can be a factor; the order
+  `nirs4all_predict(result, X, sample_ids = ids)$predicted`. The classes can be a factor; the order
   of its levels is not used.
 - Octave: `result = nirs4all.run(recipe, data);`, then
-  `answer = nirs4all.predict(result, X, 'sample_ids', ids); answer.y_pred`
+  `answer = nirs4all.predict(result, X, 'sample_ids', ids); answer.predicted`
 - JavaScript: `const result = await run(recipe, data)`, then
-  `(await predict(result, X, { sample_ids: ids })).y_pred`
+  `await (await predict(result, X, { sample_ids: ids })).predicted`
 - Rust: `nirs4all::predict(&request, &library, "run:predict")?["labels"]`, or `class_labels`
   of the result of `predict_n4a_model`
 
-A prediction of such a model has two more keys:
+The JSON answer of such a prediction has two more keys:
 
 | Key | Content |
 | --- | --- |
@@ -530,7 +530,7 @@ A prediction of such a model has two more keys:
 
 The other values of the answer stay numbers: `1` is the second name of `class_labels`.
 With several targets, `labels` has one list of names for each row, and `class_labels` one list
-for each target. `class_names` of a result row has the same form.
+for each target. `classes` of a model and of its predictions has the same names.
 When the classes are numbers, there is no `labels`, and `class_labels` has these numbers beside
 the probabilities.
 In the example, `class_labels` is `["Oat", "wheat", "épeautre"]`: the names of the
@@ -630,8 +630,7 @@ of its bytes, and `training_outcome` and `package` name the states by this diges
 - In a JSON text or file, a state is base64.
 - In Rust and Python, the states stay bytes beside the JSON. `run_states::beside` gives Core the
   states of the records in a request, and returns the ones of the records in the answer. A record
-  then has `null` in place of each text. `NativePipeline` in Python does this itself, and
-  `to_dict` gives the record with base64.
+  then has `null` in place of each text.
 - In a `.n4a` file, a state is a binary member. The view that `inspect` gives names the states
   and does not repeat their bytes.
 
@@ -660,73 +659,35 @@ the cross-validation of a pair, the other pairs go on. The pair is then in `fail
 `message` that names the step. `warnings` has one sentence for the user. The request stops when no
 pair worked, or for any other error, such as a wrong recipe, and the error names the pair:
 `pipelines[1] on datasets[0]: ...`. The rows of the results show the name of the dataset and the
-`id` of the recipe as `dataset` and `pipeline`. A second dataset with the name `corn` is `corn_2`.
+`id` of the recipe. A second dataset with the name `corn` is `corn_2`.
 
-`results` accepts the `results` of one run, or the list of those of several runs:
+### Rank runs and recipes
 
-| Request | Answer |
-| --- | --- |
-| `{"name": "query", "filters": {}}` | The rows that have every given value |
-| `{"name": "top", "n": 5}` | The best rows by the validation score |
-| `{"name": "best"}` | `final`, the refitted model that cross-validation selected over all the runs, and `cv`, the best model in cross-validation |
-| `{"name": "report"}` | The table of the models |
-| `{"name": "compare", "rows": [{"branch_name": "snv"}, {"branch_name": "msc"}]}` | For each pair of rows: their scores on the samples that both predict, `difference` (first minus second), `better`, `n_rows` and `n_units`, the number of independent samples |
-| `{"name": "summary", "by": ["branch_name"], "metrics": ["rmse"]}` | For each group of rows: `count`, `mean`, `sd` (population), `min` and `max` of the scores over the single folds, and its `rank` |
-| `{"name": "models"}` | Each model name, with its best score in cross-validation and its refitted model |
-| `{"name": "validate"}` | Whether the predictions and scores hold a NaN or miss, and where |
-| `{"name": "classes"}` | `classes` of the final model, names or numbers, in the order of its probabilities. A regression has none |
-| `{"name": "notes"}` | `warnings`, `notices` and `failed`, of the runs and of the request |
-
-`query` and `top` take `aggregate`, the member of [Repeated measurements](#repeated-measurements),
-on a finished run too: they answer the rows by sample, with the scores of DAG-ML on them. A row
-also has `branch_name` (for a branch by metadata, the group), `params` (those of its model, as
-written), `best_params` (those that the search of its fold chose), `preprocessings`, `n_samples` and
-`n_features`, and `query` filters by `branch_name`. `weights` of a `w_avg` row on the train or the
-test rows gives the part of each fold, from its validation score. The other rows have none: on
-the validation rows, one model predicts each row, so `w_avg` is `avg`.
-
-In `compare`, each of `rows` has the filters of `query` and must name one row. Without `fold_id` it
-is the average over the folds, or the final model when `partition` is `test`. `metric` is the
-selection metric by default. A score on all common samples together can differ from the mean of
-the scores of the folds. The answer has no confidence interval.
-
-Errors on several datasets, such as an RMSE, have no common scale. `best`, `top`, `summary` and `report` then add
-`rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset. They also add it
-when one recipe of a list has a splitter and another one uses the declared validation rows. The recipes with a splitter
-rank first.
-
-Recipes that do not predict the same rows of the ranked partition, whatever the reason, are ranked on the rows that all
-of them predict and know the true value of, and `rank_notice` gives their number. `best`, `top`, `summary`, `report` and
-the command `workspace-best` follow this rule, and `compare` reads the common rows of its two rows. Each row then has two scores: `rank_score` counts every row that its recipe
-predicts, and `rank_score_common` counts the common rows. The second one gave the order, so a row can stand before
-another one with a better `rank_score`. The other rankings have no `rank_score_common`.
-A view that a workspace gives without arrays has in each row `scored_rows`, the fingerprint of its samples and their true
-values. Recipes with the same ones rank as with the arrays, and the others are refused: read them with their arrays. `compare` always needs the arrays.
-
-The test scores take no part in `best`. Runs with different selection metrics have no common
-ranking: give `metric`, or the `dataset` to rank.
-
-Runs on one dataset name compare when their target is the same: the same classes, the same cut points or
-none, and the same true values for the samples that they share, on the partition that ranks. A target and its reading
-as float32 are the same one: `target_dtype` in `manifest.run` says `float32` for a user who gave such numbers. Two float64
-targets compare digit by digit, and a missing value is no other value. If not, `best` and `compare` refuse with the
-reason, and `top` and `summary` give it in `rank_notice`. A target that one run cuts and that another one reads
-as classes counts as two targets.
-
-A request with `model`, the answer of `run`, in place of `results` reads the runs that it
-holds, one or several. `notes` needs it. `model` takes the same `model`, and a `row` of
-these answers, and gives the record of the model of that row. Without `row`, it is the best model. The record of a base
-model of a stack keeps the complete recipe, and predicts with the base model.
-
-In Python:
+Each language reads the answer as one `Results`: its models are those of all the runs. `result.datasets` has one line for
+each dataset with its best model, and `result.runs` one line for each run:
 
 ```python
 import nirs4all
 
 result = nirs4all.run([ridge, pls], [wheat, barley])
-result.best_rmse
-result.per_dataset["barley"].best_rmse
+result.datasets
+result.models.filter(dataset="barley").top(3).table()
+result.models.top(1, each="dataset").table()
+result.models.summary(each="name")
 ```
+
+- Errors on several datasets, such as an RMSE, have no common scale. `top` and `sort` refuse them, unless `each="dataset"`
+  ranks inside each dataset.
+- Recipes that do not predict the same rows, whatever the reason, are ranked on the rows that all of them predict and know
+  the true value of, and a warning gives their number. `compare` also reads the rows that two models share.
+- The test scores take no part in the choice of the model. Runs with different selection metrics have no common ranking: give
+  the score to rank by.
+- Runs on one dataset name compare when their target is the same: the same classes, the same cut points or none, and the same
+  true values for the samples that they share, on the partition that ranks. Two float64 targets compare digit by digit, and a
+  missing value is no other value. A target that one run cuts and that another one reads as classes counts as two targets.
+
+The [table of the results functions](https://github.com/GBeurier/nirs4all/blob/main/docs/source/reference/predictions_api.md)
+has all the questions. On the command line, `save` writes a page to read and `workspace-runs` lists the runs of a workspace.
 
 A recipe that is correct but that this version does not run has a refusal of its own kind:
 `RunError::unsupported` in Rust, `UnsupportedRecipe` in Python.
@@ -750,11 +711,11 @@ them.
   It keeps each run of a DSL recipe with its results and its model when the run ends. A run
   that fails is kept with its error and its dates, and is listed as `failed`. A run that the
   caller stopped, or a recipe that this version does not run, is not listed.
-- `results_path` is a folder that gets one experiment for each run, named by the run: its
-  scores, its predictions and its model.
+- `results_path` is a folder that gets one folder of results for each run, named by the run: its
+  scores, its predictions and its model. `open_results` reads it.
 
-`run` in the manifest of the results has `recipe`, the recipe as it was given, and the dates
-`started_at` and `completed_at` in UTC. WebAssembly has no clock and gives no date.
+The results keep the recipe as it was given, and the dates of the start and of the end in UTC. WebAssembly has no clock
+and gives no date.
 
 A checkpoint with another recipe, seed, dataset, set of folds or library version is refused, and
 the message names the difference. A change in the code of an operator that has no version,
@@ -994,8 +955,8 @@ of seven rows would count seven times. Choose one of these:
 Steps that learn nothing from the rows, such as SNV or a derivative, need no weights. When
 only the test rows repeat a unit, the fits have nothing to weigh, and every method runs.
 
-`results` keeps one prediction for each row. The manifest has `independent_units` with the
-unit of each row, and a reader shows the scores by unit. `balance` and an augmentation that
+The results keep one prediction for each row, and the unit of each row. `score_on(unit="sample")` gives the scores by unit,
+and `score_on(unit="scan")` those by row. `balance` and an augmentation that
 mixes targets are refused with units, and so is a second `sample_weight`.
 
 ### Rows without the name of their sample
@@ -1010,10 +971,9 @@ the run has them.
 
 To train on the rows as they are and read the scores by sample, give `aggregate` beside
 `dataset` and `pipeline`: `{"column": "specimen", "method": "mean", "exclude_outliers": false}`.
-`method` is `mean`, `median` or `vote`. `results` then has a second row for each scored row,
-with one prediction for each sample: its `fold_id` ends in `_agg`, and `aggregation` gives the
-level, the method and the number of rows of each sample. The selection still reads the scores
-by row. Python, Node and the browser have the option `aggregate`, and Octave `'aggregate'`.
+`method` is `mean`, `median` or `vote`. The results then have both scores of each model:
+`score_on(unit="sample")` reads those with one prediction for each sample, and `average_scans()` gives these predictions
+with the number of rows of each one. The selection still reads the scores by row. Python, Node and the browser have the option `aggregate`, and Octave `'aggregate'`.
 
 ## Which rows validate
 
@@ -1044,22 +1004,20 @@ A warning gives the number of folds, and of rows `val`, that a run does not use.
 run is read apart. A model with `steps` and `candidates` reads no row of the partition `val`.
 
 A run keeps the content identity of its dataset, also in the model file. The command
-`trained_on`, `trained_on` in Rust and `NativePipeline.trained_on` in Python say whether a
+`trained_on`, which is also a function of each language, says whether a
 dataset is the one that trained a model: the same samples, names, values, targets and partitions.
 
 ## Run transformations alone
 
 To get prepared spectra, run a recipe of transformers and selectors alone, for example
 `{"steps":[{"method_id":"preprocessing.scaling.standard_scale","role":"transformer"}],"candidates":[{}]}`.
-The last entry of `blocks` gives the training `sample_ids` and `values`. When there are
+The last table gives the training `sample_ids` and `values`. When there are
 rows in `val`, `test` or `predict`, `held_out` gives their IDs and values after applying
 the same steps fitted on the training rows. Match by ID to restore the original order.
 Read `feature_ids` and, when the output retains a spectral axis, `coordinates` and `unit`.
 This operation produces no model to pass to `transform`. Turn off `save_artifacts` when
-running it outside a web page. Read `run.blocks` in JavaScript and Octave or `run$blocks`
-in R. In Python use
-`operation, = nirs4all.run(recipe, data, save_artifacts=False)` and
-`operation.to_dict()["blocks"][-1]`.
+running it outside a web page. `result.transformed` has these tables in every language. In Python, use
+`result = nirs4all.run(recipe, data, save_artifacts=False)` and `result.transformed[-1]`.
 
 ## Missing values in the features
 
@@ -1144,7 +1102,7 @@ penalties:
 DAG builds the inner out-of-fold features within each outer training pool.
 Methods fits the meta-model to those predictions and persists three refitted
 states for this recipe. The resulting `nirs4all.native-stack.v1` JSON supports
-the same `NativePipeline` export, load and predict operations. Supply any
+the same export, load and predict operations as another model. Supply any
 recipe-specific fit inputs as `operands=` in Python, or in the `operands` of the dataset in
 JavaScript and Octave. Retraining takes fresh operands when the recipe needs them.
 Core refuses requests that supply a stack together with a linear

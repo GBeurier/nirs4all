@@ -14,6 +14,8 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 
+from tests._core_reads import lines
+
 if TYPE_CHECKING:
     import nirs4all
 
@@ -52,10 +54,10 @@ def test_torch_force_layout_2d_reaches_fit_and_replays(tmp_path) -> None:
 
     # This profile exports an explicit host archive from the live run.
     result = nirs4all.run(pipeline, (x, y), save_artifacts=False, save_charts=False)
-    assert isinstance(result, nirs4all.RunResult)
-    assert np.isfinite(result.cv_best_score)
+    assert isinstance(result, nirs4all.Results)
+    assert np.isfinite(result.best.score())
     archive = result.export(tmp_path / "force_layout_2d.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).y_pred), np.ravel(result.final["y_pred"]), rtol=1e-6, atol=1e-7)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).predicted), np.ravel(result.best.predictions("test").predicted), rtol=1e-6, atol=1e-7)
     result.close()
 
 
@@ -91,12 +93,12 @@ def test_cv_without_refit_keeps_the_scores_and_no_final_model(tmp_path) -> None:
     legacy_best = 0.40695415506216076
 
     result = nirs4all.run(pipeline, (x, y), refit=False, save_charts=False)
-    assert isinstance(result, nirs4all.RunResult)
-    assert np.isfinite(result.cv_best_score)
-    np.testing.assert_allclose(result.cv_best_score, legacy_best, rtol=1e-6)
-    assert {row["partition"] for row in result.predictions.filter_predictions()} == {"train", "val"}
-    assert result.final is None
-    with pytest.raises(RuntimeError, match="no fitted model"):
+    assert isinstance(result, nirs4all.Results)
+    assert np.isfinite(result.best.score())
+    np.testing.assert_allclose(result.best.score(), legacy_best, rtol=1e-6)
+    assert {row["partition"] for row in lines(result)} == {"train", "cv"}
+    assert not result.best.refitted
+    with pytest.raises(ValueError, match="has no refit"):
         result.export(tmp_path / "none.n4a")
     result.close()
 
@@ -109,17 +111,17 @@ def _sweep_reference(case: str) -> dict[str, Any]:
 
 def _assert_sweep_rows(rows: list[dict[str, Any]], historical: dict[str, Any], partition: str, fold: str) -> None:
     """The variants have other names than in the reference, so they are paired by their score."""
-    observed = sorted((row for row in rows if row["partition"] == partition and row["fold_id"] == fold), key=lambda row: row["val_score"])
+    observed = sorted((row for row in rows if row["partition"] == partition and row["fold"] == fold), key=lambda row: row["model"].score())
     for row, expected in zip(observed, sorted(historical.values(), key=lambda row: row["val_score"]), strict=True):
-        assert list(row["sample_indices"]) == expected["sample_indices"]
-        np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel(), expected["y_pred"], rtol=1e-6, atol=1e-7)
-        np.testing.assert_allclose(row["val_score"], expected["val_score"], rtol=1e-6)
+        assert list(row["positions"]) == expected["sample_indices"]
+        np.testing.assert_allclose(np.asarray(row["predicted"]).ravel(), expected["y_pred"], rtol=1e-6, atol=1e-7)
+        np.testing.assert_allclose(row["model"].score(), expected["val_score"], rtol=1e-6)
 
 
-def _assert_ranked_sweep(result: nirs4all.RunResult, historical: dict[str, Any]) -> None:
-    rows = result.predictions.filter_predictions()
-    _assert_sweep_rows(rows, historical["cv"], "val", "avg")
-    _assert_sweep_rows(rows, historical["final"], "train", "final")
+def _assert_ranked_sweep(result: nirs4all.Results, historical: dict[str, Any]) -> None:
+    rows = lines(result)
+    _assert_sweep_rows(rows, historical["cv"], "cv", "folds")
+    _assert_sweep_rows(rows, historical["final"], "train", "refit")
 
 
 @pytest.mark.parity
@@ -133,11 +135,11 @@ def test_model_parameter_sweep_without_refit_keeps_all_cv_variants() -> None:
     historical = _sweep_reference("parameter_cv")
 
     result = nirs4all.run(pipeline, (x, y), refit=False, save_charts=False)
-    assert isinstance(result, nirs4all.RunResult)
+    assert isinstance(result, nirs4all.Results)
     historical_best = historical["best"]
-    np.testing.assert_allclose(result.cv_best_score, historical_best, rtol=1e-6)
-    assert {row["partition"] for row in result.predictions.filter_predictions()} == {"train", "val"}
-    _assert_sweep_rows(result.predictions.filter_predictions(), historical["cv"], "val", "avg")
+    np.testing.assert_allclose(result.best.score(), historical_best, rtol=1e-6)
+    assert {row["partition"] for row in lines(result)} == {"train", "cv"}
+    _assert_sweep_rows(lines(result), historical["cv"], "cv", "folds")
     result.close()
 
 
@@ -150,12 +152,12 @@ def test_repetition_cv_without_refit_keeps_grouped_validation() -> None:
 
     dataset = DatasetConfigs(str(PARSER_FIXTURES["aggregate_mean"]), repetition="sample_id")
     result = nirs4all.run([KFold(2), Ridge(alpha=1.0)], dataset, refit=False, save_charts=False)
-    assert isinstance(result, nirs4all.RunResult)
-    assert np.isfinite(result.cv_best_score)
-    assert {row["partition"] for row in result.predictions.filter_predictions()} == {"train", "val", "test"}
-    assert result.final is None
-    folds = {row["fold_id"]: set(dataset.get_dataset_at(0).metadata()["sample_id"].iloc[row["sample_indices"]])
-             for row in result.filter(partition="val") if row["fold_id"] in ("fold0", "fold1")}
+    assert isinstance(result, nirs4all.Results)
+    assert np.isfinite(result.best.score())
+    assert {row["partition"] for row in lines(result)} == {"train", "cv", "test"}
+    assert not result.best.refitted
+    folds = {row["fold"]: set(dataset.get_dataset_at(0).metadata()["sample_id"].iloc[row["positions"]])
+             for row in lines(result, partition="cv") if row["fold"] in ("fold0", "fold1")}
     assert len(folds) == 2 and not folds["fold0"] & folds["fold1"], "a sample has all its scans in one fold"
     result.close()
 
@@ -172,8 +174,8 @@ def test_operator_sweep_without_refit_keeps_all_cv_variants() -> None:
     historical_best = historical["best"]
 
     result = nirs4all.run(pipeline, (x, y), refit=False, save_charts=False)
-    assert isinstance(result, nirs4all.RunResult)
-    assert {row["partition"] for row in result.predictions.filter_predictions()} == {"train", "val"}
+    assert isinstance(result, nirs4all.Results)
+    assert {row["partition"] for row in lines(result)} == {"train", "cv"}
     # Both engines must match the independent fold fits. Keep the global fit as a leakage witness.
     direct = np.empty_like(y)
     global_direct = np.empty_like(y)
@@ -181,10 +183,10 @@ def test_operator_sweep_without_refit_keeps_all_cv_variants() -> None:
     for train, val in KFold(2).split(x):
         direct[val] = make_pipeline(StandardScaler(), Ridge(alpha=0.5)).fit(x[train], y[train]).predict(x[val])
         global_direct[val] = Ridge(alpha=0.5).fit(globally_scaled[train], y[train]).predict(globally_scaled[val])
-    np.testing.assert_allclose(result.cv_best_score, np.sqrt(np.mean((direct - y) ** 2)), rtol=1e-5)
+    np.testing.assert_allclose(result.best.score(), np.sqrt(np.mean((direct - y) ** 2)), rtol=1e-5)
     np.testing.assert_allclose(historical_best, np.sqrt(np.mean((direct - y) ** 2)), rtol=1e-5)
     assert not np.isclose(historical_best, np.sqrt(np.mean((global_direct - y) ** 2)), rtol=1e-5)
-    _assert_sweep_rows(result.predictions.filter_predictions(), historical["cv"], "val", "avg")
+    _assert_sweep_rows(lines(result), historical["cv"], "cv", "folds")
     result.close()
 
 
@@ -198,8 +200,8 @@ def test_legacy_equivalent_refit_spellings_use_native_on_off(refit_option, enabl
     y = 0.3 * x[:, 0] + rng.normal(size=12) * 0.01
     pipeline = [KFold(2), Ridge(alpha=0.5)]
     result = nirs4all.run(pipeline, (x, y), refit=refit_option, save_charts=False)
-    assert isinstance(result, nirs4all.RunResult)
-    native_final = sum(row["fold_id"] == "final" for row in result.predictions.filter_predictions())
+    assert isinstance(result, nirs4all.Results)
+    native_final = sum(row["fold"] == "refit" for row in lines(result))
     assert bool(native_final) is enabled
     result.close()
 
@@ -215,13 +217,13 @@ def test_top_two_parameter_variants_refit_natively(tmp_path) -> None:
     historical = _sweep_reference("parameter_top_two")
 
     result = nirs4all.run(pipeline, (x, y), refit={"top_k": 2}, save_charts=False)
-    assert isinstance(result, nirs4all.RunResult)
-    np.testing.assert_allclose(result.cv_best_score, historical["best"], rtol=1e-6)
+    assert isinstance(result, nirs4all.Results)
+    np.testing.assert_allclose(result.best.score(), historical["best"], rtol=1e-6)
     _assert_ranked_sweep(result, historical)
     # The file holds the best of the two final models.
     best = Ridge(alpha=1000.0).fit(x, y).predict(x[:3])
     archive = result.export(tmp_path / "top_two.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[:3]).y_pred), best, rtol=1e-6)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[:3]).predicted), best, rtol=1e-6)
     model = joblib.load(result.export_model(tmp_path / "top_two.joblib"))
     np.testing.assert_allclose(np.ravel(model.predict(x[:3])), best, rtol=1e-6)
     result.close()
@@ -238,11 +240,11 @@ def test_top_two_operator_variants_refit_on_pruned_plans(tmp_path) -> None:
     historical = _sweep_reference("operator_top_two")
 
     result = nirs4all.run(pipeline, (x, y), refit={"top_k": 2}, save_charts=False)
-    assert isinstance(result, nirs4all.RunResult)
+    assert isinstance(result, nirs4all.Results)
     _assert_ranked_sweep(result, historical)
     archive = result.export(tmp_path / "top_two_operators.n4a")
     best = min(historical["final"].values(), key=lambda row: row["val_score"])
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).y_pred), best["y_pred"], rtol=1e-6)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).predicted), best["y_pred"], rtol=1e-6)
     result.close()
 
 

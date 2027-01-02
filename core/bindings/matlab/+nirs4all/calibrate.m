@@ -1,6 +1,6 @@
 function calibration = calibrate(model, data, varargin)
 %CALIBRATE Intervals or class sets for the predictions of a model.
-%   MODEL is a run, a session, a transfer, a .n4a file or a function handle.
+%   MODEL is the result of nirs4all.run, one of its models, a session, the path of a .n4a file or a function handle.
 %   Core selects the rows before calling the function. Rows without names have numbers
 %   within this dataset. Scans of the same sample contribute one calibration score.
 %   The function takes X and optionally info (sample_ids, numbered_rows, groups and metadata).
@@ -9,10 +9,9 @@ function calibration = calibrate(model, data, varargin)
 %   the repetition of DATA), group_by (columns with their own
 %   calibration), multi_target_policy ('marginal' or 'joint_max'), small_sample_policy ('error' or 'unbounded'),
 %   training_ids (names of training samples), training_unit_ids, selector (as in nirs4all.rows), and archive, a new .n4a file with the model and its
-%   calibration, when MODEL is a file.
+%   calibration.
 %   nirs4all.predict_calibrated and nirs4all.apply_calibration use the result.
 [text, o] = nirs4all.internal.calibrationOptions(struct('selector', '', 'archive', ''), varargin);
-if isempty(o.archive) && ~isa(model, 'function_handle'), model = nirs4all.internal.asModel(model); end
 data = nirs4all.internal.asDataset(data);
 calibration = nirs4all.internal.onDataset('calibrate', model, data, o.selector, {'options', text, 'repetition', data.beside.repetition}, o.archive);
 end

@@ -3,12 +3,13 @@
 //! catalog, the dataset facts and the native parameters of each operator.
 use super::*;
 use dag_ml_core::plan::RefitScope;
+use dag_ml_core::training::CvArtifactRetention;
 use dag_ml_core::{
     compile_recipe_graph, compile_training_request_with_places, inner_folds_warning, joins_models,
     CellText, ColumnCount, ColumnFacts, DagMlError, DslDatasetRule, DslHostNeeds,
     DslOperatorBinding, DslRecipeGraph, DslSearchedParameter, DslTrainingRecipe, DslTuningDomain,
     DslTuningRangeKind, DslTuningValues, GraphSpec, NodeKind, PortKind, RecipeTask,
-    SampleAugmentation, SampleId, SampleRelation, SplitFoldIndices, TargetReading,
+    SampleAugmentation, SampleId, SampleRelation, TargetReading,
     TrainingDataFacts, TrainingRecipeRefusal, TrainingTargetFacts, TrainingTask, UnplacedRows,
     VariationScope, DSL_SURVIVORS_METADATA_KEY, DSL_TRAINING_RECIPE_METADATA_KEY,
     SPLIT_STEPS_PARAM, TARGET_UNITS_LEFT_OUT, TEST_SPLIT_UNUSED,
@@ -87,7 +88,23 @@ struct Input {
     /// `default`, `all` (also the training rows of each fold) or `scores`.
     #[serde(default)]
     keep_predictions: KeepPredictions,
+    #[serde(default)]
+    keep_models: KeepModels,
 }
+
+/// The fitted models that a run keeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum KeepModels {
+    /// Those that learned from all the training rows.
+    #[default]
+    Refits,
+    /// Also those of the folds of each refitted model, or of the best one without a refit.
+    All,
+}
+
+/// Where the results say that the run keeps the models of its folds.
+pub(crate) const KEEP_MODELS: &str = "keep_models";
 
 /// The rows that trained a recipe before, as the fold set of its run.
 const FIRST_ROWS: &str = "first_rows";
@@ -866,13 +883,6 @@ fn data_facts(
     task: TrainingTask,
     targets: &[String],
 ) -> Result<TrainingDataFacts, String> {
-    let indices = |rows: &[i64]| -> Result<Vec<usize>, String> {
-        rows.iter()
-            .map(|row| {
-                usize::try_from(*row).map_err(|_| format!("declared fold index {row} is negative"))
-            })
-            .collect()
-    };
     Ok(TrainingDataFacts {
         envelope: facts.envelope.clone(),
         relations: facts.relations.clone(),
@@ -901,16 +911,7 @@ fn data_facts(
             .map(|ids| ids.iter().map(SampleId::new).collect())
             .transpose()
             .map_err(|e: dag_ml_data_crate::DataError| e.to_string())?,
-        declared_folds: facts
-            .declared_folds
-            .iter()
-            .map(|(train, validation)| {
-                Ok(SplitFoldIndices {
-                    train: indices(train)?,
-                    validation: indices(validation)?,
-                })
-            })
-            .collect::<Result<_, String>>()?,
+        declared_folds: facts.declared_folds.clone(),
         declared_fold_ids: facts.declared_fold_ids.clone(),
         refit_scope: RefitScope::FullTrain,
         sample_classes: BTreeMap::new(),
@@ -1982,7 +1983,11 @@ fn fit_dsl_fields(
     let targets = targets.map(crate::charts::Rows::targets);
     let shown = Arc::new(ShownSteps::of(nodes.collect(), targets));
     provider.shown = Some(Arc::clone(&shown));
+    let keeps_folds = input.keep_models == KeepModels::All;
     if let Some(last) = last {
+        if keeps_folds {
+            return Err("`keep_models` is `all`, and the recipe has no model: leave it out".into());
+        }
         if !matches!(purpose, Purpose::Run) {
             return Err("the recipe has no model, and this needs one".into());
         }
@@ -2029,6 +2034,9 @@ fn fit_dsl_fields(
         return Ok(DslFit::Split(folds));
     }
     if let Some(names) = &input.prediction_names {
+        if keeps_folds {
+            return Err("a run with `prediction_names` has no score and keeps its final model only: leave `keep_models` out".into());
+        }
         super::dsl_unscored::check(names, &request, needs.searches)?;
         let recipe = json!(input.pipeline);
         let split = request.campaign.split_invocation.as_ref();
@@ -2065,6 +2073,7 @@ fn fit_dsl_fields(
                 scan_column: input.repetition.as_deref(),
                 joins_scans: None,
                 widths: shown.widths(),
+                exclusions: shown.exclusions(),
                 versions: crate::run_options::versions(&graph, &runtime)
                     .map_err(|e| e.to_string())?,
                 seed_notice: host::host_session().and_then(|session| session.notice()),
@@ -2078,6 +2087,9 @@ fn fit_dsl_fields(
         results.run.keep_predictions = input.keep_predictions;
         results.seal_with(&crate::methods::host_metric::kept());
         return Ok(DslFit::Scored(Box::new((record, results))));
+    }
+    if keeps_folds {
+        request.options.artifacts.cv_artifacts = CvArtifactRetention::Retain;
     }
     request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
     request.validate().map_err(|e| e.to_string())?;
@@ -2190,6 +2202,7 @@ fn fit_dsl_fields(
             scan_column: input.repetition.as_deref(),
             joins_scans: scans.map(|scans| scans.rule),
             widths: shown.widths(),
+            exclusions: shown.exclusions(),
             versions: crate::run_options::versions(&request.graph, &runtime)
                 .map_err(|e| e.to_string())?,
             seed_notice: host::host_session().and_then(|session| session.notice()),
@@ -2217,6 +2230,9 @@ fn fit_dsl_fields(
         results.run.random_state["fits"] = json!(session.received_seeds());
         extra.insert("operators".into(), session.operators(&request.graph)?);
     }
+    if let Some(parent) = super::parent_of_plan(&training.effective_plan) {
+        extra.insert(super::PARENT.into(), parent.clone());
+    }
     // The rows and the columns that each step gave in the refit.
     let shapes = [Some(&training.selected_variant_id), None];
     let shapes = shapes
@@ -2224,6 +2240,9 @@ fn fit_dsl_fields(
         .into_iter()
         .flatten();
     extra.insert("shapes".into(), json!(shapes.collect::<BTreeMap<_, _>>()));
+    if keeps_folds {
+        extra.insert(KEEP_MODELS.into(), json!("all"));
+    }
     if !charts.is_empty() {
         extra.insert("charts".into(), json!(charts));
     }
@@ -2257,12 +2276,12 @@ fn fit_dsl_fields(
     }
     let mut config = read;
     config["pipeline"] = json!(input.pipeline);
-    // Each refitted pipeline is a complete record, which predicts and exports by itself.
+    // Each pipeline with fitted models is a complete record, which predicts and exports by itself.
     let record = |training: &TrainingOutcome, package: String| -> Result<Value, String> {
-        let package = training
-            .refit
-            .requested
-            .then(|| predictor_package(training, package));
+        let of_folds = training.execution_bundle.all_fold_models();
+        let of_folds = of_folds.map_err(|error| error.to_string())?.is_some();
+        let fitted = training.refit.requested || of_folds;
+        let package = fitted.then(|| predictor_package(training, package));
         let (config, package) = (config.clone(), package.transpose()?);
         let package = package.as_ref();
         Ok(crate::run_states::trained_record(

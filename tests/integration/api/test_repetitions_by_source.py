@@ -11,6 +11,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
+from tests._core_reads import lines
 
 SCANS = {"mir": 2, "raman": 3, "nirs": 2}
 SAMPLES = [f"leaf-{number:02d}" for number in range(15)]
@@ -66,7 +67,7 @@ def test_the_scans_are_joined_and_a_sample_counts_once(measured, tmp_path, give,
 
     result = nirs4all.run([KFold(3), Ridge()], give(measured, tmp_path, {"join": join}), workspace_path=tmp_path / "ws", verbose=0, save_charts=False)
 
-    folds = {row["fold_id"]: [str(name).split(":")[0] for name in row["sample_ids"]] for row in result.filter(partition="val") if str(row["fold_id"]).startswith("fold")}
+    folds = {row["fold"]: [str(name).split(":")[0] for name in row["sample_ids"]] for row in lines(result, partition="cv") if str(row["fold"]).startswith("fold")}
     assert len(folds) == 3 and sorted(itertools.chain.from_iterable(map(set, folds.values()))) == SAMPLES[:TRAIN]  # No sample in two folds.
     errors = np.empty(TRAIN)
     for own in folds.values():
@@ -74,10 +75,10 @@ def test_the_scans_are_joined_and_a_sample_counts_once(measured, tmp_path, give,
         model = fitted([i for i in range(TRAIN) if i not in out])
         errors[out] = [model.predict(rows[i]).mean() - y[i] for i in out]
         assert len(own) == sum(len(rows[i]) for i in out)
-    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean(errors**2)), abs=1e-9)
+    assert result.best.score() == pytest.approx(np.sqrt(np.mean(errors**2)), abs=1e-9)
     final = fitted(range(TRAIN))
     test = [final.predict(rows[i]).mean() - y[i] for i in range(TRAIN, len(SAMPLES))]
-    assert result.best_rmse == pytest.approx(np.sqrt(np.mean(np.square(test))), abs=1e-9)
+    assert result.best.score("test.rmse") == pytest.approx(np.sqrt(np.mean(np.square(test))), abs=1e-9)
 
 
 def test_a_method_without_weights_names_the_samples_that_differ(measured, tmp_path):

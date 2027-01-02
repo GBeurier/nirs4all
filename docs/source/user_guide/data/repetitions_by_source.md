@@ -37,7 +37,7 @@ sources = tables(samples, protein)
 parts = ["train"] * 30 + ["test"] * 10
 data = MultimodalDataset(sources, sample_ids=samples, y=protein, partitions=parts, repetitions={"join": "mean"})
 result = nirs4all.run([KFold(5, shuffle=True, random_state=1), Ridge()], data, verbose=0)
-print(len(data), round(result.cv_best_score, 3))  # 40 0.198
+print(len(data), round(result.best.score("cv.rmse"), 3))  # 40 0.198
 ```
 
 The rows of a source can come in any order: the names join them. `TensorSource(..., repetition_ids=[...])` names the scans
@@ -61,7 +61,7 @@ With `"combinations"` and `"rows"`, a sample has several rows, and nirs4all does
 ```python
 pairs = MultimodalDataset(sources, sample_ids=samples, y=protein, partitions=parts, repetitions={"join": "combinations"})
 result = nirs4all.run([KFold(5, shuffle=True, random_state=1), Ridge()], pairs, verbose=0)
-print(len(pairs), round(result.cv_best_score, 3))  # 480 0.437
+print(len(pairs), round(result.best.score("cv.rmse"), 3))  # 480 0.437
 ```
 
 A method that takes no weights, such as `PLSRegression`, needs the same number of rows for each sample. Else the run stops,
@@ -93,7 +93,7 @@ recipe = [
     Ridge(0.1),
 ]
 stack = nirs4all.run(recipe, scans, verbose=0)
-print(len(scans), round(stack.cv_best_score, 3))  # 280 0.3
+print(len(scans), round(stack.best.score("cv.rmse"), 3))  # 280 0.3
 ```
 
 The run warns that each source has no row for the scans of the others. This is what `"rows"` means.
@@ -139,8 +139,8 @@ New samples come in the same form, with the same `join` and without targets:
 new = ["new-1", "new-2"]
 fresh = MultimodalDataset(tables(new, np.array([7.0, 12.0])), sample_ids=new, repetitions={"join": "combinations"})
 prediction = nirs4all.predict(result, fresh)
-table = prediction.to_dataframe()                    # one row for each combination: new-1:mir_1+raman_1+nirs_1
-by_sample = table["y_pred"].groupby(table["sample_id"].str.split(":").str[0]).mean()
+table = prediction.table()                           # one row for each combination: new-1:mir_1+raman_1+nirs_1
+by_sample = table["predicted"].groupby(table["sample_ids"].str.split(":").str[0]).mean()
 print(by_sample.round(1).to_dict())  # {'new-1': 6.4, 'new-2': 12.1}
 ```
 

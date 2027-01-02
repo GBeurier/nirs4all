@@ -1,19 +1,23 @@
 //! The predictions of the selected models as tables: one line for each sample and model, a column
 //! for each model, or the errors of the models on each sample.
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
+use dag_ml_results::read::Missing;
 use dag_ml_results::store::{
-    Column, Labels, Partition, Predictor, RowRole, RunStore, Target, Unit,
+    Basis, Column, Evaluation, Fit, FitState, KeepPredictions, Kept, Labels, Partition, Predicted,
+    Predictor, RowRole, RunStore, Selection, Target, Unit,
 };
 use dag_ml_results::table::{Answer, Table};
 use serde_json::{json, Value};
 
-use super::index::not_independent;
+use super::index::{evaluations, not_independent};
 use super::models::label;
 use super::question::{Condition, OneOrMore, PredictionsOf};
 use super::select::{accepts, Place, Selected};
 use super::table::{integers, notes_on, numbers, unit_name, TextCells};
-use super::Rows;
+use super::{Results, Rows, ScoreName};
+use crate::given_results::{lines_of, sets_of, CLASS_SETS, GUARANTEE};
 
 /// The predictions of a model on a partition, with the lines that the conditions keep.
 struct Block {
@@ -165,6 +169,21 @@ impl<'a> Facts<'a> {
             }
         }
         Ok(facts)
+    }
+
+    /// Whether the line of each row is kept. That of a joined scan is at the first scan of its
+    /// sample.
+    fn kept_rows(&self) -> Vec<bool> {
+        let Some(joined) = &self.joined else {
+            return self.keep.clone();
+        };
+        let mut samples = HashMap::<u32, bool>::new();
+        let rows = joined.codes.iter().zip(&self.keep);
+        let rows = rows.map(|(code, keep)| match *code {
+            Labels::NONE => *keep,
+            code => *samples.entry(code).or_insert(*keep),
+        });
+        rows.collect()
     }
 
     /// The rows whose sample has the same value in all its scans. A sample with several sites has
@@ -323,6 +342,17 @@ impl<'s, 'a> Predictions<'s, 'a> {
             notes.push(
                 "the folds predict a sample several times: its line is the mean of these \
                  predictions"
+                    .into(),
+            );
+        }
+        let calibrated = |facts: &Facts| {
+            let extra = &facts.store.run.extra;
+            facts.joined.is_some() && [CLASS_SETS, GUARANTEE].iter().any(|own| extra.contains_key(*own))
+        };
+        if facts.values().any(calibrated) {
+            notes.push(
+                "the intervals and the sets of classes are those of each scan, and a line is here \
+                 a whole sample: ask for the unit `scan` to see them"
                     .into(),
             );
         }
@@ -685,6 +715,18 @@ impl<'s, 'a> Predictions<'s, 'a> {
         columns
     }
 
+    /// The classes that a calibration accepts on each line.
+    fn class_sets(&self) -> Option<Value> {
+        let facts = &self.facts[&self.blocks[0].place.store];
+        let sets = facts.store.run.extra.get(CLASS_SETS);
+        let sets = sets.filter(|_| facts.joined.is_none())?;
+        let rows = facts.store.evaluations.first()?.rows.iter().zip(0..);
+        let places = rows.collect::<HashMap<_, usize>>();
+        let lines = self.lines();
+        let lines = lines.map(|(block, at)| places.get(&block.rows.places[at]).copied());
+        Some(sets_of(sets, &lines.collect::<Option<Vec<_>>>()?))
+    }
+
     fn coverages(&self) -> Vec<f64> {
         let intervals = self.blocks.iter().flat_map(|block| &block.rows.intervals);
         let mut coverages = intervals.map(|one| one.coverage).collect::<Vec<_>>();
@@ -832,12 +874,12 @@ impl<'s, 'a> Predictions<'s, 'a> {
                     line
                 });
         let unpredicted = unpredicted.collect::<Vec<_>>();
-        let shared = not_independent(store);
+        let shared = not_independent(store, &self.selected.scoring.scans(store));
         let shared = shared
             .iter()
             .filter(|(partition, _)| self.partitions.contains(partition));
         let intervals = self.coverages();
-        let guarantee = store.run.extra.get("guarantee");
+        let guarantee = store.run.extra.get(GUARANTEE);
         let intervals = intervals
             .iter()
             .map(|coverage| json!({"coverage": coverage, "guarantee": guarantee}));
@@ -854,7 +896,7 @@ impl<'s, 'a> Predictions<'s, 'a> {
             "run": one_run.then_some(&store.run.id),
             "unpredicted": unpredicted,
             "intervals": intervals.collect::<Vec<_>>(),
-            "class_sets": store.run.extra.get("class_sets").filter(|_| one_run),
+            "class_sets": self.class_sets().filter(|_| one_run),
             "not_independent": shared.map(|(_, text)| text).collect::<Vec<_>>(),
         })
     }
@@ -919,7 +961,8 @@ fn measured(block: &Block, cell: usize) -> Option<f64> {
 }
 
 fn predicted(block: &Block, cell: usize) -> Option<f64> {
-    block.rows.predicted.values().get(cell).copied()
+    let value = block.rows.predicted.values().get(cell).copied();
+    value.filter(|value| !value.is_nan())
 }
 
 /// These rows of a column. A row that it does not have is an empty cell.
@@ -960,6 +1003,231 @@ pub fn predictions(selected: &Selected, asked: &PredictionsOf) -> Result<Answer,
         tables: vec![table],
         ..Answer::default()
     })
+}
+
+/// What a question keeps of the predictions of each model.
+struct Lines<'q> {
+    predictor: Option<&'q str>,
+    partitions: &'q [Partition],
+    of_rows: Conditions<'q>,
+    of_fold: Option<&'q Condition>,
+}
+
+/// The results with these partitions of the selected models alone, and with the lines that the
+/// conditions keep, and the places of these models. The folds, the scans and the measured values
+/// of each run stay, so that a score is made as the one of the run. `sealed` results have the list
+/// of their scores.
+pub fn kept(
+    selected: &Selected,
+    asked: &PredictionsOf,
+    partitions: &[Partition],
+    sealed: bool,
+) -> Result<(Results, Vec<Value>), String> {
+    let (of_rows, of_fold) = conditions(&asked.conditions)?;
+    let lines = Lines {
+        predictor: asked.predictor.as_deref(),
+        partitions,
+        of_rows,
+        of_fold,
+    };
+    let (mut stores, mut first, mut reasons) = (Vec::new(), BTreeMap::new(), Vec::new());
+    let mut count = 0;
+    for store in selected.stores() {
+        let mut made = lines.of_run(selected, store, &mut reasons)?;
+        if sealed {
+            made.seal();
+        }
+        first.insert(store, count);
+        count += made.models.len();
+        stores.push(Arc::new(made));
+    }
+    if stores.iter().all(|store| store.evaluations.is_empty()) {
+        let place = *selected.models.first().ok_or("no model is selected")?;
+        if let Some(reason) = reasons.into_iter().next() {
+            return Err(reason);
+        }
+        for partition in partitions {
+            selected.rows(place, *partition, None)?;
+        }
+        let names = asked.conditions.keys().map(String::as_str);
+        return Err(format!(
+            "no prediction meets the conditions on `{}`",
+            names.collect::<Vec<_>>().join("`, `")
+        ));
+    }
+    let places = selected.models.iter();
+    let places = places.map(|place| json!(first[&place.store] + place.model as usize));
+    let places = places.collect();
+    Ok((Results { stores, call: None }, places))
+}
+
+impl Lines<'_> {
+    fn of_run(
+        &self,
+        selected: &Selected,
+        number: usize,
+        reasons: &mut Vec<String>,
+    ) -> Result<RunStore, String> {
+        let places = selected.models.iter().copied();
+        let places = places.filter(|place| place.store == number);
+        let mut places = places.collect::<Vec<_>>();
+        places.sort_unstable();
+        let facts = Facts::of(selected, places[0], &self.of_rows)?;
+        let (store, rows) = (facts.store, facts.kept_rows());
+        let folds = store.folds.iter();
+        let folds = folds.map(|fold| {
+            let accepted = |condition| accepts(condition, &[json!(fold.name)]);
+            self.of_fold.is_none_or(accepted)
+        });
+        let folds = folds.collect::<Vec<_>>();
+        let mut evaluations = Vec::new();
+        for place in &places {
+            match self.of_model(selected, *place, &rows, &folds) {
+                Ok(found) => evaluations.extend(found),
+                Err(reason) => reasons.push(reason),
+            }
+        }
+        // A fold that predicts none of these lines is not missing when it failed.
+        let asked = store.folds.iter().zip(folds).map(|(fold, accepted)| {
+            accepted && fold.predicted.iter().any(|row| rows[*row as usize])
+        });
+        let asked = asked.collect::<Vec<_>>();
+        let mut fits = store.fits.clone();
+        let mut trained = BTreeSet::new();
+        for fit in &mut fits {
+            let Some(fold) = fit.fold.filter(|fold| !asked[*fold as usize]) else {
+                continue;
+            };
+            fit.state = FitState::Completed;
+            trained.insert((fit.model, fold));
+        }
+        for place in &places {
+            let others = (0..asked.len()).filter(|fold| !asked[*fold]);
+            for fold in others.map(|fold| fold as u32) {
+                if !trained.contains(&(place.model, fold)) {
+                    fits.push(Fit {
+                        model: place.model,
+                        fold: Some(fold),
+                        ..Fit::default()
+                    });
+                }
+            }
+        }
+        fits.sort_by_key(|fit| (fit.model, fit.fold.is_none(), fit.fold));
+        let usual = selected.usual_score(places[0]);
+        let own = self.partitions.contains(&usual.partition);
+        let score = ScoreName {
+            partition: if own { usual.partition } else { self.partitions[0] },
+            basis: Basis::Pooled,
+            metric: usual.metric.clone(),
+        };
+        let mut run = store.run.clone();
+        run.keep_predictions = KeepPredictions::All;
+        // They follow the lines of the whole run.
+        run.extra.remove(CLASS_SETS);
+        Ok(RunStore {
+            run,
+            samples: store.samples.clone(),
+            folds: store.folds.clone(),
+            models: store.models.clone(),
+            fits,
+            evaluations,
+            scores: Vec::new(),
+            selection: Some(Selection {
+                objective: selected.objective(&score),
+                score: score.to_string(),
+                unit: store.unit(),
+                scales: store.selection.as_ref().and_then(|one| one.scales.clone()),
+                ..Selection::default()
+            }),
+            searches: store.searches.clone(),
+            failures: store.failures.clone(),
+            source: store.source.clone(),
+        })
+    }
+
+    fn of_model(
+        &self,
+        selected: &Selected,
+        place: Place,
+        rows: &[bool],
+        folds: &[bool],
+    ) -> Result<Vec<Evaluation>, String> {
+        let store = selected.store(place);
+        let predictor = self.predictor.map(|text| store.predictor(text));
+        let predictor = predictor.transpose()?;
+        let mut found = Vec::new();
+        if let Some(Predictor::Average | Predictor::WeightedAverage) = predictor {
+            for partition in self.partitions {
+                let all = selected.rows(place, *partition, predictor)?;
+                // A mean of the folds is of none of them.
+                let kept = |at: &usize| self.of_fold.is_none() && rows[all.places[*at] as usize];
+                let at = (0..all.places.len()).filter(kept).collect::<Vec<_>>();
+                if at.is_empty() {
+                    continue;
+                }
+                let whole = Predicted {
+                    values: all.predicted,
+                    probabilities: all.probabilities,
+                    intervals: all.intervals,
+                };
+                found.push(Evaluation {
+                    model: place.model,
+                    output: selected.output(place)?,
+                    predictor: Predictor::External,
+                    partition: *partition,
+                    rows: at.iter().map(|at| all.places[*at]).collect(),
+                    predicted: Kept::Here(Arc::new(lines_of(&whole, &at))),
+                    ..Evaluation::default()
+                });
+            }
+            found.sort_by_key(|one| one.partition);
+            return Ok(found);
+        }
+        let first = store.evaluations.partition_point(|one| one.model < place.model);
+        for (number, one) in (first..).zip(evaluations(store, place.model)) {
+            let fold = match one.predictor {
+                Predictor::Fold(fold) => Some(fold as usize),
+                _ => None,
+            };
+            let wanted = self.partitions.contains(&one.partition)
+                && predictor.is_none_or(|predictor| predictor == one.predictor)
+                && (self.of_fold.is_none() || fold.is_some_and(|fold| folds[fold]));
+            if !wanted {
+                continue;
+            }
+            // On the training rows, a fold answers for those that it learned.
+            let own = fold.filter(|_| predictor.is_some() && one.partition == Partition::Train);
+            let learned = own.map(|fold| store.folds[fold].learned.iter().collect::<BTreeSet<_>>());
+            let is_kept =
+                |row: &u32| rows[*row as usize] && learned.as_ref().is_none_or(|all| all.contains(row));
+            let at = (0..one.rows.len()).filter(|at| is_kept(&one.rows[*at]));
+            let at = at.collect::<Vec<_>>();
+            let unpredicted = one.unpredicted.iter().filter(|(row, _)| is_kept(row));
+            let unpredicted = unpredicted.cloned().collect::<Vec<_>>();
+            if at.is_empty() && unpredicted.is_empty() {
+                continue;
+            }
+            let predicted = match store.block(number) {
+                _ if at.len() == one.rows.len() => one.predicted.clone(),
+                Ok(all) => Kept::Here(Arc::new(lines_of(&all, &at))),
+                Err(Missing::NotKept) => Kept::Dropped,
+                Err(missing) => return Err(missing.to_string()),
+            };
+            found.push(Evaluation {
+                predictor: match (predictor, fold) {
+                    (Some(_), Some(_)) => Predictor::External,
+                    _ => one.predictor,
+                },
+                rows: at.iter().map(|at| one.rows[*at]).collect(),
+                measured: one.measured.as_ref().map(|all| all.at(at.iter().copied())),
+                predicted,
+                unpredicted,
+                ..*one
+            });
+        }
+        Ok(found)
+    }
 }
 
 /// The errors that the models make on a sample.

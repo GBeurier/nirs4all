@@ -18,8 +18,8 @@ use dag_ml_core::{
     numeric_predict_feature_content_fingerprint, ArtifactLoadMode, ExecutionPlan,
     ExternalDataPlanEnvelope, InitialFullRefitPackage, NodeId, NumericMatrix, NumericView, Phase,
     PortablePredictorPackage, PredictCohortConstructionRequest, PredictCohortRole,
-    RefitArtifactRecord, SampleId, SampleRelationSet, Shared, StateBytes, TrainingReplayRequest,
-    TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
+    RefitArtifactRecord, SampleId, SampleRelationSet, Shared, SplitFoldIndices, StateBytes,
+    TrainingReplayRequest, TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
 };
 use nirs4all_io_core::{canonical_json::parse_json_value, public_dataset as io};
 use nirs4all_io_dagml::{methods_pls_predict_cohort, DatasetPackage, PackageProvider};
@@ -472,20 +472,25 @@ impl StoredFit {
         }
     }
 
+    /// The records of every fitted state, also of those of the folds.
+    pub(crate) fn records(&self) -> Vec<&RefitArtifactRecord> {
+        match self {
+            Self::Scored(package) => package.execution_bundle.refit_artifacts.iter().collect(),
+            Self::Unscored(package) => {
+                let artifacts = package.artifacts.iter();
+                artifacts.map(|artifact| &artifact.record).collect()
+            }
+        }
+    }
+
     /// The state of every fitted step, without the models of the folds.
     pub(crate) fn states(&self) -> Vec<(&RefitArtifactRecord, &StateBytes)> {
-        let (records, states): (Vec<_>, _) = match self {
-            Self::Scored(package) => {
-                let bundle = &package.execution_bundle;
-                let records = bundle.refit_artifacts.iter();
-                (records.collect(), &bundle.raw_artifact_payloads)
-            }
-            Self::Unscored(package) => {
-                let records = package.artifacts.iter().map(|artifact| &artifact.record);
-                (records.collect(), &package.raw_artifact_payloads)
-            }
+        let states = match self {
+            Self::Scored(package) => &package.execution_bundle.raw_artifact_payloads,
+            Self::Unscored(package) => &package.raw_artifact_payloads,
         };
-        let states = records
+        let states = self
+            .records()
             .into_iter()
             .filter(|record| record.fold_id.is_none())
             .map(|record| (record, &states[&record.artifact.id]));
@@ -1040,7 +1045,15 @@ pub(crate) fn training_facts(
     let (mut declared_folds, declared_fold_ids) =
         provider.listed_folds(input_sample_ids.as_deref());
     if of_dataset {
-        declared_folds.extend(dataset.folds.iter().cloned());
+        // `resolve` has found each row, so no place is negative.
+        let places = |rows: &[i64]| rows.iter().map(|row| *row as usize).collect();
+        for (train, validation) in &dataset.folds {
+            declared_folds.push(SplitFoldIndices {
+                train: places(train),
+                validation: places(validation),
+                repetition: 0,
+            });
+        }
     }
     Ok(TrainingFacts {
         envelope: provider.external_envelope().clone(),

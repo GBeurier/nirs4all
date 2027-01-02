@@ -30,14 +30,16 @@ def test_default_general_run_accepts_historical_inputs(input_form, scale_target,
         pipeline.append({"y_processing": MinMaxScaler()})
     pipeline.extend([KFold(3), {"model": PLSRegression(2)}])
     with nirs4all.run(pipeline, dataset, verbose=0, workspace_path=tmp_path) as result:
-        assert result.num_predictions > 0
-        assert np.isfinite(result.cv_best_score)
+        assert len(result.models) > 0
+        assert np.isfinite(result.best.score())
 
 
-def test_general_memory_only_request_does_not_open_workspace(monkeypatch):
+def test_general_memory_only_request_does_not_open_workspace(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("N4A_NATIVE_RESULTS", raising=False)
     X = np.random.default_rng(2).normal(size=(18, 6))
     with nirs4all.run([KFold(3), PLSRegression(2)], (X, X[:, 0]), verbose=0, save_artifacts=False) as result:
-        assert result.artifacts_path is None
+        assert result.best.refitted
+    assert not list(tmp_path.iterdir())
 
 

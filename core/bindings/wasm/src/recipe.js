@@ -2,6 +2,7 @@
 import { ask, call, fullPath, isPath, needsNode, warned } from './core.js';
 import { exactJson, optional } from './json.js';
 import { members, check_options } from './dataset.js';
+import { metricStep } from './host.js';
 
 /** A step of a recipe: the name of a method and its parameters. Without a language, `name` is a
  * controller of JavaScript, `./model.mjs#ridge`: see `controller`. */
@@ -9,7 +10,7 @@ export function operator(name, params = {}) {
   return { class: /^[a-z0-9]+:[^:]/.test(name) ? name : `javascript:${name}`, params };
 }
 
-// A model of @nirs4all/methods stands for its method and its parameters.
+// A model of @nirs4all/methods stands for its method and its parameters, and a metric of the user for its name.
 function steps(value) {
   if (typeof value === 'function') throw new TypeError(`A recipe names its models: write operator('./file.mjs#${value.name || 'model'}')`);
   if (Array.isArray(value)) return value.map(steps);
@@ -17,8 +18,11 @@ function steps(value) {
   if (typeof value.methodId === 'string') return { class: `n4m:${value.methodId}`, params: value.params ?? {} };
   const { method_id: method, ...rest } = value;
   const step = method === undefined || value.role !== undefined || value.bases ? value : { class: `n4m:${method}`, ...rest };
-  return JSON.rawJSON && JSON.isRawJSON(step) ? step : Object.fromEntries(Object.entries(step).map(([name, part]) => [name, steps(part)]));
+  return JSON.rawJSON && JSON.isRawJSON(step) ? step : Object.fromEntries(Object.entries(step).map(([name, part]) => [name, steps(name === 'metric' ? metricStep(part) : part)]));
 }
+
+/** The JSON text of the options of a run that can name a metric. */
+export const settings = (value) => optional(value && steps(value));
 
 /** The JSON text of a recipe: a value, its JSON text, or a file in JSON or YAML. */
 export async function recipeText(recipe) {

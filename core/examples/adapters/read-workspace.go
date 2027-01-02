@@ -65,7 +65,7 @@ func inspect(args []string) (json.RawMessage, error) {
 	operation := map[string]string{"name": "list"}
 	var revision *int64
 	if len(args) >= 2 {
-		operation = map[string]string{"name": "query", "run_id": args[1]}
+		operation = map[string]string{"name": "find_runs", "run": args[1]}
 		if len(args) == 4 {
 			value, err := strconv.ParseInt(args[3], 10, 64)
 			if err != nil || value < 0 {

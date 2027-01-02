@@ -21,6 +21,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines
 
 from ._datasets import dataset_path
 from .test_dagml_cli_runner import _equal_rep_dataset, _two_source_distinct_dataset
@@ -68,11 +69,11 @@ def test_metadata_branch_cv_without_refit_scores_all_groups() -> None:
     # One score for the rows of both sites. SDK 1.10.0 gave the score of site_A alone, 0.4512.
     expected = np.sqrt(np.mean([(np.mean(values) - y[row]) ** 2 for row, values in held_out.items()]))
     native = nirs4all.run(pipeline, dataset, refit=False, save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(expected, rel=1e-6)
-    rows = native.predictions.filter_predictions()
-    assert {row["partition"] for row in rows} == {"train", "val", "test"}
-    assert {row["branch_name"] for row in rows} == {"site_A", "site_B", None}  # None: the rows of both sites
-    assert native.final is None
+    assert native.best.score() == pytest.approx(expected, rel=1e-6)
+    rows = lines(native)
+    assert {row["partition"] for row in rows} == {"train", "cv", "test"}
+    assert {row["branch"] for row in rows} == {"site_A", "site_B", None}  # None: the rows of both sites
+    assert not native.best.refitted
 
 
 def test_augmented_metadata_branch_cv_without_refit() -> None:
@@ -87,10 +88,10 @@ def test_augmented_metadata_branch_cv_without_refit() -> None:
         {"branch": {"by_metadata": "site", "steps": [{"model": Ridge(alpha=1.0)}]}},
     ]
     native = nirs4all.run(pipeline, create_dataset_with_metadata(), refit=False, save_artifacts=False, verbose=0)
-    assert native.num_predictions > 0
-    assert np.isfinite(native.cv_best_score)
-    assert {row["partition"] for row in native.predictions.filter_predictions()} == {"train", "val", "test"}
-    assert native.final is None
+    assert len(native.models) > 0
+    assert np.isfinite(native.best.score())
+    assert {row["partition"] for row in lines(native)} == {"train", "cv", "test"}
+    assert not native.best.refitted
 
 
 def test_by_source_auto_cv_without_refit_matches_direct_oracle() -> None:
@@ -106,15 +107,15 @@ def test_by_source_auto_cv_without_refit_matches_direct_oracle() -> None:
     ]
     dataset = _two_source_distinct_dataset()
     native = nirs4all.run(pipeline, dataset, refit=False, save_artifacts=False, verbose=0)
-    assert native.num_predictions > 0
-    rows = native.predictions.filter_predictions()
-    assert {row["partition"] for row in rows} == {"train", "val", "test"}
-    assert {row["branch_name"] for row in rows} == {"source_0", "source_1"}
-    assert native.final is None
+    assert len(native.models) > 0
+    rows = lines(native)
+    assert {row["partition"] for row in rows} == {"train", "cv", "test"}
+    assert {row["branch"] for row in rows} == {"source_0", "source_1"}
+    assert not native.best.refitted
     y = np.ravel(dataset.y({"partition": "train"}))
     for source_index, x in enumerate(dataset.x({"partition": "train"}, layout="2d", concat_source=False)):
-        average = next(row for row in rows if row["partition"] == "val" and row["branch_name"] == f"source_{source_index}" and row["fold_id"] == "avg")
-        assert average["val_score"] == pytest.approx(root_mean_squared_error(y, cross_val_predict(PLSRegression(3), x, y, cv=splitter)), abs=1e-9)
+        average = next(row for row in rows if row["partition"] == "cv" and row["branch"] == f"source_{source_index}" and row["fold"] == "folds")
+        assert average["score"] == pytest.approx(root_mean_squared_error(y, cross_val_predict(PLSRegression(3), x, y, cv=splitter)), abs=1e-9)
 
 
 def test_metadata_operator_product_select_archive_replays_fitted_chains(tmp_path) -> None:
@@ -127,15 +128,15 @@ def test_metadata_operator_product_select_archive_replays_fitted_chains(tmp_path
     ]
     dataset = create_dataset_with_metadata()
     native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
-    assert native.num_predictions > 0
+    assert len(native.models) > 0
     average_rows = [
-        row for row in native.predictions.filter_predictions()
-        if row["partition"] == "val" and row["fold_id"] == "avg" and row["branch_name"]  # Not the join of the groups
+        row for row in lines(native)
+        if row["partition"] == "cv" and row["fold"] == "folds" and row["branch"]  # Not the join of the groups
     ]
     by_variant: dict[str, set[str]] = {}
     for row in average_rows:
-        variant_id = row["variant_id"]
-        by_variant.setdefault(variant_id, set()).add(row["branch_name"])
+        variant_id = row["variant"]
+        by_variant.setdefault(variant_id, set()).add(row["branch"])
     assert len(by_variant) == 4  # Two independent choices at each of two metadata sites.
     assert all(branches == {"site_A", "site_B"} for branches in by_variant.values())
 
@@ -146,15 +147,15 @@ def test_metadata_operator_product_select_archive_replays_fitted_chains(tmp_path
         nirs4all.predict(archive, x)
     replayed = nirs4all.predict(archive, {"X": x, "metadata": {"site": groups}})
     final_rows = [
-        row for row in native.predictions.filter_predictions()
-        if row["partition"] == "train" and row["fold_id"] == "final" and row["branch_name"]
+        row for row in lines(native)
+        if row["partition"] == "train" and row["fold"] == "refit" and row["branch"]
     ]
-    assert {row["branch_name"] for row in final_rows} == {"site_A", "site_B"}
+    assert {row["branch"] for row in final_rows} == {"site_A", "site_B"}
     expected = np.full(len(x), np.nan)
     for row in final_rows:
-        expected[np.asarray(row["sample_indices"], dtype=int)] = np.asarray(row["y_pred"]).ravel()
+        expected[np.asarray(row["positions"], dtype=int)] = np.asarray(row["predicted"]).ravel()
     assert np.isfinite(expected).all()
-    np.testing.assert_allclose(np.asarray(replayed.y_pred).ravel(), expected, atol=1e-9)
+    np.testing.assert_allclose(np.asarray(replayed.predicted).ravel(), expected, atol=1e-9)
 
 
 def test_branch_only_archive_replays_native_selected_refit(tmp_path) -> None:
@@ -166,31 +167,31 @@ def test_branch_only_archive_replays_native_selected_refit(tmp_path) -> None:
         }},
     ]
     native = nirs4all.run(pipeline, dataset_path("regression"), save_artifacts=False, verbose=0)
-    selected = native.best["branch_name"]
+    selected = native.best.branch
     assert selected in {"pls", "ridge"}
-    scored = [row for row in native.predictions.filter_predictions() if row["branch_name"] == selected and row["partition"] == "test" and row["fold_id"] == "final"]
+    scored = [row for row in lines(native) if row["branch"] == selected and row["partition"] == "test" and row["fold"] == "refit"]
     assert len(scored) == 1
     archive = native.export(tmp_path / "branch_selected.n4a")
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    assert list(scored[0]["sample_indices"]) == dataset.index_column("sample", {"partition": "test"})
+    assert list(scored[0]["positions"]) == dataset.index_column("sample", {"partition": "test"})
     features = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
     sample_ids = list(scored[0]["sample_ids"])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         replayed = nirs4all.predict(archive, {"X": features, "sample_ids": sample_ids})
-    assert replayed.sample_ids == sample_ids
-    np.testing.assert_allclose(np.asarray(replayed.y_pred).ravel(), np.asarray(scored[0]["y_pred"]).ravel(), atol=1e-6)
+    assert list(replayed.sample_ids) == sample_ids
+    np.testing.assert_allclose(np.asarray(replayed.predicted).ravel(), np.asarray(scored[0]["predicted"]).ravel(), atol=1e-6)
     # Without IDs the rows are evaluated in another order, which moves the last float32 digits, as in 1.10.0.
     replayed_without_ids = nirs4all.predict(archive, features)
-    np.testing.assert_allclose(np.asarray(replayed_without_ids.y_pred).ravel(), np.asarray(scored[0]["y_pred"]).ravel(), rtol=1e-5)
+    np.testing.assert_allclose(np.asarray(replayed_without_ids.predicted).ravel(), np.asarray(scored[0]["predicted"]).ravel(), rtol=1e-5)
     # Rows are evaluated in the order of their IDs, as in 1.10.0. Renaming can
     # therefore change the float32 rounding of a row, and nothing else. The
     # replay of 1.10.0 differs from its stored prediction by 1.52e-6 relative here.
     renamed_ids = [f"held-{i:03d}" for i in reversed(range(len(features)))]
     renamed = nirs4all.predict(archive, {"X": features, "sample_ids": renamed_ids})
-    assert renamed.sample_ids == renamed_ids
-    np.testing.assert_allclose(renamed.y_pred, replayed.y_pred, rtol=1e-5)
-    np.testing.assert_allclose(replayed_without_ids.y_pred, replayed.y_pred, rtol=1e-5)
+    assert list(renamed.sample_ids) == renamed_ids
+    np.testing.assert_allclose(renamed.predicted, replayed.predicted, rtol=1e-5)
+    np.testing.assert_allclose(replayed_without_ids.predicted, replayed.predicted, rtol=1e-5)
 
 
 def test_stacking_meta_sibling_param_matches_explicit_estimator() -> None:
@@ -202,9 +203,9 @@ def test_stacking_meta_sibling_param_matches_explicit_estimator() -> None:
     sibling = [*prefix, {"model": Ridge(), "alpha": 0.2}]
     explicit = [*prefix, {"model": Ridge(alpha=0.2)}]
     native = nirs4all.run(sibling, dataset_path("regression"), save_artifacts=False, verbose=0)
-    assert native.num_predictions > 0
+    assert len(native.models) > 0
     direct = nirs4all.run(explicit, dataset_path("regression"), save_artifacts=False, verbose=0)
-    assert native.best_rmse == pytest.approx(direct.best_rmse, abs=1e-9)
+    assert native.best.score("test.rmse") == pytest.approx(direct.best.score("test.rmse"), abs=1e-9)
 
 
 def test_rep_to_sources_by_source_matches_per_source_oracle() -> None:
@@ -215,15 +216,15 @@ def test_rep_to_sources_by_source_matches_per_source_oracle() -> None:
         {"merge": {"sources": "concat"}},
     ]
     native = nirs4all.run(pipeline, _equal_rep_dataset(), save_artifacts=False, verbose=0)
-    assert native.num_predictions > 0
+    assert len(native.models) > 0
     dataset = _equal_rep_dataset()
     x = np.asarray(dataset.x({}, layout="2d")).reshape(-1, 3, dataset.num_features)
     y = np.asarray(dataset.y({})).reshape(-1, 3)[:, 0]
-    native_avg = {row["branch_name"]: row for row in native.predictions.filter_predictions() if row["partition"] == "val" and row["fold_id"] == "avg"}
+    native_avg = {row["branch"]: row for row in lines(native) if row["partition"] == "cv" and row["fold"] == "folds"}
     assert set(native_avg) == {"rep_0", "rep_1", "rep_2"}  # The names of the sources that the step makes
     for source_index in range(3):
         oof = cross_val_predict(PLSRegression(n_components=3), x[:, source_index], y, cv=splitter)
-        assert native_avg[f"rep_{source_index}"]["val_score"] == pytest.approx(root_mean_squared_error(y, oof), abs=1e-9)
+        assert native_avg[f"rep_{source_index}"]["score"] == pytest.approx(root_mean_squared_error(y, oof), abs=1e-9)
 
 
 def test_named_branches_share_one_split_and_export_the_selected_checkpoint(tmp_path, monkeypatch):
@@ -241,12 +242,12 @@ def test_named_branches_share_one_split_and_export_the_selected_checkpoint(tmp_p
         }},
     ]
     result = nirs4all.run(pipeline, (x, y), workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
-    assert result.best["branch_name"] == "linear"
-    rows = result.predictions.filter_predictions()
+    assert result.best.branch == ["linear"]
+    rows = lines(result)
     for fold in range(3):
-        validation = [r for r in rows if r["partition"] == "val" and str(r["fold_id"]) == f"fold{fold}"]
-        assert {(r["branch_name"], r["model_name"]) for r in validation} == {("linear", "weak"), ("linear", "strong"), ("other", "baseline")}
-        assert len({tuple(r["sample_indices"]) for r in validation}) == 1
+        validation = [r for r in rows if r["partition"] == "cv" and str(r["fold"]) == f"fold{fold}"]
+        assert {(r["branch"], r["name"]) for r in validation} == {("linear", "weak"), ("linear", "strong"), ("other", "baseline")}
+        assert len({tuple(r["positions"]) for r in validation}) == 1
     archive = result.export(tmp_path / "best.n4a")
     target = StandardScaler()
     scaled_y = target.fit_transform(y.astype(float)[:, None]).ravel()
@@ -263,10 +264,10 @@ def test_named_branches_share_one_split_and_export_the_selected_checkpoint(tmp_p
 
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unexpected refit"))
     monkeypatch.setattr(Ridge, "predict", check_checkpoint)
-    actual = np.ravel(nirs4all.predict(archive, x).y_pred)
+    actual = np.ravel(nirs4all.predict(archive, x).predicted)
     assert replayed == [0.01]
-    final, = [r for r in rows if r["partition"] == "train" and r["fold_id"] == "final" and r["model_name"] == "strong"]
+    final, = [r for r in rows if r["partition"] == "train" and r["fold"] == "refit" and r["name"] == "strong"]
     # Replay batches rows in sample ID order. Float32 BLAS can round the last
     # few rows differently, and the inverse target transform scales that error.
-    np.testing.assert_allclose(actual, np.ravel(final["y_pred"]), rtol=0, atol=4 * np.finfo(np.float32).eps * target.scale_[0])
+    np.testing.assert_allclose(actual, np.ravel(final["predicted"]), rtol=0, atol=4 * np.finfo(np.float32).eps * target.scale_[0])
     np.testing.assert_allclose(actual, expected, atol=1e-5)

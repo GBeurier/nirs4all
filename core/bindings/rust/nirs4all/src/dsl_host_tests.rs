@@ -476,6 +476,35 @@ fn calls(toy: &Toy, action: &str) -> Vec<Value> {
     kept.cloned().collect()
 }
 
+/// The object that the host fitted in each fold predicts and leaves alone.
+#[test]
+fn the_models_of_a_host_stay_for_each_fold() {
+    use crate::n4a_owner_native::host_model;
+    use crate::run_store::tests::{data, folds, TEST};
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let (data, host) = (data(), toy("toy"));
+    let extra = json!({"keep_models": "all", "folds": folds()});
+    let record = hosted(&host, json!([CENTER, LINE]), &data, extra).unwrap();
+    let folds = ["f0", "f1", "f2"];
+    let states = folds.map(|fold| host_model(&record, Some(fold)).unwrap());
+    assert!(states[0] != states[1] && states[1] != states[2]);
+    assert!(!states.contains(&host_model(&record, None).unwrap()));
+    let x = TEST.map(|row| data["dataset"]["sources"][0]["array"]["values"][row].clone());
+    for fold in folds.into_iter().chain(["average", "weighted_average", "refit"]) {
+        let request = json!({"model": *record, "x": x, "predictor": fold});
+        let answer = with_toys(&[&host], || {
+            crate::pipeline_workflow::predict(&request, &library(), "later")
+        });
+        let wanted = record.line(json!({"partition": "test", "fold": fold}));
+        assert_eq!(answer.unwrap()["y_pred"], wanted["predicted"], "{fold}");
+    }
+    let native = run(json!([{"class": SCALE}, ridge()]), &data).unwrap();
+    let error = host_model(&native, Some("f0")).unwrap_err();
+    assert!(error.contains("`keep_models=\"all\"`"), "{error}");
+}
+
 /// The search of the final model.
 fn last_search(run: &Run) -> &Search {
     let mut searches = run.store().searches.iter();

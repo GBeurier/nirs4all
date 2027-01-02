@@ -115,7 +115,7 @@ print("""Pipeline structure:
   4. Single PLS model on all samples
 """)
 result_by_tag = nirs4all.run(pipeline_by_tag, "sample_data/regression.yaml", verbose=0)
-print(f"RMSECV: {result_by_tag.cv_best_score:.4f}")
+print(f"RMSECV: {result_by_tag.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 2: by_metadata Branching

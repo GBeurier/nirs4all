@@ -68,7 +68,7 @@ selected = nirs4all.rows(marked, struct('checked', true));
 assert(isequal(selected.position, 2));
 assert(isequal(nirs4all.x_rows(marked, {'s1', 's0'}), block(2:-1:1, :)));
 assert(isequal(nirs4all.x(marked, struct('checked', true)), block(selected.position, :)));
-assert(isempty(nirs4all.dataset_summary(nirs4all.remove_tag(marked, 'checked')).tags));
+info = nirs4all.dataset_summary(nirs4all.remove_tag(marked, 'checked')); assert(isempty(info.tags));
 
 % Core gives back every digit, and names in UTF-8.
 digits = [1 / 3, 1 + 2^-52, 2^-60, pi * 1e-300]; name = ['bl' char([195 169]) '"1"'];

@@ -1,6 +1,5 @@
 """The runs, the recipes and the models that a workspace keeps, from Python."""
 
-import copy
 import json
 import os
 import subprocess
@@ -10,9 +9,11 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from nirs4all_core._native_pipeline import NativePipeline, run_pipeline, run_pipelines
-from nirs4all_core._run_result import RunResult
+from nirs4all_core._models import load_model
+from nirs4all_core._native_pipeline import run_pipeline, run_pipelines
+from nirs4all_core._sdk import Sdk
 from nirs4all_core._workspace import create_workspace, open_workspace
+from reads import everything
 from test_run_result import RIDGE, data
 
 
@@ -30,28 +31,27 @@ class WorkspaceRunsTest(unittest.TestCase):
 
     def test_the_stored_runs_rank_as_the_runs_in_memory(self):
         root = self.folder / "project"
-        runs = run_pipelines([{"dataset": data()}], [recipe("weak", 100.0), recipe("strong", 0.1)], run_id="run:two", workspace=root)
-        with self.assertRaisesRegex(RuntimeError, "`alpha`"):
+        memory, _ = run_pipelines([{"dataset": data()}], [recipe("weak", 100.0), recipe("strong", 0.1)], sdk=Sdk(), run_id="run:two", workspace=root)
+        with self.assertRaisesRegex(ValueError, "`alpha`"):
             run_pipeline(data(), recipe("wrong", "a text"), run_id="run:wrong", workspace=root)
         with open_workspace(root) as workspace:
-            found = workspace.find_runs()
-            self.assertEqual([(run["name"], run["status"]) for run in found], [("weak", "finished"), ("strong", "finished"), ("wrong", "failed")])
-            self.assertEqual(workspace.find_runs("other"), [])
-            stored, memory = workspace.predictions(), RunResult(runs).predictions
-            self.assertEqual([row["rank_score"] for row in stored.top()], [row["rank_score"] for row in memory.top()])
-            self.assertEqual(stored.report(), memory.report())
-            for own, row in zip(stored.filter_predictions(), memory.filter_predictions(), strict=True):
-                np.testing.assert_array_equal(own["y_pred"], row["y_pred"])
-            self.assertEqual({row["run_id"] for row in workspace.predictions("run:two.1").to_dicts()}, {"run:two.1"})
+            found = workspace.results().runs
+            self.assertEqual(list(zip(found["name"], found["status"], strict=True)), [("weak", "finished"), ("strong", "finished"), ("wrong", "failed")])
+            self.assertEqual(len(workspace.results(dataset="other").runs), 0)
+            stored = workspace.results(status="finished")
+            self.assertEqual([model.score() for model in stored.models.sort()], [model.score() for model in memory.models.sort()])
+            np.testing.assert_equal(stored.models.report().to_dict("list"), memory.models.report().to_dict("list"))
+            np.testing.assert_equal(everything(stored), everything(memory))
+            self.assertEqual({model.run for model in workspace.results(run="run:two.1").models}, {"run:two.1"})
 
-            path = workspace.export_model("run:two.2", self.folder / "strong.n4a")
-            x, ids = data()["dataset"]["sources"][0]["array"]["values"][:3], ["a", "b", "c"]
-            values = [model.predict(x, sample_ids=ids)["outputs"][0]["predictions"][0]["values"] for model in (NativePipeline.load(path), runs[1])]
-            self.assertEqual(*values)
+            path = workspace.results(run="run:two.2").best.export(self.folder / "strong.n4a")
+            x, ids = np.array(data()["dataset"]["sources"][0]["array"]["values"][:3]), ["a", "b", "c"]
+            (strong,) = memory.models.filter(run="run:two.2")
+            np.testing.assert_array_equal(load_model(path, Sdk()).predict(x, ids).predicted, strong.predict(x, ids).predicted)
 
             workspace.remove_run("run:wrong")
             workspace.remove_run("run:two.1")
-            self.assertEqual([run["name"] for run in workspace.find_runs()], ["strong"])
+            self.assertEqual(workspace.results().runs["name"].tolist(), ["strong"])
             copy = workspace.backup(self.folder / "copy")
         files = [len(list((root_ / "objects").iterdir())) for root_ in (root, copy)]
         self.assertLess(files[1], files[0])
@@ -61,21 +61,18 @@ class WorkspaceRunsTest(unittest.TestCase):
             return {path: (path.stat().st_mtime_ns, path.is_file() and path.read_bytes()) for path in folder.rglob("*")}
 
         root = self.folder / "project"
-        memory = RunResult([run_pipeline(data(), recipe("one", 0.1), run_id="run:one", workspace=root)])
+        memory = run_pipeline(data(), recipe("one", 0.1), run_id="run:one", workspace=root)
         (root / "objects" / ("0" * 64)).write_text("a file that a stopped writer left")
         before = state(root)
         with open_workspace(root) as workspace:
-            workspace.find_runs()
-            predictions = workspace.predictions()
-        # The predictions stay after the workspace is closed.
-        stored = [row["y_pred"] for row in predictions.filter_predictions()]
-        for own, row in zip(stored, memory.predictions.filter_predictions(), strict=True):
-            np.testing.assert_array_equal(own, row["y_pred"])
+            stored = workspace.results()
+        # The results stay after the workspace is closed.
+        np.testing.assert_equal(everything(stored), everything(memory))
         self.assertEqual(state(root), before)
 
-        with create_workspace(self.folder / "new", project_id="new") as workspace:
-            predictions = workspace.predictions()
-            self.assertEqual((workspace.find_runs(), predictions.report(), predictions.top()), ([], [], []))
+        with create_workspace(self.folder / "new", name="new") as workspace:
+            results = workspace.results()
+            self.assertEqual((len(results.runs), len(results.models), results.text()), (0, 0, "No results yet."))
         # A history that does not exist is not an empty one.
         empty, absent = self.folder / "empty", self.folder / "absent"
         empty.mkdir()
@@ -99,31 +96,25 @@ class WorkspaceRunsTest(unittest.TestCase):
         errors = [process.communicate(timeout=300)[1] for process in started]
         self.assertEqual([process.returncode for process in started], [0] * 4, errors)
         with open_workspace(root) as workspace:
-            runs = workspace.find_runs()
-            self.assertEqual({run["run_id"] for run in runs}, {f"run:{number}.{run}" for number in range(4) for run in range(3)})
-            self.assertEqual({run["status"] for run in runs}, {"finished"})
-            self.assertEqual(len({row["rank_score"] for row in workspace.predictions().top(20)}), 1)
-
-    def test_a_copy_of_the_results_answers_as_the_original(self):
-        predictions = RunResult(run_pipeline(data(), recipe("one", 0.1), run_id="run:one")).predictions
-        self.assertEqual(copy.deepcopy(predictions).report(), predictions.report())
-        self.assertEqual(copy.deepcopy(predictions).report(), predictions.report())
+            results = workspace.results()
+            self.assertEqual(set(results.runs["run"]), {f"run:{number}.{run}" for number in range(4) for run in range(3)})
+            self.assertEqual(set(results.runs["status"]), {"finished"})
+            self.assertEqual(len({model.score() for model in results.models.top(20)}), 1)
 
     def test_a_recipe_goes_from_a_run_to_another_workspace(self):
         root = self.folder / "project"
         run = run_pipeline(data(), recipe("first", 0.1), run_id="run:one", workspace=root)
         with open_workspace(root) as workspace, create_workspace(self.folder / "other") as other:
-            workspace.save_recipe("best", from_run="run:one", category="regression", tags=["kept"], description="The best one")
-            with self.assertRaisesRegex(RuntimeError, "another recipe `best`"):
+            workspace.save_recipe("best", None, from_run="run:one", category="regression", tags=["kept"], description="The best one")
+            with self.assertRaisesRegex(ValueError, "another recipe `best`"):
                 workspace.save_recipe("best", [{"model": RIDGE}])
             other.save_recipe("mine", [{"model": RIDGE}])
             receipt = other.merge(workspace)
             self.assertEqual(receipt, {"copied": {"run": 1, "recipe": 1}, "left_out": []})
-            self.assertEqual([found["recipe_id"] for found in other.find_recipes()], ["mine", "best"])
-            self.assertEqual([found["recipe_id"] for found in other.find_recipes(tags=["kept"], text="BEST")], ["best"])
+            self.assertEqual(list(other.find_recipes()["recipe_id"]), ["mine", "best"])
+            self.assertEqual(list(other.find_recipes(tags=["kept"], text="BEST")["recipe_id"]), ["best"])
             again = run_pipeline(data(), other.recipe("best")["pipeline"])
-            scores = [RunResult(one).top()[0]["rank_score"] for one in (run, again)]
-            self.assertEqual(*scores)
+            self.assertEqual(again.best.score(), run.best.score())
             other.remove_recipe("mine")
             self.assertEqual(len(other.find_recipes()), 1)
 

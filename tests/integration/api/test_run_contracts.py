@@ -19,9 +19,10 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, Normalizer, StandardScaler
 
 import nirs4all.api  # noqa: F401 - initialize public exports before importing backend modules
-from nirs4all import RunResult
+from nirs4all import Results
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.models.meta import MetaModel
+from tests._core_reads import lines
 
 
 @pytest.fixture
@@ -47,7 +48,7 @@ def test_native_stacking_consumes_only_prediction_features(spectro: SpectroDatas
         {"model": MetaModel(model=Ridge(0.2), source_models=["FirstMeta"]), "name": "SecondMeta"},
     ]
     result = nirs4all.run(pipeline, spectro, refit=True, save_artifacts=False, verbose=0, save_charts=False)
-    assert np.isfinite(result.cv_best_score)
+    assert np.isfinite(result.best.score())
 
 
 def test_public_dag_run_fails_closed(spectro: SpectroDataset, tmp_path: Path) -> None:
@@ -56,8 +57,8 @@ def test_public_dag_run_fails_closed(spectro: SpectroDataset, tmp_path: Path) ->
     result = run([StandardScaler(), KFold(2), Ridge()], spectro,
                  save_artifacts=False, save_charts=False, workspace_path=tmp_path / "valid")
     try:
-        assert result.num_predictions > 0
-        assert np.isfinite(result.cv_best_score)
+        assert len(result.models) > 0
+        assert np.isfinite(result.best.score())
     finally:
         result.close()
 
@@ -73,9 +74,9 @@ def test_public_augmentation_then_plain_cv_preserves_input(spectro: SpectroDatas
     augmentation = {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1}}
     for prefix in ([augmentation], []):
         result = run([*prefix, KFold(3), {"model": Ridge()}], spectro, save_artifacts=False, save_charts=False, verbose=0)
-        assert isinstance(result, RunResult)
+        assert isinstance(result, Results)
         try:
-            assert result.num_predictions > 0
+            assert len(result.models) > 0
             assert spectro.num_samples == 24
             np.testing.assert_array_equal(spectro.x(), original)
         finally:
@@ -116,13 +117,13 @@ def test_public_random_operator_sweep_keeps_parameters_and_labels_aligned(
             pipeline, spectro, name="seed_probe", random_state=seed, refit=False,
             save_artifacts=False, save_charts=False, verbose=0,
         ) as result:
-            rows = result.predictions.filter_predictions(partition="val")
-            cv_rows = [row for row in rows if str(row["fold_id"]) in {"fold0", "fold1", "fold2"}]
+            rows = lines(result, partition="cv")
+            cv_rows = [row for row in rows if str(row["fold"]) in {"fold0", "fold1", "fold2"}]
             assert len(cv_rows) == 6
-            fold_rows = {(row["params"]["alpha"], str(row["fold_id"])): row["val_score"] for row in cv_rows}
-            alphas = list(dict.fromkeys(row["params"]["alpha"] for row in cv_rows))
+            fold_rows = {(row["model"].params["alpha"], str(row["fold"])): row["score"] for row in cv_rows}
+            alphas = list(dict.fromkeys(row["model"].params["alpha"] for row in cv_rows))
             np.testing.assert_allclose(alphas, expected_alphas, rtol=1e-11)
-            assert len({row["config_name"] for row in cv_rows}) == 2
+            assert len({row["id"] for row in cv_rows}) == 2
             for alpha in alphas:
                 for index, (train, validation) in enumerate(KFold(3).split(features)):
                     predicted = Ridge(alpha=alpha).fit(features[train], targets[train]).predict(features[validation])
@@ -144,9 +145,9 @@ def test_random_state_repeats_the_choice_of_transform_combinations(spectro: Spec
             [KFold(3), {"feature_augmentation": choice}, Ridge(0.5)], spectro,
             random_state=1, refit=False, save_artifacts=False, save_charts=False, verbose=0,
         ) as result:
-            rows = [row for row in result.predictions.filter_predictions(partition="val") if str(row["fold_id"]) in {"fold0", "fold1", "fold2"}]
-        names = list(dict.fromkeys(row["config_name"] for row in rows))
-        return [[row["val_score"] for row in sorted(rows, key=lambda row: str(row["fold_id"])) if row["config_name"] == name] for name in names]
+            rows = [row for row in lines(result, partition="cv") if str(row["fold"]) in {"fold0", "fold1", "fold2"}]
+        names = list(dict.fromkeys(row["id"] for row in rows))
+        return [[row["score"] for row in sorted(rows, key=lambda row: str(row["fold"])) if row["id"] == name] for name in names]
 
     expected = []
     for pair in ((StandardScaler(), Normalizer()), (MinMaxScaler(), PCA(2))):
@@ -169,12 +170,12 @@ def test_public_dict_split_checkpoint_branches(spectro: SpectroDataset, inside_m
     branch = {"branch": [[StandardScaler()], [MinMaxScaler()]]}
     body = [branch, first, {"merge": "features"}, last] if inside_merge else [first, branch, last]
     result = run([{"split": KFold(3)}, *body], spectro, refit=False, save_artifacts=False, save_charts=False, verbose=0)
-    assert isinstance(result, RunResult)
+    assert isinstance(result, Results)
     try:
-        rows = result.predictions.filter_predictions()
-        assert rows and all(row["fold_id"] != "final" for row in rows)
+        rows = lines(result)
+        assert rows and all(row["fold"] != "refit" for row in rows)
         # Inside the merge: one first model per branch, then a single last model on the merged features.
         # Before the branch: a single first model, then one last model per branch.
-        assert len({(row["model_name"], row["branch_name"]) for row in rows}) == 3
+        assert len({(row["name"], row["branch"]) for row in rows}) == 3
     finally:
         result.close()

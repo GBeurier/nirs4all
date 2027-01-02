@@ -36,12 +36,11 @@ recipe = {nirs4all.operator('n4m:preprocessing.scaling.standard_scale'), folds, 
     struct('model', nirs4all.operator('n4m:models.pls.pls_regression', 'n_components', 3))};
 
 result = nirs4all.run(recipe, struct('X', X, 'y', y), 'save_artifacts', false);
-best = nirs4all.results(result, 'best');
-fprintf('RMSE in cross-validation: %g\n', best.cv.val_score);
+fprintf('RMSE in cross-validation: %g\n', result.best.score('cv.rmse'));
 
-nirs4all.export(result, 'model.n4a');
+result.export('model.n4a');
 prediction = nirs4all.predict('model.n4a', X(1:3, :), 'sample_ids', {'a', 'b', 'c'});
-prediction.y_pred
+prediction.predicted
 ```
 
 The other languages read `model.n4a` too. `NaN` is a missing value, and a cell of text for `y` makes a
@@ -57,9 +56,52 @@ error of these functions stops the run too. Both need Octave: MATLAB does not gi
 `nirs4all.run` keeps its results in a workspace, the folder that `nirs4all.get_active_workspace()` names.
 `'save_artifacts', false` keeps them in memory only.
 
-For a run with repeated scans, `nirs4all.results(result, 'top', 'by_repetition', true)` ranks one prediction
-per sample. To choose another column, pass its name in place of `true`. The same options work in
-`nirs4all.chart`, including `'repetition_method', 'median'` and `'repetition_exclude_outliers', true`.
+## Results
+
+`result` has the models, and each model its scores and its predictions:
+
+```matlab
+result.models.table('columns', {'name', 'cv.rmse'})
+errors = result.best.predictions('cv').residuals;
+later = prediction.with_measured([0.1; 0.2; 0.3]);
+later.score('rmse')
+
+paper = nirs4all.predictions([1.9; 3.2], 'sample_ids', {'a', 'b'}, 'measured', [2; 3], 'name', 'paper');
+paper.score('rmse')
+
+folder = result.save('my_results');
+again = nirs4all.open_results(folder);
+again.best.name
+```
+
+| Object | From | Members |
+| --- | --- | --- |
+| results | `run`, `retrain`, `open_results`, `workspace.results()` | `best`, `models`, `runs`, `failures`, `searches`, `fold_samples`, `warnings`; `add` for the predictions of another program, `join`, `save`, `export` |
+| models | `result.models` | `filter`, `sort`, `top`, `score_on` and `average_scans` select; `table`, `predictions`, `scores`, `compare`, `summary`, `report` and `chart` answer. `models(1)` is the first one |
+| a model | `result.best`, `models(1)`, `load_model` | `name`, `params`, `steps`, `classes`; `score`, `predictions`, `folds`, `predict`, `explain`, `retrain`, `export`, `export_model` |
+| predictions | `predictions` of a model, `predict`, `nirs4all.predictions` | `sample_ids`, `measured`, `predicted`, `residuals`, `probabilities`; `filter`, `average_scans`, `with_measured`, `score`, `table`, `save`, `chart` |
+| workspace | `open_workspace`, `create_workspace` | `results`, `add`, `save_recipe`, `recipe`, `save_predictions`, `load_predictions`, `projects`, `merge`, `backup`, `export` |
+
+`help nirs4all.internal.Results` lists the members of the first one, and the same for `Models`, `Model`,
+`Predictions` and `Workspace`. A table is a struct with one field for each column in Octave, and a `table` in MATLAB.
+Octave reads a name with a point as `rows.('cv.rmse')`. Positions count from one.
+
+Calls follow each other after a method, as in `result.models.top(3).table()`. Octave refuses this right after a
+function of the package: put the answer of `nirs4all.run(...)` in a variable first.
+
+With repeated scans, `result.models.average_scans().sort().table()` ranks the models on one prediction for each
+sample. Its options are `by`, a metadata column, `method`, such as `'median'`, and `exclude_outliers`.
+`score_on('unit', 'scan')` counts each scan.
+
+A metric can be yours, in a score and in the choice of a variant: a function of the measured and the predicted
+values, or an object with a method `score`. It reads a class as its number, from 0 in the order of `classes`.
+
+```matlab
+largest = @(measured, predicted) max(abs(measured - predicted));
+result.best.score(largest)
+chosen = nirs4all.run(recipe, struct('X', X, 'y', y), 'save_artifacts', false, ...
+    'selection', struct('metric', largest, 'direction', 'minimize'));
+```
 
 ## Compare variants and search parameters
 
@@ -71,13 +113,12 @@ split = '{"split": "n4m:splitters.spxy_fold", "params": {"n_splits": 4}}';
 recipe = ['[' split ', {"_range_": [1, 4], "param": "n_components", ' ...
     '"model": {"class": "n4m:models.pls.pls_regression", "params": {}}}]'];
 compared = nirs4all.run(recipe, struct('X', X, 'y', y), 'save_artifacts', false);
-rows = nirs4all.results(compared, 'top', 'n', 2);
-fprintf('%d components: RMSE %g\n', rows{1}.params.n_components, rows{1}.rank_score);
+compared.models.top(2).table('columns', {'params.n_components', 'cv.rmse'})
 
 search = ['[' split ', {"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": 1}}, ' ...
     '"finetune_params": {"n_trials": 10, "model_params": {"alpha": ["float", 0.01, 10]}}}]'];
 found = nirs4all.run(search, struct('X', X, 'y', y), 'random_state', 3, 'save_artifacts', false);
-rows = nirs4all.results(found, 'top'); rows{1}.params.alpha
+found.best.params.alpha
 ```
 
 `nirs4all.expand_recipe(recipe)` lists the variants without a run, and `nirs4all.get_keyword_registry()` the words
@@ -101,7 +142,7 @@ A recipe names it. Core calls it for each fold, with the rows of this fold only:
 ```matlab
 own = nirs4all.run({folds, struct('model', nirs4all.operator('my_ridge', 'alpha', 0.1))}, struct('X', X, 'y', y), ...
     'save_artifacts', false);
-nirs4all.export(own, 'own.n4a');
+own.export('own.n4a');
 prediction = nirs4all.predict('own.n4a', X(1:3, :));
 ```
 
@@ -135,7 +176,7 @@ In the report from `robustness`, the reference and each scenario include
 fresh = struct('X', X + 0.01 * rand(40, 6), 'y', y, 'sample_ids', {arrayfun(@(i) sprintf('new%d', i), 1:40, 'UniformOutput', false)});
 calibration = nirs4all.calibrate(result, fresh, 'coverages', 0.8);
 prediction = nirs4all.predict_calibrated(calibration, nirs4all.predict(result, X(1:3, :)));
-[prediction.intervals.lower, prediction.intervals.upper]
+intervals = prediction.intervals; [intervals.lower, intervals.upper]
 
 report = nirs4all.robustness(result, fresh, struct('kind', 'spectral_offset', 'severity', 0.1));
 rows = nirs4all.robustness_rows(report);
@@ -157,10 +198,12 @@ With non-affine preprocessing, `coefficients` gives standardized slopes.
 | --- | --- |
 | train again on new rows, or keep the fitted steps | `retrain(model, data, 'mode', 'transfer')`, `trained_on` |
 | see the rows after the fitted steps, or the columns of another instrument | `transform`, `training_columns` |
-| cut new measured values into the classes of the training, for a score | `scoring_targets` |
-| keep runs, experiments, intervals and reports | `create_workspace`, `open_workspace`, `workspace`, `save_experiment`, `open_experiment`, `import_workspace` |
+| score predictions with values that were measured later | `prediction.with_measured(y)` |
+| keep results and models in a folder or in a `.zip` file | `result.save(path)`, `open_results` |
+| keep runs, recipes, intervals and reports of a project | `create_workspace`, `open_workspace`, `import_workspace`, `workspace` |
+| write the fitted model alone, in a `.mat` file for a model of yours | `own.export_model('mine.mat')` |
 | compare preprocessings | `nirs4all.compare_preprocessings(raw, preprocessed, 'neighbors', 5)` |
-| draw a chart | `chart(name, 'result', result, 'file', 'chart.svg')` |
+| draw a chart of results, of a dataset or of an explanation | `result.best.chart('measured_predicted', 'file', 'chart.svg')`, `chart(name, 'dataset', data)`, `chart(name, 'explanation', explained)` |
 | call any command of Core | `command(name, options, record)`; `disp(nirs4all.command('help'))` lists them |
 
 In `compare_preprocessings`, `raw` holds one matrix per dataset name and `preprocessed` holds one such
@@ -168,18 +211,18 @@ collection per preprocessing name. Keep the samples in the same order. Both `com
 default to 10. Each dataset needs more than twice as many rows as neighbours. The `summary` ranks
 the mean fraction of the raw distance removed. Choose `centroid_improvement` (default) or
 `spread_improvement` as `metric`. A zero raw distance has no ratio. Pass the answer to `chart`
-as `result` for `preprocessing_planes`, `preprocessing_measures` or `dataset_distances`.
+as `explanation` for `preprocessing_planes`, `preprocessing_measures` or `dataset_distances`.
 
 In Octave a chart step or `nirs4all.chart` takes a `renderer` such as `@my_draw` or `octave:my_draw`, a function of one description returning SVG text, a figure handle or a struct with `format` and `content`.
 
 `help nirs4all.<name>` describes each function. The numbers of an answer are doubles, so whole numbers above
-2^53 are rounded: `nirs4all.native_json(answer)` gives its exact text.
+2^53 are rounded: `nirs4all.native_json(answer)` gives the exact text of an answer that is a struct.
 
 ## Tests
 
 ```sh
 export NIRS4ALL_CORE_CLI=... N4M_LIBRARY_PATH=...
-for name in values controllers functions workspaces page_examples; do
+for name in api values objects given_predictions controllers functions workspaces page_examples; do
   octave --quiet --eval "addpath('bindings/matlab', 'bindings/matlab/tests'); $name"
 done
 bash bindings/matlab/tests/conformance/run.sh   # the shared scenarios of all languages
@@ -197,5 +240,5 @@ data = nirs4all.dataset(X, y, 'sample_ids', ids);
 % Use the same selector in calibrate and robustness with the option 'selector'.
 selected = nirs4all.rows(data, struct('partition', 'train'), false);
 result = nirs4all.run(recipe, data, 'random_state', 7);
-disp(result.run_id);
+disp(result.best.run);
 ```

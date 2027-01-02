@@ -11,17 +11,17 @@ split = struct('split', struct('class', 'kfold', 'params', struct('n_splits', 3)
 
 first = nirs4all.run({struct('model', nirs4all.operator('n4m:models.regularized.ridge', 'alpha', 0.1))}, struct('X', c.X, 'y', -c.y), quiet{:});
 file = nirs4all.export(first, fullfile(place, 'first.n4a'));
-own = nirs4all.predict(first, c.new); files = {file}; answers = {own.y_pred(:)};
+own = nirs4all.predict(first, c.new); files = {file}; answers = {own.predicted(:)};
 if ~isempty(getenv('ORT_DYLIB_PATH'))
     files{end + 1} = fullfile(functions, 'trained.onnx'); answers{end + 1} = c.expected(:);
 end
 for i = 1:numel(files)
-    alone = nirs4all.predict(files{i}, c.new); assert(all(abs(alone.y_pred(:) - answers{i}) < 1e-9));
+    alone = nirs4all.predict(files{i}, c.new); assert(all(abs(alone.predicted(:) - answers{i}) < 1e-9));
     run = nirs4all.run({split, struct('model', files{i})}, data, quiet{:});
-    used = nirs4all.predict(run, c.new); assert(all(abs(used.y_pred(:) - answers{i}) < 1e-9));
+    used = nirs4all.predict(run, c.new); assert(all(abs(used.predicted(:) - answers{i}) < 1e-9));
     % The exported file holds the model.
     whole = nirs4all.export(run, fullfile(place, sprintf('whole%d.n4a', i)));
-    again = nirs4all.predict(whole, c.new); assert(all(abs(again.y_pred(:) - answers{i}) < 1e-9));
+    again = nirs4all.predict(whole, c.new); assert(all(abs(again.predicted(:) - answers{i}) < 1e-9));
 end
 end
 

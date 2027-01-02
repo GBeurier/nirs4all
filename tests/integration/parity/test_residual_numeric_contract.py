@@ -11,6 +11,7 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.models.residual import ResidualModel
+from tests._core_reads import lines
 
 from ._datasets import dataset_path
 from .test_ported_a_residual_oof_oracle import _Residual
@@ -24,15 +25,15 @@ def _by_hand(dataset, operator, weight):
 
 
 def _assert_residual_folds(native, name):
-    rows = native.filter(model_name=name, partition="val")
-    fold_rows = [row for row in rows if str(row["fold_id"]).removeprefix("fold").isdigit()]
+    rows = lines(native, name=name, partition="cv")
+    fold_rows = [row for row in rows if str(row["fold"]).removeprefix("fold").isdigit()]
     assert len(fold_rows) == 2
-    assert {str(row["fold_id"]).removeprefix("fold") for row in fold_rows} == {"0", "1"}
+    assert {str(row["fold"]).removeprefix("fold") for row in fold_rows} == {"0", "1"}
     for row in fold_rows:
-        points = np.asarray(row["y_pred"])
-        assert points.size and points.shape == np.asarray(row["y_true"]).shape
+        points = np.asarray(row["predicted"])
+        assert points.size and points.shape == np.asarray(row["measured"]).shape
         assert np.isfinite(points).all()
-        assert np.isfinite(row["val_score"])
+        assert np.isfinite(row["score"])
 
 
 @pytest.mark.parity
@@ -49,13 +50,13 @@ def test_residual_lambda_and_rli_threshold_match_refit_and_replay(tmp_path, gate
         pipeline, source, refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
-    assert np.isfinite(native.cv_best_score)
+    assert np.isfinite(native.best.score())
     dataset = DatasetConfigs(source).get_dataset_at(0)
     features = dataset.x({"partition": "test"}, layout="2d")
     archive = native.export(tmp_path / "residual_numeric.n4a")
     # The learner explains less than the threshold, so the gate closes. A number is a gate of the user.
     expected = _by_hand(dataset, operator, 0.6 * gate if gate == 0.35 else 0.0)
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, features).y_pred), expected, rtol=1e-8)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, features).predicted), expected, rtol=1e-8)
     native.close()
 
 
@@ -74,12 +75,12 @@ def test_residual_zero_and_negative_lambda_replay(tmp_path, lam: float) -> None:
         pipeline, source, refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
-    assert np.isfinite(native.cv_best_score)
+    assert np.isfinite(native.best.score())
     _assert_residual_folds(native, "Residual_PLSRegression+Ridge")
     dataset = DatasetConfigs(source).get_dataset_at(0)
     features = dataset.x({"partition": "test"}, layout="2d")
     archive = native.export(tmp_path / "residual_signed_lambda.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, features).y_pred), _by_hand(dataset, operator, lam), rtol=1e-8)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, features).predicted), _by_hand(dataset, operator, lam), rtol=1e-8)
     native.close()
 
 
@@ -98,13 +99,13 @@ def test_residual_nonlinear_base_and_custom_name_replay(tmp_path) -> None:
         pipeline, source, refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
-    assert np.isfinite(native.cv_best_score)
+    assert np.isfinite(native.best.score())
     _assert_residual_folds(native, "named_residual_rf")
-    assert native.final["model_name"] == "named_residual_rf"
+    assert native.best.name == "named_residual_rf"
     dataset = DatasetConfigs(source).get_dataset_at(0)
     features = dataset.x({"partition": "test"}, layout="2d")
     replay = nirs4all.predict(native.export(tmp_path / "named_residual_rf.n4a"), features)
-    np.testing.assert_allclose(np.ravel(replay.y_pred), _by_hand(dataset, operator, 0.5), rtol=1e-8)
+    np.testing.assert_allclose(np.ravel(replay.predicted), _by_hand(dataset, operator, 0.5), rtol=1e-8)
     native.close()
 
 
@@ -122,8 +123,8 @@ def test_residual_nonlinear_learner_signed_gate_replays(tmp_path) -> None:
     with nirs4all.run(pipeline, source, refit=True,
                       workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0) as native:
         _assert_residual_folds(native, "named_rf_learner")
-        assert np.isfinite(native.cv_best_score)
+        assert np.isfinite(native.best.score())
         dataset = DatasetConfigs(source).get_dataset_at(0)
         features = dataset.x({"partition": "test"}, layout="2d")
         replay = nirs4all.predict(native.export(tmp_path / "named_rf_learner.n4a"), features)
-        np.testing.assert_allclose(np.ravel(replay.y_pred), _by_hand(dataset, operator, -0.2), rtol=1e-8)
+        np.testing.assert_allclose(np.ravel(replay.predicted), _by_hand(dataset, operator, -0.2), rtol=1e-8)

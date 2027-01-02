@@ -12,6 +12,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -33,9 +34,9 @@ def _dataset() -> SpectroDataset:
 
 def _test_predictions(pipeline: list[Any], tmp_path: Path) -> np.ndarray:
     with nirs4all.run(pipeline, _dataset(), workspace_path=tmp_path / "workspace", verbose=0, save_charts=False) as result:
-        row, = result.predictions.filter_predictions(partition="test", fold_id="final")
-        order = np.argsort(row["sample_indices"])
-        return np.ravel(row["y_pred"])[order]
+        row, = lines(result, partition="test", fold="refit")
+        order = np.argsort(row["positions"])
+        return np.ravel(row["predicted"])[order]
 
 
 @pytest.mark.parametrize("model", [Ridge(), Ridge, "sklearn.linear_model.Ridge"], ids=["instance", "class", "path"])
@@ -58,7 +59,7 @@ def test_the_params_of_a_model_change_the_model(tmp_path: Path) -> None:
     scores = []
     for step in ({"model": Ridge(), "params": {"alpha": 500.0}}, Ridge(alpha=500.0), Ridge()):
         with nirs4all.run([KFold(3), step], _dataset(), workspace_path=tmp_path, verbose=0, save_charts=False) as result:
-            scores.append(result.cv_best_score)
+            scores.append(result.best.score())
     assert scores[0] == scores[1] != scores[2]
 
 
@@ -98,4 +99,4 @@ def test_component_paths_are_the_steps_of_one_pipeline(tmp_path: Path) -> None:
         workspace_path=tmp_path / "workspace", save_charts=False, verbose=0,
     ) as result:
         archive = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[30:]).y_pred), expected, rtol=1e-5)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[30:]).predicted), expected, rtol=1e-5)

@@ -27,13 +27,17 @@ calibration = nirs4all.calibrate(result, (X[100:150], y[100:150], names[100:150]
 
 prediction = nirs4all.predict(result, {"X": X[150:], "sample_ids": names[150:]})
 intervals = nirs4all.predict_calibrated(calibration, prediction)
-lower, upper = intervals.interval(0.9).lower, intervals.interval(0.9).upper
+table = intervals.intervals                     # sample_ids, target, coverage, lower, upper, guarantee
+print(table[table["coverage"] == 0.9].head())
 print(nirs4all.conformal_metrics(intervals, y[150:])[1]["unit_coverage"])
 ```
 
-Both functions accept a result of `run`, one of its rows such as `result.best`, a session that
-has run, a transferred model, a `.n4a` file or a fitted estimator. To use a model from a
-workspace, export it with `open_workspace("ws").export_model(run_id, "model.n4a")`. The rows are `(X, y, sample_ids, metadata)`, a dictionary with these names, or a
+For a classifier, `class_sets` takes the place of `intervals`: one line for each class of the set of a sample.
+
+Both functions accept a result of `run`, one of its models such as `result.models[1]`, a session that
+has run, a transferred model, a `.n4a` file or a fitted estimator. `result.best.calibrate(...)` does the same as
+`nirs4all.calibrate(result.best, ...)`. The model of a workspace is
+`open_workspace("ws").results(run=run_id).best`. The rows are `(X, y, sample_ids, metadata)`, a dictionary with these names, or a
 dataset. Both `calibrate` and `robustness` select rows before prediction. For example, with a `site`
 column in the metadata of a tuple or dictionary, `selector={"site": "north"}` uses only the northern rows.
 For a dataset with partitions, `selector={"partition": "test"}` uses only the test rows.
@@ -84,7 +88,7 @@ average over the possible calibration sets. This is true when three conditions h
 | `small_sample_policy="unbounded"` | Infinite intervals when there are too few samples: a coverage of 0.9 needs 9 units, and 0.95 needs 19. The default is an error. |
 | `archive="calibrated.n4a"` | With the `.n4a` file of a model: a new file with the model and its calibration. `predict_calibrated("calibrated.n4a", ...)` reads it. |
 
-When you only have predictions, `nirs4all.calibrate_predictions(y, y_pred, sample_ids)` calibrates
+When you only have predictions, `nirs4all.calibrate_predictions(measured, predicted, sample_ids)` calibrates
 them. DataFrame columns match by name, so you can change their order between calibration and
 prediction. With several targets and names on only one side, IO warns when it reads by position.
 For a classifier, give one probability column per class. With a single observed class column,

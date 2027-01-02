@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
-use dag_ml_core::{ExternalDataPlanEnvelope, FoldId, SampleRelationSet, Shared};
+use dag_ml_core::{
+    ExternalDataPlanEnvelope, FoldId, SampleRelationSet, Shared, SplitFoldIndices,
+};
 
 /// One operator of a recipe, with the inputs of its fit beside its parameters.
 #[derive(Clone, Debug, Default)]
@@ -244,8 +246,8 @@ pub struct TrainingFacts {
     /// `input_sample_ids` audit; `None` uses relation order. Declared fold
     /// indices and result rows are numbered by it.
     pub input_sample_ids: Option<Vec<String>>,
-    /// IO-declared (train, validation) indices; retain their exact order.
-    pub declared_folds: Vec<(Vec<i64>, Vec<i64>)>,
+    /// The places of the rows of each declared fold, in the order of IO.
+    pub declared_folds: Vec<SplitFoldIndices>,
     /// One name per declared fold when the caller lists the folds. These folds
     /// may validate a row several times or never. Empty for IO-declared folds.
     pub declared_fold_ids: Vec<FoldId>,

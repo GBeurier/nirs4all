@@ -16,6 +16,8 @@ mod estimator;
 pub(crate) mod facets;
 #[path = "../../rust/nirs4all/src/methods/host.rs"]
 pub(crate) mod host;
+#[path = "../../rust/nirs4all/src/methods/host_metric.rs"]
+pub(crate) mod host_metric;
 #[path = "../../rust/nirs4all/src/matrix_cohort.rs"]
 mod matrix_cohort;
 #[path = "../../rust/nirs4all/src/n4a_owner_native.rs"]
@@ -53,7 +55,7 @@ pub(crate) mod methods {
         contracts,
         contracts::*,
         estimator::*,
-        facets, host,
+        facets, host, host_metric,
         replay::*,
         residual,
         residual::{
@@ -146,9 +148,7 @@ impl host::Host for JavaScript {
 
     fn call(&self, request: &host::HostCall<'_>) -> Result<host::HostAnswer, host::HostError> {
         let values = |matrix: Option<&dag_ml_core::runtime::NumericMatrix>| {
-            matrix.map_or(JsValue::NULL, |m| {
-                Float64Array::from(m.values.as_slice()).into()
-            })
+            matrix.map_or(JsValue::NULL, |m| Float64Array::from(&m.values[..]).into())
         };
         let args = [
             serde_json::to_string(request).unwrap().into(),
@@ -239,6 +239,10 @@ fn matrix(v: JsValue) -> Transport<Matrix> {
 pub(crate) mod n4m_roles {
     use super::*;
     type OutputAxis = (Option<String>, Vec<f64>);
+
+    pub(crate) fn context() -> Transport<Context> {
+        Context::new()
+    }
 
     pub(crate) fn output_axis(
         estimator: &roles::Estimator,

@@ -81,5 +81,5 @@ test_that("the battery detects wrong fits, identities, parameters and states", {
   other$case$parameters <- list(alpha = 1.0001)
   changed <- execute(list(ridge = other))
   expect_setequal(problems(c(run["reference"], changed$runs$ridge[-1L])), "out-of-fold predictions differ")
-  expect_setequal(problems(run, changed$replay$ridge), c("n4a replay differs", "json replay differs"))
+  expect_identical(problems(run, changed$replay$ridge), "the replay differs")
 })

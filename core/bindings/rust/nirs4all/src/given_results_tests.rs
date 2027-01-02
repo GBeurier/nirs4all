@@ -523,3 +523,130 @@ fn predictions_answer_for_their_rows() {
     assert!(ask(json!({"filter": {"fold": "f1"}}), chart.clone()).is_ok());
     assert!(ask(json!({"partition": "test"}), chart).is_ok());
 }
+
+#[test]
+fn a_missing_prediction_hides_its_own_target() {
+    // The first target has the errors 10 and 0, and the second one has the error 0 alone.
+    let store = given(
+        json!({"name": "other"}),
+        &[
+            ("sample_ids", text(&["a", "b"])),
+            ("predicted.fat", number(&[10.0, 0.0])),
+            ("predicted.water", number(&[f64::NAN, 0.0])),
+            ("measured.fat", number(&[0.0, 0.0])),
+            ("measured.water", number(&[0.0, 0.0])),
+        ],
+    );
+    let check = |store: RunStore| {
+        let told = store.run.warnings.clone();
+        assert_eq!(
+            told,
+            ["1 of 2 measured values of `water` have no prediction and are left out of its scores: a"]
+        );
+        let results = OpenResults::of_predictions(store);
+        let of = |target: &str, name: &str| {
+            let question = json!({"ask": {"what": "score", "score": name},
+                "select": [{"op": "score_on", "target": target}]});
+            let question = serde_json::from_value(question).unwrap();
+            results.ask(&question).unwrap().record["value"].as_f64().unwrap()
+        };
+        near(of("fat", "test.rmse"), 50f64.sqrt());
+        near(of("water", "test.rmse"), 0.0);
+        let column = |name| asked(&results, json!({"what": "scores", "each": "target"}), name);
+        let (metrics, targets) = (column("metric"), column("target"));
+        let count = |name: &str| {
+            let mut lines = metrics.iter().zip(&targets);
+            let at = lines.position(|(metric, target)| metric == "rmse" && target == name);
+            column("count")[at.unwrap()].clone()
+        };
+        assert_eq!([count("fat"), count("water")], [json!(2), json!(1)]);
+        let lines = json!({"what": "predictions"});
+        assert_eq!(
+            asked(&results, lines.clone(), "predicted.water"),
+            [json!(null), json!(0.0)]
+        );
+        assert_eq!(asked(&results, lines, "residual.fat"), [json!(10.0), json!(0.0)]);
+        results
+    };
+    let results = check(store);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("other.zip");
+    results.save(&path).unwrap();
+    let opened = OpenResults::open(&path).unwrap();
+    check((*opened.results().stores[0]).clone());
+}
+
+#[test]
+fn a_missing_class_is_no_class() {
+    // The second sample has no prediction of `taste`. The others are right.
+    let store = given(
+        json!({}),
+        &[
+            ("sample_ids", text(&["a", "b", "c"])),
+            ("predicted.taste", {
+                let cells = [Some("soft"), None, Some("hard")];
+                Column::Text(labels(cells.iter().map(|cell| cell.map(str::to_owned))).unwrap())
+            }),
+            ("predicted.colour", text(&["red", "red", "green"])),
+            ("measured.taste", text(&["soft", "hard", "hard"])),
+            ("measured.colour", text(&["red", "green", "green"])),
+        ],
+    );
+    let results = OpenResults::of_predictions(store);
+    let question = json!({"ask": {"what": "scores", "each": "class"},
+        "select": [{"op": "score_on", "target": "taste"}]});
+    let question = serde_json::from_value(question).unwrap();
+    let answer = results.ask(&question).unwrap();
+    let cells = |name| crate::native_workspace::runs::tests::cells(&answer, name);
+    let lines = cells("class").into_iter().zip(cells("metric"));
+    let lines = lines.zip(cells("value")).zip(cells("count"));
+    for (((class, metric), value), count) in lines {
+        // One sample of each class has a prediction, and it is the right one.
+        if ["precision", "recall", "f1"].iter().any(|own| metric == *own) {
+            assert_eq!((value, count), (json!(1.0), json!(1)), "{class} {metric}");
+        }
+    }
+}
+
+#[test]
+fn the_sets_of_classes_follow_their_rows() {
+    let mut store = given(
+        json!({}),
+        &[
+            ("sample_ids", text(&["a", "b", "c"])),
+            ("predicted", text(&["hard", "soft", "hard"])),
+        ],
+    );
+    let sets = json!([{"coverage": 0.9, "sets": [["hard"], ["soft"], ["hard", "soft"]]}]);
+    store.run.extra.insert(CLASS_SETS.into(), sets);
+    let results = OpenResults::of_predictions(store.clone());
+    let sets = |results: &OpenResults, ask: Value| {
+        let question = serde_json::from_value(json!({"ask": ask})).unwrap();
+        results.ask(&question).unwrap().record["class_sets"][0]["sets"].take()
+    };
+    let all = json!({"what": "predictions"});
+    assert_eq!(sets(&results, all), json!([["hard"], ["soft"], ["hard", "soft"]]));
+    let some = json!({"what": "predictions", "filter": {"sample_ids": ["c", "b"]}});
+    assert_eq!(sets(&results, some), json!([["soft"], ["hard", "soft"]]));
+
+    // Beside a run that has the samples in another order.
+    let run = given(
+        json!({"name": "first"}),
+        &[
+            ("sample_ids", text(&["c", "d", "a", "b"])),
+            ("predicted", text(&["hard", "soft", "hard", "soft"])),
+            ("measured", text(&["hard", "soft", "hard", "soft"])),
+        ],
+    );
+    let more = OpenResults::of_predictions(run);
+    let more = more.add(&OpenResults::of_predictions(store), &Said {
+        name: Some("second".into()),
+        ..Said::default()
+    });
+    let more = OpenResults::of_predictions((*more.unwrap().results().stores[1]).clone());
+    assert_eq!(asked(&more, json!({"what": "predictions"}), "sample_ids"), ["c", "a", "b"]);
+    assert_eq!(
+        sets(&more, json!({"what": "predictions"})),
+        json!([["hard", "soft"], ["hard"], ["soft"]])
+    );
+}

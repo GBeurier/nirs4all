@@ -292,6 +292,7 @@
         "name:Text",
         "explanation:Explanation=null",
         "dataset:Data=null",
+        "results:Results=null",
         "file:Path=null",
         "pipeline:Recipe=null",
         "random_state:Integer=null",
@@ -299,12 +300,12 @@
       ],
       "result": "Chart",
       "fields": [],
-      "help": "Describe or draw a chart of a dataset, a recipe or an explanation. Results, models and predictions have their own method chart. Give folds a dataset and a pipeline to see the folds before the run, with the random_state of run.",
+      "help": "Describe or draw a chart of a dataset, a recipe or an explanation. Results, models and predictions have their own method chart. Give folds a dataset and a pipeline to see the folds before the run, with the random_state of run. exclusion_chart shows a dataset with the rows that results left out.",
       "refuses": "Unknown chart, incompatible data, unsupported format or unavailable renderer.",
-      "python": "name explanation=None dataset=None * pipeline=None random_state=None file=None renderer=None **options",
-      "r": "name explanation=NULL dataset=NULL file=NULL pipeline=NULL random_state=NULL ... renderer=NULL",
+      "python": "name explanation=None dataset=None * results=None pipeline=None random_state=None file=None renderer=None **options",
+      "r": "name explanation=NULL dataset=NULL results=NULL file=NULL pipeline=NULL random_state=NULL ... renderer=NULL",
       "octave": "name varargin",
-      "javascript": "name, { explanation, dataset, file, format, ...rest } = {}",
+      "javascript": "name, { explanation, dataset, results, file, format, ...rest } = {}",
       "command": "chart"
     },
     "command": {
@@ -389,7 +390,7 @@
       "r": "path name=\"workspace\"",
       "javascript": "path, name = 'workspace'",
       "command": "create_workspace",
-      "octave_defaults": "2:project_id='workspace'"
+      "octave_defaults": "2:name='workspace'"
     },
     "dataset": {
       "arguments": [
@@ -862,13 +863,14 @@
       "arguments": [
         "model:Model",
         "data:Data",
-        "sample_ids:List=null"
+        "sample_ids:List=null",
+        "predictor:Text=null"
       ],
       "result": "Predictions",
       "help": "Predict the targets of new rows. A dataset with measured values gives the scores too.",
       "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
-      "python": "model data * sample_ids=None **options",
-      "r": "model data sample_ids=NULL",
+      "python": "model data * sample_ids=None predictor=None **options",
+      "r": "model data sample_ids=NULL predictor=NULL",
       "octave": "model data varargin",
       "javascript": "model, data, options",
       "command": "predict",
@@ -932,7 +934,7 @@
       ],
       "result": "Value",
       "fields": [],
-      "help": "Train again on new data. Full training uses the folds, repeated scans and aggregation of the new dataset. A full training gives Results, a transfer a Model.",
+      "help": "Train again on new data. mode full runs the whole recipe again, with its variants, its search, and the folds, repeated scans and aggregation of the new dataset: another variant can win. mode model runs the steps and the parameters of this model alone, on the same folds. mode transfer keeps the fitted steps and trains the model. transfer gives a Model, the others Results.",
       "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
       "python": "source data * mode='full' new_model=None random_state=None **options",
       "r": "source data mode=\"full\" new_model=NULL random_state=NULL",
@@ -1058,18 +1060,20 @@
         "source_id:Text=null",
         "prediction_names:List=null",
         "test_data:Data=null",
-        "keep_predictions:Text=\"default\""
+        "keep_predictions:Text=\"default\"",
+        "keep_models:Text=\"refits\""
       ],
       "result": "Results",
       "fields": [],
-      "help": "Train each recipe on each dataset with its own tuning budget. An empty refit list skips the refit. Save charts only with artifacts. keep_predictions is scores, default or all: default keeps the predictions of the folds and of the refits, all adds those of the training rows of each fold, scores keeps only those of the refitted models.",
+      "help": "Train each recipe on each dataset with its own tuning budget. An empty refit list skips the refit. Save charts only with artifacts. keep_predictions is scores, default or all: default keeps the predictions of the folds and of the refits, all adds those of the training rows of each fold, scores keeps only those of the refitted models. keep_models is refits or all: all also keeps the fitted models of the folds of each refitted model, or those of the chosen model without a refit.",
       "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
       "python": "pipeline dataset * name='' session=None prediction_names=None **options",
-      "r": "pipeline dataset name=\"\" session=NULL save_artifacts=TRUE workspace_path=NULL save_charts=TRUE random_state=NULL refit=TRUE selection=NULL tuning=NULL n_jobs=NULL checkpoint=NULL results_path=NULL progress=NULL source_id=NULL prediction_names=NULL test_data=NULL keep_predictions=NULL verbose=1",
+      "r": "pipeline dataset name=\"\" session=NULL save_artifacts=TRUE workspace_path=NULL save_charts=TRUE random_state=NULL refit=TRUE selection=NULL tuning=NULL n_jobs=NULL checkpoint=NULL results_path=NULL progress=NULL source_id=NULL prediction_names=NULL test_data=NULL keep_predictions=NULL keep_models=NULL verbose=1",
       "octave": "pipeline dataset varargin",
       "javascript": "pipeline, dataset, options",
       "options": [
         "checkpoint",
+        "keep_models",
         "keep_predictions",
         "n_jobs",
         "plots_visible",
@@ -1104,7 +1108,8 @@
         "source_id",
         "prediction_names",
         "progress",
-        "keep_predictions"
+        "keep_predictions",
+        "keep_models"
       ]
     },
     "save_workspace_calibrated_result": {
@@ -1486,11 +1491,12 @@
         "predict": {
           "arguments": [
             "data:Data",
-            "sample_ids:List=null"
+            "sample_ids:List=null",
+            "predictor:Text=null"
           ],
           "result": "Predictions",
           "function": "predict",
-          "help": "Predict new rows. A dataset with measured values gives the scores too."
+          "help": "Predict new rows. A dataset with measured values gives the scores too. predictor is refit, average, weighted_average or the name of a fold. The last three need keep_models=\"all\" in run."
         },
         "transform": {
           "arguments": [
@@ -1520,7 +1526,7 @@
           ],
           "result": "Value",
           "function": "retrain",
-          "help": "Train again. A full training gives Results, a transfer a Model."
+          "help": "Train again. mode is full, model or transfer, as in the function retrain. A transfer gives a Model, the others Results."
         },
         "calibrate": {
           "arguments": [
@@ -1552,10 +1558,11 @@
         },
         "export_model": {
           "arguments": [
-            "path:Path"
+            "path:Path",
+            "fold:Text=null"
           ],
           "result": "Path",
-          "help": "Write the fitted model alone, without the steps before it. The suffix gives the format of its library."
+          "help": "Write the fitted model alone, without the steps before it. The suffix gives the format of its library. fold names the model of one fold, which keep_models=\"all\" keeps."
         }
       },
       "notes": "predict and the other methods of a Model use the model that best predicts with: when its refit failed, the next refitted model, with a warning."
@@ -1724,7 +1731,7 @@
             "level": "level",
             "random_state": "random_state"
           },
-          "help": "Compare models with a reference on the samples that they share. reference is an id, or all for each pair."
+          "help": "Compare models with a reference on the samples that they share. reference is an id, or all for each pair. group is joined with the groups and the samples that the dataset declares."
         },
         "summary": {
           "arguments": [
@@ -1741,7 +1748,7 @@
             "folds": "folds",
             "level": "level"
           },
-          "help": "Count, mean, deviation, quartiles and limits of the scores for each group of models."
+          "help": "Count, mean, deviation, quartiles and limits of the scores for each group of models. n counts the models of a line, and rmse.n the models, or the folds, that have this score."
         },
         "consensus": {
           "arguments": [
@@ -2082,11 +2089,12 @@
         "predict": {
           "arguments": [
             "data:Data",
-            "sample_ids:List=null"
+            "sample_ids:List=null",
+            "predictor:Text=null"
           ],
           "result": "Predictions",
           "function": "predict",
-          "help": "Predict new rows. A dataset with measured values gives the scores too."
+          "help": "Predict new rows. A dataset with measured values gives the scores too. predictor is refit, average, weighted_average or the name of a fold. The last three need keep_models=\"all\" in run."
         },
         "transform": {
           "arguments": [
@@ -2116,7 +2124,7 @@
           ],
           "result": "Value",
           "function": "retrain",
-          "help": "Train again. A full training gives Results, a transfer a Model."
+          "help": "Train again. mode is full, model or transfer, as in the function retrain. A transfer gives a Model, the others Results."
         },
         "calibrate": {
           "arguments": [
@@ -2148,10 +2156,11 @@
         },
         "export_model": {
           "arguments": [
-            "path:Path"
+            "path:Path",
+            "fold:Text=null"
           ],
           "result": "Path",
-          "help": "Write the fitted model alone, without the steps before it. The suffix gives the format of its library."
+          "help": "Write the fitted model alone, without the steps before it. The suffix gives the format of its library. fold names the model of one fold, which keep_models=\"all\" keeps."
         },
         "fitted_step": {
           "arguments": [
@@ -2164,7 +2173,7 @@
           "help": "The fitted object of a step, for an operator of this language."
         }
       },
-      "notes": "predict, transform, explain, retrain, calibrate, robustness, export and export_model need a refit. load_model gives a Model from a file: its scores are there when the file holds them."
+      "notes": "predict, transform, explain, retrain, calibrate, robustness, export and export_model need a refit, or a predictor among the folds for predict. load_model gives a Model from a file: its scores are there when the file holds them."
     },
     "Predictions": {
       "help": "Predicted and measured values of samples: from a run, from predict, or from another program.",
@@ -2295,7 +2304,7 @@
             "score": "metric",
             "metric": "metric, when it is yours"
           },
-          "help": "One score of these rows: rmse, or a function of yours."
+          "help": "One score of these rows: rmse, or a metric of yours, a function or an object with its name and its direction. An error that it raises reaches you."
         },
         "scores": {
           "arguments": [
@@ -2440,7 +2449,8 @@
         "save_predictions": {
           "arguments": [
             "predictions:Predictions",
-            "name:Text"
+            "name:Text",
+            "metadata:Record=null"
           ],
           "result": "None",
           "operation": "save_predictions",

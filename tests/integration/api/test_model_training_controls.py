@@ -41,11 +41,11 @@ def test_real_native_cv_and_refit_use_historical_parameter_precedence(tmp_path, 
     for train, val in KFold(3, shuffle=True, random_state=31).split(X):
         fitted = make_pipeline(StandardScaler(), Ridge(3.0)).fit(X[train], y[train])
         oof[val] = fitted.predict(X[val])
-    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((y - oof) ** 2)), abs=1e-10)
+    assert result.best.score() == pytest.approx(np.sqrt(np.mean((y - oof) ** 2)), abs=1e-10)
     expected = make_pipeline(StandardScaler(), Ridge(refit_alpha)).fit(X, y)
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("export/replay fit"))
     archive = result.export(tmp_path / "controlled.n4a")
-    np.testing.assert_array_equal(nirs4all.predict(archive, X).y_pred, expected.predict(X))
+    np.testing.assert_array_equal(nirs4all.predict(archive, X).predicted, expected.predict(X))
     result.close()
 
 
@@ -80,7 +80,7 @@ def test_nested_stacking_applies_each_branch_and_meta_control_in_native_scopes(t
         [{"model": Ridge(22), "train_params": {"alpha": 2}, "refit_params": {"alpha": 5}}],
     ]}, {"merge": "predictions"}, {"model": Ridge(33), "train_params": {"alpha": 3}, "refit_params": {"alpha": 7}}],
         (X, y), workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
-    assert np.isfinite(result.cv_best_score)
+    assert np.isfinite(result.best.score())
     assert fits.count(((24, 2), 3)) == 3  # Three outer fits of the final model, on inner out-of-fold values only.
     assert sorted(alpha for shape, alpha in fits if shape[0] == 36) == [4, 5, 7]
     assert {alpha for _, alpha in fits} == {1, 2, 3, 4, 5, 7}

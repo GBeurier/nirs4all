@@ -38,6 +38,39 @@ export function controller(functions) {
   return made;
 }
 
+const YOURS = 'yours#';
+
+/** The metrics that this program gave as functions or as objects, by the name that its recipes use. */
+export const yours = {};
+
+/** A metric as a recipe writes it. A function of the measured and the predicted values, an object
+ * with `score` and a class of such objects get a name. A name and an `operator` stay as they are. */
+export function metricStep(metric) {
+  if (!isFunction(metric) && !isFunction(metric?.score)) return metric;
+  let name = Object.keys(yours).find((one) => yours[one] === metric);
+  if (name === undefined) {
+    const own = isFunction(metric) ? metric.name : metric.constructor.name, word = /^(?!Object$)\w+$/.test(own) ? own : 'metric';
+    name = YOURS + word;
+    for (let more = 2; Object.hasOwn(yours, name); more++) name = `${YOURS}${word}_${more}`;
+    yours[name] = metric;
+  }
+  return { class: `javascript:${name}` };
+}
+
+/** Answer Core about the metric `found`. With one target it receives two lists of numbers, and with
+ * several ones two lists of rows. A class is its place in the classes of the run. */
+export function callMetric({ action, operator, params, rows }, found, predicted, measured, code = null) {
+  if (found === undefined) throw new Error(`The metric ${operator} was a function of another program: export it from a module, and write operator('./metrics.mjs#${operator.replace(YOURS, '')}')`);
+  if (action === 'describe') return [{ operator: isFunction(found) || isFunction(found?.score) ? { roles: [], library: null, code } : null }];
+  const shaped = (values, [count, width]) => (width === 1 ? values : Array.from({ length: count }, (_, row) => values.subarray(row * width, (row + 1) * width)));
+  const given = [shaped(measured, rows.y), shaped(predicted, rows.x), params];
+  const metric = found.prototype?.score ? new found(params) : found;
+  return after(isFunction(metric.score) ? metric.score(...given) : metric(...given), (value) => {
+    if (typeof value !== 'number') throw new TypeError(`The metric ${operator} gave ${typeof value}: it must give one number`);
+    return [{ result: Number.isFinite(value) ? value : null }];
+  });
+}
+
 const MARK = 'N4AHOST1';
 const TASKS = { regressor: 'regression', classifier: 'classification' };
 
@@ -201,6 +234,7 @@ function controllers(serializer = kept) {
 }
 
 const without_controller = ({ action }) => ['load', 'export', 'release'].includes(action);
+const of_metric = ({ task }) => task?.role === 'metric';
 
 // Node accepts local paths on both hosts, including absolute Windows drive paths.
 const isModuleFile = (name, path) => name.startsWith('.') || path.isAbsolute(name);
@@ -226,8 +260,9 @@ export async function page_controllers(names, operators = {}) {
   }
   return (fields, x, y, state) => {
     const call = JSON.parse(fields);
-    const made = without_controller(call) ? undefined : controllerOf(call.operator, loaded.get(call.operator));
-    const answer = isFunction(made?.then) ? made : act(call, made, x, y, state);
+    const found = loaded.get(call.operator);
+    const made = without_controller(call) || of_metric(call) ? undefined : controllerOf(call.operator, found);
+    const answer = of_metric(call) ? callMetric(call, found, x, y) : isFunction(made?.then) ? made : act(call, made, x, y, state);
     if (answer.then) {
       answer.catch(() => {});
       throw new TypeError(`${call.operator} must answer ${call.action} synchronously in a page`);
@@ -277,6 +312,11 @@ export async function serve() {
         return [{ result: /^\s*(?:<\?xml[^>]*>\s*)?<svg\b/i.test(picture) ? 'svg' : 'html' }, Buffer.from(picture)];
       return [{ result: picture.format }, Buffer.from(picture.content)];
     }
+    if (operator?.startsWith(YOURS)) {
+      const { ADDRESS, askCaller } = await import('./callers.js');
+      return process.env[ADDRESS] ? askCaller(process.env[ADDRESS], call, x, y) : callMetric(call);
+    }
+    if (of_metric(call)) return callMetric(call, await exported(operator, resolve), values(x), values(y), codeOf(operator));
     const made = without_controller(call) ? undefined : await controllerOf(operator, await exported(operator, resolve));
     return act(call, made, values(x), values(y), state, action === 'describe' ? codeOf(operator) : null);
   };

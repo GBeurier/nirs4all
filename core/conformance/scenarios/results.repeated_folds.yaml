@@ -1,0 +1,30 @@
+schema: nirs4all.test-scenario.v0
+id: results.repeated_folds
+title: "Folds that hold out each row twice: three ways to count them"
+families: [T05]
+origin:
+  kind: new
+  ref: "tools/derive_result_scenarios.py"
+route: calls
+data: data/native_dense_14x3.no_folds.json
+folds: data/native_dense_14x3.repeated_visits.folds.json
+operations: [run]
+recipe:
+  pipeline:
+    schema: dag-ml.pipeline-dsl.v1
+    dsl:
+      - model:
+          _or_:
+            - {class: "n4m:models.regularized.ridge", params: {alpha: 0.25, scale_x: false}}
+            - {class: "n4m:models.regularized.ridge", params: {alpha: 4.0, scale_x: false}}
+  steps:
+    - {from: results, chain: [{name: models}, {name: sort, args: {}}, {name: table, args: {columns: [cv.rmse, cv_mean.rmse, cv_average.rmse]}}], answer: ranked}
+    - {from: results, chain: [{name: models}, {name: top, args: {n: 1}}, {name: folds, args: {}}], answer: folds}
+    - {from: results, chain: [{name: best}, {name: predictions, args: {partition: [cv], predictor: average}}], answer: average}
+# `cv.rmse` is the mean over the repetitions of the score of all rows of each one. `cv_mean.rmse` is the
+# mean over the folds. `cv_average.rmse` is the score of the mean prediction of each row, which is lower.
+expect:
+  outcome: run
+  anchor: anchors/results.repeated_folds.json
+  atol: 1.0e-9
+  cross_host: {numeric_atol: 1.0e-9}

@@ -23,7 +23,7 @@ use crate::pipeline_uncertainty::{
 };
 use crate::pipeline_workflow::dsl_series::tables;
 use crate::pipeline_workflow::dsl_sources::with_training_bands;
-use crate::pipeline_workflow::{parent_of_plan, retrain};
+use crate::pipeline_workflow::retrain;
 use crate::run_folder::ModelPlace;
 
 const KINDS: &str =
@@ -616,7 +616,7 @@ pub(crate) fn model_robustness(
         Ok::<_, String>(rows)
     };
     let cohort = audit.calibration.as_ref().map(|cohort| &cohort.dataset);
-    let parent = parent_of_plan(opened.plan()).cloned();
+    let parent = opened.parent().cloned();
     let of_run = parent.as_ref();
     let rows = cohort
         .map(|dataset| predict(&mut opened, (1, dataset), "calibration"))

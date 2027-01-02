@@ -9,6 +9,7 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.filters import CompositeFilter, MetadataFilter
+from tests._core_reads import lines
 
 rng = np.random.default_rng(0)
 X = rng.normal(size=(50, 12))
@@ -30,7 +31,7 @@ def _score(step, tmp_path):
     dataset.add_samples(X, {"partition": "train"})
     dataset.add_targets(y)
     dataset.add_metadata(np.array([["a" if row % 7 else "b"] for row in range(50)], dtype=object), headers=["site"])
-    return nirs4all.run([step, KFold(3), PLSRegression(3)], dataset, workspace_path=tmp_path, verbose=0, random_state=1).cv_best_score
+    return nirs4all.run([step, KFold(3), PLSRegression(3)], dataset, workspace_path=tmp_path, verbose=0, random_state=1).best.score()
 
 
 @pytest.mark.parametrize("mode", ["any", "all"])
@@ -59,16 +60,16 @@ def test_a_rule_on_the_metadata_removes_its_rows_before_the_folds(composite):
             dataset.add_targets(y[rows])
             dataset.add_metadata(sites[rows, None].astype(object), headers=["site"])
         result = nirs4all.run([*steps, KFold(3), PLSRegression(3)], dataset, verbose=0, random_state=1, save_artifacts=False)
-        return result, [result.filter(partition=part, fold_id=fold)[0] for part, fold in (("val", "avg"), ("test", "final"))]
+        return result, [lines(result, partition=part, fold=fold)[0] for part, fold in (("cv", "folds"), ("test", "refit"))]
 
     rule = FILTERS["metadata"]()
     kept = np.flatnonzero(sites[:40] == "a")
     result, rows = run([{"exclude": CompositeFilter([rule, rule]) if composite else rule}], np.arange(40))
     _, expected = run([], kept)
-    assert [len(row["y_pred"]) for row in rows] == [len(kept), 10]
+    assert [len(row["predicted"]) for row in rows] == [len(kept), 10]
     for row, other in zip(rows, expected, strict=True):
-        np.testing.assert_allclose(row["y_pred"], other["y_pred"], rtol=1e-10)
-        np.testing.assert_array_equal(row["y_true"], other["y_true"])
+        np.testing.assert_allclose(row["predicted"], other["predicted"], rtol=1e-10)
+        np.testing.assert_array_equal(row["measured"], other["measured"])
     assert any("6 of 40 training rows take no part in the run" in text and "`exclude` removes by their metadata" in text for text in result.warnings)
 
 

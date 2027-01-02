@@ -9,6 +9,8 @@ from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
+from tests._core_reads import numbers
+
 
 @pytest.mark.parametrize("model", [
     StackingRegressor([("first", Ridge(1)), ("second", Ridge(2))], final_estimator=Ridge(0.2), cv=3),
@@ -30,7 +32,7 @@ def test_a_stacking_estimator_predicts_like_scikit_learn(model, monkeypatch, tmp
     expected = clone(model).fit(scaler.transform(X), y).predict(scaler.transform(fresh))
     for cls in (type(model), *(type(member) for _, member in model.estimators), StandardScaler):
         monkeypatch.setattr(cls, "fit", lambda *args, **kwargs: pytest.fail("a stored model was fitted"))
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, fresh).y_pred), expected, rtol=0, atol=1e-5)
+    np.testing.assert_allclose(numbers(nirs4all.predict(archive, fresh).predicted), expected, rtol=0, atol=1e-5)
 
 
 @pytest.mark.parametrize("model, message", [

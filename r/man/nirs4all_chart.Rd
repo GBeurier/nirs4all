@@ -2,11 +2,11 @@
 % Please edit documentation in R/workspace.R
 \name{nirs4all_chart}
 \alias{nirs4all_chart}
-\title{Draw a chart}
+\title{Draw a chart of a dataset, of a recipe or of an explanation}
 \usage{
 nirs4all_chart(
   name,
-  result = NULL,
+  explanation = NULL,
   dataset = NULL,
   file = NULL,
   pipeline = NULL,
@@ -16,12 +16,12 @@ nirs4all_chart(
 )
 }
 \arguments{
-\item{name}{The chart: \code{observed_predicted}, \code{residuals}, \code{top_models}, \code{confusion_matrix}, \code{score_heatmap}, \code{score_distribution}, \code{candlestick},
-\code{branch_summary}, \code{pipeline_diagram}, \code{spectra}, \code{spectral_distribution}, \code{folds}, \code{targets} or \code{exclusion_chart}; or the description of a chart.}
+\item{name}{The chart: \code{spectra}, \code{spectral_distribution}, \code{folds}, \code{targets} or \code{pipeline_diagram} of a dataset; \code{spectral}, \code{beeswarm} or
+\code{waterfall} of an explanation; those of \code{\link[=nirs4all_compare_preprocessings]{nirs4all_compare_preprocessings()}}. Or the description of a chart.}
 
-\item{result}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, an experiment or \code{\link[=nirs4all_compare_preprocessings]{nirs4all_compare_preprocessings()}}.}
+\item{explanation}{The result of \code{\link[=nirs4all_explain]{nirs4all_explain()}} or of \code{\link[=nirs4all_compare_preprocessings]{nirs4all_compare_preprocessings()}}.}
 
-\item{dataset}{A dataset, for a chart of the data; or the name of the one to show.}
+\item{dataset}{A dataset.}
 
 \item{file}{The picture to write: \code{.png}, \code{.svg} or another format of Core.}
 
@@ -29,8 +29,7 @@ nirs4all_chart(
 
 \item{random_state}{The random state of that run.}
 
-\item{...}{Join scans with \code{by_repetition}, \code{repetition_method} and \code{repetition_exclude_outliers} as in
-\code{\link[=nirs4all_results]{nirs4all_results()}}. In a heatmap, \code{aggregate} combines scores in each cell.}
+\item{...}{The options of the chart.}
 
 \item{renderer}{A host operator name or a function of one description returning a ggplot or a list with \code{format} and \code{content}.}
 }
@@ -38,13 +37,14 @@ nirs4all_chart(
 The path of the picture, or without \code{file} the description of the chart: its numbers, for your own drawing.
 }
 \description{
-Core computes and draws the charts of all languages.
+Core computes and draws the charts of all languages. The charts of results are their method \code{chart}, see \link{nirs4all_models}.
 }
 \examples{
 \dontrun{
 X <- matrix(rnorm(300), 30)
-y <- X[, 1] - X[, 2]
-result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y))
-nirs4all_chart("observed_predicted", result, file = tempfile(fileext = ".png"))
+data <- nirs4all_dataset(X, X[, 1] - X[, 2])
+nirs4all_chart("spectra", dataset = data, file = tempfile(fileext = ".png"))
+result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), data)
+result$best$chart("measured_predicted", tempfile(fileext = ".png"))
 }
 }

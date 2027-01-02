@@ -12,6 +12,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import KBinsDiscretizer
 
 import nirs4all
+from tests._core_reads import lines, numbers
 
 pytestmark = [pytest.mark.sklearn, pytest.mark.filterwarnings("ignore::UserWarning")]
 
@@ -46,14 +47,14 @@ def test_stored_classes_and_probabilities_match_a_direct_fit(tmp_path: Path, cas
         [{"y_processing": discretizer()}, LogisticRegression()], data, workspace_path=workspace,
         save_artifacts=save_artifacts, save_charts=False, verbose=0,
     ) as result:
-        row, = result.predictions.filter_predictions(partition="test", fold_id="final")
-        np.testing.assert_array_equal(np.ravel(row["y_true"]), classes[test])
-        np.testing.assert_array_equal(np.ravel(row["y_pred"]), reference.predict(X[test]))
-        np.testing.assert_allclose(row["y_proba"], probabilities, atol=1e-5)
-        assert [float(name) for name in row["class_names"]] == reference.classes_.tolist()
+        row, = lines(result, partition="test", fold="refit")
+        np.testing.assert_array_equal(np.ravel(row["measured"]), classes[test])
+        np.testing.assert_array_equal(np.ravel(row["predicted"]), reference.predict(X[test]))
+        np.testing.assert_allclose(row["probabilities"], probabilities, atol=1e-5)
+        assert [float(name) for name in row["model"].predictions("test").classes] == reference.classes_.tolist()
         if save_artifacts:
             archive = result.export(tmp_path / "model.n4a")
-            np.testing.assert_array_equal(np.ravel(nirs4all.predict(archive, X[test]).y_pred), reference.predict(X[test]))
+            np.testing.assert_array_equal(numbers(nirs4all.predict(archive, X[test]).predicted), reference.predict(X[test]))
 
 
 @pytest.mark.parametrize("save_artifacts", [True, False])
@@ -67,12 +68,12 @@ def test_declared_edges_apply_to_the_measured_values(tmp_path: Path, integers: b
         [{"y_processing": roles.RangeDiscretizer(edges=edges)}, KFold(3), LogisticRegression()], data,
         workspace_path=tmp_path / "workspace", refit=save_artifacts, save_artifacts=save_artifacts, save_charts=False, verbose=0,
     ) as result:
-        rows = result.predictions.filter_predictions(partition="val")
+        rows = lines(result, partition="cv")
         for fold, (train, validation) in enumerate(KFold(3).split(X[:48])):
-            row, = [row for row in rows if str(row["fold_id"]) == f"fold{fold}"]
+            row, = [row for row in rows if str(row["fold"]) == f"fold{fold}"]
             reference = LogisticRegression().fit(X[train], classes[train])
-            np.testing.assert_array_equal(np.ravel(row["y_true"]), classes[validation])
-            np.testing.assert_array_equal(np.ravel(row["y_pred"]), reference.predict(X[validation]))
+            np.testing.assert_array_equal(np.ravel(row["measured"]), classes[validation])
+            np.testing.assert_array_equal(np.ravel(row["predicted"]), reference.predict(X[validation]))
 
 
 def test_a_run_with_folds_stores_the_final_model_of_the_learned_bins(tmp_path: Path) -> None:
@@ -87,4 +88,4 @@ def test_a_run_with_folds_stores_the_final_model_of_the_learned_bins(tmp_path: P
         archive = result.export(tmp_path / "model.n4a")
     classes = np.ravel(discretizer().fit_transform(Y[:48, None]))
     reference = RandomForestClassifier(n_estimators=5, random_state=0).fit(X[:48], classes)
-    np.testing.assert_array_equal(np.ravel(nirs4all.predict(archive, X[48:]).y_pred), reference.predict(X[48:]))
+    np.testing.assert_array_equal(numbers(nirs4all.predict(archive, X[48:]).predicted), reference.predict(X[48:]))

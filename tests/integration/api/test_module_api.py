@@ -19,6 +19,7 @@ from sklearn.model_selection import KFold, ShuffleSplit, cross_val_predict
 from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
+from tests._core_reads import lines
 
 
 class TestRunFunction:
@@ -41,22 +42,19 @@ class TestRunFunction:
         )
 
         # Verify result type
-        assert isinstance(result, nirs4all.RunResult)
+        assert isinstance(result, nirs4all.Results)
 
         # Verify predictions are available
-        assert result.num_predictions > 0
+        assert len(result.models) > 0
 
         # Verify convenience accessors work
         assert result.best is not None
-        assert not np.isnan(result.best_score)
+        assert not np.isnan(result.best.score(partition="test"))
 
     def test_metric_shortcuts_describe_selected_model_regression(self, sample_regression_data_path):
-        """best_score / best_rmse / best_r2 all describe the SAME selected (refit) model.
+        """Each test score of the best model is the one of its refit, and not of a fold.
 
-        Locks the cross-validation invariant: ``best_rmse`` equals the selected model's test RMSE
-        (== ``best_score`` for an rmse-selected single model) and ``best_r2`` is THAT model's test
-        R² — not a per-metric-reranked CV fold's. Uses ShuffleSplit so the highest-val-R² fold model
-        differs from the rmse-selected refit (the case that exposed the old ``best_r2`` rerank bug).
+        Uses ShuffleSplit so the fold model with the highest validation R² differs from the refit.
         """
         from n4m import roles
         from sklearn.cross_decomposition import PLSRegression
@@ -72,25 +70,15 @@ class TestRunFunction:
         result = nirs4all.run(pipeline=pipeline, dataset=sample_regression_data_path, verbose=0, save_artifacts=False)
 
         best = result.best
-        assert best, "expected a selected model"
-        selected_rmse = best.get("scores", {}).get("test", {}).get("rmse")
-        selected_r2 = best.get("scores", {}).get("test", {}).get("r2")
-        assert selected_rmse is not None and selected_r2 is not None
+        final = best.predictions("test", "refit")
+        squares = np.mean((final.measured - final.predicted) ** 2)
 
-        # rmse-selected single model: best_score == best_rmse == the selected model's test rmse.
-        assert result.best_rmse == pytest.approx(result.best_score, abs=1e-9)
-        assert result.best_rmse == pytest.approx(selected_rmse, abs=1e-9)
-        # best_r2 is the SELECTED model's r2 (not a different fold's reranked-by-r2 value).
-        assert result.best_r2 == pytest.approx(selected_r2, abs=1e-9)
+        assert best.score("test.rmse") == pytest.approx(best.score(partition="test"), abs=1e-9)
+        assert best.score("test.rmse") == pytest.approx(np.sqrt(squares), abs=1e-9)
+        assert best.score("test.r2") == pytest.approx(1 - squares / np.var(final.measured), abs=1e-9)
 
     def test_metric_shortcuts_describe_selected_model_classification(self, sample_classification_data_path):
-        """best_score and best_accuracy describe the SAME selected model.
-
-        The classification selection metric (``balanced_accuracy`` on the legacy engine, ``accuracy``
-        on dag-ml) is the model's own ``metric``; ``best_score`` is that metric's value on the
-        selected model, and ``best_accuracy`` must be THAT model's plain accuracy — not a different
-        CV fold reranked by plain accuracy (the old ``best_accuracy`` bug). Asserted engine-agnostic.
-        """
+        """The score without a name is the balanced accuracy, and the accuracy is the one of the same model."""
         from n4m import roles
         from sklearn.ensemble import RandomForestClassifier
         from sklearn.model_selection import StratifiedKFold
@@ -104,16 +92,10 @@ class TestRunFunction:
         result = nirs4all.run(pipeline=pipeline, dataset=sample_classification_data_path, verbose=0, save_artifacts=False)
 
         best = result.best
-        assert best, "expected a selected model"
-        selected_test = best.get("scores", {}).get("test", {})
-        selected_accuracy = selected_test.get("accuracy")
-        assert selected_accuracy is not None
-        # best_score is the selection metric's value on the selected model (engine-defined metric).
-        selection_metric_value = selected_test.get(best.get("metric", ""))
-        assert selection_metric_value is not None
-        assert result.best_score == pytest.approx(selection_metric_value, abs=1e-9)
-        # best_accuracy is the SELECTED model's plain accuracy, not a reranked fold's.
-        assert result.best_accuracy == pytest.approx(selected_accuracy, abs=1e-9)
+        final = best.predictions("test", "refit")
+        right = final.measured == final.predicted
+        assert best.score(partition="test") == pytest.approx(np.mean([right[final.measured == name].mean() for name in np.unique(final.measured)]), abs=1e-9)
+        assert best.score("test.accuracy") == pytest.approx(np.mean(right), abs=1e-9)
 
     def test_run_with_random_state(self, sample_regression_data_path):
         """Test run() with random_state for reproducibility."""
@@ -141,7 +123,7 @@ class TestRunFunction:
         )
 
         # With same random state, results should be similar
-        assert abs(result1.best_score - result2.best_score) < 0.01
+        assert abs(result1.best.score(partition="test") - result2.best.score(partition="test")) < 0.01
 
 class TestSessionContextManager:
     """Tests for nirs4all.session() context manager."""
@@ -154,9 +136,9 @@ class TestSessionContextManager:
             results = [nirs4all.run([KFold(3), PLSRegression(n_components=count)], (x, y), session=s) for count in (1, 3)]
         for result, count in zip(results, (1, 3), strict=True):
             expected = cross_val_predict(PLSRegression(n_components=count), x, y, cv=KFold(3))
-            assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((expected - y) ** 2)), rel=1e-9)
-            assert result.random_state["seed"] == 5
-            assert not result.filter(fold_id="final")
+            assert result.best.score() == pytest.approx(np.sqrt(np.mean((expected - y) ** 2)), rel=1e-9)
+            assert result.random_state == 5
+            assert not lines(result, fold="refit")
 
     def test_an_option_of_a_run_wins_over_that_of_the_session(self, tmp_path):
         x = np.random.default_rng(3).normal(size=(24, 4))
@@ -164,10 +146,10 @@ class TestSessionContextManager:
         with nirs4all.session([MinMaxScaler(), PLSRegression(n_components=2)], "shared", **shared) as s:
             of_session, own = s.run((x, x[:, 0])), s.run((x, x[:, 0]), refit=True, random_state=6, workspace_path=tmp_path / "own")
         for result, seed, refitted, folder in ((of_session, 5, False, "session"), (own, 6, True, "own")):
-            assert result.random_state["seed"] == seed
-            assert bool(result.filter(fold_id="final")) == refitted
+            assert result.random_state == seed
+            assert bool(lines(result, fold="refit")) == refitted
             with nirs4all.open_workspace(tmp_path / folder) as workspace:
-                assert [run["run_id"] for run in workspace.find_runs()] == [result.run_id]
+                assert list(workspace.results().runs["run"]) == [result.best.run]
 
     def test_a_session_says_what_is_missing(self):
         with nirs4all.session(verbose=0) as empty, nirs4all.session([PLSRegression(n_components=2)]) as untrained:
@@ -193,9 +175,9 @@ class TestSessionContextManager:
         result = nirs4all.run([PLSRegression(n_components=2)], (x, x[:, 0]), verbose=0, save_charts=False, workspace_path=tmp_path / "runs")
         path = result.export(tmp_path / "model.n4a")
         with nirs4all.load_session(path) as s:
-            expected = s.predict(x).values
+            expected = s.predict(x).predicted
             path.write_bytes(b"replaced")
-            np.testing.assert_array_equal(s.predict(x).values, expected)
+            np.testing.assert_array_equal(s.predict(x).predicted, expected)
         with pytest.raises(ValueError):
             nirs4all.load_session(path)
 
@@ -209,11 +191,11 @@ class TestSessionContextManager:
         s = nirs4all.Session([PLSRegression(n_components=2)], verbose=0, save_charts=False, save_artifacts=False)
         assert not s.is_trained
         s.run((x, x[:, 0]))
-        expected = s.predict(x).values
+        expected = s.predict(x).predicted
         with pytest.raises(ValueError, match="n_components"):
             s.run((x[:, :1], x[:, 0]))
         assert s.is_trained
-        np.testing.assert_array_equal(s.predict(x).values, expected)
+        np.testing.assert_array_equal(s.predict(x).predicted, expected)
 
     def test_a_plain_dataset_gives_no_warning(self):
         x = np.random.default_rng(3).normal(size=(24, 4))
@@ -250,8 +232,8 @@ class TestSessionContextManager:
 class TestResultClasses:
     """Tests for result classes."""
 
-    def test_run_result_summary(self, sample_regression_data_path):
-        """Test RunResult.summary() method."""
+    def test_the_text_of_results(self, sample_regression_data_path):
+        """`text()` says what the run gave, and the object prints it."""
 
         pipeline = [
             MinMaxScaler(),
@@ -266,45 +248,14 @@ class TestResultClasses:
             save_artifacts=False,
         )
 
-        summary = result.summary()
-        assert isinstance(summary, str)
-        assert "RunResult" in summary
+        for shown in (result, result.models, result.best, result.best.predictions("cv")):
+            assert repr(shown) == str(shown) == shown.text() != ""
+        assert result.best.name in result.text()
 
-    def test_run_result_str_repr(self, sample_regression_data_path):
-        """Test RunResult string representations."""
-
-        pipeline = [
-            MinMaxScaler(),
-            ShuffleSplit(n_splits=2, test_size=0.3),
-            {"model": PLSRegression(n_components=5)}
-        ]
-
-        result = nirs4all.run(
-            pipeline=pipeline,
-            dataset=sample_regression_data_path,
-            verbose=0,
-            save_artifacts=False,
-        )
-
-        # __repr__ should work
-        repr_str = repr(result)
-        assert "RunResult" in repr_str
-
-        # __str__ should work (calls summary)
-        str_str = str(result)
-        assert len(str_str) > 0
-
-
-    def test_predict_result_to_list(self):
-        """Test PredictResult.to_list()."""
-        from nirs4all import PredictResult
-
-        y_pred = np.array([1.0, 2.0, 3.0])
-        result = PredictResult(y_pred=y_pred)
-
-        as_list = result.to_list()
-        assert isinstance(as_list, list)
-        assert as_list == [1.0, 2.0, 3.0]
+    def test_predictions_of_another_program(self):
+        predictions = nirs4all.predictions([1.0, 2.0, 3.0], ["a", "b", "c"])
+        assert predictions.predicted.tolist() == [1.0, 2.0, 3.0]
+        assert predictions.sample_ids.tolist() == ["a", "b", "c"]
 
 
 class TestPackageExports:

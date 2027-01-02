@@ -12,7 +12,6 @@ import os
 import re
 import warnings
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -21,8 +20,8 @@ import numpy as np
 import pandas as pd
 from nirs4all_core._dataset import dataset as io_dataset
 from nirs4all_core._native import UnsupportedRecipe
-from nirs4all_core._native_pipeline import NativePipeline, run_pipelines
-from nirs4all_core._run_result import RunResult
+from nirs4all_core._native_pipeline import run_pipelines
+from nirs4all_core._results import Results
 from nirs4all_io import DataProvider, Dataset, MultimodalDataset, class_labels, dataset_item
 from nirs4all_io.multimodal import RaggedSeriesSource
 from sklearn.base import clone
@@ -33,7 +32,6 @@ from nirs4all.core.logging import get_logger
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import Rows, SpectroDataset
 from nirs4all.data.inputs import CatalogDataset, rows_of
-from nirs4all.hosts import PythonHost
 
 logger = get_logger(__name__)
 
@@ -55,14 +53,14 @@ def run_on_core(
     charts: bool = True,
     visible: bool = False,
     workspace: Path | None = None,
-) -> RunResult | list[NativePipeline]:
+) -> Results:
     """Run each recipe on each dataset, and save the runs in `workspace` when one is given.
 
     Args:
         pipelines: The recipes.
         datasets: The datasets.
-        options: The other options of `nirs4all.run`: `tuning`, `selection`, and `results_path`, a folder that gets one
-            folder with the scores, the predictions and the model of each run.
+        options: The other options of `nirs4all.run`: `tuning`, `selection`, `keep_predictions`, `keep_models`, and `results_path`, a
+            folder that gets the results and the models.
         name: The name of the recipes.
         prediction_names: Names of the outputs of a model that no target scores.
         random_state: The seed of the runs.
@@ -74,9 +72,13 @@ def run_on_core(
     Raises:
         UnsupportedRecipe: Core does not run this request yet.
     """
+    from ._sdk import PythonSdk
+
+    sdk = PythonSdk()
     options = dict(options or {})
     tuning, results_path = options.pop("tuning", None), options.pop("results_path", None)
-    beside = {"prediction_names": prediction_names, "name": name, "random_state": random_state, "refit": refit, "selection": options.pop("selection", None)}
+    beside = {"prediction_names": prediction_names, "name": name, "random_state": random_state, "refit": refit, "selection": options.pop("selection", None),
+              "keep_predictions": options.pop("keep_predictions", None), "keep_models": options.pop("keep_models", None)}
     test = options.pop("test_data", None)
     computing = {key: options.pop(key, None) for key in ("n_jobs", "checkpoint", "progress")}
     computing["source_id"] = options.pop("source_id", None) or ""
@@ -103,59 +105,34 @@ def run_on_core(
     if search is not None:
         beside.update(search.rows_beside())
     try:
-        runs = run_pipelines(records, pipelines, options=beside, host=PythonHost(), methods_library_path=methods_library(), workspace=workspace, results_path=results_path, trials=None if search is None else search.follow, **computing)
+        result, call = run_pipelines(records, pipelines, sdk=sdk, options=beside, workspace=workspace, results_path=results_path, trials=None if search is None else search.follow, **computing)
     except ValueError as error:
         if "could not convert string to float" in str(error) and (words := _words([data.multimodal if isinstance(data, Dataset) else data for data in datasets])):
             raise ValueError(f"{error}\n{words}") from error
         if "columns using strings is only supported" in str(error):
             raise ValueError(f"{error}\nOnly a first step can name its columns, and every dataset needs the same columns: use their positions here.") from error
         raise
-    if all("blocks" in run._record for run in runs):
-        for run in runs:
-            for warning in run._record["warnings"]:
-                warnings.warn(warning, UserWarning, stacklevel=3)
-            for notice in run._record["notices"]:
-                logger.info(notice)
-            _draw_all(run, workspace if charts else None, visible)
-        return runs
-    result = RunResult(runs)
-    for warning in result.warnings:
+    for warning in [*result.warnings, *call.warnings]:
         warnings.warn(warning, UserWarning, stacklevel=3)
     for notice in result.notices:
         logger.info(notice)
-    result.artifacts_path = workspace
-    row: Mapping[str, Any] = {}
-    with suppress(ValueError):  # Recipes with other metrics or classes have no common best one: a notice says it.
-        row = result.cv_best
-    if row.get("rank_score") is not None:
-        logger.info(f"The best model in validation is {row['model_name']}: {row['rank_metric']} = {row['rank_score']:.4g}")
-    for run in runs:
-        _draw_all(run, workspace if charts else None, visible)
+    for run in call.charts:
+        folder = workspace / "charts" / run["run"].replace(":", "-") if charts and workspace is not None else None
+        for number, step in enumerate(run["charts"], start=1):
+            try:
+                _draw(number, step, folder, visible, sdk.hosts)
+            except Exception as error:  # The run is complete without this picture.
+                warnings.warn(f"The chart `{step['keyword']}` (number {number}) is not drawn: {error}", UserWarning, stacklevel=3)
     return result
 
 
-def _draw_all(run: NativePipeline, pictures: Path | None, visible: bool) -> None:
-    """Draw the chart steps of a recipe."""
-    for number, step in enumerate(run._record.get("charts", []), start=1):
-        try:
-            _draw(run, number, step, pictures, visible)
-        except Exception as error:  # The run is complete without this picture.
-            warnings.warn(f"The chart `{step['keyword']}` (number {number}) is not drawn: {error}", UserWarning, stacklevel=4)
-
-
-def _folder(run: NativePipeline) -> str:
-    """The identifier of a run as the name of a folder."""
-    record = run._record
-    return str(record["run_id"] if "blocks" in record else record["results"]["manifest"]["run_id"]).replace(":", "-")
-
-
-def _draw(run: NativePipeline, number: int, step: Mapping[str, Any], pictures: Path | None, visible: bool) -> None:
-    """Draw one chart step of a recipe in `charts/<run>/` of this folder, and in a window when it is visible."""
+def _draw(number: int, step: Mapping[str, Any], folder: Path | None, visible: bool, hosts: list[Any]) -> None:
+    """Draw one chart step of a recipe in this folder, and in a window when it is visible."""
     from nirs4all.visualization.core_charts import Chart
     from nirs4all.visualization.display import keep_or_close_figures
 
     keyword, description = step["keyword"], step["description"]
-    file = None if pictures is None else pictures / "charts" / _folder(run) / f"{number:02d}_{keyword}.png"
+    file = None if folder is None else folder / f"{number:02d}_{keyword}.png"
     if file is not None:
         file.parent.mkdir(parents=True, exist_ok=True)
     if "renderer" not in description and (visible or "3d" in keyword):
@@ -167,7 +144,7 @@ def _draw(run: NativePipeline, number: int, step: Mapping[str, Any], pictures: P
 
     from nirs4all_core._charts import draw_chart
 
-    kind, content = draw_chart(description, None, host=run._hosts)
+    kind, content = draw_chart(description, None, host=hosts)
     if file is not None:
         file = file.with_suffix(f".{kind}")
         file.write_bytes(content)

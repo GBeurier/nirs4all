@@ -83,6 +83,7 @@ impl GroupRows {
             Ok(SplitFoldIndices {
                 train: rows(fold.train)?,
                 validation: rows(fold.validation)?,
+                repetition: fold.repetition,
             })
         };
         folds.into_iter().map(fold).collect()
@@ -147,10 +148,15 @@ mod tests {
         let median = GroupRows::of(&rows, &codes, false, values);
         assert_eq!(median.rows.x.values, [3., 30., 4., 40., 4., 40.]);
         assert_eq!(target(&median), [0., 1., 4.]);
-        let fold = |train, validation| SplitFoldIndices { train, validation };
+        let fold = |train, validation| SplitFoldIndices {
+            train,
+            validation,
+            repetition: 1,
+        };
         let folds = groups.folds(vec![fold(vec![0, 2], vec![1])]).unwrap();
         assert_eq!(folds[0].train, [0, 2, 5, 3]);
         assert_eq!(folds[0].validation, [1, 4]);
+        assert_eq!(folds[0].repetition, 1);
         assert!(groups.folds(vec![fold(vec![0], vec![3])]).is_err());
     }
 }

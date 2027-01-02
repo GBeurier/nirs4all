@@ -29,10 +29,10 @@ expect:
   outcome: run
   anchor: anchors/native.tune.heldout.json
   search: {atol: 2.0e-10}
-  selection: {metric: r2, objective: maximize, scope: oof, atol: 2.0e-10}
+  selection: {score: cv.r2, atol: 2.0e-10}
   oof: {atol: 2.0e-10}
   fit_scope: {folds: interleaved, count: 2}
   replay: {atol: 2.0e-10}
   cross_host:
-    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    fields: [recipe_id, dataset_id, folds_id]
     numeric_atol: 0.0

@@ -2,12 +2,12 @@
 //
 //   node run_scenarios.mjs <output-dir> <id>...
 //
-// Reads each <output-dir>/<id>/plan.json and writes the observation next to it. The JSON of Core goes into the
-// observation unchanged, and a complete recipe is the exact JSON text of the plan. Nothing is judged here:
+// Reads each <output-dir>/<id>/plan.json and writes the observation next to it, in the forms of
+// core/conformance/README.md. A complete recipe is the exact JSON text of the plan. Nothing is judged here:
 // the verifier of the pack does that. Start it with run.sh. NODE_CLIENT is the folder whose node_modules
 // holds nirs4all and @nirs4all/methods. The program of Core and the library of Methods come from their
 // usual environment variables; the route `browser` uses neither.
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -27,7 +27,7 @@ const encode = (value) => JSON.stringify(value, (_, v) => (typeof v === 'bigint'
 const read = (path) => readFileSync(path, 'utf8');
 const json = (path) => JSON.parse(read(path));
 const owner = (answer) => exact(n4a.native_json(answer));
-const library = () => ({ methods_library: process.env.N4M_LIBRARY_PATH });
+const quiet = { save_artifacts: false, save_charts: false };
 
 // A configuration and its neighbours reach a page as the files selected by the user.
 function fromFiles(path, options) {
@@ -37,29 +37,61 @@ function fromFiles(path, options) {
   return n4a.dataset(basename(path), null, { ...options, files });
 }
 
-/** A file that another host wrote: each operation answers or refuses. */
-async function savedFile(plan) {
-  const fit = {};
-  for (const name of plan.operations) {
+// The forms of an answer.
+
+const columnsOf = ({ columns }) => Object.fromEntries(Object.entries(columns).map(([name, cells]) => [name, Array.from(cells)]));
+const predictionsOf = async (predictions) => ({ table: columnsOf(await predictions.table()), classes: await predictions.classes ?? null });
+
+/** The answers of results, each one from one public call. A call that refuses gives null. */
+async function resultsOf(results, columns) {
+  if (results.transformed) return { transformed: results.transformed, warnings: results.warnings };
+  const { models } = results, scans = models.score_on({ unit: 'scan' });
+  const facts = async () => {
+    const found = [];
+    for await (const { id, steps, params, classes, targets } of models) found.push({ id, steps, params, classes, targets: targets.map(({ name }) => name) });
+    return found;
+  };
+  const answers = {
+    runs: () => results.runs, models: () => models.table({ columns }), ranking: () => models.sort().table({ columns: ['id', 'rank'] }), facts,
+    scores: () => models.scores({ each: ['target', 'fold'] }), folds: () => models.folds(),
+    predictions: () => scans.predictions({ partition: ['cv', 'validation', 'test', 'train'] }).table(),
+    average: () => scans.predictions({ partition: ['cv', 'validation'], predictor: 'average' }).table(),
+    fold_samples: () => results.fold_samples, searches: () => results.searches, failures: () => results.failures,
+    provenance: () => models.provenance(), warnings: async () => results.warnings,
+  };
+  const found = Object.entries(answers).map(async ([name, answer]) => {
     try {
-      fit[name] = { status: 'ok', value: await savedOperation(name, plan) };
-    } catch (error) {
-      fit[name] = { status: 'refused', message: String(error?.message ?? error) };
-    }
-  }
-  return { fit };
+      const value = await answer();
+      return [name, value instanceof n4a.Table ? columnsOf(value) : value];
+    } catch { return [name, null]; }
+  });
+  return Object.fromEntries(await Promise.all(found));
 }
 
-async function savedOperation(name, { kind, file, query }) {
-  if (name === 'open') {
-    if (kind === 'host') return owner(await n4a.inspect_n4a(file));
-    if (kind === 'experiment') return owner(await n4a.open_experiment(file));
-    if (kind === 'workspace') return stored(file);
+/** The model of a file that `export` wrote: a page has its bytes. */
+const placeOf = (work, name) => (host === 'node' ? join(work, `${host}.${name}`) : undefined);
+const reloaded = async (source, work, name = 'n4a') => n4a.load_model(await source.export(placeOf(work, name)));
+
+/** The rows of a file: numbers with names, or the record of a dataset. */
+function queryOf(path) {
+  const { x: X, sample_ids, metadata } = json(path);
+  return X ? { X, sample_ids, metadata } : read(path);
+}
+
+/** A file that another host wrote: each operation answers or refuses. */
+async function savedFile({ kind, file, query, operations, columns }) {
+  const calls = {
+    open: async () => {
+      if (kind === 'host') return owner(await n4a.inspect_n4a(file));
+      return kind === 'workspace' ? stored(file, columns) : resultsOf(await n4a.open_results(file), columns);
+    },
+    predict: async () => predictionsOf(await n4a.predict(await n4a.load_model(file), queryOf(query))),
+  };
+  const fit = {};
+  for (const name of operations) {
+    try { fit[name] = { status: 'ok', value: await calls[name]() }; } catch (error) { fit[name] = { status: 'refused', message: String(error?.message ?? error) }; }
   }
-  const model = await n4a.load_model(file);
-  if (name === 'open') return owner(model);
-  const { x, sample_ids } = json(query);
-  return { prediction: owner(await n4a.predict(model, x ? { X: x, sample_ids } : read(query))) };
+  return { fit };
 }
 
 /** The rows of a document `{ x, y, sample_ids }`, with the partition of each one. */
@@ -68,7 +100,8 @@ function rowsOf(path) {
   return { X, y, sample_ids, metadata, aggregate, partition: trained === undefined ? undefined : sample_ids.map((_, row) => (row < trained ? 'train' : 'test')) };
 }
 
-const block = ({ sample_ids, y_pred }) => ({ sample_ids, values: y_pred });
+/** A page keeps nothing on a disk, and has no option for it. */
+const quietly = () => (host === 'node' ? quiet : {});
 
 /** A recipe of the user: `{ pipeline: [...], run: options, retrain: options }`, where a list of options is for
  * several retrains in a row; or one model on declared folds. */
@@ -87,28 +120,67 @@ async function userRun(plan, recipe, work) {
     const selected = await n4a.rows(data, { [column]: value });
     if (JSON.stringify(selected.sample) !== JSON.stringify(samples)) throw new Error('Different sample ids');
   }
-  const made = await n4a.run(steps, data, { ...host === 'node' && { save_artifacts: false }, ...recipe.run });
-  const { cv } = await n4a.results(made, 'best');
-  const found = await n4a.results(made, 'query', { filters: { partition: 'val', variant_id: cv.variant_id, model_name: cv.model_name } });
-  const of = (name) => found.find(({ fold_id: fold }) => fold === name), average = of('avg');
-  const fit = { folds: folds.map(({ fold_id }) => ({ fold_id, ...block(of(fold_id)) })), average: block(average), rmse: average.val_score };
-  if (!plan.operations.includes('predict')) return { fit };
-  let file = await n4a.export(made, join(work, `${host}.n4a`));
-  for (const [turn, options] of [recipe.retrain ?? []].flat().entries())
-    file = await n4a.export(await n4a.retrain(file, rowsOf(plan.retrain_data), options), join(work, `${host}.retrained.${turn}.n4a`));
-  const { x, sample_ids: sample_ids } = json(plan.query);
-  return { fit, replay: block(await n4a.predict(file, x, { sample_ids })) };
+  const made = await n4a.run(steps, data, { ...quietly(), ...recipe.run });
+  const answer = { fit: await resultsOf(made, plan.columns) }, does = (name) => plan.operations.includes(name);
+  let model = does('export') ? await reloaded(made, work) : made;
+  if (does('retrain')) {
+    for (const [turn, options] of [recipe.retrain ?? []].flat().entries()) {
+      const again = await n4a.retrain(model, rowsOf(plan.retrain_data), options);
+      answer.retrain = await resultsOf(again, plan.columns);
+      model = await reloaded(again, work, `retrained.${turn}.n4a`);
+    }
+  }
+  if (does('predict')) answer.replay = await predictionsOf(await model.predict(queryOf(plan.query)));
+  return answer;
+}
+
+/** Call a function or a method with named arguments. Those of its signature go in their places, and the others in the
+ * last record. */
+function called(target, name, { options, ...given }) {
+  const [, signature] = target[name].toString().match(/\(([^)]*)\)/);
+  const places = signature.replace(/(\.\.\.|\{).*$/s, '').split(',').map((word) => word.replace(/=.*/s, '').trim()).filter((word) => word && word !== 'options');
+  const rest = Object.fromEntries(Object.entries({ ...given, ...options }).filter(([word]) => !places.includes(word)));
+  return target[name](...places.map((word) => given[word]), ...Object.keys(rest).length ? [rest] : []);
+}
+
+/** Calls of functions, and of members of the objects that they give. */
+async function calls(plan, recipe, work) {
+  const data = await n4a.dataset(read(plan.data), undefined, { folds: plan.folds && json(plan.folds).folds }), { steps, datasets, run } = plan.recipe;
+  const kept = { results: await n4a.run(recipe.pipeline, datasets ? Array(datasets).fill(data) : data, { ...quietly(), ...run }) };
+  const files = {}, fit = {}; // The bytes of each file that a page made.
+  const argument = (value) => {
+    if (Array.isArray(value)) return value.map(argument);
+    if (value === null || typeof value !== 'object') return value;
+    if (value.kept) return kept[value.kept];
+    if (value.file) return host === 'node' ? join(work, `${host}.${value.file}`) : files[value.file];
+    if (value.input) return queryOf(plan[value.input]);
+    return Object.fromEntries(Object.entries(value).map(([name, one]) => [name, argument(one)]));
+  };
+  const follow = async (target, name, args) => {
+    const made = await called(target, name, argument(args));
+    if (args.path?.file && made instanceof Uint8Array) files[args.path.file] = made;
+    return made;
+  };
+  const answerOf = async (step) => {
+    if (step.call) return follow(n4a, step.call, step.args);
+    let value = kept[step.from];
+    for (const { name, args } of step.chain) value = args ? await follow(value, name, args) : await value[name];
+    return value;
+  };
+  for (const step of plan.recipe.steps) {
+    const value = step.refusal ? await answerOf(step).then(() => 'accepted', (error) => error.message) : await answerOf(step);
+    if (step.keep) kept[step.keep] = value;
+    if (!step.answer) continue;
+    fit[step.answer] = value instanceof n4a.Predictions ? await predictionsOf(value) : value instanceof n4a.Results ? await resultsOf(value, plan.columns)
+      : value instanceof n4a.Table ? columnsOf(value) : ArrayBuffer.isView(value) ? Array.from(value) : value;
+  }
+  return { fit };
 }
 
 async function datasetCalls({ dataset: { X, y, ...options }, steps, pipeline }) {
-  let data = await n4a.dataset(X, y, options), replay;
+  let data = await n4a.dataset(X, y, options);
   const fit = {};
   for (const { call: name, first, args, result, fields, answer } of steps) {
-    if (first === 'prediction') {
-      const run = await n4a.run(pipeline, data, { save_artifacts: false, save_charts: false });
-      replay = (await n4a.results(run, 'best')).cv.rank_score;
-      args.prediction = await n4a.predict(run, args.prediction);
-    }
     let inputs = Object.values(args);
     if (name === 'chart') inputs.push({ dataset: data });
     if (first === 'raw') {
@@ -121,19 +193,21 @@ async function datasetCalls({ dataset: { X, y, ...options }, steps, pipeline }) 
     if (!answer) { data = value; continue; }
     if (result === 'Datasets') value = JSON.parse(value[0]).dataset.sources[0].array.values;
     if (result === 'Variants') value = value.map(({ choices }) => Object.fromEntries(Object.entries(choices).map(([key, choice]) => [key, choice.value])));
+    if (value instanceof n4a.Table) value = columnsOf(value);
     fit[answer] = fields ? Object.fromEntries(fields.map(key => [key, value[key]])) : value;
   }
-  return { fit, replay };
+  return { fit, replay: await (await n4a.run(pipeline, data, quietly())).best.score('cv.rmse') };
 }
 
 async function observe(plan, recipe, work) {
   const asks = (name) => plan.operations.includes(name), { route } = plan;
   if (route === 'archive') return savedFile(plan);
   if (route === 'host' || route === 'fold-cv') return userRun(plan, recipe, work);
+  if (route === 'calls') return calls(plan, recipe, work);
   if (route === 'importance') {
     const { x, y, sample_ids, pipeline, methods } = plan.recipe, fit = {};
     const data = await n4a.dataset(x, y, { sample_ids });
-    const model = await n4a.run(pipeline, data, { save_artifacts: false, save_charts: false });
+    const model = await n4a.run(pipeline, data, quietly());
     for (const method of methods) fit[method] = (await n4a.explain(model, data, { method })).values;
     return { fit };
   }
@@ -144,10 +218,9 @@ async function observe(plan, recipe, work) {
     const path = join(work, `${host}.workspace`);
     await n4a.run(pipeline, train, { refit, workspace_path: path, save_charts: false });
     const space = await n4a.open_workspace(path);
-    for (const row of await n4a.results(space, 'top', { group_by: ['dataset'] })) {
-      const model = await n4a.model(space, row), key = row.dataset + row.params.alpha;
-      const file = await n4a.export(model, join(work, `${host}.${key}.n4a`));
-      const first = async (m) => (await n4a.predict(m, data)).y_pred[0];
+    for await (const model of (await space.results()).models) {
+      const key = model.dataset + model.params.alpha, file = await model.export(join(work, `${host}.${key}.n4a`));
+      const first = async (source) => (await (await n4a.predict(source, data)).predicted)[0];
       const why = await n4a.explain(model, data, { method: 'exact' });
       const cal = await n4a.calibrate(model, data, { coverages: .5 });
       const report = await n4a.robustness(model, data);
@@ -191,12 +264,12 @@ async function observe(plan, recipe, work) {
       }
       fit[name] = exact(data.record);
       if (asks('run')) {
-        const rows = entry.train_file ? await fromFiles(plan.data) : await n4a.dataset(train.x, train.y), quiet = { save_artifacts: false, save_charts: false };
-        const run = await n4a.run(pipeline, rows, { ...quiet, test_data: data });
-        const search = await n4a.run(pipeline.slice(1), rows, { ...quiet, tuning: { ...tuning, score_data: data } });
+        const rows = entry.train_file ? await fromFiles(plan.data) : await n4a.dataset(train.x, train.y);
+        const run = await n4a.run(pipeline, rows, { ...quietly(), test_data: data });
+        const search = await n4a.run(pipeline.slice(1), rows, { ...quietly(), tuning: { ...tuning, score_data: data } });
         const cal = await n4a.calibrate(run, data, { coverages: .5 });
         const report = await n4a.robustness(run, data);
-        replay[name] = [(await n4a.results(run, 'best')).final.test_score, search.run.searches[0].trials[0].score,
+        replay[name] = [await run.best.score('test.rmse'), (await search.searches).columns.score[0],
           cal.calibrators[0]['[]'].radii[0].value, report.reference.metrics[0].metrics.rmse];
       }
     }
@@ -213,7 +286,7 @@ async function observe(plan, recipe, work) {
     const model = asks('callback') ? (x, { sample_ids }) => {
       const values = Array(x.length).fill(++calls);
       return asks('reversed') ? { values, sample_ids: sample_ids.reverse() } : values;
-    } : await n4a.run(recipe.pipeline, read(plan.data), { save_artifacts: false, save_charts: false });
+    } : await n4a.run(recipe.pipeline, read(plan.data), quietly());
     const calibration = plan.calibration ? { data: read(plan.calibration), coverages: recipe.coverages } : undefined;
     return { fit: owner(await n4a.robustness(model, read(plan.query_record), encode(recipe.scenarios),
       { mode: recipe.mode, slice_by: recipe.slice_by, calibration, random_state: recipe.random_state })) };
@@ -222,10 +295,10 @@ async function observe(plan, recipe, work) {
     const { calibration: rows, query } = json(plan.data), names = ({ unit_ids: unit_ids, origin_ids: origin_ids, groups }) => ({ unit_ids, origin_ids, groups });
     const calibration = await n4a.calibrate_predictions(rows.truth, rows.predictions, rows.sample_ids, { ...names(rows), augmented: rows.augmented, ...JSON.parse(encode(recipe)) });
     if (asks('conformal_metrics')) {
-      const { unit_ids, groups, sample_ids } = query;
-      const found = await n4a.predict_calibrated(calibration, query.predictions, { sample_ids, unit_ids, groups });
+      const metadata = { ...query.groups, ...plan.recipe.unit && { [plan.recipe.unit]: query.unit_ids } };
+      const found = await n4a.predict_calibrated(calibration, await n4a.predictions(query.predictions, { sample_ids: query.sample_ids, metadata }));
       const metrics = await n4a.conformal_metrics(found, query.truth);
-      const open = found.intervals.flatMap(({ lower, upper }) => lower.filter((v, i) => v === -Infinity && upper[i] === Infinity));
+      const open = [...await found.intervals].filter(({ lower, upper }) => lower === -Infinity && upper === Infinity);
       return { fit: owner(calibration), replay: { unit_coverage: metrics.map(m => m.unit_coverage), unbounded: open.length } };
     }
     return { fit: owner(calibration), replay: owner(await n4a.apply_calibration(calibration, query.predictions, query.sample_ids, { ...names(query), y_true: query.truth })) };
@@ -233,86 +306,79 @@ async function observe(plan, recipe, work) {
   if (route === 'native-conformal') return conformal(plan, recipe, work, asks);
   const operands = plan.operands && json(plan.operands), folder = join(work, `${host}.workspace`);
   if (asks('stale')) {
-    const opened = await n4a.create_workspace(folder);
-    await n4a.workspace(folder, 'save_recipe', { recipe_id: 'a', pipeline: recipe });
-    await n4a.workspace(opened, 'remove_recipe', { recipe_id: 'a' });
+    const first = await n4a.create_workspace(folder), second = await n4a.open_workspace(folder);
+    await first.save_recipe('a', recipe);
+    await second.remove_recipe('a');
   }
   if (plan.recipe?.datasets) {
     const items = Array(plan.recipe.datasets).fill(await n4a.dataset(read(plan.data)));
-    const runs = await n4a.run(recipe.pipeline, items, { save_artifacts: false, ...plan.recipe.run });
-    if (asks('models')) {
-      const best = await n4a.results(runs, 'best'), models = await n4a.results(runs, 'models');
-      const diagram = await n4a.chart('pipeline_diagram', { result: runs, dataset: recipe.chart_dataset });
-      return { fit: owner(runs), replay: { keys: models.map(row => row.model_key), test_missing: best.final.test_score == null,
-        cv: best.cv.rank_score, diagram } };
-    }
-    if (asks('winner')) {
-      const saved = host === 'browser' ? await n4a.model(runs) : await n4a.load_model(await n4a.export(runs, join(work, 'node.winner.json')));
-      return { fit: { runs: [owner(saved)] } };
-    }
-    return { fit: owner(runs) };
+    let results = await n4a.run(recipe.pipeline, items, { ...quietly(), ...plan.recipe.run });
+    if (asks('export_results')) results = await n4a.open_results(await results.export(placeOf(work, 'results.n4a'), 'results'));
+    return { fit: await resultsOf(results, plan.columns),
+      replay: asks('diagram') ? await results.models.filter({ dataset: plan.recipe.chart_dataset }).chart('pipeline_diagram') : null };
   }
   if (route !== 'native') throw new Error(`unknown route ${route}`);
   const options = { operands, folds: plan.folds && json(plan.folds).folds };
   const data = plan.dataset_files ? await fromFiles(plan.dataset_files, options) : await n4a.dataset(read(plan.data), undefined, options);
-  if (asks('preview')) {
-    const replay = await n4a.chart('folds', { dataset: data, pipeline: recipe });
-    return { fit: owner(await n4a.run(recipe, data, { save_artifacts: false })), replay };
-  }
-  let model = await n4a.run(plan.recipe_file ?? recipe, data, host === 'browser' && !asks('workspace') ? {} : { save_charts: false, ...asks('workspace') ? { workspace_path: folder } : { save_artifacts: false } });
-  const answer = { fit: owner(model), ...plan.dataset_files && { dataset: exact(data.record) } };
-  if (asks('second_names')) await n4a.transform(model, data, undefined, { sample_ids: ['extra'] });
-  if (asks('replacement')) await n4a.retrain(model, data, { new_model: recipe.dsl[0] });
-  if (asks('experiment')) model = await n4a.load_model((await n4a.save_experiment(model, join(work, host + '.experiment'))).path);
+  const answer = {};
+  if (asks('preview')) answer.replay = await n4a.chart('folds', { dataset: data, pipeline: recipe });
+  const results = await n4a.run(plan.recipe_file ?? recipe, data, asks('workspace') ? { save_charts: false, workspace_path: folder } : quietly());
+  Object.assign(answer, { fit: await resultsOf(results, plan.columns), ...plan.dataset_files && { dataset: exact(data.record) } });
+  let model = results;
+  if (asks('second_names')) await results.transform(data, { sample_ids: ['extra'] });
+  if (asks('replacement')) await results.retrain(data, { mode: 'full', new_model: recipe.dsl[0] });
+  if (asks('extra_field')) await results.retrain(data, { extra: true });
+  if (asks('export')) model = await reloaded(results, work);
   if (asks('renamed')) {
-    const bytes = await n4a.export(model), file = join(work, host + '.model.json');
-    writeFileSync(file, bytes);
-    model = await n4a.load_model(host === 'browser' ? bytes : file);
+    let file = await results.export(placeOf(work, 'model.n4a'));
+    if (host === 'node') { renameSync(file, join(work, 'model.json')); file = join(work, 'model.json'); }
+    model = await n4a.load_model(file);
   }
-  if (asks('extra_field')) await n4a.command('retrain', {}, { model: owner(model), dataset: exact(data.record), extra: true });
-  if (asks('changed_model')) {
-    const saved = await n4a.save_experiment(model, join(work, `${host}.experiment`));
-    const files = ['experiment.json', 'results/manifest.json', 'results/score_set.json', 'results/predictions.parquet'];
-    const bytes = Object.fromEntries(files.map((name) => [name, readFileSync(join(saved.path, name))]));
-    await n4a.open_experiment({ ...bytes, 'model.n4a': new TextEncoder().encode('changed') });
+  if (asks('save') || asks('changed_model')) {
+    let saved = await results.save(placeOf(work, 'results'));
+    if (asks('changed_model')) {
+      const changed = new TextEncoder().encode('changed');
+      if (host === 'node') {
+        const models = join(saved, 'models');
+        for (const name of readdirSync(models)) writeFileSync(join(models, name), changed);
+      } else saved = Object.fromEntries(Object.entries(saved).map(([name, bytes]) => [name, name.startsWith('models/') ? changed : bytes]));
+      await (await n4a.open_results(saved)).best.predict(data);
+    }
+    model = await n4a.open_results(saved);
   }
   if (asks('workspace')) {
-    await n4a.workspace(folder, 'save_recipe', { recipe_id: 'shared', pipeline: recipe });
+    await (await n4a.open_workspace(folder)).save_recipe('shared', recipe);
     const found = readdirSync(work).filter((name) => name.endsWith('.workspace'));
-    answer.replay = Object.fromEntries(await Promise.all(found.map(async (name) => [name.slice(0, -'.workspace'.length), await stored(join(work, name))])));
-    return answer;
+    answer.replay = Object.fromEntries(await Promise.all(found.map(async (name) => [name.slice(0, -'.workspace'.length), await stored(join(work, name), plan.columns)])));
   }
-  if (asks('write')) await n4a.export(model, join(work, host + '.n4a'));
-  if (asks('export')) model = await n4a.load_model(host === 'browser' ? n4a.native_json(model) : await n4a.export(model, join(work, `${host}.model.json`)));
-  if (asks('retrain')) answer.retrain = owner(await n4a.retrain(model, await n4a.dataset(read(plan.retrain_data), undefined, { operands, folds: plan.folds && json(plan.folds).folds }), recipe.retrain ?? {}));
-  if (asks('predict')) {
-    const { x: X, sample_ids: sample_ids, metadata } = plan.query_record ? {} : json(plan.query);
-    answer.replay = owner(await n4a.predict(model, plan.query_record ? read(plan.query_record) : { X, sample_ids, metadata }));
+  if (asks('retrain')) {
+    const again = await n4a.dataset(read(plan.retrain_data), undefined, options);
+    answer.retrain = await resultsOf(await model.retrain(again, recipe.retrain ?? {}), plan.columns);
   }
+  if (asks('predict')) answer.replay = await predictionsOf(await model.predict(queryOf(plan.query_record ?? plan.query)));
   return answer;
 }
 
-async function conformal(plan, { pipeline, coverages, small_sample_policy: small_sample_policy }, work, asks) {
-  const model = await n4a.run(pipeline, await n4a.dataset(read(plan.data)), { save_artifacts: false, save_charts: false });
-  const file = await n4a.export(model, join(work, `${host}.n4a`)), archive = join(work, `${host}.calibrated.n4a`);
-  const receipt = await n4a.calibrate(file, read(plan.calibration), { coverages: JSON.parse(encode(coverages)), small_sample_policy, archive });
-  const fit = { calibration: owner(receipt) };
+async function conformal(plan, { pipeline, coverages, small_sample_policy }, work, asks) {
+  const model = await n4a.run(pipeline, await n4a.dataset(read(plan.data)), quietly());
+  const calibration = await model.calibrate(read(plan.calibration), { coverages: JSON.parse(encode(coverages)), small_sample_policy });
+  const fit = { calibration: owner(calibration) };
   if (!asks('predict')) return { fit };
-  const prediction = await n4a.command('calibrate', { ...library(), archive, run_id: 'run:predict' }, { dataset: exact(read(plan.query_record)) });
-  fit.prediction = owner(prediction);
+  const prediction = await n4a.predict_calibrated(calibration, await model.predict(read(plan.query_record)));
+  fit.prediction = columnsOf(await prediction.table());
   if (asks('metrics')) {
     const { sample_ids, y } = json(plan.query);
-    const measure = (given_ids) => n4a.apply_calibration(archive, prediction.predictions, prediction.sample_ids, { given_ids, y_true: y });
-    fit.metrics = owner(await measure(sample_ids));
-    fit.reversed_truth_refusal = await measure([...sample_ids].reverse()).then(() => 'accepted', (error) => error.message);
+    fit.metrics = await n4a.conformal_metrics(prediction, y);
+    const reversed = n4a.apply_calibration(calibration, await prediction.predicted, await prediction.sample_ids, { given_ids: sample_ids.toReversed(), y_true: y });
+    fit.reversed_truth_refusal = await reversed.then(() => 'accepted', (error) => error.message);
   }
   return { fit };
 }
 
-/** What a workspace holds, whichever language wrote it: its catalog, its run and its recipe. */
-async function stored(folder) {
-  const ask = (operation, fields) => n4a.workspace(folder, operation, { ...fields, read_only: true }), catalog = await ask('list');
-  return { catalog: owner(catalog), results: owner(await ask('query', { run_id: catalog.runs[0].run_id })), recipe: owner(await ask('read_recipe', { recipe_id: 'shared' })) };
+/** What a workspace holds, whichever language wrote it. */
+async function stored(folder, columns) {
+  const workspace = await n4a.open_workspace(folder);
+  return { results: await resultsOf(await workspace.results(), columns), recipe: owner(await workspace.recipe('shared')) };
 }
 
 const output = resolve(process.argv[2]);
@@ -325,6 +391,6 @@ for (const id of process.argv.slice(3)) {
   } catch (error) { // A refusal of a public function is an observation.
     status = 'refused'; message = String(error?.message ?? error);
   }
-  writeFileSync(join(work, `${host}.observation.json`), encode({ schema: 'nirs4all.test-observation.v0', scenario: plan.id, host,
+  writeFileSync(join(work, `${host}.observation.json`), encode({ schema: 'nirs4all.test-observation.v1', scenario: plan.id, host,
     versions: { nirs4all: version, node: process.version }, status, message, fit: seen.fit ?? null, replay: seen.replay ?? null, retrain: seen.retrain ?? null, dataset: seen.dataset }));
 }

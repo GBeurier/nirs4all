@@ -10,7 +10,8 @@ nirs4all_trained_on(object, data)
 nirs4all_training_columns(object, data)
 }
 \arguments{
-\item{object}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, or the path of its \code{.n4a} file. For \code{nirs4all_training_columns()}, also a dataset.}
+\item{object}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, one of its \link[=nirs4all_models]{models}, or the path of a \code{.n4a} file. For
+\code{nirs4all_training_columns()}, also the dataset of the training.}
 
 \item{data}{The new dataset.}
 }

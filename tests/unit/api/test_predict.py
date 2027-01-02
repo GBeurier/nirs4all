@@ -11,6 +11,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
 
 
 def test_predict_names_a_model_file_that_does_not_exist(tmp_path):
@@ -39,7 +40,7 @@ def test_a_model_on_several_sources_predicts_a_dataset():
     training.add_targets(target[:30].reshape(-1, 1))
     recipe = [KFold(3), {"branch": {"by_source": True, "steps": {"source_0": [StandardScaler()], "source_1": [StandardScaler()]}}}, {"merge": "concat"}, Ridge()]
     with nirs4all.run(recipe, training, save_artifacts=False, verbose=0) as result:
-        predicted = nirs4all.predict(result, dataset(slice(30, 40), "test")).y_pred
+        predicted = nirs4all.predict(result, dataset(slice(30, 40), "test")).predicted
 
     joined = np.hstack([spectra, markers])
     expected = make_pipeline(StandardScaler(), Ridge()).fit(joined[:30], target[:30]).predict(joined[30:])
@@ -66,15 +67,15 @@ def test_sources_with_sample_ids_are_joined_by_these_ids(tmp_path):
         result.export(tmp_path / "mean.n4a")
         for model in (result, tmp_path / "mean.n4a"):
             predicted = nirs4all.predict(model, asked())
-            np.testing.assert_allclose(np.ravel(predicted.y_pred), np.mean(each, axis=0))
+            np.testing.assert_allclose(np.ravel(predicted.predicted), np.mean(each, axis=0))
             assert list(predicted.sample_ids) == names
             labels = {"groups": list("aabbccdd"), "metadata": {"site": range(8)}}
-            np.testing.assert_array_equal(nirs4all.predict(model, {**asked(), **labels}).y_pred, predicted.y_pred)
+            np.testing.assert_array_equal(nirs4all.predict(model, {**asked(), **labels}).predicted, predicted.predicted)
         with pytest.raises(ValueError, match="not in both"):
             nirs4all.predict(result, asked(), sample_ids=names)
         with pytest.raises(ValueError, match="lacks 1 band.* 1200"):
             nirs4all.predict(result, asked((1000, 1100, 1250)))
     with nirs4all.run([KFold(3), {"branch": {"by_source": True, "steps": [Ridge(alpha=1.7)]}}], data, verbose=0, save_artifacts=False) as result:
-        rows = {row["branch_name"]: row for row in result.predictions.filter_predictions(fold_id="final", partition="train")}
+        rows = {row["branch"]: row for row in lines(result, fold="refit", partition="train")}
         for name, expected in zip(("source_0", "source_1"), each, strict=True):
-            np.testing.assert_allclose(np.ravel(nirs4all.predict(rows[name], asked()).y_pred), expected)
+            np.testing.assert_allclose(np.ravel(nirs4all.predict(rows[name], asked()).predicted), expected)

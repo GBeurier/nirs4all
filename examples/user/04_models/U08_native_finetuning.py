@@ -69,7 +69,7 @@ result_tpe = nirs4all.run(
     name="n4m-TPE",
     verbose=1,
 )
-print(f"\nBest RMSE (native TPE): {result_tpe.best_score:.4f}")
+print(f"\nBest RMSE (native TPE): {result_tpe.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 2: CMA-ES for continuous params + log-scale
@@ -107,7 +107,7 @@ result_cmaes = nirs4all.run(
     name="n4m-CMAES",
     verbose=1,
 )
-print(f"\nBest R2 (native CMA-ES): {result_cmaes.best_r2:.4f}")
+print(f"\nBest R2 (native CMA-ES): {result_cmaes.best.score('test.r2'):.4f}")
 
 # =============================================================================
 # Section 3: Early stopping with a native pruner
@@ -145,7 +145,7 @@ result_pruned = nirs4all.run(
     name="n4m-Pruned",
     verbose=1,
 )
-print(f"\nBest RMSE (native + median pruner): {result_pruned.best_score:.4f}")
+print(f"\nBest RMSE (native + median pruner): {result_pruned.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 4: Conditional attributes (object__attribute in the search space)
@@ -194,7 +194,7 @@ result_cond = nirs4all.run(
     name="n4m-Conditional",
     verbose=1,
 )
-print(f"\nBest RMSE (conditional SVR): {result_cond.best_score:.4f}")
+print(f"\nBest RMSE (conditional SVR): {result_cond.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Summary

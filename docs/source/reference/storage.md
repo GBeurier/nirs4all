@@ -10,52 +10,55 @@ from nirs4all import open_workspace
 
 nirs4all.run(pipeline, data, workspace_path="trial")  # creates the workspace
 with open_workspace("trial") as workspace:
-    for run in workspace.find_runs():
-        print(run["name"], run["status"], run["completed_at"])
+    print(workspace.results().runs)                   # one line for each run
 ```
 
-After a write by another process, a read raises `revision_conflict`: open the workspace again.
-`open_workspace(path, snapshot=True)` keeps reading its first revision until a run is removed.
+When another process writes in the workspace, open it again: a read of the old one raises `revision_conflict`.
+`open_workspace(path, snapshot=True)` keeps reading its first state.
 
-## Read runs and predictions
+## Read the results
+
+`workspace.results(...)` gives the same object as `nirs4all.run`, for one run or for all of them.
 
 ```python
 with open_workspace("trial") as workspace:
-    predictions = workspace.predictions()                    # every finished run, or predictions(run_id)
-    best = predictions.top(5)                                # ranked by the validation score of the runs
-    table = predictions.report()                             # one row for each model, with its scores
-    rows = predictions.filter_predictions(partition="test", fold_id="final")
-    frame = predictions.to_dataframe()                       # metadata and scores, for pandas
+    stored = workspace.results(started={"min": "2027-01-01"})
+    stored.runs                                              # the date, the state and the best model of each run
+    stored.models.sort("cv.rmse").table()                    # the models of all the runs
+    best = stored.models.top(1)[0]
+    best.predictions("test").table()
+    best.predict(new_spectra).predicted
+    best.export("best.n4a")
 ```
 
-| Method | Answer |
+| Option of `results` | Keeps |
 | --- | --- |
-| `find_runs(dataset=None)` | The runs by date: `run_id`, `name`, `status`, `started_at`, `completed_at`, `datasets`, `models` and `metrics`. A run that failed has the status `failed` and its `error`, and no prediction. |
-| `predictions(*run_ids)` | The scored rows of these runs, or of all of them, to rank, filter and report together. See [Predictions](predictions_api.md). |
-| `query_predictions(run_id)` | The rows of one run as Core stores them. |
-| `score_summaries(run_id)` | The mean of the folds and the final scores of each variant. |
-| `experiment(run_id)` | The results, the scores and the saved model of one run. |
-| `session(run_id)` | A session that predicts with the model of one run, for the models of Methods. |
+| `run` | One run, or a list: `results(run=run_id)`. The ids are in the table `runs` |
+| `dataset` | The runs on this dataset |
+| `project` | The runs of this project |
+| `status` | `"finished"` or `"failed"`. A failed run has its error, and no model |
+| `started` | The runs of a period: `{"min": "2027-01-01", "max": "2027-02-01"}` |
 
-The ranking uses validation scores. Scores of a test partition describe the chosen model and never
-choose it. Compare runs on one dataset and one metric.
+Choose by a `cv` score. The test scores tell what the chosen model does on new samples, and never choose it. Two errors on two
+datasets have no common order: write `top(1, each="dataset")`. See {doc}`predictions_api` for all the members.
 
-## Use a stored model
+Only a model with a final fit predicts new rows. To keep the two best recipes of a search, give `run` the option
+`refit={"top_k": 2}`.
+
+Another language predicts with the exported file when the model comes from Methods. A model of scikit-learn
+or Torch needs Python: open only the files of people you trust, because loading it can run code.
+
+## Put runs in, and sort them
 
 ```python
 with open_workspace("trial") as workspace:
-    row = workspace.predictions().top(1, score_scope="refit")[0]
-    workspace.export_model(row, "best.n4a")
-
-prediction = nirs4all.predict("best.n4a", new_spectra)
+    workspace.add(result, project="maize")                   # a result, or a folder of result.save(...)
+    workspace.projects()
+    workspace.set_project(run_id, "harvest-2027")
+    workspace.save_predictions(prediction, "july")           # the answer of nirs4all.predict
+    july = workspace.load_predictions("july")
+    workspace.saved_predictions()
 ```
-
-Use `nirs4all.model(workspace, row)` to load the model directly while the workspace is open.
-A run ID alone selects the winner. To keep the two best pipelines of a search, give `run`
-the option `refit={"top_k": 2}`. Only refitted pipelines can predict new rows.
-
-Another language predicts with this file when the model comes from Methods. A model of scikit-learn
-or Torch needs Python: open only the files of people you trust, because loading it can run code.
 
 ## Named recipes
 
@@ -69,7 +72,7 @@ with open_workspace("trial") as workspace:
                                       {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 8}}}],
                           category="regression", tags=["nir"], description="The starting point of the lab")
     workspace.save_recipe("best", from_run=run_id)           # the recipe of a stored run
-    names = [recipe["recipe_id"] for recipe in workspace.find_recipes(tags=["nir"])]
+    workspace.find_recipes(tags=["nir"])                     # a table, one line for each recipe
     recipe = workspace.recipe("snv-pls")["pipeline"]
     workspace.remove_recipe("best")
 
@@ -84,6 +87,7 @@ description or the tags. `save_recipe` refuses a name that has another recipe: g
 ```python
 with open_workspace("trial") as workspace:
     receipt = workspace.merge("trial-of-a-colleague")        # {"copied": {...}, "left_out": [...]}
+    workspace.remove_predictions(run_id, models, dry_run=True)   # how many bytes: then without dry_run
     workspace.remove_run(run_id)
     workspace.backup("trial-small")                          # a copy without the files of removed runs
     workspace.export("trial.n4w")                            # one file for another computer
@@ -91,16 +95,15 @@ with open_workspace("trial") as workspace:
 
 `merge` copies the runs, recipes and records that the workspace does not have. An entry with the same
 name and another content stays out, and `left_out` says why. A removed run leaves the lists at once.
-Its files stay for the readers that are still open, so only the copy is smaller.
+Its files stay for the readers that are still open, so only the copy is smaller. `remove_predictions` removes the predictions and the
+model files of some models, given by their ids, and keeps their scores.
 `import_workspace("trial.n4w", "restored")` opens the file again.
 
 ## Other languages and the command line
 
-The commands have the same words: `nirs4all workspace-runs`, `workspace-best`,
-`workspace-predictions`, `workspace-recipes`, `workspace-export-model`, `workspace-merge`,
-`workspace-remove-run`, `workspace-backup` and others. See [the command line](cli.md). Every operation is also
-in `nirs4all.workspace(path, operation, **fields)`, and in the function of the same name in
-the other languages.
+The other languages have the same object with the same members. The commands are `nirs4all workspace-runs`,
+`workspace-recipes`, `workspace-export-model`, `workspace-merge`, `workspace-remove-run`, `workspace-backup` and others: see
+[the command line](cli.md).
 
 ## See Also
 

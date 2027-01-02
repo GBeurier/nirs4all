@@ -8,7 +8,7 @@ This tutorial covers:
 
 * Naming a model of R in a recipe of Python
 * Comparing it with a model of Python
-* Seeing which program and which library trained each step
+* Seeing which operator ran each step
 * Saving the R model and predicting with it
 
 Prerequisites
@@ -61,8 +61,8 @@ pipeline = [
 result = nirs4all.run(pipeline, data, random_state=1, verbose=0)
 
 print("The errors in cross-validation, on the same folds:")
-for row in result.top(None):
-    print(f"  {row['model_name']:<20} RMSE {row['val_score']:.3f}")
+for model in result.models.sort():
+    print(f"  {model.name:<20} RMSE {model.score('cv.rmse'):.3f}")
 print("The two PLS give the same numbers: it is the same method in two languages.")
 
 # =============================================================================
@@ -71,11 +71,11 @@ print("The two PLS give the same numbers: it is the same method in two languages
 forest = nirs4all.run([*pipeline[:3], models[2]], data, random_state=1, verbose=0)
 
 print("\nWhat ran the steps:")
-for step, ran in forest.operators.items():
-    print(f"  {step}: {ran['operator']}, {ran['library']}, {ran['version']}")
+for step in forest.best.steps:
+    print(f"  {step['name']}: {step['operator']}")
 
 with tempfile.TemporaryDirectory() as folder:
     file = forest.export(Path(folder) / "forest.n4a")
     # The file holds the fitted R model. Predicting with it starts the same R.
     prediction = nirs4all.predict(file, data)
-    print(f"\n{len(prediction.y_pred)} predictions from the saved forest, the first one: {prediction.y_pred[0]:.2f}")
+    print(f"\n{len(prediction)} predictions from the saved forest, the first one: {prediction.predicted[0]:.2f}")

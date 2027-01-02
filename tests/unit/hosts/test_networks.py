@@ -13,7 +13,9 @@ import sys
 import numpy as np
 import pytest
 from nirs4all_core._dataset import dataset as io_dataset
-from nirs4all_core._native_pipeline import NativePipeline, run_pipeline
+from nirs4all_core._models import load_model
+from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._sdk import Sdk
 from nirs4all_core._sklearn_host import SklearnHost
 
 import nirs4all
@@ -31,6 +33,7 @@ from nirs4all.hosts import pytorch  # noqa: E402
 from nirs4all.hosts.networks import Network, NetworkHost  # noqa: E402
 from nirs4all.hosts.pytorch import TorchHost  # noqa: E402
 from nirs4all.operators.models.residual import ResidualModel  # noqa: E402
+from tests._core_reads import lines, numbers, searches
 
 ROWS = 24
 _RNG = np.random.default_rng(3)
@@ -74,13 +77,13 @@ def run(steps, y=Y):
 
 
 def held_out(result):
-    block = next(block["predictions"] for block in result.outcome["oof_averages"] if block["predictions"]["fold_id"] == "avg")
-    rows = {unit["id"]: value[0] for unit, value in zip(block["unit_ids"], block["values"], strict=True)}
-    return np.array([rows[f"r{row}"] for row in range(ROWS)])
+    rows = result.best.predictions("cv")
+    by_name = dict(zip(rows.sample_ids, rows.predicted, strict=True))
+    return np.array([by_name[f"r{row}"] for row in range(ROWS)])
 
 
 def predicted(result, x=X):
-    return np.array(result.predict(x)["outputs"][0]["predictions"][0]["values"])[:, 0]
+    return result.predict(x).predicted
 
 
 def descent(x, y, epochs, rate, start=None):
@@ -217,12 +220,11 @@ def test_the_rows_that_watch_stop_the_training():
 def test_a_classifier_gives_the_classes_of_the_user(labels, outputs):
     result = run([{"model": line, "params": {"epochs": 200, "batch_size": 64, "lr": 0.05, "outputs": outputs}}], labels)
     answer = result.predict(X)
-    found = np.array(answer.get("labels") or answer["outputs"][0]["predictions"][0]["values"]).reshape(-1)
+    found = numbers(answer.predicted)
     assert np.mean(found == labels) > 0.9
-    block, = answer["classification_probabilities"]
-    shares = np.array(block["values"])
+    shares = answer.probabilities
     np.testing.assert_allclose(shares.sum(axis=1), 1)
-    names = np.array(answer.get("class_labels") or [int(name) for name in block["class_labels"]])
+    names = numbers(answer.classes)
     np.testing.assert_array_equal(names[shares.argmax(axis=1)], found)
 
 
@@ -246,7 +248,7 @@ def test_a_search_changes_the_layers_and_the_training():
     """The score of each trial is that of its own network, trained by hand with its own rate."""
     space = {"sampler": "grid", "model_params": {"bands": [2, 6]}, "train_params": {"lr": [0.01, 0.05]}}
     result = run([{"model": first_bands, "params": OPTIONS, "finetune_params": space}])
-    search = result._record["results"]["manifest"]["run"]["searches"][-1]
+    search, = searches(result)
     expected = {}
     for bands, rate in itertools.product((2, 6), (0.01, 0.05)):
         errors = [descent(X[train, :bands], Y[train], 30, rate)(X[held, :bands]) - Y[held] for train, held in FOLDS]
@@ -303,10 +305,10 @@ def test_the_learner_of_a_residual_reads_its_training_options(tmp_path):
     result = nirs4all.run([KFold(2), model], (X, Y))
     assert set(BATCHES) == {6}
     assert BATCHES[-8:] == [6] * 8  # Two passes over the 24 rows.
-    final, = result.filter(fold_id="final", partition="train", model_name="Residual_Ridge+Sequential")
-    np.testing.assert_allclose(nirs4all.predict(result.export(tmp_path / "residual.n4a"), X).y_pred.ravel()[final["sample_indices"]], np.ravel(final["y_pred"]), atol=1e-6)
+    final, = lines(result, fold="refit", partition="train", name="Residual_Ridge+Sequential")
+    np.testing.assert_allclose(np.ravel(numbers(nirs4all.predict(result.export(tmp_path / "residual.n4a"), X).predicted))[final["positions"]], np.ravel(final["predicted"]), atol=1e-6)
     base = Ridge(10.0).fit(X, Y).predict(X)
-    assert np.abs(np.ravel(final["y_pred"]) - base[final["sample_indices"]]).max() > 1e-3
+    assert np.abs(np.ravel(final["predicted"]) - base[final["positions"]]).max() > 1e-3
 
 
 @pytest.mark.parametrize("targets", [2, 3])
@@ -320,12 +322,12 @@ def test_a_network_gives_one_column_for_each_target_in_their_order(tmp_path, tar
     archive = result.export(tmp_path / "network.n4a")
     # The loss is the mean over the targets, so each of them learns with a part of the rate.
     expected = np.column_stack([descent(X, column, 30, 0.05 / targets)(new) for column in y.T])
-    np.testing.assert_allclose(nirs4all.predict(archive, new).y_pred, expected, atol=1e-4)
+    np.testing.assert_allclose(nirs4all.predict(archive, new).predicted, expected, atol=1e-4)
     for number, (train, held) in enumerate(KFold(3).split(X)):
-        fold, = result.filter(fold_id=f"fold{number}", partition="val")
+        fold, = lines(result, fold=f"fold{number}", partition="cv")
         told = np.column_stack([descent(X[train], column[train], 30, 0.05 / targets)(X[held]) for column in y.T])
-        np.testing.assert_allclose(np.asarray(fold["y_pred"])[np.argsort(fold["sample_indices"])], told, atol=1e-4)
-        assert fold["scores"]["val"]["r2"] == pytest.approx(r2_score(y[held], told), abs=1e-4)
+        np.testing.assert_allclose(np.asarray(fold["predicted"])[np.argsort(fold["positions"])], told, atol=1e-4)
+        assert fold["model"].predictions("cv", fold["fold"]).score("r2") == pytest.approx(r2_score(y[held], told), abs=1e-4)
 
 
 class OneChannel(torch.nn.Module):
@@ -343,9 +345,9 @@ class OneChannel(torch.nn.Module):
 def test_a_convolution_of_the_user_reads_one_channel(tmp_path):
     SEEN.clear()
     result = nirs4all.run([KFold(2), {"model": OneChannel(), "train_params": {"epochs": 1}}], (X, Y))
-    final, = result.filter(fold_id="final", partition="train")
+    final, = lines(result, fold="refit", partition="train")
     archive = result.export(tmp_path / "network.n4a")
-    np.testing.assert_allclose(nirs4all.predict(archive, X).y_pred.ravel()[final["sample_indices"]], np.ravel(final["y_pred"]), atol=1e-6)
+    np.testing.assert_allclose(np.ravel(numbers(nirs4all.predict(archive, X).predicted))[final["positions"]], np.ravel(final["predicted"]), atol=1e-6)
     assert {tuple(shape) for shape in SEEN} == {(1, 6)}
 
 
@@ -400,12 +402,12 @@ def test_a_saved_network_predicts_and_retrains_in_another_process(tmp_path):
     np.save(tmp_path / "x.npy", X)
     code = """
 import sys, numpy as np
-from nirs4all_core._native_pipeline import NativePipeline
-import nirs4all
+from nirs4all_core._models import load_model
+from nirs4all_core._sdk import Sdk
 from nirs4all.hosts import PythonHost
 from tests.unit.hosts.test_networks import data, predicted
 for name in ("factory", "object"):
-    model = NativePipeline.load(f"{sys.argv[1]}/{name}.n4a", host=PythonHost())
+    model = load_model(f"{sys.argv[1]}/{name}.n4a", Sdk(PythonHost()))
     expected = np.load(f"{sys.argv[1]}/{name}.npy")
     np.testing.assert_allclose(predicted(model), expected, rtol=0, atol=1e-12)
     np.testing.assert_allclose(predicted(model.retrain(data())), expected, rtol=0, atol=1e-12)
@@ -421,13 +423,13 @@ def test_a_saved_network_without_the_module_of_its_factory_names_it(tmp_path, mo
     result = run([{"model": importlib.import_module("n4a_user_network").mine, "params": {"epochs": 2}}])
     result.export(tmp_path / "mine.n4a")
     expected = predicted(result)
-    np.testing.assert_array_equal(predicted(NativePipeline.load(tmp_path / "mine.n4a", host=PythonHost())), expected)
+    np.testing.assert_array_equal(predicted(load_model(tmp_path / "mine.n4a", Sdk(PythonHost()))), expected)
     source.unlink()
     monkeypatch.delitem(sys.modules, "n4a_user_network")
     importlib.invalidate_caches()
     monkeypatch.setattr(TorchHost.network, "_with_weights", lambda *_: pytest.fail("the weights were loaded"))
     with pytest.raises(ValueError, match="n4a_user_network"):
-        predicted(NativePipeline.load(tmp_path / "mine.n4a", host=PythonHost()))
+        predicted(load_model(tmp_path / "mine.n4a", Sdk(PythonHost())))
 
 
 def test_the_state_of_a_network_is_its_recipe_and_its_weights():
@@ -468,7 +470,7 @@ def test_the_archive_names_the_library(tmp_path):
     path = tmp_path / "line.n4a"
     result.export(path)
     with pytest.raises(ValueError, match=r"line` of torch .*needs a `python` host"):
-        NativePipeline.load(path, host=SklearnHost()).predict(X)
+        load_model(path, Sdk(SklearnHost())).predict(X)
 
 
 @framework("pytorch")
@@ -491,7 +493,7 @@ def test_a_stack_of_sources_gives_one_channel_to_each():
     data.add_targets(x[:, 5])
     recipe = [{"merge": {"sources": "stack"}}, KFold(2), {"model": by_source, "train_params": {"epochs": 1, "lr": 0.0}}]
     result = nirs4all.run(recipe, data, save_artifacts=False)
-    assert result.cv_best_score == pytest.approx(0, abs=1e-6)
+    assert result.best.score() == pytest.approx(0, abs=1e-6)
 
 
 @pytest.mark.parametrize("device, asked", [("cpu", 0), (None, 1)])

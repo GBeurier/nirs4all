@@ -140,8 +140,8 @@ pipeline = [
 with tempfile.TemporaryDirectory() as workspace:
     result = nirs4all.run(pipeline, dataset, 
                          workspace_path=workspace, save_charts=False, verbose=0)
-    print("CV validation score:", result.cv_best_score)
-    print("Selected model test RMSE:", result.best_rmse)
+    print("Cross-validation RMSE:", result.best.score("cv.rmse"))
+    print("Test RMSE:", result.best.score("test.rmse"))
     result.close()
 ```
 :::
@@ -777,11 +777,10 @@ pipeline = [
 Without a model in the list and with `{"merge": "concat"}`, the list holds transforms of X only, and the next model
 learns from all the groups. Models of groups end the recipe: a stack cannot read them.
 
-Models that end a `by_metadata` branch without a merge keep one line of
-predictions and scores per group in `result.predictions`.
-`result.cv_best_score` and `result.best_score` cover the rows of all groups
-together, as after `{"merge": "concat"}`. `result.top()` still ranks the
-groups one by one.
+Models that end a `by_metadata` branch without a merge make one model of the result: it
+gives each row to the model of its group. Its scores cover the rows of all groups
+together, as after `{"merge": "concat"}`. `result.best.inputs` has the model of each
+group, with its name in `group` and its own scores.
 
 Training rows without a value in the column, or of a group without a branch,
 take no part in the run. Test rows of a group without training rows have no

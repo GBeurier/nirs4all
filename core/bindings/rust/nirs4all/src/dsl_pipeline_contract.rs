@@ -143,10 +143,12 @@ pub(crate) fn validate(value: &Value, package: &PortablePredictorPackage) -> Res
             ));
         }
     }
+    // Without a refit, the models are those of the folds.
+    let is_final = package.execution_bundle.has_final_model();
     let is_fitted = |id: &str| {
         fitted
             .iter()
-            .any(|(node, fold)| node.as_str() == id && fold.is_none())
+            .any(|(node, fold)| node.as_str() == id && fold.is_none() == is_final)
     };
     if package.output_bindings.iter().any(|output| {
         if joins.contains(&output.node_id) {

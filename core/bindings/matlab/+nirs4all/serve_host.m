@@ -12,9 +12,9 @@ while true
     call = nirs4all.internal.fromJSON(text, 'makeValidName', false);
     x = numbers(sizes(2), call.rows.x); y = numbers(sizes(3), call.rows.y);
     state = uint8([]); if sizes(4) >= 0, state = fread(stdin, sizes(4), 'uint8=>uint8'); end
-    fields = struct(); block = [];
+    fields = struct(); block = []; metric = isfield(call.task, 'role') && isequal(call.task.role, 'metric');
     try
-        if ~any(strcmp(call.action, {'release', 'render'})), made = controllerOf(call.operator); end
+        if ~metric && ~any(strcmp(call.action, {'release', 'render'})), made = controllerOf(call.operator); end
         if any(strcmp(call.action, {'predict', 'predict_proba', 'transform', 'mask', 'export'})), model = fitted{call.handle}; end
         switch call.action
             case 'render'
@@ -29,7 +29,10 @@ while true
                     block = bytesOf(picture, fields.result);
                 end
             case 'describe'
-                if ~isempty(made), fields.operator = described(made, call.operator, completed(made, call)); end
+                if metric
+                    if isMetric(call.operator), fields.operator = struct('roles', {{}}, 'library', NaN); end
+                elseif ~isempty(made), fields.operator = described(made, call.operator, completed(made, call)); end
+            case 'score', fields.result = nirs4all.internal.scored(call.operator, call.params, y, x);
             case 'split'
                 [model, fields] = learned(made, call, x, y);
                 fields.folds = cellfun(@foldRows, model.state, 'UniformOutput', false);
@@ -56,6 +59,11 @@ while true
     end
     answer(fields, block);
 end
+end
+
+% A metric is an anonymous function, an object with a method score, or a function on the path.
+function found = isMetric(name)
+found = strcmp(name, 'anonymous') || any(name == '.') || any(exist(name) == [2 3 5 103]) || exist(name, 'class') == 8;
 end
 
 % The controller of a function, or [] when Octave has no such function.

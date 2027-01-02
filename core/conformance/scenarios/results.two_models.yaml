@@ -1,0 +1,42 @@
+schema: nirs4all.test-scenario.v0
+id: results.two_models
+title: "Rank two models, read their scores and predict new rows"
+families: [T05]
+origin:
+  kind: new
+  ref: "tools/derive_result_scenarios.py"
+route: calls
+data: data/results_16x2.json
+query: data/results_16x2.query.json
+operations: [run]
+recipe:
+  pipeline:
+    schema: dag-ml.pipeline-dsl.v1
+    dsl:
+      - model:
+          _or_:
+            - {class: "n4m:models.regularized.ridge", params: {alpha: 0.5, scale_x: false}}
+            - {class: "n4m:models.regularized.ridge", params: {alpha: 60.0, scale_x: false}}
+  steps:
+    - {from: results, chain: [{name: models}, {name: sort, args: {}}, {name: table, args: {columns: [rank, chosen, params.alpha, cv.rmse, cv_mean.rmse, test.rmse, train.rmse]}}], answer: ranked}
+    - {from: results, chain: [{name: best}, {name: score, args: {score: test.rmse}}], answer: best_test}
+    - {from: results, chain: [{name: models}, {name: top, args: {n: 1}}, {name: table, args: {columns: [params.alpha]}}], answer: first}
+    - {from: results, chain: [{name: models}, {name: filter, args: {conditions: {params: {alpha: {min: 1}}}}}, {name: table, args: {columns: [params.alpha, cv.rmse]}}], answer: strong}
+    - {from: results, chain: [{name: best}, {name: predictions, args: {partition: [test]}}], keep: test}
+    - {from: test, chain: [{name: table, args: {}}], answer: test_rows}
+    - {from: test, chain: [{name: filter, args: {conditions: {sample_ids: [k09, k03]}}}, {name: score, args: {metric: rmse}}], answer: two_rows_rmse}
+    - {from: test, chain: [{name: filter, args: {conditions: {sample_ids: [k11, k12]}}}, {name: score, args: {metric: r2}}], answer: equal_rows_r2}
+    # The values that a laboratory measures after the prediction.
+    - {from: results, chain: [{name: best}, {name: predict, args: {data: {input: query}}}], keep: new}
+    - {from: new, chain: [{name: table, args: {}}], answer: new_rows}
+    - {from: new, chain: [{name: with_measured, args: {values: [4.0, -5.0]}}], keep: later}
+    - {from: later, chain: [{name: table, args: {}}], answer: measured_later}
+    - {from: later, chain: [{name: score, args: {metric: rmse}}], answer: measured_later_rmse}
+    - {from: results, chain: [{name: models}, {name: top, args: {n: 1}}, {name: average_scans, args: {by: [plot]}}, {name: table, args: {columns: [test.rmse]}}], answer: by_plot}
+# The model with the best cross-validation has the worst test score here: `chosen` must not follow the
+# test rows. `k11` and `k12` have the same measured value, so their R2 is undefined.
+expect:
+  outcome: run
+  anchor: anchors/results.two_models.json
+  atol: 1.0e-9
+  cross_host: {numeric_atol: 1.0e-9}

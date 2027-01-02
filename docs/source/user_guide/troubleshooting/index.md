@@ -11,6 +11,7 @@ faq
 | --- | --- |
 | {doc}`dataset_troubleshooting` | The messages about a dataset, and what to change |
 | {doc}`faq` | Frequent questions |
+| {doc}`/migration/from_1_11` | What to change in a script of version 1.11 |
 | {doc}`/migration/python_1_11` | What to change in a script of version 1.10 |
 | {doc}`/migration/python_1_6` | What to change in a script of version 1.6 |
 

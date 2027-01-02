@@ -16,6 +16,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from tests._core_reads import lines
 from tests.fixtures.data_generators import TestDataManager
 
 
@@ -57,14 +58,14 @@ class TestMultisourceIntegration:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Verify predictions for multiple sources
-        assert result.num_predictions > 0
+        assert len(result.models) > 0
 
         # Test top models
-        top_models = result.top(n=3, rank_metric='rmse')
+        top_models = result.models.top(3, by="cv.rmse")
         assert len(top_models) >= 1
 
-        for pred in top_models:
-            assert pred['rank_metric'] == 'rmse' and np.isfinite(pred['rank_score'])
+        for model in top_models:
+            assert np.isfinite(model.score("cv.rmse"))
 
 
     def test_multi_source_model_reuse(self, test_data_manager):
@@ -84,7 +85,7 @@ class TestMultisourceIntegration:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Get best model
-        best_prediction = result.top(n=1, rank_partition="test")[0]
+        best_prediction = result.models.filter(refitted=True).top(1, by="test.rmse")[0]
 
         # Test prediction reuse (on same data for simplicity)
         prediction_dataset = DatasetConfigs(dataset_folder)
@@ -93,7 +94,7 @@ class TestMultisourceIntegration:
 
         # Verify predictions
         assert pred_result is not None
-        assert np.isfinite(pred_result.y_pred).all()
+        assert np.isfinite(pred_result.predicted).all()
 
     def test_multi_source_different_models(self, test_data_manager):
         """Test multiple models on multi-source data."""
@@ -114,9 +115,9 @@ class TestMultisourceIntegration:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Should have predictions from all models
-        assert result.num_predictions >= 3
+        assert len(result.models) >= 3
 
         # Verify different models
-        all_preds = result.predictions.filter_predictions()
-        model_names = {pred['model_name'] for pred in all_preds}
+        all_preds = lines(result)
+        model_names = {pred['name'] for pred in all_preds}
         assert len(model_names) >= 2

@@ -96,7 +96,7 @@ result_snv = nirs4all.run(
     save_charts=args.plots or args.show,
     plots_visible=args.show
 )
-print(f"   SNV - validation RMSE: {result_snv.cv_best_score:.4f}")
+print(f"   SNV - validation RMSE: {result_snv.best.score('cv.rmse'):.4f}")
 
 # Pipeline with MSC
 
@@ -113,7 +113,7 @@ result_msc = nirs4all.run(
     save_charts=args.plots or args.show,
     plots_visible=args.show
 )
-print(f"   MSC - validation RMSE: {result_msc.cv_best_score:.4f}")
+print(f"   MSC - validation RMSE: {result_msc.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 3: Derivatives
@@ -133,7 +133,7 @@ result_d1 = nirs4all.run(
     name="FirstDeriv",
     verbose=0
 )
-print(f"   FirstDerivative - validation RMSE: {result_d1.cv_best_score:.4f}")
+print(f"   FirstDerivative - validation RMSE: {result_d1.best.score('cv.rmse'):.4f}")
 
 # Second derivative
 result_d2 = nirs4all.run(
@@ -146,7 +146,7 @@ result_d2 = nirs4all.run(
     name="SecondDeriv",
     verbose=0
 )
-print(f"   SecondDerivative - validation RMSE: {result_d2.cv_best_score:.4f}")
+print(f"   SecondDerivative - validation RMSE: {result_d2.best.score('cv.rmse'):.4f}")
 
 # Savitzky-Golay derivative
 result_sg = nirs4all.run(
@@ -159,7 +159,7 @@ result_sg = nirs4all.run(
     name="SavGol",
     verbose=0
 )
-print(f"   SavitzkyGolay (d1) - validation RMSE: {result_sg.cv_best_score:.4f}")
+print(f"   SavitzkyGolay (d1) - validation RMSE: {result_sg.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 4: Smoothing
@@ -179,7 +179,7 @@ result_gauss = nirs4all.run(
     name="Gaussian",
     verbose=0
 )
-print(f"   Gaussian (sigma=2) - validation RMSE: {result_gauss.cv_best_score:.4f}")
+print(f"   Gaussian (sigma=2) - validation RMSE: {result_gauss.best.score('cv.rmse'):.4f}")
 
 # Savitzky-Golay smoothing (deriv=0)
 result_sg_smooth = nirs4all.run(
@@ -192,7 +192,7 @@ result_sg_smooth = nirs4all.run(
     name="SG_Smooth",
     verbose=0
 )
-print(f"   SavitzkyGolay (smooth) - validation RMSE: {result_sg_smooth.cv_best_score:.4f}")
+print(f"   SavitzkyGolay (smooth) - validation RMSE: {result_sg_smooth.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 5: Combining Preprocessing Steps
@@ -216,7 +216,7 @@ result_combined = nirs4all.run(
     save_charts=args.plots or args.show,
     plots_visible=args.show
 )
-print(f"   SNV + FirstDerivative - validation RMSE: {result_combined.cv_best_score:.4f}")
+print(f"   SNV + FirstDerivative - validation RMSE: {result_combined.best.score('cv.rmse'):.4f}")
 
 # Detrend + MSC + Savitzky-Golay
 result_chain = nirs4all.run(
@@ -231,7 +231,7 @@ result_chain = nirs4all.run(
     name="Chain",
     verbose=0
 )
-print(f"   Detrend + MSC + SG(d1) - validation RMSE: {result_chain.cv_best_score:.4f}")
+print(f"   Detrend + MSC + SG(d1) - validation RMSE: {result_chain.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 6: Comparing All Methods
@@ -242,15 +242,15 @@ print("-" * 60)
 
 # Collect results
 results = {
-    'SNV': result_snv.cv_best_score,
-    'MSC': result_msc.cv_best_score,
-    'FirstDeriv': result_d1.cv_best_score,
-    'SecondDeriv': result_d2.cv_best_score,
-    'SavGol': result_sg.cv_best_score,
-    'Gaussian': result_gauss.cv_best_score,
-    'SG_Smooth': result_sg_smooth.cv_best_score,
-    'SNV+D1': result_combined.cv_best_score,
-    'Chain': result_chain.cv_best_score,
+    'SNV': result_snv.best.score("cv.rmse"),
+    'MSC': result_msc.best.score("cv.rmse"),
+    'FirstDeriv': result_d1.best.score("cv.rmse"),
+    'SecondDeriv': result_d2.best.score("cv.rmse"),
+    'SavGol': result_sg.best.score("cv.rmse"),
+    'Gaussian': result_gauss.best.score("cv.rmse"),
+    'SG_Smooth': result_sg_smooth.best.score("cv.rmse"),
+    'SNV+D1': result_combined.best.score("cv.rmse"),
+    'Chain': result_chain.best.score("cv.rmse"),
 }
 
 # Sort by RMSE

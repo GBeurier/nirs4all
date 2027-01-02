@@ -40,4 +40,4 @@ def test_pls_da_predicts_labels_without_synthetic_probabilities(model, n_classes
 
 def test_pls_da_classification_runs_natively():
     result = _run([KFold(3), {"model": roles.PLSDA(n_components=4)}], _dataset(np.array([0, 1, 2] * 20)))
-    assert np.isfinite(result.cv_best_score)
+    assert np.isfinite(result.best.score())

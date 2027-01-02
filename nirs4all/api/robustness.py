@@ -11,7 +11,7 @@ from nirs4all_core import _robustness
 from nirs4all._workspace.records import read_record, save_record
 from nirs4all.hosts import PythonHost
 
-from ._model_rows import external_model, model_source, points, rows_of_a_run
+from ._model_rows import predictor_of, rows_of_a_run
 from .core_run import methods_library
 
 #: The profile of the reports in a workspace.
@@ -69,13 +69,10 @@ def robustness(
     """
     options = _calibration(calibration)
     rows, chosen, _ = rows_of_a_run(data, selector)
-    model = external_model(model)
-    with model_source(model) as source:
-        predictor = source if source is not None else lambda batch: points(model, batch)
-        again = None if training is None else rows_of_a_run(training)[0]
-        return cast(dict[str, Any], _robustness.pipeline_robustness(
-            predictor, rows, scenarios, selector=chosen, host=PythonHost(), methods_library_path=methods_library(), sources=sources, operands=operands,
-            random_state=random_state, mode=mode, slice_by=slice_by, training=again, training_ids=training_ids, calibration=options))
+    again = None if training is None else rows_of_a_run(training)[0]
+    return cast(dict[str, Any], _robustness.pipeline_robustness(
+        predictor_of(model), rows, scenarios, selector=chosen, host=PythonHost(), methods_library_path=methods_library(), sources=sources, operands=operands,
+        random_state=random_state, mode=mode, slice_by=slice_by, training=again, training_ids=training_ids, calibration=options))
 
 
 def _calibration(calibration: Mapping[str, Any] | None) -> dict[str, Any] | None:

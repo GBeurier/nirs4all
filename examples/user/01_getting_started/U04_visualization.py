@@ -8,8 +8,8 @@ This tutorial covers:
 
 * The charts of a run and their options
 * Comparison of the best models, heatmaps, score distributions
-* The partition that ranks and the partition that is shown
-* The scope: refitted models or cross-validation
+* The score that ranks and the rows that are shown
+* The scores of the models and the scores of their folds
 
 Prerequisites
 -------------
@@ -38,7 +38,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all import chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U04 Visualization Example')
@@ -91,8 +90,7 @@ result = nirs4all.run(
     plots_visible=False  # We'll create our own plots
 )
 
-predictions = result.predictions
-print(f"   Generated {result.num_predictions} predictions")
+print(f"   Compared models: {len(result.models)}")
 
 # =============================================================================
 # Section 2: Charts of a Run
@@ -102,12 +100,14 @@ print("Section 2: Charts of a Run")
 print("-" * 60)
 
 print("""
-chart(name, result, **options) makes one chart. Core computes its numbers:
-  • top_models          - Predicted against observed values, and residuals, of the best models
-  • observed_predicted  - The same without the residuals
+result.models.chart(name, **options) draws the models. Core computes the numbers:
+  • top_models          - Predicted against measured values, and residuals, of the best models
+  • measured_predicted  - The same without the residuals
   • score_heatmap       - One score for each pair of models, steps or folds
   • score_distribution  - How the scores are spread
   • confusion_matrix    - For classification tasks
+
+result.best.chart(name) draws one model.
 """)
 
 charts = {}
@@ -115,45 +115,46 @@ charts = {}
 # =============================================================================
 # Section 3: The Best Models
 # =============================================================================
-charts["top_models"] = chart("top_models", result, k=3)
-charts["top_models_r2"] = chart("top_models", result, k=3, metric="r2")
-charts["test_rows"] = chart("observed_predicted", result, k=3, partition="test")
+# The run has two datasets, and a score in the unit of one target says nothing about the other one: take one dataset.
+models = result.models.filter(dataset=result.datasets["dataset"][0])
+charts["top_models"] = models.chart("top_models", n=3)
+charts["top_models_r2"] = models.sort("cv.r2").chart("top_models", n=3)
+charts["test_rows"] = models.chart("measured_predicted", n=3, partition="test")
 print("   ✓ The three best models by RMSE, by R², and on the test rows only")
 
 # =============================================================================
 # Section 4: Heatmaps
 # =============================================================================
-charts["models_and_steps"] = chart("score_heatmap", result, x="model", y="steps")
-charts["models_and_folds"] = chart("score_heatmap", result, x="model", y="fold", scope="cv", aggregate="best")
-print("   ✓ Heatmaps: models with preprocessing steps and folds")
+charts["models_and_steps"] = models.chart("score_heatmap", x="name", y="preprocessings")
+charts["models_and_folds"] = models.chart("score_heatmap", x="fold", y="name")
+charts["models_and_datasets"] = result.models.chart("score_heatmap", score="cv.r2", x="dataset", y="name")
+print("   ✓ Heatmaps: models with preprocessing steps, folds and datasets")
 
 # =============================================================================
 # Section 5: Score Distributions
 # =============================================================================
 for metric in ("rmse", "r2", "mae"):
-    charts[f"distribution_{metric}"] = chart("score_distribution", result, metric=metric, scope="cv")
+    charts[f"distribution_{metric}"] = models.chart("score_distribution", score=f"cv.{metric}", folds=True)
 print("   ✓ Distributions of RMSE, R² and MAE")
 
 # =============================================================================
-# Section 6: Which Rows Are Ranked and Shown
+# Section 6: Which Score Ranks and Which Rows Are Shown
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 6: Which Rows Are Ranked and Shown")
+print("Section 6: Which Score Ranks and Which Rows Are Shown")
 print("-" * 60)
 
 print("""
-  rank_partition  → Which partition decides the "best" models ("val" by default)
-  partition       → Which partition is shown
+  models.sort("cv.r2")  → The score that ranks the models. Rank by a cv score, never by a test score
+  partition             → The rows that are shown: "cv", "validation", "test" or "train"
 
-  scope="refit"   → The models trained again on all training rows
-  scope="cv"      → The models of the folds
-  scope="average" → The averages over the folds
-  scope="all"     → All of them
+  "cv"                  → Each training row, predicted by the model of the fold that did not see it
+  "test"                → The test rows, predicted by the final model
 """)
 
-charts["folds_only"] = chart("top_models", result, k=3, scope="cv", partition="val")
-charts["refit_only"] = chart("score_heatmap", result, x="model", y="steps", scope="refit", partition="test")
-print("   ✓ The models of the folds on validation, the refitted models on test")
+charts["folds_only"] = models.chart("top_models", n=3, partition="cv")
+charts["test_scores"] = models.chart("score_heatmap", x="name", y="preprocessings", score="test.rmse")
+print("   ✓ The predictions of the folds, and the test scores of the final models")
 
 # =============================================================================
 # Section 7: Save or Show
@@ -172,18 +173,20 @@ print("\n" + "=" * 60)
 print("Summary")
 print("=" * 60)
 print("""
-  drawn = chart("top_models", result, k=3)
+  drawn = result.models.chart("top_models", n=3)
   drawn.save("top_models.svg")   # Or .png: the picture of Core
   drawn.figure()                 # A matplotlib figure of the same numbers
   drawn.description              # The numbers, axes, units and colours
 
 Options:
-  metric          - 'rmse', 'r2', 'mae', 'mse', ... (the metric of the run by default)
-  rank_partition  - 'val' (default), 'test', 'train'
-  partition       - The partition to show
-  scope           - 'refit', 'cv', 'average', 'all'
-  dataset, model  - Show one dataset or one model
-  x, y, aggregate - The axes of a heatmap, and 'mean', 'median', 'best' or 'worst'
+  n               - The number of models
+  score           - 'cv.rmse', 'cv.r2', 'test.mae', ... (the score that chose by default)
+  partition       - The rows to show: 'cv', 'validation', 'test', 'train'
+  folds           - True: each fold is one score
+  x, y, cell      - The axes of a heatmap, and 'mean', 'median', 'best' or 'worst'
+
+Choose the models first:
+  result.models.filter(dataset="wheat").top(3).chart("top_models")
 
 Next: U05_flexible_inputs.py - Different data input formats
 """)

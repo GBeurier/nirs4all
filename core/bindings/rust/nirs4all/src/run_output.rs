@@ -130,7 +130,7 @@ pub(crate) fn effective(results: &Results) -> Result<String, String> {
         (None, _) => CallSelection::of(results)?.effective,
     };
     let none = "no run has a refitted model, so none can predict new samples. Run the recipe with \
-                `refit: true`";
+                `refit: true`, or write `keep_models=\"all\"` in `run` to predict with the models of the folds";
     chosen.ok_or_else(|| none.into())
 }
 
@@ -165,7 +165,7 @@ fn fitted(run: &Value) -> Result<Value, String> {
     if run.get("package").is_some_and(Value::is_null) {
         return Err(
             "this run has no refitted model, so it cannot predict new samples. Run the recipe with \
-             `refit: true`"
+             `refit: true`, or write `keep_models=\"all\"` in `run` to predict with the models of the folds"
                 .into(),
         );
     }

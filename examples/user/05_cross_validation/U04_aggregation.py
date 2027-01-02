@@ -39,7 +39,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all import chart, open_workspace
+from nirs4all import open_workspace
 from nirs4all.data import DatasetConfigs
 
 # Parse command-line arguments
@@ -208,28 +208,30 @@ Both raw and aggregated metrics are available:
   - Custom: One prediction per lot_id (2 samples merged)
 """)
 
-model_name = result.final["model_name"]
-print(f"\nModel selected by cross-validation: {model_name}")
+best = result.best
+print(f"\nModel selected by cross-validation: {best.name}")
 
-spectra = result.top(1, rank_metric="rmse", rank_partition="test", score_scope="refit")[0]
-samples = result.top(1, rank_metric="rmse", rank_partition="test", score_scope="refit", by_repetition="sample_id")[0]
-lots = result.top(1, rank_metric="rmse", rank_partition="test", score_scope="refit", by_repetition="lot_id")[0]
-
+units = {
+    "spectrum": best.score_on(unit="scan"),
+    "sample": best.average_scans(by="sample_id"),
+    "lot": best.average_scans(by="lot_id"),
+}
 print("\nHeld-out scores of the final model:")
-for unit, row in (("spectrum", spectra), ("sample", samples), ("lot", lots)):
-    print(f"   One prediction per {unit:8s}: {len(row['y_pred']):3d} predictions, RMSE {row['scores']['test']['rmse']:.4f}")
+for unit, model in units.items():
+    print(f"   One prediction per {unit:8s}: {len(model.predictions('test')):3d} predictions, RMSE {model.score('test.rmse'):.4f}")
 
 # The prediction of a sample is the mean of the predictions of its spectra
-assert len(spectra["y_pred"]) == n_test * n_reps
-assert len(samples["y_pred"]) == n_test
-assert len(lots["y_pred"]) == n_test // 2
-of_each_sample = np.asarray(spectra["y_pred"]).reshape(n_test, n_reps).mean(axis=1)
-np.testing.assert_allclose(np.sort(np.ravel(samples["y_pred"])), np.sort(of_each_sample))
+spectra = best.predictions("test")
+samples = spectra.average_scans(by="sample_id")
+assert len(spectra) == n_test * n_reps
+assert len(samples) == n_test
+of_each_sample = spectra.predicted.reshape(n_test, n_reps).mean(axis=1)
+np.testing.assert_allclose(np.sort(samples.predicted), np.sort(of_each_sample))
 
 # The workspace keeps the predictions with the names of the samples and lots
 with open_workspace(workspace_path) as workspace:
-    stored = workspace.predictions().top(1, rank_metric="rmse", rank_partition="test", score_scope="refit", by_repetition="sample_id")[0]
-np.testing.assert_allclose(stored["y_pred"], samples["y_pred"])
+    stored = workspace.results().best.predictions("test").average_scans(by="sample_id")
+    np.testing.assert_allclose(stored.predicted, samples.predicted)
 print("   The workspace gives the same predictions")
 
 # =============================================================================
@@ -241,8 +243,13 @@ print("-" * 60)
 
 print("The charts can show the spectra, the samples or the lots.")
 
-for name, groups in (("spectra", None), ("samples", "sample_id"), ("lots", "lot_id")):
-    drawn = chart("top_models", result, k=3, by_repetition=groups)
+views = {
+    "spectra": result.models.score_on(unit="scan"),
+    "samples": result.models.average_scans(by="sample_id"),
+    "lots": result.models.average_scans(by="lot_id"),
+}
+for name, models in views.items():
+    drawn = models.chart("top_models", n=3)
     print(f"   {name}: {drawn.description['title']}")
     if args.plots:
         drawn.save(workspace_path / f"{name}.svg")
@@ -287,16 +294,16 @@ Repetition Configuration:
      )
 
   2. SCORES:
-     result.top(5, by_repetition="sample_id")         # One prediction for each sample
-     result.top(5, by_repetition="lot_id")     # Another column
+     result.models.average_scans(by="sample_id").table()   # One prediction for each sample
+     result.models.average_scans(by="lot_id").table()      # Another column
 
   3. CHARTS:
-     chart("top_models", result)                         # One point for each spectrum
-     chart("top_models", result, by_repetition="sample_id")     # One point for each sample
+     result.models.score_on(unit="scan").chart("top_models")           # One point for each spectrum
+     result.models.average_scans(by="sample_id").chart("top_models")   # One point for each sample
 
 Result Output:
-  - Raw metrics: Evaluated on individual spectra
-  - Aggregated metrics (*): Averaged predictions per sample
+  - By spectrum: each spectrum counts once
+  - By sample: the predictions of the spectra of a sample are averaged first
 
 Benefits of Repetition Aggregation:
   ✓ Noise reduction through averaging

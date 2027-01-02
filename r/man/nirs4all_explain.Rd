@@ -32,7 +32,7 @@ nirs4all_explain(
 )
 }
 \arguments{
-\item{model}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, a session, or the path of a \code{.n4a} file.}
+\item{model}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, one of its \link[=nirs4all_models]{models}, a session, or the path of a \code{.n4a} file.}
 
 \item{data}{The rows to explain, as in \code{\link[=nirs4all_predict]{nirs4all_predict()}}.}
 

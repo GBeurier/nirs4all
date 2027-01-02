@@ -28,7 +28,7 @@ This section introduces the fundamentals of NIRS4ALL through a series of progres
 
 - Using `nirs4all.run()` to train a pipeline
 - The structure of a minimal pipeline
-- Reading results from the `RunResult` object
+- Reading the models, their scores and their predictions
 
 ### Key Concepts
 
@@ -57,76 +57,40 @@ result = nirs4all.run(
     verbose=1
 )
 
-# Access results
-print(f"Best RMSE: {result.best_rmse:.4f}")
-print(f"Best R²: {result.best_r2:.4f}")
+# The model that the cross-validation chose
+best = result.best
+print(f"{best.name}: RMSECV {best.score('cv.rmse'):.4f}, test RMSE {best.score('test.rmse'):.4f}")
 
-# Explore top predictions
-for pred in result.top(n=3):
-    print(f"{pred['model_name']}: RMSE={pred['scores']['val']['rmse']:.4f}, R²={pred['scores']['val']['r2']:.4f}")
+# All the models
+result.models.table()
 ```
 
-### The RunResult Object
+### Read the Results
 
-The `result` object provides convenient accessors:
-
-| Accessor | Description |
+| Member | Description |
 |----------|-------------|
-| `result.best_score` | Best model's primary score (RMSE for a regression) |
-| `result.best_rmse` | Best model's RMSE |
-| `result.best_r2` | Best model's R² |
-| `result.best` | Best prediction entry as a dictionary |
-| `result.top(n)` | Top N predictions ranked by score |
-| `result.predictions` | Full Predictions object for analysis |
-
-### Understanding Prediction Entries
-
-Each prediction returned by `result.top()` or `result.best` is a dictionary with rich information:
+| `result.models` | All the models: `sort`, `top`, `filter`, `table` |
+| `result.best` | The model that the cross-validation chose |
+| `best.score("cv.rmse")` | The error of the cross-validation |
+| `best.score("test.rmse")` | The error on the test samples |
+| `best.scores()` | All the metrics, such as R² and bias |
+| `best.predictions("cv")` | The measured and the predicted value of each sample |
+| `best.name`, `best.preprocessings`, `best.params` | What the model is |
 
 ```python
-# Get top predictions
-for pred in result.top(n=3):
-    # Core identification
-    print(f"Model: {pred['model_name']}")
-    print(f"Dataset: {pred['dataset']}")
-    print(f"Fold: {pred['fold_id']}")
-    print(f"Preprocessing: {pred.get('preprocessings', 'none')}")
+for model in result.models.top(3):
+    print(model.name, model.preprocessings, model.score("cv.rmse"), model.score("cv.r2"))
 
-    # Metrics of the validation
-    print(f"RMSE: {pred['scores']['val']['rmse']:.4f}")
-    print(f"R²: {pred['scores']['val']['r2']:.4f}")
-
-    # Scores by partition (primary metric)
-    print(f"Train: {pred['train_score']:.6f}")
-    print(f"Val: {pred['val_score']:.6f}")
-    print(f"Test: {pred['test_score']:.6f}")
-
-    # Additional metadata
-    print(f"Samples: {pred['n_samples']}, Features: {pred['n_features']}")
+best.predictions("test").table()
+best.chart("measured_predicted", file="best.svg")
 ```
-
-**Key fields in each prediction entry:**
-
-| Field | Description |
-|-------|-------------|
-| `model_name` | Name of the model (e.g., "PLSRegression") |
-| `dataset` | Dataset used for training |
-| `fold_id` | Cross-validation fold index |
-| `preprocessings` | Preprocessing steps applied |
-| `train_score` | Training score (primary metric) |
-| `val_score` | Validation score (primary metric) |
-| `test_score` | Test score (primary metric) |
-| `scores` | All metrics by partition, for example `scores['test']['r2']` |
-| `n_samples`, `n_features` | Data shape information |
-| `task_type` | 'regression' or 'classification' |
-| `metric` | Primary metric name (e.g., 'rmse') |
 
 ### Tips for Beginners
 
 1. **Start simple**: Begin with a basic pipeline and add complexity gradually
 2. **Use verbose=1**: See what's happening during training
-3. **Check top models**: Use `result.top(n=5)` to compare performance
-4. **Explore predictions**: Each prediction entry contains detailed metrics and metadata
+3. **Compare the models**: Use `result.models.sort().table()`
+4. **Choose by the cross-validation**: read the test error once, for the model that you chose
 
 ---
 
@@ -186,16 +150,14 @@ pipeline = [
 ### Visualization
 
 ```python
-from nirs4all import chart
+# The best models side by side
+result.models.chart("top_models", n=3, file="top_models.svg")
 
-# Compare top K models
-chart("top_models", result, k=3).save("top_models.svg")
+# Models and preprocessings
+result.models.chart("score_heatmap", x="name", y="preprocessings", file="heatmap.svg")
 
-# Heatmap: models vs preprocessing
-chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")
-
-# Performance distribution
-chart("score_distribution", result, scope="cv").save("scores.svg")
+# The scores of the folds
+result.models.chart("score_distribution", folds=True, file="scores.svg")
 ```
 
 ---
@@ -249,7 +211,7 @@ pipeline = [
 
 ```python
 classes = nirs4all.run(pipeline, "sample_data/classification")
-chart("confusion_matrix", classes, k=1, metric="accuracy", partition="test").save("confusion.svg")
+classes.best.chart("confusion_matrix", partition="test", file="confusion.svg")
 ```
 
 ---
@@ -265,18 +227,18 @@ chart("confusion_matrix", classes, k=1, metric="accuracy", partition="test").sav
 - The charts of a run and their options
 - Heatmaps, candlestick charts, score distributions
 - Comparison of the best models
-- The partition that ranks and the partition that is shown
+- The score that ranks and the samples that are shown
 
 ### Available Visualizations
 
 #### Best Models
 
 ```python
-# The three best models by the metric of the run
-chart("top_models", result, k=3)
+# The three best models, by the score that chose
+result.models.chart("top_models", n=3)
 
 # The three best models by R²
-chart("top_models", result, k=3, metric="r2")
+result.models.top(3, by="cv.r2").chart("top_models")
 ```
 
 #### Heatmaps
@@ -284,32 +246,32 @@ chart("top_models", result, k=3, metric="r2")
 Create 2D comparisons between any two variables:
 
 ```python
-# Model vs preprocessing
-chart("score_heatmap", result, x="model", y="steps")
+# Model and preprocessing
+result.models.chart("score_heatmap", x="name", y="preprocessings")
 
-# Model vs fold
-chart("score_heatmap", result, x="model", y="fold", scope="cv")
+# Model and fold
+result.models.chart("score_heatmap", x="fold", y="name")
 ```
 
 #### Score Distributions
 
 ```python
-chart("score_distribution", result, scope="cv")
-chart("score_distribution", result, metric="r2", scope="cv")
+result.models.chart("score_distribution")
+result.models.chart("score_distribution", score="cv.r2", folds=True)
 ```
 
-### Which Rows Are Ranked and Shown
+### What Is Ranked and Shown
 
-| Option | Purpose |
+| To | Write |
 |-----------|---------|
-| `rank_partition` | The partition that decides which models are "best": `"val"` by default |
-| `partition` | The partition to show |
-| `scope` | `"refit"`, `"cv"`, `"average"` or `"all"` |
-| `aggregate` | How a cell of a heatmap joins its scores: `"mean"`, `"median"`, `"best"` or `"worst"` |
+| Keep some models | `result.models.filter(...)` or `top(...)` before `chart` |
+| Show other samples | `partition="test"` |
+| Show another score | `score="cv.r2"` |
+| Say how a cell of a heatmap joins several models | `cell="mean"`, `"median"`, `"best"` or `"worst"` |
 
 ```python
-# The best models on validation, drawn with their test rows
-chart("top_models", result, k=3, partition="test")
+# The best models of the cross-validation, drawn with their test samples
+result.models.top(3).chart("top_models", partition="test")
 ```
 
 ---

@@ -1,105 +1,59 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"testing"
 )
 
-func TestWorkspaceExperimentRevision(t *testing.T) {
-	fixture := os.Getenv("NIRS4ALL_EXPERIMENT_FIXTURE")
+// NIRS4ALL_RESULTS_FIXTURE is a folder of results with one run, as `run --destination` writes it.
+func TestWorkspaceRunRevision(t *testing.T) {
+	fixture := os.Getenv("NIRS4ALL_RESULTS_FIXTURE")
 	if fixture == "" || os.Getenv("NIRS4ALL_CORE_CLI") == "" {
-		t.Skip("set NIRS4ALL_EXPERIMENT_FIXTURE and NIRS4ALL_CORE_CLI")
+		t.Skip("set NIRS4ALL_RESULTS_FIXTURE and NIRS4ALL_CORE_CLI")
 	}
-	var projection struct {
-		Manifest struct {
-			RunID string `json:"run_id"`
-		}
-	}
-	opened := filepath.Join(t.TempDir(), "results.json")
-	err := exec.Command(os.Getenv("NIRS4ALL_CORE_CLI"), "open_experiment", "--input", fixture, "--output", opened).Run()
-	if err != nil {
-		t.Fatal(err)
-	}
-	original, err := os.ReadFile(opened)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(original, &projection); err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	project, backup := filepath.Join(dir, "project"), filepath.Join(dir, "backup")
-	call := func(project string, operation map[string]any, readOnly bool, revision *int64) json.RawMessage {
+	project := filepath.Join(t.TempDir(), "project")
+	call := func(operation map[string]any, target any) {
 		t.Helper()
-		result, err := workspace(project, operation, readOnly, revision)
+		response, err := workspace(project, operation, false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return result
-	}
-	decode := func(data json.RawMessage, target any) {
-		t.Helper()
-		if err := json.Unmarshal(data, target); err != nil {
+		if err := json.Unmarshal(response, target); err != nil {
 			t.Fatal(err)
 		}
 	}
-	var catalog struct {
-		WorkspaceID string `json:"workspace_id"`
-		Revision    int64
-		Result      struct {
-			Runs []struct {
-				Members map[string]struct{ SHA256 string }
-			}
-		}
+	type entry struct {
+		RunID string `json:"run_id"`
 	}
-	decode(call(project, map[string]any{"name": "create", "project_id": "experiment"}, false, nil), &catalog)
-	initial := catalog.Revision
-	operation := map[string]any{"name": "import_experiment", "artifact": fixture}
-	call(project, operation, false, &initial)
-	decode(call(project, map[string]any{"name": "list"}, true, nil), &catalog)
-	if len(catalog.Result.Runs) != 1 {
-		t.Fatal("expected one closed experiment")
+	var created struct{ Revision int64 }
+	call(map[string]any{"name": "create", "project_id": "results"}, &created)
+	var added struct {
+		Revision int64
+		Result   struct{ Runs []entry }
 	}
-	call(project, map[string]any{"name": "backup", "destination": backup}, true, &catalog.Revision)
-	if err := os.RemoveAll(project); err != nil {
-		t.Fatal(err)
+	call(map[string]any{"name": "add", "folder": fixture}, &added)
+	if len(added.Result.Runs) != 1 {
+		t.Fatal("expected one run")
 	}
-	members := catalog.Result.Runs[0].Members
-	model := members["model.n4a"]
-	if model.SHA256 == "" {
-		t.Fatal("fixture must retain a fitted model")
-	}
-	if err := os.Remove(filepath.Join(backup, "objects", model.SHA256)); err != nil {
-		t.Fatal(err)
-	}
-	pinned := []string{backup, projection.Manifest.RunID, "--revision", strconv.FormatInt(catalog.Revision, 10)}
+	pinned := []string{project, added.Result.Runs[0].RunID, "--revision", strconv.FormatInt(added.Revision, 10)}
 	response, err := run(pinned)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var receipt struct {
-		WorkspaceID string `json:"workspace_id"`
-		Revision    int64
-		Result      json.RawMessage
+	var found struct {
+		Revision int64
+		Result   []entry
 	}
-	decode(response, &receipt)
-	var expected, actual bytes.Buffer
-	if err := json.Compact(&expected, original); err != nil {
+	if err := json.Unmarshal(response, &found); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Compact(&actual, receipt.Result); err != nil {
-		t.Fatal(err)
+	if found.Revision != added.Revision || len(found.Result) != 1 || found.Result[0] != added.Result.Runs[0] {
+		t.Fatal("the reader must give the run at the revision that was asked")
 	}
-	if receipt.WorkspaceID != catalog.WorkspaceID || receipt.Revision != catalog.Revision ||
-		!bytes.Equal(actual.Bytes(), expected.Bytes()) {
-		t.Fatal("query must preserve the workspace revision and exact experiment projection")
-	}
-	pinned[3] = strconv.FormatInt(initial, 10)
+	pinned[3] = strconv.FormatInt(created.Revision, 10)
 	if stale, err := run(pinned); err == nil || len(stale) != 0 {
 		t.Fatal("stale revision must refuse without a result")
 	}

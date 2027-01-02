@@ -131,7 +131,7 @@ mod facet_methods {
         ) {
             (Some(package), _, FacetPredictRequest::Replay(request)) => {
                 let mut predictor =
-                    crate::methods::MethodsPredictor::open(package.clone(), runtime, &run_id)?;
+                    crate::methods::MethodsPredictor::open(package.clone(), runtime, &[], &run_id)?;
                 let inputs = cohort.datasets.into_iter();
                 let rows = crate::methods::MethodsCohort {
                     request: request.clone(),

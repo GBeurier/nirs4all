@@ -19,9 +19,9 @@ def test_a_search_of_the_hidden_units_runs(tmp_path):
         "finetune_params": {"n_trials": 2, "approach": "grouped", "model_params": {"hidden_units": [4, 16]}},
     }]
     result = nirs4all.run(recipe, (x, y), verbose=0, save_artifacts=False, random_state=1)
-    assert result.cv_best_score < 0.5 * y.std()
+    assert result.best.score() < 0.5 * y.std()
     path = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(path, x).y_pred), np.ravel(result.predict(x)["y_pred"]), rtol=1e-6)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(path, x).predicted), np.ravel(result.predict(x).predicted), rtol=1e-6)
 
 
 def test_the_layers_have_the_asked_sizes():

@@ -10,6 +10,7 @@ from sklearn.neighbors import KNeighborsRegressor
 
 import nirs4all
 from nirs4all.api.core_tuning import Tuning
+from tests._core_reads import searches
 
 ROWS = np.arange(12)
 X = np.c_[ROWS, ROWS**2] + .25
@@ -20,7 +21,7 @@ def test_repeated_scans_stay_together(tmp_path):
     leaf = ROWS % 6
     data = nirs4all.dataset(X[leaf], leaf + .25, metadata={"leaf": leaf}, independent_unit_ids="leaf")
     result = nirs4all.run([KFold(2), KNeighborsRegressor(1)], data, random_state=1, verbose=0, save_charts=False, workspace_path=tmp_path)
-    assert result.cv_best_score == pytest.approx(np.sqrt(14 / 3))
+    assert result.best.score() == pytest.approx(np.sqrt(14 / 3))
 
 
 def test_score_selection_keeps_the_record():
@@ -54,7 +55,7 @@ def test_edited_name_reaches_run(tmp_path):
     data = nirs4all.dataset(X, Y, name="wheat")
     data.declare({"name": "soy"})
     result = nirs4all.run([KFold(2), Ridge()], data, verbose=0, save_charts=False, workspace_path=tmp_path)
-    assert result.cv_best["dataset"] == data.name == "soy"
+    assert result.best.dataset == data.name == "soy"
 
 
 @pytest.mark.parametrize("how", ["edit", "test_data", "score_data"])
@@ -72,8 +73,8 @@ def test_named_targets_follow_training_order(how, tmp_path):
         if how == "score_data":
             tuning = {"sampler": "grid", "n_trials": 1, "space": {"model.alpha": [.1]}, "metric": "rmse", "score_data": {"dataset": held, "selector": {}}}
             result = nirs4all.run([Ridge()], data, tuning=tuning, **opts)
-            assert result.searches[0]["trials"][0]["score"] < .02
+            assert searches(result)[0]["trials"][0]["score"] < .02
             return
         opts["test_data"] = held
     result = nirs4all.run([KFold(2), LinearRegression()], data, **opts)
-    assert result.best["scores"]["test"]["rmse"] < 1e-9
+    assert result.best.score("test.rmse") < 1e-9

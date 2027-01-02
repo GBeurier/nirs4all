@@ -80,6 +80,6 @@ def test_a_search_behind_a_methods_step_fits_that_step_in_each_inner_fold(tmp_pa
         search = {"n_trials": 3, "sampler": "tpe", "seed": 42, "model_params": {"alpha": ("float", 0.001, 5.0)}}
         with nirs4all.run([*before, step, KFold(3), {"model": Ridge(), "finetune_params": search}], (X, y),
                           workspace_path=tmp_path / type(step).__name__, save_charts=False, verbose=0) as result:
-            return result.cv_best_score
+            return result.best.score()
 
     assert score(getattr(roles, name)()) == pytest.approx(score(HostStep()), abs=1e-6)

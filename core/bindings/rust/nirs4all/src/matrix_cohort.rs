@@ -3,6 +3,8 @@ use std::sync::Arc;
 
 use super::*;
 use crate::methods::MethodsCohort;
+use dag_ml_core::training::PredictionSource;
+
 /// A refusal of the library of Methods, or of the rows given to a fitted model.
 #[derive(Debug)]
 pub struct MethodsError(pub(super) String);
@@ -103,12 +105,14 @@ pub(crate) fn matrix_cohort(
     let [binding] = package.output_bindings.as_slice() else {
         return Err(methods_error("a prediction from a matrix needs one output"));
     };
-    if binding.prediction_source != dag_ml_core::training::PredictionSource::FinalRefit
+    // The final model, or those of the folds of a run without a refit.
+    let fitted = [PredictionSource::FinalRefit, PredictionSource::CvEnsemble];
+    if !fitted.contains(&binding.prediction_source)
         || (binding.prediction_kind != PredictionKind::RegressionPoint
             && !(product_pipeline && binding.prediction_kind == PredictionKind::ClassLabel))
     {
         return Err(methods_error(
-            "a prediction from a matrix needs one final model that gives values or classes",
+            "a prediction from a matrix needs a fitted model that gives values or classes",
         ));
     }
     let x = rows.x;

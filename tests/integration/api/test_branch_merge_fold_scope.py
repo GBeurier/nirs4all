@@ -14,6 +14,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.meta import BranchScope, StackingConfig
+from tests._core_reads import lines
 
 _TRAIN_ROWS = 24
 _BRANCH_NAMES = ("light", "heavy")
@@ -32,7 +33,7 @@ def _branch_operators() -> list[tuple[Any, Ridge]]:
     return [(StandardScaler(), Ridge(alpha=0.1)), (MinMaxScaler(feature_range=(-2, 1)), Ridge(alpha=10.0))]
 
 
-def _run(profile: str, X: np.ndarray, y: np.ndarray, workspace: Path, *, refit: bool = True) -> nirs4all.RunResult:
+def _run(profile: str, X: np.ndarray, y: np.ndarray, workspace: Path, *, refit: bool = True) -> nirs4all.Results:
     branches = {
         label: [transform, {"model": model}]
         for label, (transform, model) in zip(_BRANCH_NAMES, _branch_operators(), strict=True)
@@ -56,28 +57,28 @@ def _run(profile: str, X: np.ndarray, y: np.ndarray, workspace: Path, *, refit: 
         verbose=0,
         workspace_path=workspace,
     )
-    assert isinstance(result, nirs4all.RunResult)
+    assert isinstance(result, nirs4all.Results)
     return result
 
 
-def _outer_rows(result: nirs4all.RunResult, sample_ids: np.ndarray) -> list[dict[str, Any]]:
-    rows = result.predictions.filter_predictions(partition="val")
+def _outer_rows(result: nirs4all.Results, sample_ids: np.ndarray) -> list[dict[str, Any]]:
+    rows = lines(result, partition="cv")
     expected_ids = set(sample_ids)
-    matched = [row for row in rows if set(row["sample_indices"]) == expected_ids]
+    matched = [row for row in rows if set(row["positions"]) == expected_ids]
     assert matched, f"No validation predictions for {sorted(expected_ids)}"
     return matched
 
 
 def _aligned_predictions(row: dict[str, Any], sample_ids: np.ndarray) -> np.ndarray:
-    values = np.asarray(row["y_pred"]).ravel()
-    by_id = dict(zip(row["sample_indices"], values, strict=True))
+    values = np.asarray(row["predicted"]).ravel()
+    by_id = dict(zip(row["positions"], values, strict=True))
     assert len(by_id) == len(values) == len(sample_ids)
     return np.asarray([by_id[sample_id] for sample_id in sample_ids])
 
 
 def _check_validation_score(row: dict[str, Any], y: np.ndarray) -> None:
-    residuals = np.asarray(row["y_pred"]).ravel() - y[np.asarray(row["sample_indices"])]
-    assert row["val_score"] == pytest.approx(np.sqrt(np.mean(np.square(residuals))), abs=2e-6)
+    residuals = np.asarray(row["predicted"]).ravel() - y[np.asarray(row["positions"])]
+    assert row["score"] == pytest.approx(np.sqrt(np.mean(np.square(residuals))), abs=2e-6)
 
 
 @pytest.mark.parametrize("profile", ["named", "all"])
@@ -93,9 +94,9 @@ def test_branch_merge_is_independent_of_outer_validation_targets(spectra, tmp_pa
             def rows_by_model(result):
                 rows = _outer_rows(result, validation)
                 # `BranchMeta` ends another candidate of the recipe, on the same branch models.
-                downstream, = (row for row in rows if not row["branch_name"] and row["model_name"] == "Ridge")
-                rows = [row for row in rows if row["variant_id"] == downstream["variant_id"]]
-                indexed = {(row["branch_name"], row["model_name"]): row for row in rows}
+                downstream, = (row for row in rows if not row["branch"] and row["name"] == "Ridge")
+                rows = [row for row in rows if row["variant"] == downstream["variant"]]
+                indexed = {(row["branch"], row["name"]): row for row in rows}
                 assert len(rows) == len(indexed)
                 assert {branch for branch, _ in indexed if branch} == set(_BRANCH_NAMES)
                 assert sum(not branch for branch, _ in indexed) == 1
@@ -147,7 +148,7 @@ def test_merge_all_combines_fold_local_features_and_nested_oof(spectra, tmp_path
     result = _run("all", X, y, tmp_path)
     try:
         for train, validation in KFold(3).split(X[:_TRAIN_ROWS]):
-            downstream, = (row for row in _outer_rows(result, validation) if not row.get("branch_name"))
+            downstream, = (row for row in _outer_rows(result, validation) if not row["branch"])
             expected = _nested_merge_all_prediction(X, y, train, validation)
             np.testing.assert_allclose(_aligned_predictions(downstream, validation), expected, rtol=2e-6, atol=2e-6)
             _check_validation_score(downstream, y)
@@ -178,7 +179,7 @@ def test_a_step_that_changes_its_input_leaves_the_other_branches_alone(spectra, 
     steps = [_SquareInPlace(), StandardScaler()] if in_place_first else [StandardScaler(), _SquareInPlace()]
     with nirs4all.run([KFold(3), {"branch": [[step] for step in steps]}, {"merge": "features"}, Ridge()], (X, y, {"train": _TRAIN_ROWS}),
                       save_charts=False, verbose=0, workspace_path=tmp_path) as result:
-        (row,) = result.predictions.filter_predictions(partition="test", fold_id="final")
+        (row,) = lines(result, partition="test", fold="refit")
     columns = np.hstack([X ** 2, StandardScaler().fit(X[:_TRAIN_ROWS]).transform(X)][::1 if in_place_first else -1])
     expected = Ridge().fit(columns[:_TRAIN_ROWS], y[:_TRAIN_ROWS]).predict(columns[_TRAIN_ROWS:])
-    np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=1e-4)
+    np.testing.assert_allclose(np.ravel(row["predicted"]), expected, rtol=1e-4)

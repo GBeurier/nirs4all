@@ -5,18 +5,32 @@
 \alias{nirs4all_load_model}
 \title{Write a model to a file, and read it}
 \usage{
-nirs4all_export(object, path)
+nirs4all_export(model, path, contents = "model")
 
 nirs4all_load_model(path)
 }
 \arguments{
-\item{object}{What \code{\link[=nirs4all_run]{nirs4all_run()}} or \code{\link[=nirs4all_retrain]{nirs4all_retrain()}} returned, or a session.}
+\item{model}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, one of its \link[=nirs4all_models]{models}, or a session.}
 
-\item{path}{A \code{.n4a} file, or a \code{.json} file for the record of a run.}
+\item{path}{A \code{.n4a} file.}
+
+\item{contents}{What goes in the file. \code{"model"} is the model with its recipe, without any data of the laboratory,
+\code{"results"} adds the scores and the predictions, and \code{"all"} every part. Or the names of the parts, as
+\code{c("model", "scores")}, or a list of them with their options: \code{list(model = TRUE, documents = "protocol.pdf")}.}
 }
 \value{
-\code{nirs4all_export()}: the path. \code{nirs4all_load_model()}: the model.
+\code{nirs4all_export()}: the path. \code{nirs4all_load_model()}: the \link[=nirs4all_models]{model}, with its scores when the file has
+them.
 }
 \description{
 A model with R operators holds R objects. Reading them can run code: open only a file that you trust.
+}
+\examples{
+\dontrun{
+X <- matrix(rnorm(300), 30)
+result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = X[, 1] - X[, 2]))
+file <- tempfile(fileext = ".n4a")
+nirs4all_export(result$best, file, contents = "results")
+nirs4all_load_model(file)$score("cv.rmse")
+}
 }

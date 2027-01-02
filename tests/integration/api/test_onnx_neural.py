@@ -47,10 +47,9 @@ def test_export_dense_pipeline(tmp_path, outputs):
         ids = [f"sample-{i}" for i in reversed(range(count))]
         data = {"profile": info["profile"], "X": x.numpy(), "sample_ids": ids, "feature_names": features, "input_representation": "raw"}
         result = nirs4all.predict(path, data)
-        assert result.sample_ids == ids
-        assert result.metadata["target_names"] == targets
-        assert result.metadata["model_fingerprint"] == info["model_fingerprint"]
-        np.testing.assert_allclose(result.y_pred.reshape(count, outputs), network(x).detach().numpy(), atol=2e-6, rtol=0)
+        assert list(result.sample_ids) == ids
+        assert [target["name"] for target in result.targets] == targets
+        np.testing.assert_allclose(result.predicted.reshape(count, outputs), network(x).detach().numpy(), atol=2e-6, rtol=0)
 
     for overrides in ({"feature_names": features[::-1]}, {"sample_ids": ["one"] * 7}, {"input_representation": "scaled"},
                       {"X": np.full((7, 3), np.nan)}, {"X": pd.DataFrame(x.numpy(), columns=features[::-1])}):
@@ -92,9 +91,9 @@ def test_export_run_preserves_the_refitted_transform():
     info = inspect_onnx_neural(archive)
     assert info["scaled"] and info["input_dtype"] == "float64"
     rows = {"X": x[36:], "profile": "onnx-neural-regression@1", "sample_ids": list("abcdefgh"), "feature_names": features, "input_representation": "raw"}
-    expected = nirs4all.predict(result, x[36:]).y_pred
+    expected = nirs4all.predict(result, x[36:]).predicted
     assert np.unique(expected, axis=0).shape[0] > 1
-    np.testing.assert_allclose(nirs4all.predict(archive, rows).y_pred, expected, rtol=0, atol=2e-6)
+    np.testing.assert_allclose(nirs4all.predict(archive, rows).predicted, expected, rtol=0, atol=2e-6)
     with pytest.raises(ValueError, match="StandardScaler"):
         nirs4all.export_onnx_neural(fit(MinMaxScaler()), **axes)
 
@@ -116,7 +115,7 @@ def test_export_run_on_wavelengths():
     archive = nirs4all.export_onnx_neural(result, feature_names=bands, **axes)
     rows = {"X": x, "profile": "onnx-neural-regression@1", "feature_names": bands, "input_representation": "raw",
             "sample_ids": [f"r{row}" for row in range(24)]}
-    np.testing.assert_allclose(nirs4all.predict(archive, rows).y_pred, nirs4all.predict(result, x).y_pred, rtol=0, atol=1e-5)
+    np.testing.assert_allclose(nirs4all.predict(archive, rows).predicted, nirs4all.predict(result, x).predicted, rtol=0, atol=1e-5)
     for other in (bands[::-1], list("abc")):
         with pytest.raises(ValueError, match="must match the fitted columns in order"):
             nirs4all.export_onnx_neural(result, feature_names=other, **axes)

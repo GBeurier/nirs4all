@@ -15,6 +15,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from tests._core_reads import lines, numbers
 
 RNG = np.random.default_rng(0)
 X = RNG.normal(size=(60, 6))
@@ -40,20 +41,20 @@ def opposite(tmp_path):
 def test_predict_reads_the_file_of_a_model(opposite):
     model, path = opposite
     answer = nirs4all.predict(path, NEW, sample_ids=list("abcdefg"))
-    np.testing.assert_array_equal(answer.y_pred, model.predict(NEW))
-    assert answer.model_name == "opposite.joblib"
+    np.testing.assert_array_equal(numbers(answer.predicted), model.predict(NEW))
+    assert nirs4all.load_model(path).name == "opposite.joblib"
     assert list(answer.sample_ids) == list("abcdefg")
-    np.testing.assert_array_equal(nirs4all.predict(model, NEW).y_pred, model.predict(NEW))
-    np.testing.assert_array_equal(nirs4all.predict(str(path), {"X": NEW}).y_pred, model.predict(NEW))
+    np.testing.assert_array_equal(numbers(nirs4all.predict(model, NEW).predicted), model.predict(NEW))
+    np.testing.assert_array_equal(numbers(nirs4all.predict(str(path), {"X": NEW}).predicted), model.predict(NEW))
 
 
 def test_predict_gives_the_classes_of_a_classifier(tmp_path):
     model = RandomForestClassifier(20, random_state=0).fit(X, LABELS)
     joblib.dump(model, tmp_path / "forest.pkl")
     answer = nirs4all.predict(tmp_path / "forest.pkl", NEW)
-    assert answer.y_pred.tolist() == model.predict(NEW).tolist()
-    assert answer.class_names == ["barley", "rice", "wheat"]
-    np.testing.assert_array_equal(answer.y_proba, model.predict_proba(NEW))
+    assert answer.predicted.tolist() == model.predict(NEW).tolist()
+    assert answer.classes == ["barley", "rice", "wheat"]
+    np.testing.assert_array_equal(answer.probabilities, model.predict_proba(NEW))
 
 
 @pytest.mark.parametrize("form", ["path", "text", "file", "object", "frozen", "alone"])
@@ -64,19 +65,19 @@ def test_a_recipe_does_not_train_a_trained_model(opposite, tmp_path, form):
         "object": {"model": nirs4all.trained(model)}, "frozen": {"model": FrozenEstimator(model)}, "alone": str(path),
     }[form]
     result = run([FOLDS, step])
-    np.testing.assert_allclose(nirs4all.predict(result, NEW).y_pred, model.predict(NEW), rtol=1e-12)
+    np.testing.assert_allclose(nirs4all.predict(result, NEW).predicted, model.predict(NEW), rtol=1e-12)
     path.unlink()
     exported = result.export(tmp_path / "run.n4a")
-    np.testing.assert_allclose(nirs4all.predict(exported, NEW).y_pred, model.predict(NEW), rtol=1e-12)
+    np.testing.assert_allclose(nirs4all.predict(exported, NEW).predicted, model.predict(NEW), rtol=1e-12)
     # The stored operator, and not its file, serves a training on other rows.
     with pytest.warns(UserWarning, match="was trained before this run"):
         again = nirs4all.retrain(exported, (X[:40], Y[:40]))
-    np.testing.assert_allclose(nirs4all.predict(again, NEW).y_pred, model.predict(NEW), rtol=1e-12)
+    np.testing.assert_allclose(nirs4all.predict(again, NEW).predicted, model.predict(NEW), rtol=1e-12)
 
 
 def test_an_object_of_the_recipe_is_still_trained(opposite):
     result = nirs4all.run([FOLDS, {"model": opposite[0]}], (X, Y), random_state=1, save_artifacts=False)
-    assert np.corrcoef(nirs4all.predict(result, NEW).y_pred.ravel(), -opposite[0].predict(NEW))[0, 1] > 0.99
+    assert np.corrcoef(numbers(nirs4all.predict(result, NEW).predicted), -opposite[0].predict(NEW))[0, 1] > 0.99
 
 
 def test_a_trained_transformer_prepares_the_data(tmp_path):
@@ -86,7 +87,7 @@ def test_a_trained_transformer_prepares_the_data(tmp_path):
     for step in ("scaler.joblib", {"preprocessing": "scaler.joblib"}):
         step = {key: str(tmp_path / value) for key, value in step.items()} if isinstance(step, dict) else str(tmp_path / step)
         result = run([step, FOLDS, PLSRegression(3, scale=False)])
-        np.testing.assert_allclose(nirs4all.predict(result, NEW).y_pred.ravel(), direct.predict(scaler.transform(NEW)).ravel(), rtol=1e-9)
+        np.testing.assert_allclose(numbers(nirs4all.predict(result, NEW).predicted), direct.predict(scaler.transform(NEW)).ravel(), rtol=1e-9)
 
 
 def test_a_trained_pca_and_a_trained_model_give_columns(tmp_path, opposite):
@@ -94,7 +95,7 @@ def test_a_trained_pca_and_a_trained_model_give_columns(tmp_path, opposite):
     for fitted, columns in ((pca, pca.transform), (opposite[0], lambda rows: opposite[0].predict(rows).reshape(-1, 1))):
         result = run([{"preprocessing": nirs4all.trained(fitted)}, FOLDS, Ridge()])
         direct = Ridge().fit(columns(X), Y)
-        np.testing.assert_allclose(nirs4all.predict(result, NEW).y_pred.ravel(), direct.predict(columns(NEW)), rtol=1e-9)
+        np.testing.assert_allclose(numbers(nirs4all.predict(result, NEW).predicted), direct.predict(columns(NEW)), rtol=1e-9)
 
 
 def test_a_trained_step_on_the_target(tmp_path):
@@ -103,7 +104,7 @@ def test_a_trained_step_on_the_target(tmp_path):
     result = run([{"y_processing": str(tmp_path / "target.joblib")}, FOLDS, Ridge()])
     direct = Ridge().fit(X, scaler.transform(Y.reshape(-1, 1)).ravel())
     expected = scaler.inverse_transform(direct.predict(NEW).reshape(-1, 1)).ravel()
-    np.testing.assert_allclose(nirs4all.predict(result, NEW).y_pred.ravel(), expected, rtol=1e-9)
+    np.testing.assert_allclose(numbers(nirs4all.predict(result, NEW).predicted), expected, rtol=1e-9)
 
 
 def test_a_trained_classifier_keeps_its_classes(tmp_path):
@@ -111,9 +112,9 @@ def test_a_trained_classifier_keeps_its_classes(tmp_path):
     joblib.dump(model, tmp_path / "classes.joblib")
     result = run([FOLDS, {"model": str(tmp_path / "classes.joblib")}], LABELS)
     answer = nirs4all.predict(result.export(tmp_path / "run.n4a"), NEW)
-    assert np.ravel(answer.y_pred).tolist() == model.predict(NEW).tolist()
-    np.testing.assert_allclose(answer.y_proba, model.predict_proba(NEW), rtol=1e-9)
-    assert result.best["val_score"] > 0.85
+    assert numbers(answer.predicted).tolist() == model.predict(NEW).tolist()
+    np.testing.assert_allclose(answer.probabilities, model.predict_proba(NEW), rtol=1e-9)
+    assert result.best.score() > 0.85
 
 
 def test_a_classifier_of_other_classes_is_refused(tmp_path):
@@ -125,11 +126,11 @@ def test_a_classifier_of_other_classes_is_refused(tmp_path):
 def test_trained_models_in_a_comparison_and_in_a_stack(opposite):
     good = nirs4all.trained(make_pipeline(StandardScaler(), Ridge()).fit(X, Y))
     result = run([FOLDS, {"model": {"_or_": [str(opposite[1]), good, PLSRegression(1)]}}])
-    assert result.num_predictions >= 3
-    assert result.best["model_name"] == "Pipeline"
-    assert {row["model_name"] for row in result.predictions.to_dicts()} >= {"opposite.joblib", "Pipeline", "PLSRegression"}
+    assert len(result.models) >= 3
+    assert result.best.name == "Pipeline"
+    assert {row["name"] for row in lines(result)} >= {"opposite.joblib", "Pipeline", "PLSRegression"}
     stacked = run([FOLDS, {"branch": [[{"model": str(opposite[1])}], [PLSRegression(2)]]}, {"merge": "predictions"}, {"model": Ridge()}])
-    assert np.corrcoef(nirs4all.predict(stacked, X).y_pred.ravel(), Y)[0, 1] > 0.99
+    assert np.corrcoef(numbers(nirs4all.predict(stacked, X).predicted), Y)[0, 1] > 0.99
 
 
 def test_other_columns_a_changed_file_and_an_unknown_file(opposite, tmp_path):
@@ -166,10 +167,10 @@ class TestNetworks:
 
         path = tmp_path / f"network{suffix}"
         torch.save({"model": network, "epoch": 3} if suffix == ".ckpt" else network, path)
-        np.testing.assert_allclose(nirs4all.predict(path, NEW).y_pred, self.expected(network), rtol=1e-6)
+        np.testing.assert_allclose(nirs4all.predict(path, NEW).predicted, self.expected(network), rtol=1e-6)
         result = run([FOLDS, {"model": str(path)}])
         exported = result.export(tmp_path / "run.n4a")
-        np.testing.assert_allclose(nirs4all.predict(exported, NEW).y_pred.ravel(), self.expected(network), rtol=1e-6)
+        np.testing.assert_allclose(numbers(nirs4all.predict(exported, NEW).predicted), self.expected(network), rtol=1e-6)
 
     @pytest.mark.torch
     def test_weights_alone_need_their_network(self, tmp_path):
@@ -181,9 +182,9 @@ class TestNetworks:
             nirs4all.predict(path, NEW)
         spec = {"file": str(path), "class": "torch.nn.Linear", "params": {"in_features": 6, "out_features": 1}}
         result = run([FOLDS, {"model": spec}])
-        np.testing.assert_allclose(nirs4all.predict(result, NEW).y_pred.ravel(), self.expected(network), rtol=1e-6)
+        np.testing.assert_allclose(numbers(nirs4all.predict(result, NEW).predicted), self.expected(network), rtol=1e-6)
         made = nirs4all.trained(path, network=torch.nn.Linear, params=spec["params"])
-        np.testing.assert_allclose(nirs4all.predict(made, NEW).y_pred, self.expected(network), rtol=1e-6)
+        np.testing.assert_allclose(nirs4all.predict(made, NEW).predicted, self.expected(network), rtol=1e-6)
 
     @pytest.mark.torch
     def test_a_network_gives_columns_to_another_model(self, network):
@@ -196,7 +197,7 @@ class TestNetworks:
             with torch.no_grad():
                 return features(torch.tensor(rows, dtype=torch.float32)).numpy().astype(float)
 
-        np.testing.assert_allclose(nirs4all.predict(result, NEW).y_pred.ravel(), Ridge().fit(columns(X), Y).predict(columns(NEW)), rtol=1e-6)
+        np.testing.assert_allclose(numbers(nirs4all.predict(result, NEW).predicted), Ridge().fit(columns(X), Y).predict(columns(NEW)), rtol=1e-6)
 
     @pytest.mark.tensorflow
     @pytest.mark.parametrize("suffix", [".keras", ".h5", ".hdf5"])
@@ -207,9 +208,9 @@ class TestNetworks:
         path = tmp_path / f"network{suffix}"
         network.save(path)
         expected = network.predict(NEW.astype(np.float32), verbose=0).ravel()
-        np.testing.assert_allclose(nirs4all.predict(path, NEW).y_pred, expected, rtol=1e-5)
+        np.testing.assert_allclose(nirs4all.predict(path, NEW).predicted, expected, rtol=1e-5)
         exported = run([FOLDS, {"model": str(path)}]).export(tmp_path / "run.n4a")
-        np.testing.assert_allclose(nirs4all.predict(exported, NEW).y_pred.ravel(), expected, rtol=1e-5)
+        np.testing.assert_allclose(numbers(nirs4all.predict(exported, NEW).predicted), expected, rtol=1e-5)
 
     @pytest.mark.tensorflow
     def test_a_classifier_and_a_saved_model(self, tmp_path):
@@ -218,12 +219,12 @@ class TestNetworks:
         network = keras.Sequential([keras.Input((6,)), keras.layers.Dense(3, "softmax")])
         network.export(tmp_path / "saved", verbose=False)
         scores = network.predict(NEW.astype(np.float32), verbose=0)
-        np.testing.assert_allclose(nirs4all.predict(tmp_path / "saved", NEW).y_pred, scores, rtol=1e-5)
+        np.testing.assert_allclose(nirs4all.predict(tmp_path / "saved", NEW).predicted, scores, rtol=1e-5)
         network.save(tmp_path / "classes.keras")
         result = run([FOLDS, {"model": str(tmp_path / "classes.keras")}], LABELS)
         answer = nirs4all.predict(result.export(tmp_path / "run.n4a"), NEW)
-        np.testing.assert_allclose(answer.y_proba, scores, rtol=1e-5)
-        assert np.ravel(answer.y_pred).tolist() == np.array(["barley", "rice", "wheat"])[scores.argmax(axis=1)].tolist()
+        np.testing.assert_allclose(answer.probabilities, scores, rtol=1e-5)
+        assert numbers(answer.predicted).tolist() == np.array(["barley", "rice", "wheat"])[scores.argmax(axis=1)].tolist()
 
 
 class TestCoreFiles:
@@ -244,7 +245,7 @@ class TestCoreFiles:
     def test_predict_reads_an_onnx(self, onnx):
         model = make_pipeline(StandardScaler(), Ridge()).fit(X, -Y)
         answer = nirs4all.predict(onnx(model), NEW, sample_ids=list("abcdefg"))
-        np.testing.assert_allclose(answer.y_pred, model.predict(NEW), rtol=1e-4)
+        np.testing.assert_allclose(answer.predicted, model.predict(NEW), rtol=1e-4)
         assert list(answer.sample_ids) == list("abcdefg")
         with pytest.raises(Exception, match="columns, and receives 4"):
             nirs4all.predict(onnx(model), NEW[:, :4])
@@ -254,26 +255,26 @@ class TestCoreFiles:
         model = LogisticRegression().fit(X, LABELS)
         path = onnx(model, **options)
         answer = nirs4all.predict(path, NEW)
-        assert np.ravel(answer.y_pred).tolist() == model.predict(NEW).tolist()
-        np.testing.assert_allclose(answer.y_proba, model.predict_proba(NEW), atol=1e-5)
+        assert numbers(answer.predicted).tolist() == model.predict(NEW).tolist()
+        np.testing.assert_allclose(answer.probabilities, model.predict_proba(NEW), atol=1e-5)
         exported = run([FOLDS, {"model": str(path)}], LABELS).export(tmp_path / "run.n4a")
         path.unlink()
         answer = nirs4all.predict(exported, NEW)
-        assert np.ravel(answer.y_pred).tolist() == model.predict(NEW).tolist()
-        np.testing.assert_allclose(answer.y_proba, model.predict_proba(NEW), atol=1e-5)
+        assert numbers(answer.predicted).tolist() == model.predict(NEW).tolist()
+        np.testing.assert_allclose(answer.probabilities, model.predict_proba(NEW), atol=1e-5)
 
     def test_an_onnx_in_each_place(self, onnx, tmp_path):
         model, scaler = Ridge().fit(X, -Y), StandardScaler().fit(X * 100 + 5)
         for step in (onnx(model), str(onnx(model)), {"model": onnx(model)}, {"model": {"file": str(onnx(model))}}):
             result = run([FOLDS, step])
-            assert result.best["model_name"] == "model.onnx"
-            np.testing.assert_allclose(nirs4all.predict(result, NEW).y_pred.ravel(), model.predict(NEW), rtol=1e-4)
+            assert result.best.name == "model.onnx"
+            np.testing.assert_allclose(numbers(nirs4all.predict(result, NEW).predicted), model.predict(NEW), rtol=1e-4)
         result = run([{"preprocessing": str(onnx(scaler, "scaler.onnx"))}, FOLDS, Ridge()])
         direct = Ridge().fit(scaler.transform(X), Y).predict(scaler.transform(NEW))
-        np.testing.assert_allclose(nirs4all.predict(result, NEW).y_pred.ravel(), direct, rtol=1e-4)
+        np.testing.assert_allclose(numbers(nirs4all.predict(result, NEW).predicted), direct, rtol=1e-4)
         again = nirs4all.retrain(result.export(tmp_path / "run.n4a"), (X[:40], Y[:40]))
         direct = Ridge().fit(scaler.transform(X[:40]), Y[:40]).predict(scaler.transform(NEW))
-        np.testing.assert_allclose(nirs4all.predict(again, NEW).y_pred.ravel(), direct, rtol=1e-4)
+        np.testing.assert_allclose(numbers(nirs4all.predict(again, NEW).predicted), direct, rtol=1e-4)
 
     def test_a_network_in_onnx(self, tmp_path):
         torch = pytest.importorskip("torch")
@@ -286,27 +287,27 @@ class TestCoreFiles:
             scores = network(torch.tensor(NEW[:, None], dtype=torch.float32)).softmax(dim=1).numpy()
         result = run([FOLDS, {"model": str(path)}], LABELS)
         answer = nirs4all.predict(result.export(tmp_path / "run.n4a"), NEW)
-        np.testing.assert_allclose(answer.y_proba, scores, atol=1e-5)
-        assert np.ravel(answer.y_pred).tolist() == np.array(["barley", "rice", "wheat"])[scores.argmax(axis=1)].tolist()
+        np.testing.assert_allclose(answer.probabilities, scores, atol=1e-5)
+        assert numbers(answer.predicted).tolist() == np.array(["barley", "rice", "wheat"])[scores.argmax(axis=1)].tolist()
 
     def test_a_n4a_is_a_step(self, tmp_path):
         first = nirs4all.run([StandardScaler(), FOLDS, {"model": PLSRegression(2)}], (X, -Y), random_state=1, save_artifacts=False)
         path = first.export(tmp_path / "first.n4a")
-        expected = nirs4all.predict(first, NEW).y_pred.ravel()
+        expected = numbers(nirs4all.predict(first, NEW).predicted)
         result = run([FOLDS, {"model": str(path)}])
         exported = result.export(tmp_path / "second.n4a")
         columns = run([{"preprocessing": str(path)}, FOLDS, Ridge()])
         path.unlink()
-        np.testing.assert_allclose(nirs4all.predict(exported, NEW).y_pred.ravel(), expected, rtol=1e-9)
-        direct = Ridge().fit(nirs4all.predict(first, X).y_pred.reshape(-1, 1), Y).predict(expected.reshape(-1, 1))
-        np.testing.assert_allclose(nirs4all.predict(columns, NEW).y_pred.ravel(), direct, rtol=1e-9)
+        np.testing.assert_allclose(numbers(nirs4all.predict(exported, NEW).predicted), expected, rtol=1e-9)
+        direct = Ridge().fit(nirs4all.predict(first, X).predicted.reshape(-1, 1), Y).predict(expected.reshape(-1, 1))
+        np.testing.assert_allclose(numbers(nirs4all.predict(columns, NEW).predicted), direct, rtol=1e-9)
 
     def test_a_n4a_classifier_is_a_step(self, tmp_path):
         first = nirs4all.run([FOLDS, {"model": LogisticRegression()}], (X, LABELS), random_state=1, save_artifacts=False)
         path = first.export(tmp_path / "first.n4a")
         answer, expected = (nirs4all.predict(model, NEW) for model in (run([FOLDS, {"model": str(path)}], LABELS), first))
-        assert np.ravel(answer.y_pred).tolist() == np.ravel(expected.y_pred).tolist()
-        np.testing.assert_allclose(answer.y_proba, expected.y_proba, rtol=1e-9)
+        assert numbers(answer.predicted).tolist() == numbers(expected.predicted).tolist()
+        np.testing.assert_allclose(answer.probabilities, expected.probabilities, rtol=1e-9)
 
 
 def test_calibration_and_robustness_take_a_file(tmp_path):

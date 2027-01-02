@@ -1,7 +1,9 @@
 // One command of Core: its program on Node.js, or Core compiled to WebAssembly on a page.
+import { yours } from './host.js';
 import { answered, object } from './json.js';
 
 let page; // The settings of `use_wasm`.
+export const pageSettings = () => page ?? {};
 
 /** Run in this process with Core and Methods compiled to WebAssembly, without the program of Core. A
  * page always does. `methods` is the module `@nirs4all/methods` when the bundler gives it, and
@@ -25,27 +27,36 @@ export function library(needed = true) {
 }
 
 const RUNS = new Set(['run', 'predict', 'retrain', 'transform', 'explain', 'calibrate', 'robustness']);
-const NUMERIC = new Set([...RUNS, 'dataset-signal', 'diagnostics', 'pipeline_columns', 'change_spectra', 'robustness_report', 'compare_preprocessings', 'chart', 'numerical-procedure-run', 'procedure-charts-run']);
+const NUMERIC = new Set([...RUNS, 'dataset-signal', 'pipeline_columns', 'change_spectra', 'robustness_report', 'compare_preprocessings', 'chart', 'numerical-procedure-run', 'procedure-charts-run']);
 
-/** Ask Core. `request` is a JSON text, or the JSON texts of its members. `archive` is the path or the bytes of
- * a `.n4a` file, `makes` asks for the bytes of the file that the command writes, and `output` is a
- * path that takes the answer. `follow` has the functions that receive the finished tasks (`task`) and
- * the finished trials (`trials`) of a run. The result is `{ text, made }`. */
+/** The name of a call that computes, which Core writes in its results. */
+export const callName = (command) => (RUNS.has(command) ? `run:javascript:${command}:${globalThis.crypto.randomUUID()}` : undefined);
+
+/** A new temporary folder of Node.js. */
+export async function temporary() {
+  const [{ mkdtemp }, { tmpdir }, { join }] = await Promise.all([import('node:fs/promises'), import('node:os'), import('node:path')]);
+  return mkdtemp(join(tmpdir(), 'nirs4all-'));
+}
+
+/** Ask Core. `request` is a JSON text, the JSON texts of its members, or the bytes of a table. `archive` is the path
+ * or the bytes of a `.n4a` file, or a folder of results, `makes` asks for the bytes of the file that the command
+ * writes, and `output` is a path that takes the answer. `follow` has the functions that receive the finished tasks
+ * (`task`) and the finished trials (`trials`) of a run. The result is `{ bytes, text, made }`. */
 export async function ask(command, request, { archive, matrix, makes, output, flags = {}, follow = {} } = {}) {
-  const record = request !== null && typeof request === 'object' ? object(request) : request;
-  const run = RUNS.has(command) ? `run:javascript:${command}:${globalThis.crypto.randomUUID()}` : undefined;
+  const isBytes = request instanceof Uint8Array;
+  const record = request !== null && typeof request === 'object' && !isBytes ? object(request) : request;
   if (onPage()) {
     if (typeof archive === 'string') throw new TypeError('A page reads a .n4a file from its bytes, a Uint8Array');
     const { pageCommand } = await import('./page.js');
-    return pageCommand(command, record ?? '', { archive: matrix ?? archive, run, source: flags.source_id ?? flags.format, numeric: NUMERIC.has(command), settings: page ?? {}, follow });
+    return pageCommand(command, record ?? '', { archive: matrix ?? archive, run: callName(command), source: flags.source_id ?? flags.format, numeric: NUMERIC.has(command) });
   }
-  const [{ mkdtemp, writeFile, readFile, rm }, { tmpdir }, { join }] = await Promise.all([
-    import('node:fs/promises'), import('node:os'), import('node:path')]);
-  const folder = await mkdtemp(join(tmpdir(), 'nirs4all-'));
+  const [{ writeFile, readFile, rm }, { join }] = await Promise.all([import('node:fs/promises'), import('node:path')]);
+  const folder = await temporary();
+  let caller;
   try {
-    const answer = output ?? join(folder, 'output'), given = { output: answer, run_id: run, ...flags };
+    const answer = output ?? join(folder, 'output'), given = { output: answer, run_id: callName(command), ...flags };
     if (NUMERIC.has(command)) given.methods_library ??= library();
-    if (record !== undefined) await writeFile(given.input = join(folder, 'input.json'), record);
+    if (record !== undefined) await writeFile(given.input = join(folder, 'input'), record);
     if (matrix) await writeFile(given.matrix = join(folder, 'matrix'), matrix);
     if (typeof archive === 'string') given.archive = archive;
     else if (archive) await writeFile(given.archive = join(folder, 'model.n4a'), archive);
@@ -53,21 +64,29 @@ export async function ask(command, request, { archive, matrix, makes, output, fl
     if (follow.task) given.progress = 'stderr';
     if (follow.trials) given.trials = 'stderr';
     if (follow.task || follow.trials) given.stop = join(folder, 'stop');
+    const env = {};
+    if (Object.keys(yours).length) {
+      const { ADDRESS, answerCalls } = await import('./callers.js');
+      caller = await answerCalls(folder);
+      env[ADDRESS] = caller.address;
+    }
     await execute([command, ...Object.entries(given).filter(([, value]) => value !== undefined && value !== '')
-      .flatMap(([name, value]) => [`--${name.replaceAll('_', '-')}`, String(value)])], follow, given.stop);
-    const text = output ? undefined : await readFile(answer, 'utf8');
-    const written = makes && (command !== 'retrain' || JSON.parse(text).path);
-    return { text, made: written && new Uint8Array(await readFile(given.destination)) };
-  } finally { await rm(folder, { recursive: true, force: true }); }
+      .flatMap(([name, value]) => [`--${name.replaceAll('_', '-')}`, String(value)])], { follow, stop: given.stop, env });
+    const bytes = output ? undefined : new Uint8Array(await readFile(answer));
+    return { bytes, get text() { return bytes && new TextDecoder().decode(bytes); }, made: makes && new Uint8Array(await readFile(given.destination)) };
+  } finally {
+    caller?.close();
+    await rm(folder, { recursive: true, force: true });
+  }
 }
 
 /** Run the program. It writes its warnings, its finished tasks and its trials on the error stream. An error of the
  * functions of `follow` makes the file `stop`, which ends the run, and so does `false` from `trials`. */
-async function execute(args, follow, stop) {
+async function execute(args, { follow, stop, env: more }) {
   const [{ spawn }, { createInterface }, { writeFileSync }] = await Promise.all([import('node:child_process'), import('node:readline'), import('node:fs')]);
   const program = process.env.NIRS4ALL_CORE_CLI || 'nirs4all-core-archive';
   // The models of JavaScript in a recipe run in this Node.js.
-  const env = { NIRS4ALL_HOST_JAVASCRIPT: process.execPath, ...process.env };
+  const env = { NIRS4ALL_HOST_JAVASCRIPT: process.execPath, ...process.env, ...more };
   const child = spawn(program, args, { stdio: ['ignore', 'ignore', 'pipe'], env }), said = [];
   let thrown, ends = false;
   const ended = new Promise((resolve, reject) => {
@@ -99,6 +118,14 @@ export const call = async (command, request, options) => answered((await ask(com
 export function warned(answer) {
   for (const warning of answer.warnings ?? []) console.warn(warning);
   return answer;
+}
+
+/** Write the bytes of an answer in the file of a user, and give its path. */
+export async function writeAnswer(path, bytes) {
+  needsNode('a path');
+  const file = await fullPath(path);
+  await (await import('node:fs/promises')).writeFile(file, bytes);
+  return file;
 }
 
 /** The absolute path of a file. */

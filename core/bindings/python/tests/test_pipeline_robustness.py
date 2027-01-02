@@ -163,7 +163,7 @@ def test_a_classifier_has_the_metrics_of_its_classes(cohorts, classifier):
         assert found["accuracy"] == pytest.approx(accuracy_score(new_y, fitted.predict(points)))
         assert found["balanced_accuracy"] == pytest.approx(balanced_accuracy_score(new_y, fitted.predict(points)))
     if isinstance(classifier, RidgeClassifier):
-        with pytest.raises(RuntimeError, match="gives no class probabilities"):
+        with pytest.raises(ValueError, match="gives no class probabilities"):
             _conformal.calibrate_pipeline(result, record("n", new_x, new_y))
 
 
@@ -175,9 +175,9 @@ def test_what_a_mode_needs_is_named(cohorts):
             ({"mode": "matched_recalibration"}, "matched_recalibration needs `calibration`"),
             ({"mode": "structural_refit"}, "`training` is the dataset that structural_refit fits again"),
             ({"slice_by": "site"}, "no metadata column site")):
-        with pytest.raises(RuntimeError, match=message):
+        with pytest.raises(ValueError, match=message):
             _robustness.pipeline_robustness(result, data, shift, **options)
-    with pytest.raises(RuntimeError, match="two scenarios are named spectral_shift:1"):
+    with pytest.raises(ValueError, match="two scenarios are named spectral_shift:1"):
         _robustness.pipeline_robustness(result, data, shift * 2)
     seen = _robustness.pipeline_robustness(result, record("t", x, y), shift)
     assert seen["reference"]["trained_samples"] == 40
@@ -209,5 +209,5 @@ def test_a_scenario_can_change_the_predictions_alone(cohorts):
     clean, biased, noisy = map(predicted, [report["reference"], *report["scenarios"]])
     np.testing.assert_allclose(biased, clean + 0.5, atol=1e-9)
     assert 0.02 < np.std(noisy - clean) / np.std(clean) < 0.3
-    with pytest.raises(RuntimeError, match="clean_frozen"):
+    with pytest.raises(ValueError, match="clean_frozen"):
         _robustness.pipeline_robustness(result, data, scenarios[:1], mode="matched_recalibration", calibration={"dataset": data, "coverages": [0.5]})

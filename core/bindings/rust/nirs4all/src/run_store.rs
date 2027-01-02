@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::charts::of_run;
-use crate::methods::{ModelWidth, FINAL_MODEL_OF_FOLD};
+use crate::methods::{Exclusion, ModelWidth, FINAL_MODEL_OF_FOLD};
 use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
-use crate::run_models::{add_choices, models_of, recipe_id, short_hash, RunModel};
+use crate::pipeline_workflow::dsl_rows::EXCLUDED_ROWS;
+use crate::run_models::{add_choices, models_of, short_hash, Protocol, RunModel};
 use dag_ml_core::cv_refit::REFIT_FAILURE;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
@@ -56,6 +57,7 @@ pub(crate) struct RunFacts<'a> {
     /// How these scans give one prediction.
     pub joins_scans: Option<ScanRule>,
     pub widths: Vec<ModelWidth>,
+    pub exclusions: Vec<Exclusion>,
     pub versions: BTreeMap<String, String>,
     /// The seeds that the operators of a host received. The outcome has it as a warning.
     pub seed_notice: Option<String>,
@@ -196,7 +198,7 @@ impl Measured {
 }
 
 /// The classes of each target by number, as the values that the models give.
-struct Classes(Vec<Vec<f64>>);
+pub(crate) struct Classes(pub Vec<Vec<f64>>);
 
 impl Classes {
     fn number(&self, target: u32, label: f64) -> Result<f64, String> {
@@ -214,7 +216,34 @@ impl Classes {
             .all(|(number, label)| number as f64 == *label)
     }
 
-    fn of_labels(&self, targets: &[u32], mut values: Matrix) -> Result<Matrix, String> {
+    /// The classes of a target, by number.
+    pub(crate) fn of_target(&self, target: usize) -> &[f64] {
+        &self.0[target]
+    }
+
+    /// The classes of the target that has the most.
+    pub(crate) fn most(&self) -> usize {
+        self.0.iter().map(Vec::len).max().unwrap_or_default()
+    }
+
+    pub(crate) fn numbers(&self, target: u32, labels: &[f64]) -> Result<Vec<u32>, String> {
+        let numbers = labels.iter();
+        let numbers = numbers.map(|label| Ok(self.number(target, *label)? as u32));
+        numbers.collect()
+    }
+
+    /// The labels of class numbers.
+    pub(crate) fn labels(&self, numbers: &Matrix) -> Matrix {
+        let mut labels = numbers.clone();
+        for row in labels.iter_mut() {
+            for (value, labels) in row.iter_mut().zip(&self.0) {
+                *value = labels[*value as usize];
+            }
+        }
+        labels
+    }
+
+    pub(crate) fn of_labels(&self, targets: &[u32], mut values: Matrix) -> Result<Matrix, String> {
         if self.numbered(targets) {
             return Ok(values);
         }
@@ -234,8 +263,7 @@ impl Classes {
         order: &Order,
         ids: &[SampleId],
     ) -> Result<Probabilities, String> {
-        let classes = block.class_labels.iter();
-        let classes = classes.map(|label| Ok(self.number(target, *label)? as u32));
+        let classes = self.numbers(target, &block.class_labels)?;
         let values = if block.sample_ids == ids {
             order.sorted(&block.values)
         } else {
@@ -249,7 +277,7 @@ impl Classes {
             order.sorted(&own)
         };
         Ok(Probabilities {
-            classes: classes.collect::<Result<Vec<_>, String>>()?.into(),
+            classes: classes.into(),
             values,
         })
     }
@@ -269,7 +297,10 @@ pub(crate) fn most_probable(found: &Probabilities) -> Matrix {
     rows.collect()
 }
 
-fn same_producer(probabilities: &ClassificationProbabilityBlock, block: &PredictionBlock) -> bool {
+pub(crate) fn same_producer(
+    probabilities: &ClassificationProbabilityBlock,
+    block: &PredictionBlock,
+) -> bool {
     probabilities.producer_node == block.producer_node
         && probabilities.producer_port == block.producer_port
         && probabilities.partition == block.partition
@@ -285,34 +316,16 @@ fn folds(set: &FoldSet, held_out: bool, rows: &RowPlaces<'_>) -> Result<Vec<Fold
         places.sort_unstable();
         Ok::<Places, String>(places.into())
     };
-    let mut found = Vec::new();
-    for fold in &set.folds {
-        found.push(Fold {
+    let folds = set.folds.iter().map(|fold| {
+        Ok(Fold {
             name: fold_name(fold.fold_id.as_str()),
-            cv_repetition: 0,
+            cv_repetition: fold.repetition(),
             learned: places(&fold.train_sample_ids)?,
             predicted: places(&fold.validation_sample_ids)?,
             held_out,
-        });
-    }
-    // A cross-validation ends when its folds predicted every row once. Folds that do not, such as
-    // those of random splits, are all parts of one.
-    let (mut round, mut covered, mut rounds) = (0, BTreeSet::new(), Vec::new());
-    for fold in &found {
-        rounds.push(round);
-        if !fold.predicted.iter().all(|row| covered.insert(*row)) {
-            return Ok(found);
-        }
-        if covered.len() == set.sample_ids.len() {
-            (round, covered) = (round + 1, BTreeSet::new());
-        }
-    }
-    if covered.is_empty() {
-        for (fold, round) in found.iter_mut().zip(rounds) {
-            fold.cv_repetition = round;
-        }
-    }
-    Ok(found)
+        })
+    });
+    folds.collect()
 }
 
 /// Texts for all the rows of the dataset. None when no row has one.
@@ -599,7 +612,7 @@ pub(crate) fn unscored_store(
     for model in models_of(facts.graph, node, &random_state["steps"]) {
         let mut made = model.model.clone();
         made.id = short_hash(&[run_id, model.node.as_str()]);
-        made.recipe_id = recipe_id(&made, &[]);
+        made.recipe_id = model.recipe_id(&made, &[], &Protocol::of(facts.recipe, None, None));
         made.node = model.node.to_string();
         builder.store.models.push(made);
     }
@@ -739,6 +752,9 @@ impl Builder<'_> {
         let nodes = nodes.collect::<BTreeSet<_>>();
         let shared = models_of(self.facts.graph, nodes.iter().copied(), &seeds);
         let run = outcome.run_id.as_str();
+        let split = outcome.effective_plan.campaign.split_invocation.as_ref();
+        let score = outcome.selection.as_ref().map(|one| one.score.as_str());
+        let protocol = Protocol::of(self.facts.recipe, split, score);
         // Without a comparison, no record says what each variant chose.
         let plan = outcome.effective_plan.variants.iter();
         let chosen = plan
@@ -772,7 +788,7 @@ impl Builder<'_> {
                     let model = self.store.models.get(*at as usize)?;
                     Some(model.recipe_id.clone())
                 });
-                made.recipe_id = recipe_id(&made, &Vec::from_iter(inputs));
+                made.recipe_id = model.recipe_id(&made, &Vec::from_iter(inputs), &protocol);
                 made.variant = variant.to_string();
                 made.node = model.node.to_string();
                 let place = ((*variant).clone(), model.node.clone());
@@ -949,6 +965,8 @@ impl Builder<'_> {
         let validated = self.store.folds.iter();
         let validated = validated.flat_map(|fold| fold.predicted.iter());
         let validated = validated.collect::<BTreeSet<_>>().len();
+        let kept = outcome.execution_bundle.all_fold_models();
+        let folds_answer = kept.is_ok_and(|kept| kept.is_some());
         Some(Selection {
             score: record.score.clone(),
             objective: Some(record.objective),
@@ -965,11 +983,13 @@ impl Builder<'_> {
             excluded: excluded.collect(),
             common_rows: (record.common_rows < validated).then_some(record.common_rows as u32),
             chosen: first.or(ranked.first().map(|one| one.model)),
+            // The models of its folds can predict without a refit.
             effective: model(&outcome.selected_variant_id).filter(|own| {
                 let mut fits = self.store.fits.iter();
-                fits.any(|fit| {
-                    (fit.model, fit.fold) == (*own, None) && fit.state == FitState::Completed
-                })
+                folds_answer
+                    || fits.any(|fit| {
+                        (fit.model, fit.fold) == (*own, None) && fit.state == FitState::Completed
+                    })
             }),
             ranked,
             refits,
@@ -997,6 +1017,9 @@ impl Builder<'_> {
                 None => learned,
             };
         }
+        // A step that no choice changes is fitted once for all the variants.
+        let same =
+            |one: &Option<VariantId>, own: &VariantId| one.as_ref().is_none_or(|one| one == own);
         for width in &self.facts.widths {
             let fold = match &width.fold {
                 Some(fold) => match self.fold_at.get(fold) {
@@ -1005,13 +1028,44 @@ impl Builder<'_> {
                 },
                 None => None,
             };
-            // A step that no choice changes is fitted once for all the variants.
-            let models = self.models.iter().filter(|((variant, node), _)| {
-                *node == width.node && width.variant.as_ref().is_none_or(|own| own == variant)
-            });
-            for model in models.map(|(_, model)| *model).collect::<Vec<_>>() {
-                if let Some(fit) = self.fits.get(&(model, fold)) {
-                    self.store.fits[*fit].n_features = Some(width.columns as u32);
+            for ((variant, node), model) in &self.models {
+                if *node != width.node || !same(&width.variant, variant) {
+                    continue;
+                }
+                if let Some(fit) = self.fits.get(&(*model, fold)) {
+                    let fit = &mut self.store.fits[*fit];
+                    fit.n_features = Some(width.columns as u32);
+                    fit.n_learned = width.rows as u32;
+                }
+            }
+        }
+        // The rows that a filter removes by their metadata leave the run before the folds.
+        let metadata = members
+            .first()
+            .map(|first| &first.effective_plan.campaign.metadata);
+        let before = metadata.and_then(|metadata| metadata.get(EXCLUDED_ROWS));
+        let before = before
+            .and_then(Value::as_object)
+            .map_or(0, |rows| rows.len());
+        let taken = self.facts.exclusions.iter();
+        let taken = taken.map(|one| ((&one.variant, &one.node, &one.fold), one.rows as u32));
+        let taken = taken.collect::<BTreeMap<_, _>>();
+        for ((variant, node), model) in &self.models {
+            if let Some(fit) = self.fits.get(&(*model, None)) {
+                self.store.fits[*fit].n_excluded = before as u32;
+            }
+            // Each step takes its rows out of those that the steps before it kept.
+            let steps = steps_before(self.facts.graph, node);
+            for ((own, step, fold), rows) in &taken {
+                let fold = fold.as_ref().map(|fold| self.fold_at.get(fold));
+                let place = match fold {
+                    Some(None) => continue,
+                    fold => (*model, fold.flatten().copied()),
+                };
+                if let Some(fit) = self.fits.get(&place) {
+                    if steps.contains(step) && same(own, variant) {
+                        self.store.fits[*fit].n_excluded += rows;
+                    }
                 }
             }
         }
@@ -1324,6 +1378,20 @@ impl Builder<'_> {
         };
         Ok(())
     }
+}
+
+/// The steps of the graph whose results reach this one.
+fn steps_before<'a>(graph: &'a GraphSpec, node: &'a NodeId) -> BTreeSet<&'a NodeId> {
+    let (mut found, mut next) = (BTreeSet::new(), vec![node]);
+    while let Some(target) = next.pop() {
+        let edges = graph.edges.iter();
+        for edge in edges.filter(|edge| edge.target.node_id == *target) {
+            if found.insert(&edge.source.node_id) {
+                next.push(&edge.source.node_id);
+            }
+        }
+    }
+    found
 }
 
 /// The models of a variant that failed before any prediction.

@@ -1,6 +1,6 @@
 schema: nirs4all.test-scenario.v0
 id: native.model.folder
-title: "A saved experiment opens as a model"
+title: "A saved folder of results predicts with its model"
 families: [T03]
 origin:
   kind: new
@@ -8,7 +8,7 @@ origin:
 route: native
 data: data/native_spectra_no_folds.json
 query: data/native_spectra_40x28.query.json
-operations: [fit, experiment, load, predict]
+operations: [fit, save, load, predict]
 recipe:
   schema: dag-ml.pipeline-dsl.v1
   generation: {profile: ordered-python-v1, seed: 42}
@@ -22,13 +22,13 @@ recipe:
 expect:
   outcome: run
   anchor: anchors/native.generator.or_models.json
-  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  selection: {score: cv.rmse, atol: 1.0e-10}
   oof: {atol: 1.0e-10}
   scores: {kind: regression, atol: 1.0e-12}
   fit_scope: {folds: anchor}
   replay: {atol: 1.0e-10}
   cross_host:
-    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    fields: [recipe_id, dataset_id, folds_id]
     numeric_atol: 0.0
 hosts:
   browser:

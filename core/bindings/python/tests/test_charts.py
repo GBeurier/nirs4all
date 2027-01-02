@@ -111,8 +111,6 @@ def test_declared_folds_keep_the_training_subset():
     assert panel["series"][0]["color"]["values"] == [0.1]
     first = chart("targets", dataset=item)["panels"][0]
     assert first["series"][0]["height"] == [1, 0, 0]
-    run = {"training_outcome": {"effective_plan": {"fold_set": {"folds": item["folds"][1:]}}}}
-    assert chart("folds", run, item) == chart("folds", run, item["dataset"])
 
 
 @pytest.mark.parametrize("kind", ["spectral", "waterfall", "beeswarm"])

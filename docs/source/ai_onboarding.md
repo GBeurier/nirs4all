@@ -11,9 +11,9 @@ This guide is intentionally narrow. It covers:
 - how to expand them with generators,
 - how to run them,
 - how to inspect/export results,
-- how to chart them with `chart`.
+- how to draw them with `chart`.
 
-It does **not** cover SHAP, retraining or the architecture. For names of version 1.10, see {doc}`migration/python_1_11`, and for those of 1.6, {doc}`migration/python_1_6`.
+It does **not** cover SHAP, retraining or the architecture. For names of version 1.11, see {doc}`migration/from_1_11`.
 
 **Version**: 1.11.1 | **Python**: 3.11+ | **License**: AGPL-3.0-or-later (dual; see LICENSE)
 
@@ -26,7 +26,6 @@ Use this as the default pattern:
 ```python
 import nirs4all
 from n4m import roles
-from nirs4all import chart
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import ElasticNet, Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
@@ -44,17 +43,16 @@ result = nirs4all.run(
     verbose=1,
 )
 
-print(result.best["model_name"])
-print(result.best_rmse)
-print(result.best_r2)
+best = result.best
+print(best.name, best.score("cv.rmse"), best.score("test.rmse"))
 
-chart("top_models", result, k=5).save("top_models.svg")
-chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")
+result.models.chart("top_models", n=5, file="top_models.svg")
+best.chart("measured_predicted", file="best.svg")
 
 result.export("best_model.n4a")
 ```
 
-Default workflow: `write pipeline -> run pipeline -> inspect RunResult -> draw charts -> export bundle or tables`
+Default workflow: `write pipeline -> run pipeline -> read `result.models` -> draw charts -> export the model or tables`
 
 ---
 
@@ -126,11 +124,11 @@ Recommended order:
 - A trainable pipeline must contain at least one model step.
 - Put the splitter before the model. Without one, Core makes two folds and says so.
 - Steps after a `branch` block run once per branch until you merge.
-- `result.best` is the row of the final model: its scores are those of the test rows. `result.cv_best` is its row in cross-validation.
-- A metric is in `row["scores"]["val"]["rmse"]`. `row["rmse"]` does not exist.
+- `result.best` is the model that the cross-validation chose. A score has the name of its rows: `best.score("cv.rmse")`, `best.score("test.rmse")`.
+- Choose with a `cv` score, never with a `test` score.
 - Give a `random_state` to `run` and to each splitter that draws.
 - Put the steps that correct each spectrum (SNV, MSC, a derivative) before those that scale the columns (`StandardScaler`).
-- To draw the results, use `nirs4all.chart` after the run.
+- To draw the results, use the method `chart` of the models after the run.
 
 ### 3.3 Preferred style
 
@@ -343,142 +341,97 @@ Use this when the next model should learn from branch predictions rather than br
 
 ---
 
-## 6. Outputs From `RunResult`
-
-`nirs4all.run()` returns a `RunResult`.
+## 6. Read the Results
 
 ```python
 result = nirs4all.run([KFold(3), PLSRegression(8), Ridge()], dataset)
 ```
 
-### 6.1 Most useful properties
-
-| Property | Meaning |
+| Member | Meaning |
 |---------|---------|
-| `result.best` | Best prediction entry, preferring refit/final if available |
-| `result.cv_best` | Best CV entry only |
-| `result.final` | Final refit entry, or `None` |
-| `result.best_score` | Best primary score |
-| `result.best_rmse` | Best RMSE for regression |
-| `result.best_r2` | Best R2 for regression |
-| `result.best_accuracy` | Best accuracy for classification |
-| `result.cv_best_score` | Best validation score before refit |
-| `result.final_score` | Final refit test score |
-| `result.num_predictions` | Number of prediction rows |
-| `result.artifacts_path` | Folder of the workspace |
-| `result.warnings`, `result.notices` | What went wrong, and what Core set for you |
-| `result.predictions` | Full prediction store |
+| `result.models` | All the models: one for each variant and branch |
+| `result.best` | The model that the cross-validation chose |
+| `result.runs`, `result.failures`, `result.searches` | Tables of the runs, of what failed, and of the trials of a search |
+| `result.warnings`, `result.notices` | What went wrong, and what nirs4all set for you |
+| `print(result.text())` | A summary |
 
-Quick inspection:
+### 6.1 Rank and filter
 
 ```python
-print(result.summary())
-print(result.best["model_name"])
-print(result.best["metric"])
-print(result.best_score)
-print(result.cv_best_score)
-print(result.final_score)
+result.models.sort("cv.rmse").table()
+for model in result.models.top(5):
+    print(model.name, model.preprocessings, model.params, model.score("cv.rmse"))
+
+result.models.top(3, each="dataset")
+result.models.filter(operator="PLSRegression", branch="snv").table()
 ```
 
-### 6.2 Rank and filter results
+### 6.2 Predictions
 
 ```python
-top5 = result.top(5, rank_metric="rmse")
-for row in top5:
-    print(row["model_name"], row["test_score"], row.get("preprocessings"))
-
-top_per_dataset = result.top(3, rank_metric="rmse", group_by="dataset")
-top_per_combo = result.top(2, rank_metric="rmse", group_by=["dataset", "model_name"])
-
-pls_test_rows = result.filter(model_name="PLSRegression", partition="test")
-branch_rows = result.filter(branch_name="snv")
+rows = result.best.predictions("cv")        # or "test"
+rows.sample_ids, rows.measured, rows.predicted
+rows.table()                                # a pandas table
+rows.save("predictions.csv")
 ```
 
-### 6.3 Export tables
+`rows.average_scans()` gives one prediction for each sample when it has several scans.
 
-Export prediction metadata:
+### 6.3 Keep the results and the model
 
 ```python
-df = result.predictions.to_dataframe()   # pandas DataFrame
-df.to_csv("all_predictions.csv", index=False)
+result.save("wheat")                        # a folder; wheat.zip is one file, and wheat.html a page to read
+again = nirs4all.open_results("wheat")
+
+result.export("best_model.n4a")             # the model, without the data of the laboratory
 ```
 
-Export the arrays from one best result:
+Without `refit={"top_k": 2}`, only the best model has a final fit and can be exported.
+
+### 6.4 Predict later
 
 ```python
-import pandas as pd
-
-best = result.best
-pd.DataFrame({"y_true": best["y_true"].ravel(), "y_pred": best["y_pred"].ravel()}).to_csv("best_prediction_arrays.csv")
+prediction = nirs4all.predict("best_model.n4a", X_new)
+prediction.predicted
+prediction.save("new_predictions.csv")
 ```
 
-### 6.4 Export a deployable bundle
+### 6.5 Your own metric
 
 ```python
-bundle_path = result.export("best_model.n4a")
-print(bundle_path)
+import numpy as np
 
-# Both models have a final fit.
-result.export("runner_up.n4a", source=result.top(2)[1])
-```
 
-### 6.5 Predict later from the bundle
+def large_errors(measured, predicted):
+    return np.quantile(np.abs(predicted - measured), 0.9)
 
-```python
-predict_result = nirs4all.predict(
-    model="best_model.n4a",
-    data=X_new,
-)
 
-print(predict_result.shape)
-print(predict_result.to_list()[:5])
-
-predict_df = predict_result.to_dataframe()
-predict_df.to_csv("new_predictions.csv", index=False)
+result.best.score(large_errors, "cv")
+result = nirs4all.run(pipeline, dataset, selection={"metric": large_errors, "direction": "minimize"})
 ```
 
 ---
 
 ## 7. Charts
 
-`chart(name, result, **options)` draws a run. Core computes the numbers.
-
 ```python
-from nirs4all import chart
-
-chart("top_models", result, k=5).save("top_models.svg")   # .svg or .png
-chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")
-figure = chart("score_distribution", result, scope="cv").figure()  # matplotlib
+result.best.chart("measured_predicted", file="best.svg")                 # .svg or .png
+result.models.chart("score_heatmap", x="fold", y="name", file="folds.svg")
+nirs4all.chart("spectra", dataset=dataset)                               # a dataset, without a run
 ```
-
-### 7.1 Chart names
 
 | Name | Use it for | Typical options |
 |-------|-------------|--------------|
-| `top_models` | compare the best few regression models | `k`, `metric` |
-| `observed_predicted`, `residuals` | one half of the same picture | `k`, `metric`, `partition` |
-| `score_heatmap` | compare two categorical dimensions | `x`, `y`, `metric`, `aggregate` |
-| `score_distribution` | overall score distribution | `metric`, `scope`, `bins` |
-| `confusion_matrix` | top classification models | `k`, `metric`, `partition` |
-| `spectra`, `targets` | a dataset: `chart("spectra", dataset=dataset)` | `partition` |
+| `measured_predicted`, `residuals` | The errors of a model | `partition` |
+| `top_models` | The best few models side by side | `n` |
+| `score_heatmap` | A score for each pair of two fields | `x`, `y`, `score`, `cell` |
+| `score_distribution`, `candlestick` | The spread of a score | `score`, `folds` |
+| `confusion_matrix` | The classes that are mixed up | `show` |
 
-`x` and `y` are `dataset`, `model`, `steps`, `config`, `variant`, `fold` or `partition`.
-`scope` is `refit`, `cv`, `average` or `all`.
+`x` and `y` are `name`, `branch`, `preprocessings`, `dataset`, `fold`, `partition` or a parameter, such as `params.n_components`.
 
-### 7.2 Ranking vs display
-
-The charting rule to remember:
-- rank on validation (`rank_partition="val"`, the default),
-- display on test (`partition="test"`).
-
-### 7.3 Aggregation for repeated samples
-
-If several rows belong to the same physical sample, join them by the repetition column:
-
-```python
-chart("top_models", result, by_repetition="sample_id")   # The metadata column that names the sample
-chart("top_models", result, by_repetition="ID")
-```
+If several rows belong to the same physical sample, join them first: `result.models.average_scans().chart("top_models")`. Without a
+declared `repetition`, name the column: `average_scans("sample_id")`.
 
 ---
 
@@ -488,10 +441,9 @@ chart("top_models", result, by_repetition="ID")
 - Put the CV splitter before the first model you want scored.
 - Use `_or_` for alternatives and `_range_` for simple numeric sweeps.
 - Use `_zip_` when parameters are paired; use `_grid_` only when you truly want the full cartesian product.
-- Use `result.top()` and `chart` immediately after a run instead of guessing which pipeline won.
-- For regression charts, rank by `rmse` or `r2`. For classification charts, rank by `accuracy` or `balanced_accuracy`.
-- Remember that `result.best` may be a final/refit entry; use `result.cv_best` when you want the pre-refit winner.
-- Export metadata with `result.predictions.to_dataframe()`. Export deployable models with `result.export("file.n4a")`.
-- If samples are repeated, aggregate charts by the repetition column such as `ID`.
+- Read `result.models.table()` after a run instead of guessing which pipeline won.
+- Choose by `cv`, and read `test` once, for the chosen model.
+- Write tables with `result.models.save("models.csv")`, and the model with `result.export("file.n4a")`.
+- If samples are repeated, declare `repetition` in the dataset before the run, and read the results with `average_scans()`.
 
 This is the narrow reference to follow when the task is: write a pipeline, run it, compare the outputs, and export the result.

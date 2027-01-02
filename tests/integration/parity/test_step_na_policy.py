@@ -30,13 +30,13 @@ def test_model_na_replacement_matches_filled_legacy_run_and_replays(
         (np.where(np.isnan(x), fill_value, x), y),
         save_artifacts=False, verbose=0,
     )
-    assert native.cv_best_score == pytest.approx(native_filled.cv_best_score, abs=1e-10)
-    assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-5)
+    assert native.best.score() == pytest.approx(native_filled.best.score(), abs=1e-10)
+    assert native.best.score() == pytest.approx(historical_cv, abs=1e-5)
     archive = native.export(tmp_path / "model_na.n4a")
     expected = Ridge(alpha=1.0).fit(np.where(np.isnan(x), fill_value, x), y).predict(
         np.where(np.isnan(x[:3]), fill_value, x[:3]),
     )
-    np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, x[:3]).y_pred).ravel(), expected, atol=1e-5)
+    np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, x[:3]).predicted).ravel(), expected, atol=1e-5)
     native.close()
     native_filled.close()
 
@@ -58,7 +58,7 @@ def test_standard_scaler_matches_fold_local_reference_in_both_runs() -> None:
     fold_rmse = np.sqrt(np.mean((y - fold_oof) ** 2))
 
     assert historical_cv == pytest.approx(fold_rmse, abs=1e-5)
-    assert native.cv_best_score == pytest.approx(fold_rmse, abs=1e-5)
+    assert native.best.score() == pytest.approx(fold_rmse, abs=1e-5)
     assert fold_rmse - global_rmse > 0.05
     native.close()
 
@@ -87,12 +87,12 @@ def test_transform_na_replacement_matches_filled_reference_and_replays(
         (np.where(np.isnan(x), fill_value, x), y),
         save_artifacts=False, verbose=0,
     )
-    assert native.cv_best_score == pytest.approx(native_filled.cv_best_score, abs=1e-10)
+    assert native.best.score() == pytest.approx(native_filled.best.score(), abs=1e-10)
     archive = native.export(tmp_path / "transform_na.n4a")
     expected = make_pipeline(StandardScaler(), Ridge(alpha=1.0)).fit(
         np.where(np.isnan(x), fill_value, x), y,
     ).predict(np.where(np.isnan(x[:3]), fill_value, x[:3]))
-    np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, x[:3]).y_pred).ravel(), expected, atol=1e-5)
-    assert native.cv_best_score == pytest.approx(np.sqrt(np.mean((reference - y) ** 2)), abs=1e-5)
+    np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, x[:3]).predicted).ravel(), expected, atol=1e-5)
+    assert native.best.score() == pytest.approx(np.sqrt(np.mean((reference - y) ** 2)), abs=1e-5)
     native.close()
     native_filled.close()

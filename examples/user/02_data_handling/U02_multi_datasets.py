@@ -39,7 +39,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all import chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U02 Multi-Datasets Example')
@@ -119,28 +118,22 @@ result = nirs4all.run(
     plots_visible=args.show
 )
 
-predictions = result.predictions
-per_dataset = result.per_dataset
-
 print("\n📊 Training complete!")
-print(f"   Total predictions: {predictions.num_predictions}")
-print(f"   Datasets processed: {len(per_dataset)}")
+print(f"   Compared models: {len(result.models)}")
+print(f"   Datasets processed: {len(result.datasets)}")
 
 # =============================================================================
-# Section 4: Per-Dataset Results
+# Section 4: Results of Each Dataset
 # =============================================================================
 print("\n" + "-" * 60)
-print("Per-Dataset Results")
+print("Results of Each Dataset")
 print("-" * 60)
 
-for dataset_name in per_dataset:
+for dataset_name in result.datasets["dataset"]:
     print(f"\n📁 Dataset: {dataset_name}")
-
-    # Rank the predictions of this dataset with display_metrics
-    top_models = result.top(n=3, dataset=dataset_name, rank_metric='rmse')
-    print("   Top 3 predictions:")
-    for idx, model in enumerate(top_models, 1):
-        print(f"   {idx}. {model['model_name']} - RMSE: {model['scores']['val']['rmse']:.4f}, R²: {model['scores']['val']['r2']:.4f}")
+    print("   Top 3 models:")
+    for idx, model in enumerate(result.models.filter(dataset=dataset_name).top(3), 1):
+        print(f"   {idx}. {model.name} - RMSE: {model.score('cv.rmse'):.4f}, R²: {model.score('cv.r2'):.4f}")
 
 # =============================================================================
 # Section 5: Charts of Each Dataset
@@ -150,10 +143,11 @@ print("Charts of Each Dataset")
 print("-" * 60)
 
 # One heatmap and the scores of the folds, for each dataset
-for dataset_name, one in per_dataset.items():
+for dataset_name in result.datasets["dataset"]:
+    models = result.models.filter(dataset=dataset_name)
     charts = {
-        "heatmap": chart("score_heatmap", one, x="model", y="steps", metric="rmse"),
-        "distribution": chart("score_distribution", one, scope="cv", metric="rmse"),
+        "heatmap": models.chart("score_heatmap", x="name", y="preprocessings"),
+        "distribution": models.chart("score_distribution", folds=True),
     }
     for name, drawn in charts.items():
         if args.plots:
@@ -163,28 +157,15 @@ for dataset_name, one in per_dataset.items():
 print("   ✓ Heatmap and score distribution of each dataset")
 
 # =============================================================================
-# Section 6: Best Model Selection
+# Section 6: The Best Model of Each Dataset
 # =============================================================================
 print("\n" + "-" * 60)
-print("Best Model Selection")
+print("The Best Model of Each Dataset")
 print("-" * 60)
 
-# Overall best model - use top() with display_metrics
-best_list = predictions.top(n=1, rank_metric='rmse')
-assert isinstance(best_list, list)
-if best_list:
-    best = best_list[0]
-    print("\n🏆 Overall Best Model:")
-    print(f"   Model: {best.get('model_name')}")
-    print(f"   Dataset: {best.get('dataset')}")
-    print(f"   RMSE: {best['scores']['val'].get('rmse', 0):.4f}")
-    print(f"   R²: {best['scores']['val'].get('r2', 0):.4f}")
-
-# Best model per dataset
-print("\n🏆 Best Model Per Dataset:")
-for dataset_name in per_dataset:
-    best_for_ds = result.top(n=1, dataset=dataset_name, rank_metric='rmse')[0]
-    print(f"   {dataset_name}: {best_for_ds['model_name']} (RMSE: {best_for_ds['scores']['val']['rmse']:.4f})")
+# An RMSE has the unit of its target: the errors of two datasets do not compare, so each dataset has its own best model.
+for best in result.models.top(1, each="dataset"):
+    print(f"   {best.dataset}: {best.name} (cross-validation RMSE: {best.score('cv.rmse'):.4f}, R²: {best.score('cv.r2'):.4f})")
 
 # =============================================================================
 # Summary
@@ -198,16 +179,17 @@ Multi-Dataset Analysis:
   1. Specify datasets as a list of paths:
      dataset=['path1', 'path2', 'path3']
 
-  2. Access per-dataset results:
-     result.top(n=3, dataset='path1')
+  2. Read the results of one dataset:
+     result.datasets
+     result.models.filter(dataset='name').top(3)
 
   3. Charts of one dataset:
-     chart("score_heatmap", result.per_dataset['path1'], x="model", y="steps")
+     result.models.filter(dataset='name').chart("score_heatmap", y="preprocessings")
 
 Use cases:
   • Compare model generalization across samples
   • Identify dataset-specific challenges
-  • Find robust models that work well everywhere
+  • Find models that work well everywhere
 
 Key insight:
   The same pipeline is applied identically to each dataset,

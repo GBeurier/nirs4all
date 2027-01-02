@@ -13,6 +13,7 @@ from nirs4all.api.core_run import record_of
 from nirs4all.data import SignalType, SpectroDataset, detect_signal_type, normalize_signal_type
 from nirs4all.data.dataset import view
 from nirs4all.data.inputs import array_rows
+from tests._core_reads import lines
 
 
 @pytest.fixture
@@ -314,11 +315,11 @@ def test_a_subclass_gives_its_own_targets_to_a_run():
     data.add_samples(x, {"partition": "train"})
     data.add_targets(y)
     result = nirs4all.run([KFold(2), Ridge()], data, save_artifacts=False)
-    row, = result.filter(partition="val", fold_id="avg")
-    np.testing.assert_allclose(np.ravel(row["y_true"]), 100 * y[row["sample_indices"]])
+    row, = lines(result, partition="cv", fold="folds")
+    np.testing.assert_allclose(np.ravel(row["measured"]), 100 * y[row["positions"]])
     train, held = next(KFold(2).split(x))
-    first, = result.filter(partition="val", fold_id="fold0")
-    np.testing.assert_allclose(np.ravel(first["y_pred"]), Ridge().fit(x[train], 100 * y[train]).predict(x[held])[np.argsort(np.argsort(first["sample_indices"]))])
+    first, = lines(result, partition="cv", fold="fold0")
+    np.testing.assert_allclose(np.ravel(first["predicted"]), Ridge().fit(x[train], 100 * y[train]).predict(x[held])[np.argsort(np.argsort(first["positions"]))])
 
 
 def test_the_summary_names_the_parts(dataset):

@@ -16,6 +16,7 @@ from sklearn.preprocessing import FunctionTransformer, MaxAbsScaler, MinMaxScale
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.filters.base import SampleFilter
+from tests._core_reads import lines
 
 LIMIT = 1.9
 N_TRAIN = 48
@@ -53,9 +54,9 @@ def _run(tmp_path: Path, data: tuple[np.ndarray, np.ndarray], steps: list[Any], 
 def _predictions(result: Any) -> np.ndarray:
     """The out-of-fold predictions, then the test predictions, in the order of the rows."""
     values = np.full(60, np.nan)
-    for row in result.predictions.to_dicts():
-        if (row["partition"] == "val" and row["fold_id"] in ("fold0", "fold1", "fold2")) or (row["partition"] == "test" and row["fold_id"] == "final"):
-            values[row["sample_indices"]] = np.ravel(row["y_pred"])
+    for row in lines(result):
+        if (row["partition"] == "cv" and row["fold"] in ("fold0", "fold1", "fold2")) or (row["partition"] == "test" and row["fold"] == "refit"):
+            values[row["positions"]] = np.ravel(row["predicted"])
     return values
 
 
@@ -95,7 +96,7 @@ def test_one_filter_judges_the_transformed_spectra_in_every_form(tmp_path: Path,
         np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-4)
         assert np.abs(expected - _reference(X, y, "original")).max() > 1e-2
         result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(tmp_path / "model.n4a", X[N_TRAIN:]).y_pred), actual[N_TRAIN:], rtol=0, atol=1e-9)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(tmp_path / "model.n4a", X[N_TRAIN:]).predicted), actual[N_TRAIN:], rtol=0, atol=1e-9)
 
 
 @pytest.mark.parametrize("step", [
@@ -143,7 +144,7 @@ def test_a_filter_judges_all_the_features_of_the_steps_before_it(tmp_path: Path,
             dataset.add_samples([X[rows, :3], X[rows, 3:]], {"partition": partition})
             dataset.add_targets(y[rows])
     with nirs4all.run([KFold(3), before, step(), Ridge()], dataset, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        np.testing.assert_allclose([result.cv_best_score, result.best_rmse], _error_of_joined_transforms(X, y, transforms), rtol=0, atol=1e-6)
+        np.testing.assert_allclose([result.best.score(), result.best.score("test.rmse")], _error_of_joined_transforms(X, y, transforms), rtol=0, atol=1e-6)
 
 
 def test_a_target_filter_and_a_first_filter_give_no_warning(tmp_path: Path, data: Any) -> None:
@@ -186,7 +187,7 @@ def test_a_list_of_target_transforms_is_one_choice(tmp_path: Path, data: Any) ->
     scores = []
     for steps in ([lists[0]], [lists[1]], [{"_or_": lists}]):
         with _run(tmp_path, data, [*steps, {"model": Ridge()}]) as result:
-            scores.append({row["val_score"] for row in result.predictions.to_dicts() if row["fold_id"] == "avg"})
+            scores.append({row["score"] for row in lines(result) if row["fold"] == "folds"})
     assert len(scores[0] | scores[1]) == 2
     assert scores[2] == scores[0] | scores[1]
 

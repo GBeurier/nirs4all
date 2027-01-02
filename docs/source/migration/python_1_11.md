@@ -4,6 +4,9 @@ This page is for people with scripts written for nirs4all 1.10. For a script of 
 to do with saved work. The [changelog](https://github.com/GBeurier/nirs4all/blob/main/CHANGELOG.md) has the full list,
 with the rare cases and the reasons.
 
+The names of the results on this page, such as `RunResult`, `result.best_score` or `top`, are those of 1.11. Then read
+{doc}`from_1_11`: it has the names of this version.
+
 **Before you upgrade**, keep the environment you used for your [saved work](#saved-work).
 
 ## Shared function names

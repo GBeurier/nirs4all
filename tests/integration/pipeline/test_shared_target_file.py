@@ -21,7 +21,7 @@ def _run(folder, extra):
     files = {"train": _write(folder / "y_train.csv", y[train]), "test": _write(folder / "y_test.csv", y[test])}
     data = {"sources": [source], **extra(files)}
     with nirs4all.run([KFold(3), {"model": LinearRegression()}], data, workspace_path=folder / "ws", save_charts=False, verbose=0) as result:
-        return result.best["test_score"]
+        return result.best.score(partition="test")
 
 
 def _by_partition(files):

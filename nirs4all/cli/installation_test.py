@@ -78,7 +78,7 @@ def test_integration() -> bool:
     spectra = 0.2 + np.outer(amounts, peak) + generator.normal(0, 0.001, (60, 100))
     try:
         result: Any = run([roles.SNV(), KFold(3), {"model": PLSRegression(2)}], (spectra, amounts, {"train": 45}), save_artifacts=False, save_charts=False, verbose=0)
-        count = result.predictions.num_predictions
+        count = len(result.best.predictions("test"))
     except Exception as exc:  # Any failure means that the installation does not work.
         print(f"Integration test FAILED: {exc}")
         return False

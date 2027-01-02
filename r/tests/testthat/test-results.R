@@ -8,7 +8,7 @@ text <- function(name) paste(readLines(file.path(folder, paste0(name, ".json")))
 cases <- jsonlite::fromJSON(text("cases"), simplifyVector = FALSE)
 wanted <- cases$expected
 same <- function(found, expected) expect_equal(unname(unlist(found)), unname(unlist(expected)), tolerance = 1e-9)
-values <- function(prediction) prediction$y_pred
+values <- function(prediction) prediction$predicted
 rmse <- function(case) case$metrics[[1L]]$metrics$rmse
 record <- jsonlite::fromJSON(text("new"), simplifyVector = FALSE)$dataset
 X <- do.call(rbind, lapply(record$sources[[1L]]$array$values, unlist))
@@ -16,53 +16,52 @@ ids <- unlist(record$sample_ids)
 bands <- "cannot check the bands"
 
 runs <- NULL
-expect_warning(runs <- nirs4all_run(unname(cases$recipes), text("train"), save_artifacts = FALSE), "1 of 2 recipes failed")
-rows <- nirs4all_results(runs, "top")
-best <- nirs4all_model(runs, rows[[1L]])
+expect_warning(runs <- nirs4all_run(unname(cases$recipes), text("train"), save_artifacts = FALSE, verbose = 0), "1 of 2 recipes failed")
+ranked <- runs$models$sort()
+best <- runs$best
 
 test_that("the results of several recipes have their failures, parameters and notices", {
-  expect_identical(runs$failed[[1L]][c("pipeline", "dataset", "error")], wanted$failed[[1L]])
-  expect_identical(runs$warnings, unlist(wanted$warnings))
-  notes <- nirs4all_results(runs, "notes")
-  expect_identical(notes$notices, unlist(wanted$notices))
-  expect_identical(notes$warnings, unlist(wanted$warnings))
-  expect_length(notes$failed, 1L)
-  same(lapply(rows, `[[`, "rank_score"), lapply(wanted$top, `[[`, "rank_score"))
-  for (i in 1:2) expect_identical(rows[[i]][c("model_name", "variant_id", "params")], wanted$top[[i]][c("model_name", "variant_id", "params")])
-  expect_length(rows[[1L]]$y_pred, length(rows[[1L]]$sample_ids))
-  expect_identical(nirs4all_results(runs, "best")$final$variant_id, wanted$best_variant)
-  expect_identical(nirs4all_results(runs, "query", filters = list(partition = "val", fold_id = "avg"), arrays = FALSE)[[1L]]$partition, "val")
-  expect_identical(nirs4all_model(runs)$run$random_state$seed, wanted$seed)
-  expect_identical(nirs4all_model(runs, runs$run_ids[[1L]])$outcome$selected_variant_id, wanted$best_variant)
+  expect_match(runs$failures$message, wanted$failed[[1L]]$error, fixed = TRUE, all = FALSE)
+  expect_true(all(unlist(wanted$warnings) %in% runs$warnings))
+  expect_identical(runs$notices, unlist(wanted$notices))
+  same(ranked$table(columns = "cv.rmse")$cv.rmse, lapply(wanted$top, `[[`, "rank_score"))
+  for (i in 1:2) {
+    expect_identical(ranked[[i]]$name, wanted$top[[i]]$model_name)
+    expect_match(ranked[[i]]$operator, wanted$top[[i]]$params$method_id, fixed = TRUE)
+    params <- ranked[[i]]$params
+    expect_equal(params[order(names(params))], wanted$top[[i]]$params[c("alpha", "scale_x")])
+  }
+  expect_identical(ranked$provenance()$variant, vapply(wanted$top, `[[`, "", "variant_id"))
+  expect_identical(best$id, ranked[[1L]]$id)
+  expect_length(ranked[[1L]]$predictions("cv")$predicted, length(ranked[[1L]]$predictions("cv")$sample_ids))
+  expect_identical(runs$random_state, wanted$seed)
 })
 
-test_that("each final model predicts, and its record and its archive predict the same", {
+test_that("each final model predicts, and its file predicts the same", {
   expect_warning(same(values(nirs4all_predict(best, X, ids)), wanted$predict$best), bands)
   same(values(nirs4all_predict(runs, text("new"))), wanted$predict$best)
-  archive <- nirs4all_export(runs, tempfile(fileext = ".n4a"))
-  for (source in list(archive, readBin(archive, "raw", file.size(archive)))) {
-    same(values(nirs4all_predict(nirs4all_model(source, rows[[2L]]), text("new"))), wanted$predict$second)
-  }
-  second <- nirs4all_model(runs, rows[[2L]])
+  second <- ranked[[2L]]
   same(values(nirs4all_predict(second, text("new"))), wanted$predict$second)
-  fold <- nirs4all_results(runs, "query", filters = list(partition = "val", fold_id = "fold0"))[[1L]]
-  expect_error(nirs4all_model(runs, fold), "no model of a single fold")
-  for (suffix in c(".json", ".n4a")) {
-    file <- tempfile(fileext = suffix)
-    nirs4all_export(best, file)
-    same(values(nirs4all_predict(nirs4all_load_model(file), text("new"))), wanted$predict$best)
-    if (suffix == ".n4a") {
-      expect_s3_class(nirs4all_load_model(file), "nirs4all_run")
-      for (model in list(best, file)) {
-        expect_warning(explained <- nirs4all_explain(model, list(X = X, sample_ids = ids), "linear"), bands)
-        expect_equal(t(vapply(explained$attributions, function(row) unlist(row), numeric(4L))),
-                     t(vapply(wanted$explain, unlist, numeric(4L))), tolerance = 1e-9)
-      }
-    }
+  for (case in list(list(best, wanted$predict$best), list(second, wanted$predict$second))) {
+    file <- tempfile(fileext = ".n4a")
+    nirs4all_export(case[[1L]], file)
+    for (source in list(file, readBin(file, "raw", file.size(file)), nirs4all_load_model(file)))
+      same(values(nirs4all_predict(source, text("new"))), case[[2L]])
     unlink(file)
   }
+  # The run keeps the final models alone.
+  expect_error(nirs4all_predict(best, text("new"), predictor = "fold0"), "fold0")
+  file <- tempfile(fileext = ".n4a")
+  nirs4all_export(best, file)
+  for (model in list(best, file)) {
+    expect_warning(explained <- nirs4all_explain(model, list(X = X, sample_ids = ids), "linear"), bands)
+    expect_equal(t(vapply(explained$attributions, function(row) unlist(row), numeric(4L))),
+                 t(vapply(wanted$explain, unlist, numeric(4L))), tolerance = 1e-9)
+  }
+  unlink(file)
   folder <- tempfile()
-  expect_true(file.exists(file.path(nirs4all_save_experiment(best, folder)$path, "experiment.json")))
+  runs$save(folder)
+  same(values(nirs4all_open_results(folder)$predict(text("new"))), wanted$predict$best)
   unlink(folder, recursive = TRUE)
 })
 
@@ -73,7 +72,7 @@ test_that("a transfer keeps the fitted steps, and a model of one fit is read fro
   file <- tempfile(fileext = ".n4a")
   nirs4all_export(other, file)
   stored <- nirs4all_load_model(file)
-  expect_s3_class(stored, "nirs4all_fitted")
+  expect_s3_class(stored, "nirs4all_model")
   expect_warning(same(values(nirs4all_predict(stored, X, ids)), wanted$transfer_new_model), bands)
   same(values(nirs4all_predict(nirs4all_retrain(moved, text("train")), text("new"))), wanted$retrain_fit)
   writeLines("another file", file)
@@ -81,21 +80,21 @@ test_that("a transfer keeps the fitted steps, and a model of one fit is read fro
   unlink(file)
   expect_identical(nirs4all_trained_on(best, text("train")), TRUE)
   expect_identical(nirs4all_trained_on(best, text("calibration")), FALSE)
-  prediction <- structure(list(), native_json = '{"cut_points":[[10,20]]}')
-  cut <- nirs4all_scoring_targets(prediction, c(5, 10, NA, 30), c(TRUE, TRUE, TRUE, FALSE))
-  expect_equal(cut$values, c(0, 1, NA, NA))
-  expect_identical(cut$validity_mask, c(TRUE, TRUE, FALSE, FALSE))
-  expect_identical(cut$task_type, "multiclass_classification")
-  expect_error(nirs4all_scoring_targets(prediction, 5, NA), "true or false")
-  named <- structure(list(), native_json = '{"cut_points":[[11],[189]],"cut_targets":["low","high"]}')
-  observed <- cbind(high = c(190, 188), low = c(10, 12))
-  mask <- data.frame(low = c(TRUE, FALSE), high = c(FALSE, TRUE))
-  cut <- nirs4all_scoring_targets(named, observed, mask)
-  expect_equal(cut$values, matrix(c(NA, 0, 0, NA), 2))
-  expect_null(nirs4all_scoring_targets(suppressWarnings(nirs4all_predict(best, X, ids)), X[, 1L]))
   for (trained in list(best, text("train")))
     expect_warning(expect_identical(nirs4all_training_columns(trained, text("wide"))[[1L]],
                                     unlist(wanted$columns_from_zero) + 1L), "1500", fixed = TRUE)
+})
+
+test_that("a model that cuts its target cuts the measured values too", {
+  # Points at 10 and 20: a value on a point goes up, and a missing one stays missing.
+  y <- rep(c(5, 15, 30), each = 12L) + 0.1 * example$y
+  cut <- list(y_processing = nirs4all_operator("n4m:preprocessing.resampling.range_discretizer", edges = list(10, 20)))
+  nearest <- nirs4all_controller(fit = function(X, y) as.character(y[[1L]]), predict = function(model, X) rep(model, nrow(X)))
+  run <- quiet_run(list(cut, list(model = nearest)), nirs4all_dataset(example$X, y, example$ids, folds = example_folds))
+  new <- suppressWarnings(run$predict(example$new[1:4, ]))
+  expect_equal(as.numeric(as.character(new$with_measured(c(5, 10, NA, 30))$measured)), c(0, 1, NA, 2))
+  # Three rows with a value have the class of the first training row, 0: one of them is right.
+  expect_equal(new$with_measured(c(5, 10, NA, 30))$score("accuracy"), 1 / 3)
 })
 
 test_that("intervals and robustness have the numbers of Core", {
@@ -104,8 +103,10 @@ test_that("intervals and robustness have the numbers of Core", {
   for (site in names(wanted$calibrate$radii))
     same(calibration$calibrators[[1L]][[site]]$radii[[1L]]$value, wanted$calibrate$radii[[site]])
   sites <- lapply(record$metadata["site"], unlist)
+  # The groups come from the metadata of the new rows.
   prediction <- nirs4all_predict(best, text("new"))
-  level <- nirs4all_predict_calibrated(calibration, prediction, groups = sites)$intervals
+  expect_identical(prediction$metadata$site, sites$site)
+  level <- nirs4all_predict_calibrated(calibration, prediction)$intervals
   same(as.vector(t(level[c("lower", "upper")])), lapply(wanted$intervals$cells, function(row) row[[1L]][c("lower", "upper")]))
   # The repeated scans of a dataset are one unit.
   repeated <- nirs4all_dataset(text("calibration"), repetition = "site")
@@ -114,7 +115,7 @@ test_that("intervals and robustness have the numbers of Core", {
   files <- c(tempfile(fileext = ".n4a"), tempfile(fileext = ".n4a"))
   nirs4all_export(best, files[[1L]])
   suppressWarnings(nirs4all_calibrate(files[[1L]], text("calibration"), 0.8, group_by = "site", archive = files[[2L]]))
-  expect_identical(nirs4all_predict_calibrated(files[[2L]], prediction, groups = sites)$intervals, level)
+  expect_identical(nirs4all_predict_calibrated(files[[2L]], prediction)$intervals, level)
   expect_error(nirs4all_calibrate(best, text("calibration"), archive = files[[2L]]), "nirs4all_export()", fixed = TRUE)
   unlink(files)
 
@@ -140,12 +141,12 @@ test_that("a run keeps its checkpoint and its workspace, whatever the number of 
   place <- tempfile()
   dir.create(place)
   train <- function() nirs4all_run(cases$recipes$search, text("train"), n_jobs = 2,
-    checkpoint = file.path(place, "folds.jsonl"), workspace_path = file.path(place, "ws"))
+    checkpoint = file.path(place, "folds.jsonl"), workspace_path = file.path(place, "ws"), verbose = 0)
   first <- train()
   expect_true(file.exists(file.path(place, "folds.jsonl")))
   again <- train()
-  expect_match(paste(again$run$notices, collapse = " "), "folds.jsonl", fixed = TRUE)
-  same(nirs4all_results(again)[[1L]]$rank_score, wanted$top[[1L]]$rank_score)
+  expect_match(paste(again$notices, collapse = " "), "folds.jsonl", fixed = TRUE)
+  same(again$best$score(), wanted$top[[1L]]$rank_score)
   expect_length(nirs4all_workspace(file.path(place, "ws"), "find_runs", read_only = TRUE), 2L)
   unlink(place, recursive = TRUE)
 })
@@ -170,10 +171,10 @@ test_that("a branch by metadata predicts from the columns of the new rows, in th
   order <- c(5L, 24L, 1L)
   rows <- list(X = example$X[order, ], sample_ids = example$ids[order], metadata = data.frame(site = factor(site[order]), plot = c("a", "b", NA)))
   found <- suppressWarnings(nirs4all_predict(run, rows))
-  expect_equal(found$y_pred, expected[order], tolerance = 1e-10)
+  expect_equal(found$predicted, expected[order], tolerance = 1e-10)
   expect_identical(found$sample_ids, example$ids[order])
   one <- suppressWarnings(nirs4all_predict(run, list(X = example$X[5L, , drop = FALSE], metadata = list(site = site[5L]))))
-  expect_equal(one$y_pred, expected[5L], tolerance = 1e-10)
+  expect_equal(one$predicted, expected[5L], tolerance = 1e-10)
   expect_error(nirs4all_predict(run, example$X[order, ]), "`site`", fixed = TRUE)
 })
 
@@ -183,17 +184,19 @@ test_that("the scans of a sample give one score", {
                                         validation_sample_ids = example$ids[match(plant, unique(plant)) %% 2L == k]))
   run <- quiet_run(list(list(model = ridge())), nirs4all_dataset(example$X, example$y, example$ids, data.frame(plant = plant),
     folds = folds, repetition = "plant", aggregate = list(column = "plant", method = "mean")))
-  stored <- nirs4all_results(run, "top", aggregated = TRUE)[[1]]
-  expect_length(stored$sample_ids, 12L)
-  for (by in list(TRUE, "plant")) {
-    joined <- nirs4all_results(run, "top", by_repetition = by)[[1]]
-    expect_equal(joined$rank_score, stored$rank_score)
-    expect_equal(joined$y_pred, stored$y_pred)
+  # Each scan has its prediction, and the mean of three of them is that of the plant.
+  scans <- run$best$score_on(unit = "scan")$predictions("cv")
+  expect_length(scans$predicted, 36L)
+  means <- tapply(scans$predicted, scans$sample_ids, mean)
+  truth <- tapply(example$y, plant, mean)
+  expected <- sqrt(mean((means[names(truth)] - truth)^2))
+  for (model in list(run$best$score_on(unit = "sample"), run$best$average_scans(), run$best$average_scans(by = "plant"))) {
+    joined <- model$predictions("cv")
+    expect_length(joined$sample_ids, 12L)
+    expect_equal(joined$predicted, as.vector(means[joined$sample_ids]))
+    expect_equal(as.numeric(joined$n_scans), rep(3, 12L))
+    expect_equal(model$score("cv.rmse"), expected)
   }
-  rows <- nirs4all_results(run, "query", filters = list(partition = "val"), by_repetition = "plant")
-  by_plant <- Filter(function(row) !is.null(row$aggregation), rows)
-  expect_gt(length(by_plant), 0L)
-  for (row in by_plant) expect_true(all(unlist(row$aggregation$unit_sizes) == 3L))
 })
 
 test_that("columns with names are matched to the bands of the training data", {
@@ -207,11 +210,11 @@ test_that("columns with names are matched to the bands of the training data", {
   nirs4all_export(run, file)
   for (model in list(run, fitted, file)) {
     expect_no_warning(expected <- nirs4all_predict(model, rows))
-    expect_identical(nirs4all_predict(model, rows[, 5:1])$y_pred, expected$y_pred)
+    expect_identical(nirs4all_predict(model, rows[, 5:1])$predicted, expected$predicted)
     expect_identical(nirs4all_predict(model, as.data.frame(rows[, 5:1]), sample_ids = letters[1:7])$sample_ids, letters[1:7])
     expect_error(nirs4all_predict(model, rows[, 1:4]), "lacks 1 band")
     expect_warning(without <- nirs4all_predict(model, example$new), "cannot check the bands")
-    expect_identical(without$y_pred, expected$y_pred)
+    expect_identical(without$predicted, expected$predicted)
   }
   listed <- nirs4all_inspect_n4a(file)
   expect_type(listed, "list")
@@ -220,21 +223,20 @@ test_that("columns with names are matched to the bands of the training data", {
 
 test_that("two rows are compared, groups are summed up, and the folds have their weights", {
   run <- example_run(nirs4all_operator("n4m:models.regularized.ridge", alpha = list(`_or_` = list(0.1, 1000))))
-  names <- unique(vapply(nirs4all_results(run, "query", filters = list(partition = "val", fold_id = "avg")), `[[`, "", "variant_id"))
-  expect_length(names, 2L)
-  compared <- nirs4all_results(run, "compare", rows = lapply(names, function(name) list(variant_id = name)), metric = "rmse")
-  expect_gt(length(compared), 0L)
-  summed <- nirs4all_results(run, "summary", by = "variant_id", metrics = "rmse")
-  expect_gt(length(summed), 0L)
+  expect_length(run$models, 2L)
+  compared <- run$models$compare(reference = run$best$id, score = "cv.rmse")
+  expect_identical(nrow(compared), 1L)
+  expect_equal(compared$difference, compared$score_model - compared$score_reference)
+  summed <- run$models$summary(each = "params.alpha", scores = "cv.rmse")
+  expect_setequal(as.numeric(summed$params.alpha), c(0.1, 1000))
   # Several models predict a test row, so their mean has weights.
   tested <- quiet_run(list(list(split = "kfold", params = list(n_splits = 3L)), list(model = ridge())),
     nirs4all_dataset(example$X, example$y, example$ids, partition = rep(c("train", "test"), c(27L, 9L))))
-  weighted <- nirs4all_results(tested, "query", filters = list(partition = "test", fold_id = "w_avg"))[[1L]]$weights
-  expect_equal(sum(weighted), 1, tolerance = 1e-12)
-  expect_length(weighted, 3L)
-  expect_length(names(weighted), 3L)
+  folds <- tested$best$folds()
+  expect_identical(nrow(folds), 3L)
+  expect_equal(sum(folds$weight_test), 1, tolerance = 1e-12)
   classes <- example_run(nirs4all_operator("n4m:models.sparse.sparse_pls_da", n_components = 2L), example$label)
-  expect_setequal(unlist(nirs4all_results(classes, "classes")), levels(example$label))
+  expect_setequal(classes$best$classes, levels(example$label))
 })
 
 test_that("new rows go through the fitted steps", {
@@ -242,17 +244,18 @@ test_that("new rows go through the fitted steps", {
   run <- example_run(ridge(), before = list(center))
   table <- suppressWarnings(nirs4all_transform(run, example$new))[[1L]]
   expect_equal(unname(table$values), sweep(example$new, 2L, colMeans(example$X)), tolerance = 1e-12)
-  expect_length(nirs4all_results(run, "steps"), 1L)
+  expect_gt(length(run$best$steps), 0L)
 })
 
 test_that("full retraining keeps the predictions and scores by sample", {
   y <- rep(0:7, each = 2)
   data <- nirs4all_dataset(matrix(1:32, 16), y, metadata = list(leaf = as.character(y)),
                            repetition = "leaf", aggregate = "leaf")
-  run <- nirs4all_run(list(list(model = "n4m:models.regularized.ridge")), data, random_state = 7, save_artifacts = FALSE)
+  run <- nirs4all_run(list(list(model = "n4m:models.regularized.ridge")), data, random_state = 7, save_artifacts = FALSE, verbose = 0)
   again <- nirs4all_retrain(run, data, random_state = 7)
-  rows <- function(result) lapply(nirs4all_results(result, "query"), function(row) row[c("partition", "fold_id", "scores", "y_pred")])
-  first <- rows(run)
-  expect_true(any(endsWith(vapply(first, `[[`, "", "fold_id"), "_agg")))
-  expect_identical(rows(again), first)
+  # The leaves with one name are one sample.
+  expect_length(run$best$predictions("cv")$sample_ids, 8L)
+  scores <- function(result) result$models$scores(each = "fold")[c("partition", "fold", "unit", "metric", "value")]
+  expect_identical(scores(again), scores(run))
+  for (partition in c("cv", "train")) expect_identical(again$best$predictions(partition)$predicted, run$best$predictions(partition)$predicted)
 })

@@ -12,7 +12,3 @@ export async function load_pipeline_definition(source, options = {}) {
   const { name, description, pipeline, random_state } = parseExact(native.pipeline_document(text, resolve));
   return { name: String(name || 'pipeline'), description: String(description || ''), pipeline, ...(random_state === undefined ? {} : { random_state }) };
 }
-
-export async function portable_class_names(definition) {
-  return (await load_core_native()).portable_class_names(exactJson(definition, true));
-}

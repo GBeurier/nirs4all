@@ -38,7 +38,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all import chart
 from nirs4all.data import DatasetConfigs, SpectroDataset
 
 # Parse command-line arguments
@@ -133,10 +132,8 @@ result = nirs4all.run(
     plots_visible=args.show,
 )
 
-predictions = result.predictions
-
 print("\n📊 Training complete!")
-print(f"   Generated {predictions.num_predictions} predictions")
+print(f"   Compared models: {len(result.models)}")
 
 # =============================================================================
 # Section 5: Display Results
@@ -145,12 +142,9 @@ print("\n" + "-" * 60)
 print("Top Models")
 print("-" * 60)
 
-top_models = predictions.top(n=5, rank_metric='rmse')
-assert isinstance(top_models, list)
 print("Top 5 models by RMSE:")
-for idx, pred in enumerate(top_models, 1):
-    preproc = pred.get('preprocessings', 'N/A')
-    print(f"{idx}. {pred['model_name']}: RMSE {pred['scores']['val']['rmse']:.4f} - {preproc}")
+for idx, model in enumerate(result.models.top(5), 1):
+    print(f"{idx}. {model.name}: RMSE {model.score('cv.rmse'):.4f} - {model.preprocessings}")
 
 # =============================================================================
 # Section 6: Visualize Results
@@ -160,8 +154,8 @@ print("Creating Visualizations")
 print("-" * 60)
 
 charts = {
-    "top_models": chart("top_models", result, k=3),
-    "models_and_steps": chart("score_heatmap", result, x="model", y="steps", partition="test", aggregate="best"),
+    "top_models": result.models.chart("top_models", n=3),
+    "models_and_steps": result.models.chart("score_heatmap", x="name", y="preprocessings", cell="best"),
 }
 for name, drawn in charts.items():
     if args.plots:
@@ -181,8 +175,8 @@ print("-" * 60)
 dataset = dataset_config.get_dataset_at(0)
 held_out = SpectroDataset("held_out")
 held_out.add_samples([dataset.x({"partition": "test"}, layout="2d", concat_source=False)[source] for source in range(dataset.n_sources)], {"partition": "test"})
-reference = np.ravel(result.final["y_pred"])
-again = nirs4all.predict(result, held_out).y_pred.ravel()
+reference = result.best.predictions("test").predicted
+again = result.predict(held_out).predicted
 print(f"Predictions of the run (first 5): {reference[:5]}")
 print(f"Predictions of `predict` (first 5): {again[:5]}")
 np.testing.assert_allclose(again, reference, rtol=1e-5, atol=1e-5)

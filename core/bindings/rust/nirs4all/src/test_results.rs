@@ -133,7 +133,7 @@ fn line(
     let classes = store.run.task == Task::Classification;
     let cell = |column: usize, value: f64| {
         let target = &store.samples.targets[targets[column] as usize];
-        let names = target.classes.as_ref().filter(|_| classes);
+        let names = target.classes.as_ref().filter(|_| classes && !value.is_nan());
         let name = names.and_then(|names| names.get(value as usize));
         name.map_or_else(|| json!(value), |name| json!(name))
     };

@@ -71,7 +71,7 @@ pipeline = [
 ]
 with tempfile.TemporaryDirectory() as workspace:
     result = nirs4all.run(pipeline, (X, y, {"train": 40}), workspace_path=workspace, save_charts=False, verbose=0)
-    print(result.best_rmse)
+    print(result.best.score("test.rmse"))
 ```
 :::
 

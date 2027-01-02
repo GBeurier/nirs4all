@@ -11,6 +11,9 @@ from sklearn.neighbors import KNeighborsClassifier
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
+
+from ._reference import reference_lines
 
 
 def test_cv_train_predictions_match_legacy_fold_and_ensemble_surface(cv_training_reference):
@@ -20,28 +23,27 @@ def test_cv_train_predictions_match_legacy_fold_and_ensemble_surface(cv_training
     reference = cv_training_reference["regression"]
     native = nirs4all.run(pipeline, (x, y), **common)
     try:
-        assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
+        assert native.best.score() == pytest.approx(reference["cv_best_score"], abs=1e-5)
 
         def rows(result):
-            return {(row["fold_id"], row["partition"]): row for row in result.predictions.to_dicts()}
+            return {(row["fold"], row["partition"]): row for row in lines(result)}
 
-        expected = {(f"fold{row['fold']}" if row["fold"].isdigit() else row["fold"], row["partition"]): row for row in reference["rows"]}
+        expected = {(row["fold"], row["partition"]): row for row in reference_lines(reference["rows"])}
+        # A held-out row has one prediction, so weights of the folds change nothing there.
+        del expected["weighted_average", "cv"]
         actual = rows(native)
         assert actual.keys() == expected.keys()
         for key in expected:
             left, right = expected[key], actual[key]
-            assert set(left["sample_indices"]) == set(right["sample_indices"])
-            assert right["n_samples"] == len(right["sample_indices"])
-            left_by_id = dict(zip(left["sample_indices"], np.asarray(left["y_pred"]).reshape(-1), strict=True))
-            right_by_id = dict(zip(right["sample_indices"], np.asarray(right["y_pred"]).reshape(-1), strict=True))
+            assert set(left["positions"]) == set(right["positions"])
+            left_by_id = dict(zip(left["positions"], np.asarray(left["predicted"]).reshape(-1), strict=True))
+            right_by_id = dict(zip(right["positions"], np.asarray(right["predicted"]).reshape(-1), strict=True))
             assert np.asarray([right_by_id[index] for index in left_by_id]) == pytest.approx(
                 np.asarray(list(left_by_id.values())), abs=1e-5, rel=1e-7
             )
-            for partition in ("train", "val"):
-                if left[f"{partition}_score"] is not None:
-                    assert right[f"{partition}_score"] == pytest.approx(left[f"{partition}_score"], abs=1e-5)
+            assert right["score"] == pytest.approx(left["score"], abs=1e-5)
         assert {key for key in actual if key[1] == "train"} == {
-            ("fold0", "train"), ("fold1", "train"), ("fold2", "train"), ("avg", "train"), ("w_avg", "train")
+            ("fold0", "train"), ("fold1", "train"), ("fold2", "train"), ("average", "train"), ("weighted_average", "train")
         }
     finally:
         native.close()
@@ -54,14 +56,11 @@ def test_cv_classification_train_ensemble_uses_class_votes(cv_training_reference
     reference = cv_training_reference["classification"]
     native = nirs4all.run(pipeline, (x, y), **common)
     try:
-        assert native.cv_best_score == pytest.approx(reference["cv_best_score"])
-        for fold in ("avg", "w_avg"):
-            def row(result):
-                return next(row for row in result.predictions.to_dicts() if row["fold_id"] == fold and row["partition"] == "train")
-
-            expected, actual = reference["rows"][fold], row(native)
+        assert native.best.score() == pytest.approx(reference["cv_best_score"])
+        for name, fold in (("avg", "average"), ("w_avg", "weighted_average")):
+            (actual,), expected = lines(native, partition="train", fold=fold), reference["rows"][name]
             expected_labels = dict(zip(expected["sample_indices"], np.asarray(expected["y_pred"]).ravel(), strict=True))
-            actual_labels = dict(zip(actual["sample_indices"], np.asarray(actual["y_pred"]).ravel(), strict=True))
+            actual_labels = dict(zip(actual["positions"], np.asarray(actual["predicted"]).ravel(), strict=True))
             assert actual_labels == expected_labels
             assert set(actual_labels.values()) <= {0.0, 1.0}
     finally:
@@ -82,17 +81,17 @@ def test_the_training_average_of_a_base_model_holds_only_the_folds_of_the_run(ba
     dataset.add_targets(y)
     stack = [{"branch": {"by_source": True, "steps": {"source_0": [base], "source_1": [other]}}}, {"merge": "predictions"}, other]
     with nirs4all.run([folds, *stack], dataset, verbose=0, save_artifacts=False, save_charts=False) as result:
-        rows = {row["fold_id"]: row for row in result.predictions.filter_predictions(partition="train") if type(base).__name__ in row["model_name"]}
+        rows = {row["fold"]: row for row in lines(result, partition="train") if type(base).__name__ in row["name"]}
 
     x = blocks[0]
     models = [(clone(base).fit(x[train], y[train]), validation) for train, validation in folds.split(x)]
     predictions = np.array([model.predict_proba(x)[:, 1] if classes else np.ravel(model.predict(x)) for model, _ in models])
-    weights = {"avg": np.ones(len(models))}
+    weights = {"average": np.ones(len(models))}
     if not classes:
-        weights["w_avg"] = [1 / np.sqrt(np.mean((np.ravel(model.predict(x[validation])) - y[validation]) ** 2)) for model, validation in models]
+        weights["weighted_average"] = [1 / np.sqrt(np.mean((np.ravel(model.predict(x[validation])) - y[validation]) ** 2)) for model, validation in models]
     for fold, weight in weights.items():
-        expected = np.average(predictions, axis=0, weights=weight)[np.ravel(rows[fold]["sample_indices"]).astype(int)]
+        expected = np.average(predictions, axis=0, weights=weight)[np.ravel(rows[fold]["positions"]).astype(int)]
         if classes:
-            np.testing.assert_allclose(np.asarray(rows[fold]["y_proba"])[:, 1], expected, atol=1e-6)
+            np.testing.assert_allclose(np.asarray(rows[fold]["probabilities"])[:, 1], expected, atol=1e-6)
             expected = expected > 0.5
-        np.testing.assert_allclose(np.ravel(rows[fold]["y_pred"]), expected, atol=1e-4)
+        np.testing.assert_allclose(np.ravel(rows[fold]["predicted"]), expected, atol=1e-4)

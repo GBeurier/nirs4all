@@ -23,13 +23,12 @@ recipe:
 expect:
   outcome: run
   anchor: anchors/native.sources.by_source.json
-  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  selection: {score: cv.rmse, atol: 1.0e-10}
   oof: {atol: 1.0e-10}
   scores: {kind: regression, atol: 1.0e-12}
   fit_scope: {folds: declared}
-  fit_rows: {appended: 0}
   replay: {atol: 1.0e-10}
-  retrain: {invariant: [oof_averages, training_influence, outputs], atol: 0.0}
+  retrain: {invariant: [average, predictions, scores, fold_samples], atol: 0.0}
   cross_host:
-    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    fields: [recipe_id, dataset_id, folds_id]
     numeric_atol: 0.0

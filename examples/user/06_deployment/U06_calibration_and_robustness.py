@@ -56,16 +56,17 @@ result = nirs4all.run(
     random_state=1,
     verbose=0,
 )
-print(f"Cross-validation RMSE: {result.cv_best_score:.2f}")
+print(f"Cross-validation RMSE: {result.best.score('cv.rmse'):.2f}")
 
 calibrated = nirs4all.calibrate(result, (X[calibration], y[calibration], names[calibration]), coverages=[0.8, 0.95])
-prediction = nirs4all.predict(result, {"X": X[new], "sample_ids": names[new]})
+prediction = result.predict(X[new], sample_ids=names[new])
 intervals = nirs4all.predict_calibrated(calibrated, prediction)
 
 print("\nThe first new samples, with an interval that holds the truth 95 times in 100:")
-bounds = intervals.interval(0.95)
+table = intervals.intervals
+bounds = table[table["coverage"] == 0.95].reset_index(drop=True)
 for at in range(4):
-    print(f"  {names[new][at]}: {np.ravel(prediction.y_pred)[at]:.2f}, between {np.ravel(bounds.lower)[at]:.2f} and {np.ravel(bounds.upper)[at]:.2f}. Measured: {y[new][at]:.2f}")
+    print(f"  {names[new][at]}: {prediction.predicted[at]:.2f}, between {bounds.lower[at]:.2f} and {bounds.upper[at]:.2f}. Measured: {y[new][at]:.2f}")
 
 print("\nThe check on the 80 new samples:")
 for line in nirs4all.conformal_metrics(intervals, y[new]):

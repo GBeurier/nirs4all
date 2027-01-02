@@ -15,6 +15,7 @@ from sklearn.pipeline import make_pipeline
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -35,18 +36,17 @@ def _merge_dataset(*, historical_per_branch: bool = False) -> tuple[SpectroDatas
 
 def _assert_fold_predictions(rows, expected, ids, y) -> None:
     assert len(rows) == len(expected)
-    assert {str(row["fold_id"]) for row in rows} == set(expected)
+    assert {str(row["fold"]) for row in rows} == set(expected)
     for row in rows:
-        evaluated, values = expected[str(row["fold_id"])]
+        evaluated, values = expected[str(row["fold"])]
         actual_ids = row["sample_ids"]
         assert len(actual_ids) == len(evaluated)
         assert set(actual_ids) == set(ids[evaluated])
         by_id = {sample_id: index for index, sample_id in enumerate(actual_ids)}
         positions = [by_id[sample_id] for sample_id in ids[evaluated]]
-        np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel()[positions], y[evaluated])
-        np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel()[positions], values, rtol=1e-6, atol=1e-6)
-        score_key = "val_score" if row["partition"] == "val" else "test_score"
-        assert row[score_key] == pytest.approx(root_mean_squared_error(y[evaluated], values), abs=1e-6)
+        np.testing.assert_array_equal(np.asarray(row["measured"]).ravel()[positions], y[evaluated])
+        np.testing.assert_allclose(np.asarray(row["predicted"]).ravel()[positions], values, rtol=1e-6, atol=1e-6)
+        assert row["score"] == pytest.approx(root_mean_squared_error(y[evaluated], values), abs=1e-6)
 
 
 @pytest.mark.parametrize(("widths", "named"), [((5, 25), False), ((10, 30), True)])
@@ -75,7 +75,7 @@ def test_feature_merge_preserves_each_branch_width_order_and_fold_identity(
     partitions = [*splitter.split(x[:80]), (np.arange(80), np.arange(80, 100))]
     expected = {}
     fitted_rows = {}
-    for fold, (fitting, evaluated) in zip(("fold0", "fold1", "fold2", "final"), partitions, strict=True):
+    for fold, (fitting, evaluated) in zip(("fold0", "fold1", "fold2", "refit"), partitions, strict=True):
         matrix, values = oracle(fitting, evaluated)
         expected[fold] = (evaluated, values)
         fitted_rows[frozenset(y[fitting])] = (y[fitting], matrix)
@@ -97,8 +97,8 @@ def test_feature_merge_preserves_each_branch_width_order_and_fold_identity(
     pipeline = [splitter, {"branch": branch_spec}, {"merge": "features"}, {"model": Ridge(alpha=1.0)}]
     with nirs4all.run(pipeline, dataset, refit=True, save_artifacts=False,
                       workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        rows = [row for row in result.predictions.to_dicts()
-                if (row["partition"], str(row["fold_id"])) in {("val", "fold0"), ("val", "fold1"), ("val", "fold2"), ("test", "final")}]
+        rows = [row for row in lines(result)
+                if (row["partition"], str(row["fold"])) in {("cv", "fold0"), ("cv", "fold1"), ("cv", "fold2"), ("test", "refit")}]
         _assert_fold_predictions(rows, expected, ids, y)
     assert seen == set(fitted_rows)
 
@@ -146,7 +146,7 @@ def test_mixed_best_selection_pairs_oof_predictions_and_features_by_identity(tmp
 
     with nirs4all.run(pipeline, dataset, refit=True, save_artifacts=False,
                       workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        rows = [row for row in result.predictions.to_dicts() if row["partition"] == "val" and str(row["fold_id"]) in expected and row["model_name"] == "Ridge"]
+        rows = [row for row in lines(result) if row["partition"] == "cv" and str(row["fold"]) in expected and row["name"] == "Ridge"]
         _assert_fold_predictions(rows, expected, ids, y)
         measured = [sample for row in rows for sample in row["sample_ids"]]
         assert len(measured) == len(set(measured)) == 80
@@ -217,19 +217,19 @@ def test_per_branch_best_and_mean_share_oof_rows_without_filling_unmeasured_samp
     )
 
     def producer(row):
-        return (row["branch_name"], row["model_name"])
+        return (row["branch"], row["name"])
 
     terminal = (None, "LinearRegression")
     with nirs4all.run(pipeline, dataset, refit=True, save_artifacts=False,
                       workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        predictions = result.predictions.to_dicts()
-        rows = [row for row in predictions if row["partition"] == "val" and str(row["fold_id"]) in expected]
+        predictions = lines(result)
+        rows = [row for row in predictions if row["partition"] == "cv" and str(row["fold"]) in expected]
         assert {producer(row) for row in rows} == {terminal, *base_expected}
         for node, *_ in expected_producers:
             _assert_fold_predictions([row for row in rows if producer(row) == node], base_expected[node], ids, y)
         _assert_fold_predictions([row for row in rows if producer(row) == terminal], expected, ids, y)
-        finals = {producer(row): row for row in predictions if row["partition"] == "test" and row["fold_id"] == "final"}
-        archives = {node: result.export(tmp_path / f"{number}.n4a", source=finals[node]) for number, node in enumerate([*base_expected, terminal])}
+        finals = {producer(row): row for row in predictions if row["partition"] == "test" and row["fold"] == "refit"}
+        archives = {node: finals[node]["model"].export(tmp_path / f"{number}.n4a") for number, node in enumerate([*base_expected, terminal])}
 
     def no_training(*args, **kwargs):
         pytest.fail("Archive prediction attempted to train a fitted branch or terminal")
@@ -238,5 +238,5 @@ def test_per_branch_best_and_mean_share_oof_rows_without_filling_unmeasured_samp
         monkeypatch.setattr(model_type, "fit", no_training)
     for node, points in zip([*base_expected, terminal], [*fresh_bases.T, fresh_terminal], strict=True):
         replay = nirs4all.predict(archives[node], fresh, sample_ids=fresh_ids)
-        assert replay.sample_ids == fresh_ids
-        np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), points, rtol=1e-6, atol=1e-6)
+        assert list(replay.sample_ids) == fresh_ids
+        np.testing.assert_allclose(np.asarray(replay.predicted).ravel(), points, rtol=1e-6, atol=1e-6)

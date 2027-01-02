@@ -1,4 +1,4 @@
-# Workspaces, experiments and charts. Core reads and writes all of them.
+# Workspaces and charts. Core reads and writes all of them.
 
 #' The workspace that the runs use
 #'
@@ -20,40 +20,58 @@ nirs4all_set_active_workspace <- function(path = NULL) {
 
 #' Open, create and use a workspace
 #'
-#' A workspace is a folder that keeps runs, models, recipes, calibrations and reports. Python, R, Octave and
-#' JavaScript read the same one.
+#' A workspace is a folder that keeps runs, models, recipes, predictions, calibrations and reports. Python, R, Octave and
+#' JavaScript read the same one. Its methods change it and read it; `nirs4all_workspace()` gives the other operations of Core.
+#'
+#' @section Fields:
+#' `path`, `workspace_id`, and `revision`, the state that the object reads. The methods that write read the new state after it. When another
+#' program changed the workspace, they refuse: open it again.
+#'
+#' @section Methods:
+#' * `results(run = NULL, dataset = NULL, status = NULL, project = NULL, started = NULL)`: the [results][nirs4all_results] of the runs with
+#'   these values. `started` takes limits, as `list(min = "2027-01-01")`.
+#' * `add(results, project = NULL)`: keeps results, or a folder of `results$save()`. The answer is the ids of the runs.
+#' * `remove_run(run)`, and `remove_predictions(run, models, dry_run = FALSE)`, which removes the predictions and the files of models but not
+#'   their scores, and counts the bytes.
+#' * `set_project(run, project)`, `projects()` and `rename_project(project, name)`.
+#' * `save_predictions(predictions, name)`, `load_predictions(name)` and `saved_predictions()`, for the
+#'   [predictions][nirs4all_predictions] of new samples.
+#' * `save_recipe(name, recipe, ...)`, with `recipe = NULL` for the one of the run `from_run`, whose answer is the id of the recipe, `recipe(recipe_id)`, `remove_recipe(recipe_id)` and
+#'   `find_recipes(category = NULL, tags = NULL, text = NULL)`. The options are `category`, `description`, `tags`, `from_run` and `replace`.
+#' * `record(profile, record_id)` and `records(profile, offset = 0, limit = NULL)`: the other records, by their profile. Calibrations
+#'   have `"nirs4all.python.conformal-result.v1"` and reports `"nirs4all.python.robustness-result.v1"`, in every language.
+#' * `merge(source, dataset = NULL)`: copies what another workspace has and this one does not.
+#' * `backup(path)` copies the workspace to a new folder, and `export(path)` writes it in one file for `nirs4all_import_workspace()`.
+#' * `index()`: all the entries. `close()` does nothing more in R: no file stays open.
 #' @param path The folder for its latest state, or an opened workspace for its revision. Reopen after a write.
-#' @param project_id The name of a new workspace.
-#' @param archive A file that the operation `pack` wrote.
-#' @param operation The operation of Core: `find_runs` (`dataset`), `import_experiment` (`artifact`), `export_model` (`run_id`,
-#'   `destination`), `remove_run` (`run_id`, `expected_revision`), `merge` (`source`), `backup` and `pack` (`destination`), `save_recipe`, `read_recipe` and
-#'   `remove_recipe` (`recipe_id`), `find_recipes`, `read_record` and `read_records` (`profile`), `query_score_summaries` (`run_id`), and
-#'   the others of `nirs4all_command("workspace-capabilities")`.
+#' @param name The name of a new workspace.
+#' @param archive A file that `export()` wrote.
+#' @param operation The operation of Core: `nirs4all_command("workspace-capabilities")` lists them.
 #' @param ... The fields of the operation. `expected_revision` refuses a workspace that changed since an answer:
 #'   `attr(answer, "revision")` has the revision.
 #' @param read_only Open the workspace without the right to change it.
-#' @return `nirs4all_workspace()`: the answer of Core. The others: the workspace, for [nirs4all_results()], which ranks all its runs
-#'   together, and [nirs4all_model()].
+#' @return `nirs4all_workspace()`: the answer of Core. The others: the workspace.
 #' @examples
 #' \dontrun{
 #' workspace <- nirs4all_create_workspace(tempfile("workspace-"))
 #' X <- matrix(rnorm(300), 30)
 #' y <- X[, 1] - X[, 2]
-#' result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y), workspace_path = workspace$path)
-#' workspace <- nirs4all_open_workspace(workspace$path)
+#' result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y))
+#' workspace$add(result, project = "trial")
+#' workspace$projects()
+#' workspace$results(project = "trial")$models$top(5)$table()
 #' nirs4all_workspace(workspace, "find_runs")
-#' nirs4all_results(workspace, "top", n = 5)
 #' }
 #' @export
 nirs4all_workspace <- function(path, operation, ..., read_only = FALSE) {
   fields <- list(...)
   if (inherits(path, "nirs4all_workspace")) {
-    pins <- .nirs4all_pins(path)
+    pins <- list(expected_workspace_id = path$workspace_id, opened_revision = path$revision)
     fields <- c(fields, pins[setdiff(names(pins), names(fields))])
     path <- path$path
   }
   pins <- intersect(names(fields), c("opened_revision", "expected_revision", "expected_workspace_id", "at_revision"))
-  for (name in intersect(names(fields), c("destination", "source", "artifact", "archive"))) fields[[name]] <- .nirs4all_full_path(fields[[name]])
+  for (name in intersect(names(fields), c("destination", "source", "archive", "folder"))) fields[[name]] <- .nirs4all_full_path(fields[[name]])
   if (!is.null(fields$pipeline)) fields$pipeline <- .nirs4all_write(fields$pipeline)
   request <- c(list(schema = "nirs4all.native-workspace.v1", read_only = read_only,
                     operation = c(list(name = operation), fields[setdiff(names(fields), pins)])), fields[pins])
@@ -71,13 +89,13 @@ nirs4all_open_workspace <- function(path) {
   unread <- view$unsupported
   if (length(unread)) warning("the workspace holds entries of another version of nirs4all that cannot be read: ",
     paste(vapply(unread, function(entry) paste(unlist(entry), collapse = " "), ""), collapse = "; "), call. = FALSE)
-  structure(list(path = path, workspace_id = attr(view, "workspace_id"), revision = attr(view, "revision")), class = "nirs4all_workspace")
+  .nirs4all_opened(path, attr(view, "workspace_id"), attr(view, "revision"))
 }
 
 #' @rdname nirs4all_workspace
 #' @export
-nirs4all_create_workspace <- function(path, project_id = "workspace") {
-  nirs4all_workspace(path, "create", project_id = project_id)
+nirs4all_create_workspace <- function(path, name = "workspace") {
+  nirs4all_workspace(path, "create", project_id = name)
   nirs4all_open_workspace(path)
 }
 
@@ -88,19 +106,83 @@ nirs4all_import_workspace <- function(archive, path) {
   nirs4all_open_workspace(path)
 }
 
+# The object of a workspace. Every call reads or changes the state `revision`, and a write gives the next one.
+.nirs4all_opened <- function(path, workspace_id, revision) {
+  call <- function(operation, ...) {
+    answer <- .nirs4all_call("workspace", list(workspace = path, methods_library = .nirs4all_library(needed = FALSE)), list(
+      schema = "nirs4all.native-workspace.v1", operation = .nirs4all_given(name = operation, ...), expected_workspace_id = workspace_id,
+      opened_revision = revision))
+    revision <<- answer$revision
+    assign("revision", revision, envir = .nirs4all_own(self)$known)
+    answer$result
+  }
+  pins <- function() list(expected_workspace_id = workspace_id, at_revision = revision)
+  place <- function(...) .nirs4all_place(workspace = path, pins = pins(), ...)
+  silent <- function(...) {
+    call(...)
+    invisible()
+  }
+  methods <- list(
+    results = function(run = NULL, dataset = NULL, status = NULL, project = NULL, started = NULL) {
+      filter <- .nirs4all_given(run = run, dataset = dataset, status = status, project = project, started = if (!is.null(started)) as.list(started))
+      .nirs4all_results(place(filter = if (length(filter)) filter))
+    },
+    add = function(results, project = NULL) {
+      own <- inherits(results, "nirs4all_results")
+      if (own && !is.null(results$transformed)) stop("a workspace keeps the results of models", call. = FALSE)
+      folders <- if (own) .nirs4all_on_disk(.nirs4all_own(results)$place())$paths else .nirs4all_full_path(results)
+      runs <- unlist(lapply(folders, function(folder) vapply(call("add", folder = folder)$runs, `[[`, "", "run_id")))
+      if (!is.null(project)) call("set_project", run = runs, project = project)
+      runs
+    },
+    remove_run = function(run) silent("remove_run", run = run),
+    remove_predictions = function(run, models, dry_run = FALSE) call("remove_predictions", run = run, models = as.list(models), dry_run = dry_run),
+    set_project = function(run, project) silent("set_project", run = run, project = project),
+    projects = function() .nirs4all_lines(call("projects")),
+    rename_project = function(project, name) silent("rename_project", old = project, new = name),
+    save_predictions = function(predictions, name) silent("save_predictions", predictions = name, folder = .nirs4all_predictions_folder(predictions)$path),
+    load_predictions = function(name) .nirs4all_predictions(place(saved = name)),
+    saved_predictions = function() .nirs4all_lines(call("saved_predictions")),
+    save_recipe = function(name, recipe, ...) {
+      options <- list(...)
+      if (!is.null(options$tags)) options$tags <- as.list(options$tags)
+      do.call(call, c(list("save_recipe", recipe_id = name, pipeline = if (!is.null(recipe)) .nirs4all_decode(.nirs4all_recipe(recipe))), options))$recipe_id
+    },
+    recipe = function(recipe_id) call("read_recipe", recipe_id = recipe_id),
+    find_recipes = function(category = NULL, tags = NULL, text = NULL)
+      .nirs4all_lines(call("find_recipes", category = category, tags = if (!is.null(tags)) as.list(tags), text = text)),
+    remove_recipe = function(recipe_id) silent("remove_recipe", recipe_id = recipe_id),
+    record = function(profile, record_id) call("read_record", profile = profile, record_id = record_id),
+    records = function(profile, offset = 0, limit = NULL) call("read_records", profile = profile, offset = offset, limit = limit),
+    merge = function(source, dataset = NULL)
+      call("merge", source = if (inherits(source, "nirs4all_workspace")) source$path else .nirs4all_full_path(source), dataset = dataset),
+    backup = function(path) {
+      call("backup", destination = .nirs4all_full_path(path))
+      invisible(path)
+    },
+    export = function(path) {
+      call("pack", destination = .nirs4all_full_path(path))
+      invisible(path)
+    },
+    index = function() call("list"),
+    close = function() invisible())
+  self <- .nirs4all_new("workspace", list(path = function() path, workspace_id = function() workspace_id, revision = function() revision), methods)
+  self
+}
+
 #' @export
-print.nirs4all_workspace <- function(x, ...) {
-  cat("<workspace ", x$path, ">\n", sep = "")
-  invisible(x)
+format.nirs4all_workspace <- function(x, ...) paste0("<workspace ", x$path, ">")
+
+# A list of records as a data frame. A field that holds several values is text.
+.nirs4all_lines <- function(records) {
+  columns <- unique(unlist(lapply(records, names)))
+  cell <- function(value) if (is.null(value)) NA else if (is.list(value)) .nirs4all_json(value) else value
+  as.data.frame(stats::setNames(lapply(columns, function(column) unlist(lapply(records, function(record) cell(record[[column]])))), columns),
+                check.names = FALSE)
 }
 
 .nirs4all_pins <- function(path) {
   if (inherits(path, "nirs4all_workspace")) list(expected_workspace_id = path$workspace_id, opened_revision = path$revision)
-}
-
-# The results of every finished run of a workspace.
-.nirs4all_stored_results <- function(workspace) {
-  attr(.nirs4all_call("workspace-results", list(workspace = workspace$path), .nirs4all_pins(workspace)), "native_json")
 }
 
 .nirs4all_save_record <- function(path, profile, result, name, metadata, record_id) {
@@ -145,30 +227,6 @@ nirs4all_save_workspace_robustness_report <- function(workspace_path, report, na
 nirs4all_load_workspace_robustness_report <- function(workspace_path, robustness_id)
   .nirs4all_load_record(workspace_path, "robustness", robustness_id)
 
-#' Save the results of a run in a folder, and open it
-#' @param object The result of [nirs4all_run()], or a folder with the results of DAG-ML.
-#' @param destination,path The folder of the experiment. A new one for `nirs4all_save_experiment()`.
-#' @param model_archive For a folder of DAG-ML: the `.n4a` file of its model.
-#' @return The experiment, for [nirs4all_results()]: `score_set`, `predictions`, and `model`, the path of its `.n4a` file or `NULL`.
-#' @export
-nirs4all_save_experiment <- function(object, destination, model_archive = NULL) {
-  destination <- .nirs4all_full_path(destination)
-  if (.nirs4all_is_path(object)) .nirs4all_call("save_experiment", list(
-    input = normalizePath(object, mustWork = TRUE), destination = destination, archive = .nirs4all_full_path(model_archive))) else
-    .nirs4all_call("save_experiment", list(destination = destination), .nirs4all_as_model(object)$native_json)
-  nirs4all_open_experiment(destination)
-}
-
-#' @rdname nirs4all_save_experiment
-#' @export
-nirs4all_open_experiment <- function(path) {
-  path <- normalizePath(path, mustWork = TRUE)
-  native <- .nirs4all_call("open_experiment", list(input = path))
-  model <- file.path(path, "model.n4a")
-  structure(c(unclass(native), list(path = path, model = if (file.exists(model)) model)),
-            class = "nirs4all_experiment", native_json = attr(native, "native_json"))
-}
-
 #' Compare datasets before and after each preprocessing
 #'
 #' Keep samples in the same order within each dataset. An improvement is the fraction
@@ -196,29 +254,29 @@ nirs4all_compare_preprocessings <- function(raw, preprocessed, components = 10L,
   .nirs4all_call("compare_preprocessings", list(methods_library = .nirs4all_library()), request)
 }
 
-#' Draw a chart
+#' Draw a chart of a dataset, of a recipe or of an explanation
 #'
-#' Core computes and draws the charts of all languages.
-#' @param name The chart: `observed_predicted`, `residuals`, `top_models`, `confusion_matrix`, `score_heatmap`, `score_distribution`, `candlestick`,
-#'   `branch_summary`, `pipeline_diagram`, `spectra`, `spectral_distribution`, `folds`, `targets` or `exclusion_chart`; or the description of a chart.
-#' @param result The result of [nirs4all_run()], an experiment or [nirs4all_compare_preprocessings()].
-#' @param dataset A dataset, for a chart of the data; or the name of the one to show.
+#' Core computes and draws the charts of all languages. The charts of results are their method `chart`, see [nirs4all_models].
+#' @param name The chart: `spectra`, `spectral_distribution`, `folds`, `targets` or `pipeline_diagram` of a dataset; `spectral`, `beeswarm` or
+#'   `waterfall` of an explanation; those of [nirs4all_compare_preprocessings()]. Or the description of a chart.
+#' @param explanation The result of [nirs4all_explain()] or of [nirs4all_compare_preprocessings()].
+#' @param dataset A dataset.
 #' @param file The picture to write: `.png`, `.svg` or another format of Core.
 #' @param pipeline For `folds`: the recipe, to see the folds of its run on `dataset` before training.
 #' @param random_state The random state of that run.
 #' @param renderer A host operator name or a function of one description returning a ggplot or a list with `format` and `content`.
-#' @param ... Join scans with `by_repetition`, `repetition_method` and `repetition_exclude_outliers` as in
-#'   [nirs4all_results()]. In a heatmap, `aggregate` combines scores in each cell.
+#' @param ... The options of the chart.
 #' @return The path of the picture, or without `file` the description of the chart: its numbers, for your own drawing.
 #' @examples
 #' \dontrun{
 #' X <- matrix(rnorm(300), 30)
-#' y <- X[, 1] - X[, 2]
-#' result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y))
-#' nirs4all_chart("observed_predicted", result, file = tempfile(fileext = ".png"))
+#' data <- nirs4all_dataset(X, X[, 1] - X[, 2])
+#' nirs4all_chart("spectra", dataset = data, file = tempfile(fileext = ".png"))
+#' result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), data)
+#' result$best$chart("measured_predicted", tempfile(fileext = ".png"))
 #' }
 #' @export
-nirs4all_chart <- function(name, result = NULL, dataset = NULL, file = NULL, pipeline = NULL, random_state = NULL, ..., renderer = NULL) {
+nirs4all_chart <- function(name, explanation = NULL, dataset = NULL, file = NULL, pipeline = NULL, random_state = NULL, ..., renderer = NULL) {
   renderer <- .nirs4all_write(renderer, "renderer")
   if (is.list(name)) {
     if (!is.null(renderer)) name$renderer <- renderer
@@ -230,27 +288,24 @@ nirs4all_chart <- function(name, result = NULL, dataset = NULL, file = NULL, pip
     options$random_state <- random_state
     data <- if (.nirs4all_is_path(dataset) && !startsWith(trimws(dataset), "{")) .nirs4all_quote(dataset) else
       .nirs4all_maybe(dataset, function(data) do.call(.nirs4all_object, .nirs4all_dataset_members(data)))
-    if (!is.null(result) && is.null(attr(result, "native_json"))) result <- .nirs4all_as_model(result)
     request <- .nirs4all_object(chart = .nirs4all_quote(name), options = if (length(options)) .nirs4all_json(options) else "{}",
-      result = .nirs4all_maybe(result, nirs4all_native_json), dataset = data)
+      result = .nirs4all_maybe(explanation, nirs4all_native_json), dataset = data)
   }
-  .nirs4all_picture(request, file)
-}
-
-.nirs4all_picture <- function(request, file) {
   flags <- list(methods_library = .nirs4all_library())
-  if (is.null(file)) return(.nirs4all_call("chart", flags, request))
-  .nirs4all_call("chart", c(flags, format = tolower(tools::file_ext(file))), request, file)
+  if (is.null(file)) .nirs4all_call("chart", flags, request) else .nirs4all_call("chart", c(flags, format = .nirs4all_format(file)), request, file)
 }
 
-# The pictures of the chart steps of a run, in its own folder.
+# The pictures of the chart steps of each run, in its own folder.
 .nirs4all_draw <- function(answer, workspace) {
-  if (is.null(workspace) || !length(answer$charts)) return(NULL)
-  folder <- file.path(workspace, "charts", gsub(":", "-", answer$results$manifest$run_id, fixed = TRUE))
-  dir.create(folder, recursive = TRUE, showWarnings = FALSE)
-  vapply(seq_along(answer$charts), function(i) {
-    step <- answer$charts[[i]]
-    path <- file.path(folder, sprintf("%02d_%s.png", i, step$keyword))
-    .nirs4all_call("chart", list(destination = path), step$description)
-  }, "")
+  if (is.null(workspace)) return(NULL)
+  runs <- if (!is.null(answer$results)) answer$charts else
+    lapply(if (is.null(answer$runs)) list(answer) else answer$runs, function(run) list(run = run$run_id, charts = run$charts))
+  unlist(lapply(Filter(function(run) length(run$charts) > 0L, runs), function(run) {
+    folder <- file.path(workspace, "charts", gsub(":", "-", run$run, fixed = TRUE))
+    dir.create(folder, recursive = TRUE, showWarnings = FALSE)
+    vapply(seq_along(run$charts), function(i) {
+      step <- run$charts[[i]]
+      .nirs4all_call("chart", list(destination = file.path(folder, sprintf("%02d_%s.png", i, step$keyword))), step$description)[[1L]]
+    }, "")
+  }))
 }

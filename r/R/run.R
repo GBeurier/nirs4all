@@ -11,13 +11,22 @@
 #' @param workspace_path The folder of the workspace that keeps the scores, the predictions and the models. By default the active
 #'   one, that you set with [nirs4all_set_active_workspace()]. Without one, the run writes nothing: the result has all of it.
 #' @param save_artifacts `FALSE` keeps nothing in the workspace.
+#' @param keep_predictions Which predictions the results keep. `"default"`: those of the validation and test rows, and of the
+#'   training rows for the final models. `"all"`: also of the training rows of each fold. `"scores"`: of the final models alone, with
+#'   the scores of all.
+#' @param keep_models `"refits"` keeps the final models. `"all"` also keeps the fitted models of their folds, for the `predictor` of
+#'   [nirs4all_predict()], or those of the chosen model with `refit = FALSE`.
+#' @param verbose 1 prints the results at the end, and 0 nothing.
 #' @param save_charts Draw the chart steps of the recipe, in `charts/` of the workspace.
 #' @param random_state The seed. By default the one of the recipe, or else one that Core sets.
-#'   `result$run$random_state` has it, and the model file too.
+#'   `result$random_state` has it, and the model file too.
 #' @param refit `TRUE` trains the final model on all the training rows, `list(top_k = 3)` one for each of the three best variants,
 #'   and `FALSE` none. By default what the recipe says, or `TRUE`.
 #' @param selection The score of the validation rows that chooses the variant, as `list(metric = "r2")`. By default
-#'   `rmse`, or `balanced_accuracy` for classes.
+#'   `rmse`, or `balanced_accuracy` for classes. `metric` is also yours, with its `direction`:
+#'   `list(metric = function(measured, predicted) max(abs(measured - predicted)), direction = "minimize")`. It is a function, a metric of
+#'   `yardstick`, the name of a function as `"package::name"`, or a list with the function in `score` and its `name`. It receives a
+#'   vector of numbers, or a factor for classes, and a table for several targets. `refit`, `tuning` and `finetune_params` take it too.
 #' @param tuning A search of the parameters of named steps, with `space`, `metric`, `n_trials` and its other options.
 #'   `storage`, a folder, keeps the trials, and `resume = TRUE` goes on with them. `progress_callback`, a function, receives
 #'   `list(checkpoint =)` after each trial, with all the finished ones in `checkpoint$trials`: when it returns `FALSE`, the search
@@ -31,9 +40,8 @@
 #' @param progress A function that receives each finished task as a list: its step in `node_id`, `phase`, `variant_id`, `fold_id`,
 #'   and `folds_done` of `folds_total`. An error of this function stops the run.
 #' @param results_path A folder that gets one folder with the scores, the predictions and the model of each run.
-#' @return The result: [nirs4all_results()] reads its scores, [nirs4all_predict()] predicts with its model and
-#'   [nirs4all_export()] writes it to a file. `run` has the seeds, the searches, the notices and the libraries. For several
-#'   recipes or datasets, `failed` has those that did not run.
+#' @return The [results][nirs4all_results]: `result$best` is the chosen model and `result$models` all of them. [nirs4all_predict()]
+#'   predicts with it, and [nirs4all_export()] writes it to a file.
 #' @examples
 #' \dontrun{
 #' set.seed(1)
@@ -44,13 +52,15 @@
 #'   list(split = "n4m:splitters.spxy_fold", params = list(n_splits = 3)),
 #'   list(model = n4m::n4m_pls_regression(n_components = 5L)))
 #' result <- nirs4all_run(recipe, list(X = X, y = y))
-#' result
-#' nirs4all_predict(result, X[1:3, ])$y_pred
+#' result$best$score("cv.rmse")
+#' result$predict(X[1:3, ])$predicted
 #' }
 #' @export
 nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_artifacts = TRUE, workspace_path = NULL,
                          save_charts = TRUE, random_state = NULL, refit = TRUE, selection = NULL, tuning = NULL,
-                         n_jobs = NULL, checkpoint = NULL, results_path = NULL, progress = NULL, source_id = NULL, prediction_names = NULL, test_data = NULL) {
+                         n_jobs = NULL, checkpoint = NULL, results_path = NULL, progress = NULL, source_id = NULL,
+                         prediction_names = NULL, test_data = NULL, keep_predictions = NULL, keep_models = NULL,
+                         verbose = 1) {
   if (!is.null(session)) for (option in setdiff(names(session$options), names(match.call()))) assign(option, session$options[[option]])
   callback <- tuning[["progress_callback"]]
   for (given in list(progress, callback)) if (!is.null(given) && !is.function(given)) stop("`progress` and `progress_callback` are functions", call. = FALSE)
@@ -63,7 +73,8 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
   write <- function(value) .nirs4all_json(.nirs4all_write(value))
   beside <- list(prediction_names = .nirs4all_maybe(prediction_names, function(names) .nirs4all_quote(as.list(names))),
                  name = .nirs4all_quote(name), random_state = .nirs4all_maybe(random_state, write), refit = if (!missing(refit)) if (is.null(refit)) "false" else write(refit),
-                 selection = .nirs4all_maybe(selection, write), tuning = .nirs4all_maybe(tuning, write))
+                 selection = .nirs4all_maybe(selection, write), tuning = .nirs4all_maybe(tuning, write),
+                 keep_predictions = .nirs4all_maybe(keep_predictions, .nirs4all_quote), keep_models = .nirs4all_maybe(keep_models, .nirs4all_quote))
   items <- lapply(datasets, function(data) do.call(.nirs4all_object, .nirs4all_dataset_members(data)))
   if (!is.null(test_data)) apart$test_data <- .nirs4all_dataset_text(test_data)
   workspace <- if (save_artifacts) if (is.null(workspace_path)) nirs4all_get_active_workspace() else .nirs4all_full_path(workspace_path)
@@ -71,36 +82,26 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
   computing <- list(n_jobs = .nirs4all_maybe(n_jobs), checkpoint = path(checkpoint), workspace = path(workspace),
                     results_path = path(results_path))
   request <- c(list(datasets = .nirs4all_list(items), pipeline = .nirs4all_recipe(pipeline, run = TRUE), save_charts = write(save_charts)), apart, beside, computing)
-  answer <- .nirs4all_call("run", list(source_id = source_id, methods_library = .nirs4all_library(), run_id = .nirs4all_run_id("pipeline")),
-                           do.call(.nirs4all_object, request), follow = follow)
-  single <- is.null(answer$runs)
-  result <- if (single) .nirs4all_run_of(answer) else .nirs4all_runs_of(answer)
+  folder <- .nirs4all_temporary()
+  answer <- .nirs4all_call("run", list(source_id = source_id, methods_library = .nirs4all_library(), run_id = .nirs4all_run_id("pipeline"),
+                                       destination = folder$path), do.call(.nirs4all_object, request), follow = follow)
   # The run is complete without its pictures.
-  draw <- function(run) tryCatch(.nirs4all_draw(run, workspace), error = function(error) {
+  drawn <- tryCatch(.nirs4all_draw(answer, workspace), error = function(error) {
     warning("The charts are not written: ", conditionMessage(error), call. = FALSE)
     NULL
   })
-  drawn <- lapply(if (single) list(answer) else answer$runs, draw)
-  result$charts <- unlist(drawn)
+  # A recipe without a model answers with its rows.
+  result <- if (is.null(answer$results)) .nirs4all_results(.nirs4all_place(), answer, drawn) else
+    .nirs4all_results(.nirs4all_place(own = list(folder)), drawn = drawn)
   if (!is.null(session)) session$model <- result
-  result
+  if (verbose < 1) return(result)
+  print(result)
 }
 
 .nirs4all_list <- function(texts) paste0("[", paste(texts, collapse = ","), "]")
 
 .nirs4all_are_datasets <- function(value) is.character(value) && length(value) > 1L ||
   is.list(value) && !is.object(value) && is.null(names(value)) && length(value) > 0L
-
-# The record of one run. `run` has what Core says of it: warnings, notices, seeds, searches and operators.
-.nirs4all_run_of <- function(answer) structure(list(
-  native_json = attr(answer, "native_json"), run_id = answer$results$manifest$run_id, config = answer$config,
-  outcome = answer$training_outcome, run = answer$results$manifest$run, blocks = answer$blocks), class = "nirs4all_run")
-
-.nirs4all_runs_of <- function(answer) structure(list(
-  native_json = attr(answer, "native_json"),
-  run_ids = unlist(lapply(answer$runs, function(run) run$results$manifest$run_id)),
-  blocks = lapply(answer$runs, `[[`, "blocks"),
-  failed = answer$failed, warnings = as.character(unlist(answer$warnings))), class = "nirs4all_runs")
 
 #' A recipe with its options and its last model
 #'
@@ -110,7 +111,8 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
 #' @param name The name of the recipe.
 #' @param ... Options of [nirs4all_run()], which apply to each run of the session.
 #' @param path A `.n4a` file. It can hold R objects, which run code: open only a file that you trust.
-#' @return The session. `session$run(dataset)` trains its recipe, and `session$model` is the last model.
+#' @return The session. `session$run(dataset)` trains its recipe, and `session$model` has the last [results][nirs4all_results], or the
+#'   model of the file.
 #' @examples
 #' \dontrun{
 #' session <- nirs4all_session(list(n4m::n4m_pls_regression(n_components = 3L)), n_jobs = 4)
@@ -147,122 +149,3 @@ print.nirs4all_session <- function(x, ...) {
   cat("<session ", x$options$name, if (is.null(x$model)) ": no model yet>" else ": trained>", "\n", sep = "")
   invisible(x)
 }
-
-# The scores ------------------------------------------------------------------------------------
-
-.nirs4all_result_numbers <- function(values) vapply(values, function(value) if (is.null(value)) NA_real_ else as.numeric(value), 0)
-
-.nirs4all_param_numbers <- function(value) {
-  if (!is.list(value)) return(value)
-  if (identical(names(value), "float") && is.character(value$float) && value$float %in% c("nan", "inf", "-inf"))
-    return(as.numeric(value$float))
-  lapply(value, .nirs4all_param_numbers)
-}
-
-# The arrays of a row, by samples and targets or classes. A row without a target has NA.
-.nirs4all_result_row <- function(row) {
-  if (!is.list(row)) return(row)
-  for (name in intersect(c("y_true", "y_pred", "y_proba"), names(row))) {
-    values <- .nirs4all_result_numbers(row[[name]])
-    if (name == "y_true" && !is.null(row$y_true_mask)) values[!unlist(row$y_true_mask)] <- NA_real_
-    shape <- unlist(row[[paste0(name, "_shape")]])
-    if (length(shape) == 2L && (shape[[2L]] > 1L || name == "y_proba"))
-      values <- matrix(values, shape[[1L]], shape[[2L]], byrow = TRUE)
-    row[[name]] <- values
-  }
-  if (!is.null(row$best_params)) row$best_params <- .nirs4all_param_numbers(row$best_params)
-  if (!is.null(row$weights)) row$weights <- unlist(row$weights)
-  row
-}
-
-#' The scores and the predictions of a run
-#' @param object The result of [nirs4all_run()], an experiment of [nirs4all_open_experiment()], or a workspace.
-#' @param what What to read:
-#'   * `"best"`: `final`, the final model that cross-validation chose, and `cv`, the best model in cross-validation. The test
-#'     scores take no part.
-#'   * `"top"`: the best rows, by the validation score. Its options are `n`, `metric`, `partition`, `scope` (`"cv"`, `"folds"` or
-#'     `"refit"`), `ascending`, `group_by`, `aggregated`, `filters` and `arrays`.
-#'   * `"query"`: the rows that have each value of `filters`, as `list(partition = "test")`.
-#'   * `"report"`: one row for each model. With `naming = "ml"`, the scores have the names of machine learning.
-#'   * `"choices"` gives the named selections and scores of each native step in a final fit.
-#'   * `"models"`: for each model name in a run, its row in cross-validation and the one of its final model.
-#'   * `"compare"`: for each pair of `rows`, their scores on the samples that both predict, their `difference` and which one is `better`.
-#'     `rows` is a list of filters that each name one row, as `list(list(branch_name = "snv"), list(branch_name = "msc"))`. The other
-#'     options are `metric` and `partition`.
-#'   * `"summary"`: the mean, the spread and the number of the scores of each group of rows, the best mean first. `by` names the
-#'     fields that make a group, by default `"branch_name"`. The other options are `metrics`, `partition`, `scope` and `filters`.
-#'   * `"classes"`: the classes of the final model, in the order of its probabilities. `"steps"`: its steps before the models.
-#'   * `"notes"`: the `warnings`, and in `notices` what Core set for you. `"validate"`: scores that are no numbers.
-#' @param ... For `top`, `best`, `query` and `compare`, set `by_repetition` to `TRUE` for the declared repetitions or
-#'   to a metadata column name. With a join, `repetition_method` (`"mean"`, `"median"` or `"vote"`) and
-#'   `repetition_exclude_outliers` override the run's settings. In `top`, `aggregated` ranks stored sample scores.
-#' @return One record for `best`, `notes` and `validate`, labels for `classes`, and a list of rows otherwise.
-#'   A row has the names of its model and dataset, its `scores`, and `sample_ids`, `y_true` and `y_pred`.
-#'   In the row of the weighted mean of the folds, `weights` has the weight of each fold.
-#'   `as.data.frame(result)` is the report as a table.
-#' @examples
-#' \dontrun{
-#' X <- matrix(rnorm(300), 30)
-#' y <- X[, 1] - X[, 2]
-#' result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y))
-#' nirs4all_results(result, "best")
-#' nirs4all_results(result, "top", n = 3, group_by = "dataset")
-#' }
-#' @export
-nirs4all_results <- function(object, what = "top", ...) {
-  if (inherits(object, "nirs4all_session")) object <- object$model
-  request <- c(list(name = what), list(...))
-  request <- request[!vapply(request, is.null, logical(1))]
-  read <- list(request = .nirs4all_json(request))
-  if (inherits(object, c("nirs4all_run", "nirs4all_runs"))) read$model <- object$native_json else
-    if (inherits(object, "nirs4all_experiment")) read$results <- .nirs4all_list(nirs4all_native_json(object)) else
-    if (inherits(object, "nirs4all_workspace")) read$results <- .nirs4all_stored_results(object) else
-    stop("object must be the result of nirs4all_run(), an experiment or a workspace", call. = FALSE)
-  rows <- .nirs4all_call("results", record = do.call(.nirs4all_object, read))$rows
-  switch(what,
-    best = lapply(rows, .nirs4all_result_row),
-    notes = list(warnings = as.character(unlist(rows$warnings)), notices = as.character(unlist(rows$notices)),
-                 failed = rows$failed),
-    validate = rows,
-    classes = if (any(vapply(rows, is.list, logical(1)))) lapply(rows, unlist) else unlist(rows),
-    models = lapply(rows, function(entry) {
-      for (part in c("cv_entry", "final_entry")) entry[part] <- list(.nirs4all_result_row(entry[[part]]))
-      entry
-    }),
-    lapply(rows, .nirs4all_result_row))
-}
-
-#' @export
-as.data.frame.nirs4all_run <- function(x, ...) {
-  rows <- lapply(nirs4all_results(x, "report"), function(row) {
-    names <- row$names
-    row <- row[vapply(row, function(value) is.atomic(value) && length(value) == 1L, logical(1))]
-    names(row) <- vapply(names(row), function(name) if (is.null(names[[name]])) name else names[[name]], "")
-    row
-  })
-  columns <- unique(unlist(lapply(rows, names)))
-  table <- lapply(columns, function(column) unlist(lapply(rows, function(row) if (is.null(row[[column]])) NA else row[[column]])))
-  data.frame(stats::setNames(table, columns), check.names = FALSE)
-}
-
-#' @export
-as.data.frame.nirs4all_runs <- as.data.frame.nirs4all_run
-
-#' @export
-print.nirs4all_run <- function(x, ...) {
-  if (!is.null(x$blocks)) {
-    cat("<the data after the steps of a recipe without a model>\n")
-    return(invisible(x))
-  }
-  table <- as.data.frame(x)
-  # Each row has these texts, which are the same for the whole table.
-  told <- intersect(c("rank_notice", "rank_warning"), names(table))
-  print(table[setdiff(names(table), told)])
-  notes <- c(if (length(x$failed)) paste(length(x$failed), "recipes failed"), unlist(x[["run"]]$notices),
-             unlist(lapply(table[told], unique)))
-  if (length(notes)) cat(paste0("- ", notes, "\n"), sep = "")
-  invisible(x)
-}
-
-#' @export
-print.nirs4all_runs <- print.nirs4all_run

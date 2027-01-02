@@ -148,7 +148,7 @@ pub fn retrain_request(
 pub(crate) fn model_fields(command: &str, input: &Value) -> Result<(), String> {
     let allowed: &[&str] = match command {
         "model" => &["model", "row"],
-        "predict" => &["model", "dataset", "x", "sample_ids", "metadata"],
+        "predict" => &["model", "dataset", "x", "sample_ids", "metadata", "predictor"],
         "transform" => &["model", "dataset", "x", "sample_ids", "metadata", "step"],
         "retrain" => &["model", "dataset", "mode", "new_model", "random_state"],
         _ => return Ok(()),
@@ -558,16 +558,15 @@ impl ModelPrediction {
 }
 
 /// The fitted model of a run without its other steps, as the host of its operator stored
-/// it. A model of Methods has no such object: `.n4a` is its file.
-pub fn host_model(run: &Value) -> Result<StateBytes, String> {
+/// it: the final model, or the one of a `fold`. A model of Methods has no such object: `.n4a` is
+/// its file.
+pub fn host_model(run: &Value, fold: Option<&str>) -> Result<StateBytes, String> {
     let package = crate::native_pipeline_contract::validate_pipeline(run)?;
-    let (bundle, node) = (
-        &package.execution_bundle,
-        &package.output_bindings[0].node_id,
-    );
+    let (node, fold) = crate::pipeline_workflow::fold_answers::fold_of_model(&package, fold)?;
+    let bundle = &package.execution_bundle;
     let own = bundle.refit_artifacts.iter().find(|record| {
-        record.node_id == *node
-            && record.fold_id.is_none()
+        record.node_id == node
+            && record.fold_id == fold
             && crate::methods::target_state_index(&record.artifact).is_none()
     });
     let artifact = match own {
@@ -578,7 +577,7 @@ pub fn host_model(run: &Value) -> Result<StateBytes, String> {
     };
     if artifact.kind != crate::methods::host::HOST_ESTIMATOR_ARTIFACT_KIND {
         let graph = &package.effective_plan.graph_plan.graph;
-        let operator = graph.nodes.iter().find(|other| other.id == *node);
+        let operator = graph.nodes.iter().find(|other| other.id == node);
         let operator = operator.and_then(|node| node.operator.as_ref()?.as_str());
         return Err(format!(
             "`{}` is a model of Methods and no object of this language: `export` writes it as `.n4a`, which every language reads",

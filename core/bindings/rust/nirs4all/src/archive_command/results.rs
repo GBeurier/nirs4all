@@ -13,7 +13,7 @@ use dag_ml_results::store::RunStore;
 
 pub(super) fn options(command: &str) -> Option<&'static [&'static str]> {
     Some(match command {
-        "ask" => &["input", "output"],
+        "ask" => &["input", "output", "methods-library"],
         "predictions" | "add_predictions" | "with_measured" | "predict_calibrated" => {
             &["input", "output", "destination"]
         }
@@ -225,6 +225,11 @@ fn answer(values: &BTreeMap<String, OsString>, input: Value) -> Result<()> {
             },
         };
     }
+    // The quantiles of a summary come from Methods.
+    let library = values.get("methods-library").map(Path::new);
+    let _runtime = library
+        .map(crate::methods::configure_methods_runtime_for_source)
+        .transpose()?;
     let answer = ask(&results, &asked.question)?;
     emit_bytes(values, &crate::ask::frame(&answer))
 }

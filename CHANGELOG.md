@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- New results in Python, R, JavaScript and Octave, with the same names: a result has `models`, and a model has its `score`, its `folds` and its `predictions`. New: `compare` with the uncertainty of a difference, `average_scans`, `score_on`, a metric of your own in `selection`, `refit`, `finetune_params` and `score`, `nirs4all.predictions` for the values of another program, `result.save` in a folder, a `.zip` file or a page, `keep_predictions`, `keep_models="all"`, and `contents` of a `.n4a` file, which holds no data of your laboratory by default. The former names, workspaces and `.n4a` files are not read: [From 1.11 to this version](docs/source/migration/from_1_11.md) has each old call and the new one.
 - A recipe takes the file of a trained model or transformer as a step, as `{"model": "ridge.joblib"}` or `{"preprocessing": "scaler.joblib"}`, and uses it without training it: joblib, pickle, Keras, PyTorch, ONNX, `.n4a`, `.rds`, and the folders of AutoGluon and of a TensorFlow `SavedModel`. `{"file": "weights.pt", "class": "my_module.MyNetwork", "params": {...}}` reads weights alone. The exported `.n4a` holds the operator.
 - `nirs4all.predict`, `calibrate` and `robustness` take these files and fitted estimators alone.
 - `nirs4all.trained(object)` keeps the training of an object in a recipe. `FrozenEstimator` of scikit-learn does it too.
@@ -38,7 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pipeline_diagram` also draws a recipe before its run, from `pipeline` and `dataset`.
 - `robustness` takes `prediction_noise` and `prediction_bias`, which change the predictions alone.
 - `result.export_model` also writes a model of n4m, and the formats `.keras`, `.pt`, `.n4me`, `.json` (XGBoost) and `.cbm` (CatBoost).
-- `prediction_names` names the outputs of a model that no target scores, as the risk of `roles.PLSCox`, in a recipe of steps. `run.blocks` has the predictions of each fold, and the run predicts, exports its model and trains it again.
+- `prediction_names` names the outputs of a model that no target scores, as the risk of `roles.PLSCox`, in a recipe of steps. `result.transformed` has the predictions of each fold, and the result predicts, exports its model and trains it again.
 - `register_controller` adds the objects of another library, and `controller` makes a step from functions.
 - The parameters of a file take `skipfooter`, `comment`, `thousands`, `names`, `on_bad_lines`, a list of lines in `skiprows`, a regular expression in `delimiter`, letters such as `"A:C"` in `usecols` of a worksheet, `filters` and a folder of partitions for Parquet, and `password` for a `.zip` file. Text in UTF-16 is read.
 - `dataset.remove_tag(name)` removes a tag.
@@ -69,9 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - XGBoost classifiers accept classes that do not start at 0 or have gaps, such as 1 and 2. They were refused.
 - A `ColumnTransformer` as first step finds its columns by name or wavelength in every named dataset, and not only in a `MultimodalDataset`.
 - `export_onnx_neural` accepts models trained on wavelengths.
-- `tuning_best_params` gives tuples back as tuples.
+- The best parameters of a search give tuples back as tuples.
 - Python 3.14 can install `nirs4all[onnx]`.
-- The guides no longer promise the `verbose` setting of `finetune_params`, which has no effect. Read the trials in `result.searches`.
+- The guides no longer promise the `verbose` setting of `finetune_params`, which has no effect. Read the trials in the table `result.searches`.
 
 ### Removed
 

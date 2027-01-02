@@ -11,10 +11,10 @@ from typing import Any
 from uuid import uuid4
 
 import numpy as np
-from nirs4all_core._native_pipeline import NativePipeline
-from nirs4all_core._run_result import RunResult
+from nirs4all_core._models import Model
+from nirs4all_core._results import Results
 
-from .core_model import _given, core_model
+from .core_model import fitted_model
 from .results import ExplainResult
 from .run import Data
 
@@ -22,7 +22,7 @@ _ONE_SOURCE = "{} reads one source, and this data has several. Leave it out: the
 
 
 def explain(
-    model: RunResult | Mapping[str, Any] | str | Path,
+    model: Results | Model | str | Path,
     data: Data,
     *,
     method: str = "auto",
@@ -59,7 +59,7 @@ def explain(
     Nothing is fitted, and no target is read.
 
     Args:
-        model: The result of ``nirs4all.run``, a row such as ``result.best``, or a ``.n4a`` file. A ``.n4a``
+        model: The result of ``nirs4all.run``, a model such as ``result.best``, or a ``.n4a`` file. A ``.n4a``
             with Python operators loads their fitted objects, which can run code: open only a file you trust.
 
         data: The rows to explain: a path, an array, ``{"X": X, "metadata": columns}``, a ``SpectroDataset``
@@ -142,25 +142,22 @@ def explain(
     figures, folder = visualizations or (), output_dir
     layout = {"bin_size": bin_size, "bin_stride": bin_stride, "bin_aggregation": bin_aggregation, "max_display": max_display}
     layouts = explanation_figures(engine, method, list(figures), {key: value for key, value in layout.items() if value is not None})
-    fitted = core_model(model)
-    if not isinstance(fitted, NativePipeline):
-        raise ValueError("`explain` reads a model that `nirs4all.run` fitted: its result, `result.best`, or the `.n4a` file of `result.export` of nirs4all 1.11 or later.")
+    fitted = fitted_model(model, "explain")
     for key in ("sample_indices", "background_indices"):
         if options.get(key) is not None:
             options[key] = np.asarray(options[key]).tolist()
-    given = _given(data, sample_ids)
+    given = fitted._sdk.rows(data, sample_ids)
     if figures or folder is not None:
         if "dataset" not in given or len(given["dataset"]["dataset"]["sources"]) == 1:
             options["include_rows"] = True
         elif figures:
             raise ValueError(_ONE_SOURCE.format("`visualizations`"))
     if engine == "n4m":
-        record = fitted.explain(**(given | options), method=method)
+        record = fitted._explanation(given, options | {"method": method})
     else:
         from .explain_packages import explain_with
 
-        x = given.pop("x", None)
-        record = explain_with(engine, fitted, x, method=method, names=None, **(given | options))
+        record = explain_with(engine, fitted, given, options | {"method": method, "engine": engine})
 
     inputs = record.get("input_rows")
     if not include_rows:

@@ -32,6 +32,7 @@ from sklearn.preprocessing import MinMaxScaler
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel
+from tests._core_reads import lines
 
 pytestmark = [pytest.mark.parity]
 
@@ -45,14 +46,14 @@ def _run(pipeline: list[Any], x: np.ndarray, y: np.ndarray, train_rows: int, wor
 
 def _terminal_rows(result: Any, folds: Folds, name: str | None = None) -> list[tuple[np.ndarray, np.ndarray, dict[str, Any], bool]]:
     """Return (training rows, sample ids, prediction row, is refit) for the terminal model."""
-    rows = [row for row in result.predictions.filter_predictions() if row["model_id"] == result.cv_best["model_id"]]
+    rows = [row for row in lines(result) if row["id"] == result.best.id]
     selected = []
     for index, (train, validation) in enumerate(folds):
-        row, = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == f"fold{index}"]
-        assert sorted(row["sample_indices"]) == sorted(validation)
-        selected.append((train, np.asarray(row["sample_indices"]), row, False))
-    row, = [row for row in rows if row["partition"] == "test" and row["fold_id"] == "final"]
-    selected.append((np.sort(np.concatenate([validation for _, validation in folds])), np.asarray(row["sample_indices"]), row, True))
+        row, = [row for row in rows if row["partition"] == "cv" and str(row["fold"]) == f"fold{index}"]
+        assert sorted(row["positions"]) == sorted(validation)
+        selected.append((train, np.asarray(row["positions"]), row, False))
+    row, = [row for row in rows if row["partition"] == "test" and row["fold"] == "refit"]
+    selected.append((np.sort(np.concatenate([validation for _, validation in folds])), np.asarray(row["positions"]), row, True))
     return selected
 
 
@@ -129,12 +130,12 @@ def test_named_regression_chain_matches_recursive_oof_oracle(tmp_path, chain_nam
     with _run(_chain_steps(chain), x, y, _TRAIN, tmp_path) as result:
         for fit, samples, row, refit in _terminal_rows(result, folds):
             expected = oracle.predict(terminal, fit, samples, folds if refit else None)
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=0, atol=1e-5)
+            np.testing.assert_allclose(np.ravel(row["predicted"]), expected, rtol=0, atol=1e-5)
             if not refit:
                 pooled[samples] = expected
-        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((y[:_TRAIN] - pooled[:_TRAIN]) ** 2)), abs=1e-5)
+        assert result.best.score() == pytest.approx(np.sqrt(np.mean((y[:_TRAIN] - pooled[:_TRAIN]) ** 2)), abs=1e-5)
         test_rows = np.arange(_TRAIN, _ROWS)[::-1]
-        replayed = np.asarray(nirs4all.predict(result.export(tmp_path / "chain.n4a"), x[test_rows]).y_pred).ravel()
+        replayed = np.asarray(nirs4all.predict(result.export(tmp_path / "chain.n4a"), x[test_rows]).predicted).ravel()
         np.testing.assert_allclose(replayed, oracle.predict(terminal, np.arange(_TRAIN), test_rows, folds), rtol=0, atol=1e-5)
 
 
@@ -161,18 +162,18 @@ def test_per_source_models_stack_out_of_fold_columns(tmp_path) -> None:
     pipeline = [_REGRESSION_CV, {"branch": {"by_source": True, "steps": [MinMaxScaler(), {"model": Ridge(alpha=0.5)}]}}, {"merge": "predictions"}, {"model": terminal}]
     folds = list(_REGRESSION_CV.split(x[:_TRAIN]))
     with nirs4all.run(pipeline, dataset, workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions()
+        rows = lines(result)
     for index, (fit, validation) in enumerate(folds):
-        shown = {row["branch_name"]: row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == f"fold{index}"}
+        shown = {row["branch"]: row for row in rows if row["partition"] == "cv" and str(row["fold"]) == f"fold{index}"}
         assert len(shown) == len(sources) + 1
         for position in range(len(sources)):
             row = shown[f"source_{position}"]
-            assert sorted(row["sample_indices"]) == sorted(validation)
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), columns(fit, row["sample_indices"])[:, position], rtol=0, atol=1e-5)
+            assert sorted(row["positions"]) == sorted(validation)
+            np.testing.assert_allclose(np.ravel(row["predicted"]), columns(fit, row["positions"])[:, position], rtol=0, atol=1e-5)
         meta, = [row for name, row in shown.items() if not name]
-        np.testing.assert_allclose(np.ravel(meta["y_pred"]), expected(fit, np.asarray(meta["sample_indices"]), _declared_inner_folds(fit)), rtol=0, atol=1e-5)
-    final, = [row for row in rows if row["partition"] == "test" and row["fold_id"] == "final" and not row["branch_name"]]
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), expected(np.arange(_TRAIN), np.asarray(final["sample_indices"]), folds), rtol=0, atol=1e-5)
+        np.testing.assert_allclose(np.ravel(meta["predicted"]), expected(fit, np.asarray(meta["positions"]), _declared_inner_folds(fit)), rtol=0, atol=1e-5)
+    final, = [row for row in rows if row["partition"] == "test" and row["fold"] == "refit" and not row["branch"]]
+    np.testing.assert_allclose(np.ravel(final["predicted"]), expected(np.arange(_TRAIN), np.asarray(final["positions"]), folds), rtol=0, atol=1e-5)
 
 
 def test_probabilities_of_a_regression_chain_are_refused(tmp_path) -> None:
@@ -251,7 +252,7 @@ def test_named_classifier_chain_matches_nested_oof_oracle(tmp_path, observed_fit
     folds = list(_CLASS_CV.split(x[:_CLASS_TRAIN], y[:_CLASS_TRAIN]))
     with _run(pipeline, x, y, _CLASS_TRAIN, tmp_path) as result:
         observations = _terminal_rows(result, folds)
-        replayed = np.asarray(nirs4all.predict(result.export(tmp_path / "classes.n4a"), x[_CLASS_TRAIN:]).y_pred).ravel()
+        replayed = np.asarray(nirs4all.predict(result.export(tmp_path / "classes.n4a"), x[_CLASS_TRAIN:]).predicted).ravel()
     fitted_rows = observed_fits(x)
 
     def column(name: str, fit: np.ndarray, query: np.ndarray, refit_folds: Folds | None) -> np.ndarray:
@@ -272,12 +273,12 @@ def test_named_classifier_chain_matches_nested_oof_oracle(tmp_path, observed_fit
     for fit, samples, row, refit in observations:
         model, features = fitted("second", fit, folds if refit else None)
         probabilities = model.predict_proba(features(samples))
-        np.testing.assert_allclose(np.asarray(row["y_proba"]).reshape(len(samples), -1), probabilities, rtol=0, atol=1e-5)
-        np.testing.assert_array_equal(np.ravel(row["y_pred"]), probabilities.argmax(axis=1))
-        score = row["test_score"] if refit else row["val_score"]
+        np.testing.assert_allclose(np.asarray(row["probabilities"]).reshape(len(samples), -1), probabilities, rtol=0, atol=1e-5)
+        np.testing.assert_array_equal(np.ravel(row["predicted"]), probabilities.argmax(axis=1))
+        score = row["score"] if refit else row["score"]
         assert score == pytest.approx(balanced_accuracy_score(y[samples], probabilities.argmax(axis=1)), abs=1e-6)
         if refit:
-            by_sample = dict(zip(samples, np.ravel(row["y_pred"]), strict=True))
+            by_sample = dict(zip(samples, np.ravel(row["predicted"]), strict=True))
             np.testing.assert_array_equal(replayed, [by_sample[sample] for sample in range(_CLASS_TRAIN, _CLASS_ROWS)])
 
 
@@ -308,7 +309,7 @@ def _branch_stack(x: np.ndarray, y: np.ndarray, branches: list[list[Any]], fit: 
 
 
 def _probabilities(row: dict[str, Any]) -> np.ndarray:
-    return np.asarray(row["y_proba"]).reshape(len(row["sample_indices"]), -1)
+    return np.asarray(row["probabilities"]).reshape(len(row["positions"]), -1)
 
 
 @pytest.mark.parametrize("n_classes", [2, 3])

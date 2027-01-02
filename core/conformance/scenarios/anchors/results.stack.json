@@ -1,0 +1,32 @@
+{
+ "provenance": {
+  "tool": "tools/derive_result_scenarios.py",
+  "method": "the final models of native.stack.choice, and each base alone on the same folds"
+ },
+ "answers": {
+  "models": {
+   "role": [
+    "candidate",
+    "candidate"
+   ],
+   "cv.rmse": [
+    0.2013687213415176,
+    0.3827135594610899
+   ]
+  },
+  "inputs": {
+   "role": [
+    "input",
+    "input"
+   ],
+   "params.n_components": [
+    3,
+    2
+   ],
+   "cv.rmse": [
+    0.17140224740338722,
+    0.9982295022038359
+   ]
+  }
+ }
+}

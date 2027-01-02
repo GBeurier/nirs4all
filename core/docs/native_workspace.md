@@ -13,17 +13,20 @@ call opens and closes the catalog.
 import nirs4all
 from nirs4all import workspace
 
-run = nirs4all.run(recipe, dataset, name="ridge", workspace_path="fruit")
-workspace("fruit", "find_runs", read_only=True)
-workspace("fruit", "export_model", run_id=run.run_id, destination="ridge.n4a")
+result = nirs4all.run(recipe, dataset, name="ridge", workspace_path="fruit")
+runs = workspace("fruit", "find_runs", read_only=True)
+workspace("fruit", "export_model", run=runs[0]["run_id"], destination="ridge.n4a")
 ```
+
+To read the scores, the predictions and the models, use [`open_workspace`](workspace-session-bridge.md): its `results` has all
+the questions on results. The operations of this page are those of the catalog.
 
 In R, use `nirs4all_workspace("fruit", "list", read_only = TRUE)`.
 In Octave and MATLAB, the fields of an operation are pairs of a name and a value:
 
 ```matlab
 runs = nirs4all.workspace('fruit', 'find_runs', 'read_only', true);
-[view, text] = nirs4all.workspace('fruit', 'query', 'run_id', runs(1).run_id, 'read_only', true);
+[view, text] = nirs4all.workspace('fruit', 'find_runs', 'run', runs(1).run_id, 'read_only', true);
 ```
 
 The [Node reader](../examples/adapters/read-workspace.mjs) and
@@ -38,8 +41,7 @@ go run examples/adapters/read-workspace.go fruit batch.1
 go run examples/adapters/read-workspace.go fruit batch.1 --revision 2
 ```
 
-For a closed experiment, the Go reader returns the exact Core query receipt
-through stdout without opening fitted state. Pass `--revision REVISION` with
+The Go reader writes the exact answer of Core to stdout. Pass `--revision REVISION` with
 the inspected catalog revision to reject a stale read.
 
 Keep the original JSON for lossless exchange. R exposes it as
@@ -58,12 +60,11 @@ Choose the paths in the program, never from an input that you do not trust.
 import { workspace, native_json } from 'nirs4all';
 
 const [run] = await workspace('fruit', 'find_runs', { read_only: true });
-const view = await workspace('fruit', 'query', { run_id: run.run_id, read_only: true });
+const view = await workspace('fruit', 'find_runs', { run: run.run_id, read_only: true });
 const exact = native_json(view);
 ```
 
-A page cannot open a workspace, which is a folder. It opens the files of one experiment, as `export_run`
-writes them, with `open_experiment(files)`. See
+A page cannot open a workspace, which is a folder. It reads a `.zip` file of results with `open_results(bytes)`. See
 [workspace and browser transport](WORKSPACE_BROWSER_TRANSPORT.md).
 
 ## Discover workspace operations
@@ -110,45 +111,45 @@ another process can write while you read. In JavaScript, pass `at_revision` to
 
 | Operation | Fields and semantics |
 | --- | --- |
-| create | `project_id`. Starts at revision zero. By default, requires a new directory under an existing parent. Set `allow_existing_directory=true` to initialize a directory allocated by the host. Core reserves `objects/` and `catalog.sqlite` without replacing either name and leaves unrelated files alone. |
+| create | `project_id` and optional `folders`, folders of results to add: the workspace appears with all of them or not at all. Starts at revision zero. By default, requires a new directory under an existing parent. Set `allow_existing_directory=true` to initialize a directory allocated by the host. Core reserves `objects/` and `catalog.sqlite` without replacing either name and leaves unrelated files alone. |
 | register_dataset | `dataset_id`, `artifact` and optional boolean `retain`. Read an IO public dataset JSON file. By default only the IO content fingerprint is registered. |
 | verify_dataset | `dataset_id` and `artifact`. Match a supplied dataset to a registered identity, including after relocation. |
 | export_dataset | `dataset_id` and `destination`. Extract an explicitly retained original into a new file. |
 | save_recipe | `recipe_id` and `pipeline`, or `from_run`, the ID of a stored run. Optional `category`, `description`, `tags` and `replace`. See [Named recipes](#named-recipes). |
-| find_runs | Optional `dataset`. List the runs by date with their name, `status` (`finished` or `failed`), dates, datasets, models and metrics, or their error. |
+| find_runs | Optional `run`, `dataset`, `project` (one or several), `status` (`finished` or `failed`), `started` with the days `min` and `max`, and `order`, `newest` (default) or `best`. List the runs with their name, dates, dataset, project, best model with its score, and number of models, or their error. |
+| set_project | `run`, one or several, and `project`. Put these runs in a project. A null takes them out. |
+| projects | List the projects with the number of their runs. |
+| rename_project | `old` and `new`. |
 | find_recipes | Optional `category`, `tags` and `text`. List the named recipes without their steps. |
 | read_recipe | `recipe_id`. Return a named recipe with its description. |
 | remove_recipe | `recipe_id`. Remove a named recipe. Its name is free again. |
-| import_experiment | `artifact`, a closed experiment directory. Core validates the DAG results and optional model before retaining the original members. |
-| record_failed_run | `run_id` and `error`, optional `recipe` (its name), `dataset`, `started_at`, `completed_at` and `trials`, the finished trials of its search. List a run that ended with an error. The option `workspace_path` of a run does it. |
-| merge | `source`, the folder of another workspace. See [Merge two workspaces](#merge-two-workspaces). |
+| add | `folder`, a folder of results that `run` or `save` wrote, with one or several runs, and an optional `record`. Every run of the folder is added, or none. See [Move one run](#move-one-run). |
+| record_failed_run | `run_id` and `error`, optional `recipe` (its name), `dataset`, `started`, `completed` and `trials`, the finished trials of its search. List a run that ended with an error. The option `workspace_path` of a run does it. |
+| merge | `source`, the folder of another workspace, and optional `dataset`, to copy only what was made on these datasets. See [Merge two workspaces](#merge-two-workspaces). |
 | identity | Return the schema, workspace ID, project ID and revision with a null result. No receipt enumeration or artifact reads. |
-| list | Read a consistent catalog revision including recipes, run references, unavailable host requirements and standalone prediction summaries. By default, this reads metadata only. Pass `verify_objects: true` to check the SHA-256 of every object referenced by that same revision before returning the catalog. |
-| query | `run_id`. Return the results of a run. With `arrays: false`, its prediction rows keep their scores, links and shapes and leave out the values of each sample. A list of run IDs returns a list with the results of each run; a run with score links then also has `score_summaries`, the result of `query_score_summaries`. |
-| query_predictions | Ordered `run_ids` and positive `limit`, optional `filters` and `cursor`. Read a page of complete dense prediction blocks from imported experiments. |
-| append_prediction | `prediction_id` and `prediction`, optional `bounds` and `annotation`. Retain an immutable standalone regression result and return its catalog summary. |
-| read_prediction | `prediction_id`. Verify and return a standalone result with its derived intervals and optional annotation. |
-| read_predictions | Optional `prediction_id`. Return all matching standalone results in publication order from one revision. A missing ID gives an empty array. A damaged selected object fails the read. |
+| list | Read a consistent catalog revision including recipes, run references, unavailable host requirements and saved predictions. By default, this reads metadata only. Pass `verify_objects: true` to check the SHA-256 of every object referenced by that same revision before returning the catalog. |
+| save_predictions | `predictions`, a name, `folder`, a folder of results with the predictions of one model, and optional `metadata`. Keep the predictions of new samples. |
+| saved_predictions | List the saved predictions. |
 | append_record | `profile`, `record_id`, `fingerprint`, `payload_json` and optional `references`. Store a host result and return its catalog summary. |
 | read_record | `profile` and `record_id`. Verify and return the four original fields. An absent pair returns JSON null. |
 | read_records | `profile`, optional nonnegative `offset` and `limit`. Verify and return that profile's records, newest first, from one revision. No match gives an empty array. A damaged selected object fails the read. |
 | register | `artifact_id`, `controller`, `requirements`. Record an unavailable external prediction dependency. Each node has a unique `node`, a `runtime` identifier and a lowercase `lock_sha256` reference. Optionally retain opaque state as described below. |
 | verify_objects | Check the SHA-256 of every referenced object at one revision. Return `object_count` and `total_bytes` by distinct digest. |
-| remove_run | Retire one `run_id`, finished or failed, from the specified `workspace_id`. Requires the current `expected_revision`. |
+| remove_run | Retire `run`, one or several, finished or failed. Optional `workspace_id`. Requires the current `expected_revision`. |
+| remove_predictions | `run`, `models` (one or several) and optional `dry_run`. Delete the predictions and the files of these models, and keep their scores. The answer has the number of `bytes`. With `dry_run=true`, only count them. |
 | retire_referenced_runs | Publish a host record and retire all runs named by its typed references in a single transaction. Requires `expected_workspace_id` and `expected_revision`. |
 | backup | `destination`. Copy the committed revision to a new directory outside the project. |
 | pack | `destination`. Export a pinned committed revision as a stored `.n4w` ZIP outside the source workspace. Returns the archive SHA-256. |
 | unpack | `archive`. Verify and publish a native `.n4w` archive at the absent directory named by `--workspace`. |
-| export_run | `run_id`, `destination`. Write the experiment to a new directory,. Returns the run reference. |
-| export_model | `run_id`, `destination`. Write the `.n4a` file of the model of a run to a new path. |
+| export_run | `run`, `destination`. Write the folder of results of a run to a new directory. Returns the entry of the run. |
+| export_model | `run`, `destination`, optional `model` and `contents`. Write a model of a run, the best one by default, to a new `.n4a` file. See [`.n4a` files](n4a_native_actions.md). |
 | export_state | `artifact_id`, `destination`. Extract verified opaque bytes into a new file outside the project. |
-| predict_matrix | `run_id`, numeric `x` rows and ordered `sample_ids`; `metadata` for a recipe with a branch by metadata. A model that reads several sources, or the repetitions of a sample, needs `dataset` in their place. Read-only replay for a closed experiment with its retained model. Requires local `--methods-library`, and the host of each operator that Methods does not have. Returns ordered `y_pred` rows, `shape`, `sample_ids`, `intervals`, `metadata`, and `model_name`. |
+| predict_matrix | `run`, numeric `x` rows, optional `model` and ordered `sample_ids`; `metadata` for a recipe with a branch by metadata. A model that reads several sources, or the repetitions of a sample, needs `dataset` in their place. Predicts with a model of the run, the best one by default. Requires local `--methods-library`, and the host of each operator that Methods does not have. Returns ordered `y_pred` rows, `shape`, `sample_ids`, `intervals`, `metadata`, and `model_name`. |
 
 All catalog entry IDs share one namespace. Use ASCII letters, digits,
 period, underscore, colon and hyphen. Repeating an identical write returns
 the original revision. A different entry at that ID fails with
-`identity_conflict`. Reusing a different run's export fails with
-`run_identity_mismatch`. Reads use a read-only SQLite connection.
+`identity_conflict`. Reads use a read-only SQLite connection.
 `read_only` additionally rejects mutation before opening a directory.
 
 ### Keep every run
@@ -160,7 +161,7 @@ none. Each run of a DSL recipe is stored when it ends.
 import nirs4all
 from nirs4all import workspace
 
-run = nirs4all.run(recipe, dataset, workspace_path="fruit")
+result = nirs4all.run(recipe, dataset, workspace_path="fruit")
 workspace("fruit", "find_runs", read_only=True)
 ```
 
@@ -182,7 +183,7 @@ workspace("fruit", "save_recipe", recipe_id="snv.pls", pipeline=[
     {"class": "n4m:preprocessing.scatter.snv"},
     {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 10}}},
 ], category="regression", tags=["reference"], description="The first model to try")
-workspace("fruit", "save_recipe", recipe_id="best", from_run=run.run_id)
+workspace("fruit", "save_recipe", recipe_id="best", from_run=result.best.run)
 found = workspace("fruit", "find_recipes", tags=["reference"])
 recipe = workspace("fruit", "read_recipe", recipe_id=found[0]["recipe_id"])
 nirs4all.run(recipe["pipeline"], dataset, workspace_path="fruit")
@@ -250,8 +251,7 @@ Use `verify_objects` and `backup` as for other retained objects.
 
 To link a host result to a run, a retained IO dataset or another record, supply a `references`
 array. Each entry must resolve to the declared digest in the transaction
-that publishes the result. A run reference can select either member of a
-complementary experiment pair. A record reference uses the envelope hash
+that publishes the result. The digest of a run is the `sha256` of its entry. A record reference uses the envelope hash
 from the catalog, with the original spelling of `payload_json`. Here `run_entry`, `dataset_entry` and `note` are catalog entries.
 
 ```python
@@ -274,151 +274,30 @@ bytes after moving the workspace. Reusing the same ID requires identical
 content and retention. The producer owns any assertion that this input
 was used for a particular fit or prediction.
 
-`import_experiment` also accepts one complete
-record in `companion`. Its references must include the imported run and the
-SHA-256 of its `experiment.json`. Core publishes both entries in a single
-transaction. The new run and record share the next revision. The response
-includes the companion summary, and retrying an identical publication
-returns the original revision. Attaching a new record to an existing run
-uses the next revision. Failure to
-resolve any reference leaves neither new entry visible. Without a companion
-the result is null and the revision identifies the run entry.
+`add` also accepts one complete record in `record`. Its references must include an added run
+and the `sha256` of its entry, which is the SHA-256 of the file `run.json` of the run. Core publishes the runs and the
+record in a single transaction, and the response has both in `runs` and `record`. Failure to resolve any reference leaves
+no new entry visible. Retrying an identical publication returns the original revision.
 
-The same request accepts `unscored_prediction`, for rows whose target is
-missing. It names the output of the refitted model by `producer_node` and
-`producer_port`. Core refuses another output, a run without a refit, and a
-sample that a stored row already names. When the results have no row of the
-refitted model on its training rows, the fold rows stand in. With a single
-split, they name only some of the training samples, so Core cannot detect an
-overlap with the others.
+Open a workspace of an earlier version with the version that wrote it. Use a new directory for new runs.
 
-A project can keep a run and a record at the same revision. Open a workspace of an earlier
-version with the version that wrote it. Use a new directory for new runs.
+### Keep predictions of new samples
 
-### Store standalone classification predictions
-
-Pass `profile="dag-ml.standalone-classification-prediction.v1"` to
-`append_prediction`. The fitted vocabulary determines the meaning of class
-IDs. Keep classes that are absent from this prediction cohort. The example
-uses the original public names and a probability matrix in a different
-column order.
+`save_predictions` keeps the predictions of one model under a name. In a language, give the answer of `predict`, or
+predictions that another program made:
 
 ```python
-classification = {
-    "schema_version": 1,
-    "target_name": "crop",
-    "sample_labels": ["lot.B", "lot.A"],
-    "vocabulary": {
-        "schema_version": 1,
-        "class_labels": [0, 1, 2],
-        "label_names": ["barley", "oat", "wheat"],
-    },
-    "predicted_class_ids": [2, 0],
-    "probabilities": {
-        "class_ids": [2, 0, 1],
-        "values": [[0.8, 0.1, 0.1], [0.2, 0.7, 0.1]],
-    },
-}
-workspace("fruit", "append_prediction", prediction_id="crop.1",
-                 profile="dag-ml.standalone-classification-prediction.v1",
-                 prediction=classification)
+from nirs4all import open_workspace, predictions
+
+with open_workspace("fruit") as project:
+    project.save_predictions(result.best.predict(X_new, sample_ids=names), "harvest 2027")
+    other = predictions(values, sample_ids=names, name="instrument software")
+    project.save_predictions(other, "harvest 2027, instrument")
+    print(project.saved_predictions())
+    again = project.load_predictions("harvest 2027")
 ```
 
-Decisions are declared independently of probabilities. A host may apply a
-specific decision threshold. Optional `observed_class_ids` supply one
-observation per row. Optional probabilities must cover the entire class
-axis exactly once with valid distributions. Classification refuses
-regression intervals. The vocabulary uses sorted, distinct strings or
-signed 64-bit integers. Use a lossless JSON transport for large integer
-labels. Check the catalog's `profile` before interpreting a stored block.
-
-Both standalone profiles accept an optional `input_dataset` containing a
-public IO Dataset record. IO validates the axes, masks, sources and sample
-identities. The row count must match the predictions. If `sample_labels`
-are supplied, their order must match the dataset sample IDs exactly.
-Otherwise correspondence is declared by the host in row order. Dataset
-IDs never become prediction labels implicitly. The object digest covers
-the attachment. The scientific result fingerprint covers only the DAG
-result. Both survive backup and snapshot transfer without a fitted model.
-
-### Store standalone regression predictions
-
-Use the `dag-ml.standalone-regression-prediction.v1` profile for regression
-values already computed by a host. A standalone result can be read from a
-workspace or its backup without any training run, predictor package or runtime.
-
-The `prediction` block has `schema_version: 1` and a nonempty rectangular
-`points` matrix of finite binary64 values, one row per sample and one column
-per target. Optional `sample_labels` and `target_names` follow the row and
-column order respectively. Each supplied label must be nonempty, trimmed and
-free of NUL characters. Uniqueness is byte-exact within each list, with no Unicode
-normalization. Sample labels are display labels within this result.
-
-Omit `calibration` for points alone. To retain split-conformal intervals, declare
-`authority: "host_declared"`, `method: "split_absolute_residual"`,
-`unit: "physical_sample"` and
-`interval_arithmetic: "binary64_point_minus_plus_radius"`. Provide a
-`source` with a profile and lowercase SHA-256 fingerprint, the
-`calibration_sample_count`, `multi_target_policy`, `small_sample_policy` and
-the ordered `quantiles`. Coverages are strictly increasing and lie in (0, 1).
-Each quantile supplies `coverage` and `radii`. Use one nonnegative finite
-radius per target for `marginal`, or one shared radius for `joint_max`.
-Use positive zero for a zero radius. Finite radii must be nondecreasing across
-coverages and equal at the same rank.
-DAG-ML derives the finite-sample rank. If the rank exceeds the calibration
-count, the `unbounded` policy requires explicit `"radii": null` and the
-`error` policy refuses the result. The host declares the calibration evidence.
-Core and DAG-ML check the structure and arithmetic.
-
-The optional append field `bounds` supplies one interval per coverage for
-comparison. Each interval has `coverage` and `bounds`, where the latter is
-either `null` for unbounded coverage or an object containing `lower` and
-`upper` matrices shaped like `points`. Supplied endpoints must match the
-binary64 subtraction and addition bit for bit, including the sign of zero.
-Read derives `result.intervals` in coverage order. Points-only results return
-an empty interval list. A host may attach an inert `annotation` consisting of
-a `profile` and a `payload` object.
-
-The `result.predictions` array from `list` contains prediction summaries,
-including `prediction_id`, `profile`, `result_fingerprint`, `sha256`,
-`sample_count`, `target_count`, `coverages` and `validation_level`.
-The result fingerprint identifies numeric content, treating both signs of zero
-as equal. The catalog SHA-256 identifies the stored bytes. Keep exact operation
-JSON when a host encoder would change the sign of zero or reshape arrays.
-`verify_objects` covers the stored result.
-
-A single `read_predictions` request captures the selected object references
-at one revision and releases the SQL lock before verifying their bytes. The
-response contains full results, including any host annotation. A backup can
-therefore include calibration scores or sample identifiers stored by the host.
-
-Run this example from the repository root with a Core CLI that reports the
-standalone operations. The shared fixture provides two targets and both finite
-and unbounded coverages.
-
-```python
-import json
-from pathlib import Path
-
-from nirs4all import workspace
-
-fixture = json.loads(
-    Path("tests/parity/fixtures/standalone_prediction.json").read_text(encoding="utf-8")
-)
-workspace("predictions", "create", project_id="predictions")
-workspace(
-    "predictions", "append_prediction", prediction_id=fixture["prediction_id"],
-    prediction=fixture["prediction"], bounds=fixture["bounds"],
-)
-result = workspace(
-    "predictions", "read_prediction", prediction_id=fixture["prediction_id"], read_only=True
-)
-batch = workspace("predictions", "read_predictions", read_only=True)
-assert batch == [result]
-assert result["prediction"]["sample_labels"][0] == "Thé vert n° 12"
-assert result["intervals"][0]["bounds"]["upper"][0][0] == 0.30000000000000004
-assert result["intervals"][1]["bounds"] is None
-```
+They are not runs: no ranking of models reads them.
 
 ### Register and relocate a dataset
 
@@ -453,7 +332,7 @@ precondition. `create` and `unpack` require an absent project and reject
 preconditions.
 
 ```json
-{"schema":"nirs4all.native-workspace.v1","expected_workspace_id":"b7f829094328c103268b8b4577a33569","expected_revision":2,"read_only":true,"operation":{"name":"query","run_id":"batch.1"}}
+{"schema":"nirs4all.native-workspace.v1","expected_workspace_id":"b7f829094328c103268b8b4577a33569","expected_revision":2,"read_only":true,"operation":{"name":"find_runs","run":"batch.1"}}
 ```
 
 The [workspace handles](workspace-session-bridge.md) send both
@@ -474,24 +353,16 @@ After a conflict or missing reply, list the catalog again and check whether
 the intended entry is already present. If the change is still appropriate,
 retry with the newly observed revision. An identical write returns the
 original entry revision, which may be older than the current catalog.
-An experiment import can publish multiple entries at once. Always read
+Adding a folder can publish multiple entries at once. Always read
 the current revision instead of inferring it by adding one.
 
 The SQLite catalog indexes immutable files under `objects/`. Publication
 flushes the validated bytes and directory before committing the reference.
-An interrupted writer can leave an unreferenced file. No automatic cleanup
-policy is implied. Move the entire closed directory together. Scores and
-prediction order come directly from DAG. Join each truth and prediction
-by unit ID and respect `validity_masks`. The dense native results V2 row
-does not carry these masks, so this profile keeps the complete original
-envelope. Core refuses dense projection and validation when any target
-cell is unobserved, including in a candidate OOF or ensemble block. An
-absent mask or a mask with every cell observed permits dense projection.
-No SQL score table or reconstructed metric is involved.
+An interrupted writer can leave an unreferenced file, which `backup` does not copy.
+Move the entire closed directory together. Scores come directly from DAG-ML.
 
-This is a local pilot. It does not import untrusted catalogs, run external
-controllers, recover missing dependencies, support concurrent network
-storage, or provide general cross-run ranking, migration or incremental backups.
+A workspace does not import untrusted catalogs, run external controllers, recover missing dependencies, or support
+several programs that write over a network disk.
 
 ## Retire a run and compact a copy
 
@@ -502,13 +373,12 @@ revision and run ID together before removing the run.
 from nirs4all import open_workspace, workspace
 
 view = open_workspace("fruit")
-receipt = workspace("fruit", "remove_run", run_id="batch.2",
+receipt = workspace("fruit", "remove_run", run="batch.2",
                            workspace_id=view.workspace_id,
                            expected_revision=view.revision)
 ```
 
-Core retires both retention choices of an experiment together. Recipes and
-host records remain available, with the digests that they cite.
+Recipes and host records remain available, with the digests that they cite.
 Check `removed_runs` before following a reference to a retired run.
 The catalog reserves the retired ID and lists the receipt in
 `result.removed_runs`, including the original digest and removal revision.
@@ -520,7 +390,7 @@ per remaining member. A group with no active members can still be retired.
 Core checks the referenced digests, rejects duplicate run IDs and dataset
 references, and reserves every retired ID. Each run receipt carries the same
 `removed_revision` as the new marker. The response includes `record` and
-`retired_count`, counting each run once even if two retention choices exist.
+`retired_count`, the number of these runs.
 
 The host determines group membership and closure at the pinned revision.
 Use a stable marker ID. A stale revision or a conflicting marker aborts the
@@ -552,151 +422,20 @@ removed here. The entries that cite it stay out too. A second merge copies nothi
 
 ## Move one run
 
-`export_run` writes a run to a folder, and `import_experiment` adds it to another workspace with the
-same bytes and the same ID. `merge` copies everything.
+`export_run` writes a run to a folder, and `add` puts it in another workspace with the same bytes and the same ID. `merge`
+copies everything.
 
 ```python
-workspace("fruit", "export_run", run_id=run.run_id, destination="selected", read_only=True)
+workspace("fruit", "export_run", run=result.best.run, destination="selected", read_only=True)
 workspace("second", "create", project_id="second")
-workspace("second", "import_experiment", artifact="selected")
+added = workspace("second", "add", folder="selected")
+print(added["runs"][0]["run_id"])
 ```
 
-## Import a closed experiment
-
-Use the original directory produced by the experiment writer. The source
-must be closed during import. The project filesystem must support hard
-links within the local object directory. Core validates a private staged
-copy through `open_experiment_results` before publishing a run. Repeating
-an identical import preserves the revision.
-
-```python
-workspace("fruit", "import_experiment", artifact="experiment")
-entry = workspace("fruit", "list")["runs"][-1]
-view = workspace("fruit", "query", run_id=entry["run_id"])
-workspace("fruit", "export_run", run_id=entry["run_id"],
-                 destination="restored-experiment", read_only=True)
-```
-
-In Python, the live project reader provides the same `Experiment`
-inspection methods as a closed directory.
-
-```python
-from nirs4all import open_workspace
-
-snapshot = open_workspace("fruit", snapshot=True)
-run_id = snapshot.runs()[-1]["run_id"]
-experiment = snapshot.experiment(run_id)
-summary = experiment.summary()
-scores = experiment.compare()
-predictions = experiment.predictions()
-```
-
-`experiment.view` holds the manifest, the score set and the prediction rows
-that the DAG-ML reader gives for the stored files. The workspace identity and observed
-revision are available as `workspace_id` and `workspace_revision`.
-A stale `expected_revision` raises the Core revision conflict. The query
-leaves the catalog unchanged and uses no fitted state. To replay a model,
-follow the run profile's explicit export or prediction route.
-
-For this profile, the catalog digest covers `experiment.json`. Its
-`members` inventory retains the original result triple, index and optional
-archive by digest. Query checks the digests of the triple and reads it with
-the DAG-ML reader. Dataset and task display labels remain unattested. A missing model
-is valid history. Use `predict_matrix` for direct, read-only replay of a
-retained Methods model. The dataset operation `predict` has a separate
-contract and returns `model_not_retained` or `export_experiment_for_replay`
-for these experiments. The directory alone
-contains no source SDK run UUID, project memberships or SDK sidecars.
-
-The profile name fixes the format of the stored files:
-
-> v2 is a triple that the DAG-ML results reader accepts, without
-> compression. Anything else takes a new profile name.
-
-A reader ignores an optional field that it does not know at the top level of
-`experiment.json`, and refuses it anywhere else. `list` names a run of another
-profile in `unsupported`, and the other runs stay readable.
-
-An experiment with and without its fitted model can share the same run
-when the entire result triple matches byte for byte.
-Both directories must pass normal admission. The first index stays in
-`runs`, the complementary index appears in `experiment_variants`, and
-the catalog retains both inventories through backup. A changed result
-or a second different model still returns `identity_conflict`.
-
-For `predict_matrix` and Python's `workspace.experiment(run_id)`, Core
-selects the sole retained model in a complementary pair in either import
-order.
-
-If both exist, `export_run` requires `experiment_sha256` to select the
-original index explicitly. This prevents accidentally sharing fitted
-state. To export just the results from a paired run, use
-
-```python
-catalog = workspace("fruit", "list", read_only=True)
-choices = catalog["runs"] + catalog.get("experiment_variants", [])
-selected = next(item for item in choices
-                if item["run_id"] == run_id and not item["model_retained"])
-workspace("fruit", "export_run", run_id=run_id, destination="results-only",
-                 experiment_sha256=selected["sha256"], read_only=True)
-```
-
-### Page prediction blocks across closed experiments
-
-Select one or more distinct native run IDs from `list`. Each must identify
-an imported `nirs4all.experiment.v2`. A pair of model retention choices
-contributes its common predictions once. The request order determines
-the run order. Within each run, the reader preserves DAG file order.
-
-```python
-request = dict(run_ids=["dense.2", "dense.1"], limit=2,
-               filters={"partition": "validation", "target_name": "y"})
-while True:
-    page = workspace("fruit", "query_predictions", read_only=True, **request)
-    for block in page["rows"]:
-        row = block["prediction"]
-        print(block["run_id"], block["row_index"], row["variant_id"],
-              row["model_name"], row["fold_id"], row["y_pred_shape"])
-    if page["next_cursor"] is None:
-        break
-    request["cursor"] = page["next_cursor"]
-```
-
-`limit` counts whole DAG V2 prediction blocks. Each `row_index` is the
-zero-based position in the original run before filtering. The optional
-`filters` object combines exact string matches on `variant_id`, `model_name`
-(the producer node for Core training), `partition`, `fold_id` and
-`refit_context`. An empty fold ID matches the stored empty string.
-`sample_id` and `target_name` select blocks containing the supplied ID
-or name. **All samples and targets in a matching block are returned.**
-An empty result has empty `rows` and a null `next_cursor`. A matching label
-or ID across runs establishes neither alignment nor score comparability.
-Core does no joining, aggregation, ranking or selection.
-
-Pass the cursor back unchanged with the same run order and filters.
-The page size may change. A different catalog revision returns
-`stale_prediction_cursor` unless an explicit `expected_revision` check
-already failed with `revision_conflict`. Restart from the first page to read one
-consistent revision. A different workspace, selection or altered
-position fails cursor validation.
-
-Core verifies the stored experiment index and stages the three
-digest-checked result files in a private temporary directory for
-`dag_ml_results::read_native_results`. It does not open the fitted model.
-The DAG reader loads one complete run at a time,
-including on continuation within a run. A page may scan ahead to find
-the next matching block. The block count imposes no bound on bytes,
-memory, or the number of files read. Core verifies the files of each
-run reached by the scan.
-
-This profile requires explicit nonempty sample IDs, distinct nonempty
-target names, variant, producer and partition. Predictions have shape
-`[sample_count, target_width]` or, for a single target, `[sample_count]`.
-The reader preserves the original rank. Any truth array must match the
-prediction shape. Optional weights must align with the samples. When the scan reaches a run, Core checks every
-block before applying filters or pagination. One block with probabilities,
-missing identity or unsupported shapes refuses the entire run, even if
-the requested page would omit that block.
+- Adding the same run again changes nothing, or adds the files that this workspace did not have, as the models of a run that was
+  first added without them.
+- Another content under the same ID fails with `identity_conflict`, and a run that was removed here is refused.
+- The folder is that of `save`, of `results_path` or of the command `run`. `open_results` reads it without a workspace.
 
 ## Private backup and opaque state
 

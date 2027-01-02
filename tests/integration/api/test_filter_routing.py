@@ -14,7 +14,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.operators.filters.base import SampleFilter
-from tests._core_reads import predict_stored
+from tests._core_reads import lines, predict_stored
 
 
 class _UsesResponse(SampleFilter):
@@ -78,7 +78,7 @@ def test_an_x_outlier_filter_excludes_rows_before_an_augmentation(tmp_path: Path
     predicate = roles.XOutlierFilter(method="mahalanobis", threshold=3.0)
     pipeline = [KFold(3), {"exclude": predicate}, {"sample_augmentation": {"transformers": [MinMaxScaler()], "count": 1}}, Ridge()]
     with nirs4all.run(pipeline, (X, X[:, 0], {"train": 30}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        assert np.isfinite(result.best_score)
+        assert np.isfinite(result.best.score(partition="test"))
     assert len(largest) == 4 and max(largest) < 40
     copy.deepcopy(predicate)
 
@@ -119,9 +119,9 @@ def test_a_branch_without_training_rows_learns_from_all_of_them(tmp_path: Path) 
     with pytest.warns(UserWarning, match="branch `outlier` learn from .* all training rows"):
         result = nirs4all.run(recipe(MinMaxScaler()), (X, y, {"train": 24}), **options)
     with result:
-        assert result.cv_best_score == pytest.approx(expected, rel=1e-5)
+        assert result.best.score() == pytest.approx(expected, rel=1e-5)
         prediction = nirs4all.predict(result.export(tmp_path / "model.n4a"), X[24:])
-        np.testing.assert_allclose(prediction.y_pred.ravel(), reference(np.arange(24), np.arange(24, 30)), rtol=1e-4)
+        np.testing.assert_allclose(prediction.predicted.ravel(), reference(np.arange(24), np.arange(24, 30)), rtol=1e-4)
     # A step that learns nothing gives no warning.
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message="The steps of branch")
@@ -156,18 +156,18 @@ def test_target_free_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by
 
     archive = tmp_path / "routed.n4a"
     with nirs4all.run(_pipeline(predicate, by_tag, values), (X, y, {"train": 24}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        rows = {(row["fold_id"], row["partition"]): row for row in result.predictions.filter_predictions()}
+        rows = {(row["fold"], row["partition"]): row for row in lines(result)}
         for i, (train, validation) in enumerate(KFold(3).split(X[:24])):
-            row = rows[f"fold{i}", "val"]
-            ids = row["sample_indices"]
+            row = rows[f"fold{i}", "cv"]
+            ids = row["positions"]
             assert sorted(ids) == sorted(validation)
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), oracle(train, X[ids]), rtol=0, atol=1e-5)
-        test = rows["final", "test"]
-        ids = test["sample_indices"]
+            np.testing.assert_allclose(np.ravel(row["predicted"]), oracle(train, X[ids]), rtol=0, atol=1e-5)
+        test = rows["refit", "test"]
+        ids = test["positions"]
         assert sorted(ids) == list(range(24, 30))
-        np.testing.assert_allclose(np.ravel(test["y_pred"]), oracle(np.arange(24), X[ids]), rtol=0, atol=1e-5)
+        np.testing.assert_allclose(np.ravel(test["predicted"]), oracle(np.arange(24), X[ids]), rtol=0, atol=1e-5)
         result.export(archive)
-        run_id = result.run_id
+        run_id = result.best.run
 
     expected = oracle(np.arange(24), fresh)
 
@@ -176,8 +176,8 @@ def test_target_free_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by
 
     for operator in (type(predicate), StandardScaler, MinMaxScaler, Ridge):
         monkeypatch.setattr(operator, "fit", forbid_fit)
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, fresh).y_pred), expected, rtol=0, atol=1e-5)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, fresh).predicted), expected, rtol=0, atol=1e-5)
     ids = [f"routed.{index}" for index in range(len(fresh) - 1, -1, -1)]
     replay = predict_stored(tmp_path, run_id, {"X": fresh, "sample_ids": ids})
-    assert replay.sample_ids == ids
-    np.testing.assert_allclose(np.ravel(replay.y_pred), expected, rtol=0, atol=1e-5)
+    assert list(replay.sample_ids) == ids
+    np.testing.assert_allclose(np.ravel(replay.predicted), expected, rtol=0, atol=1e-5)

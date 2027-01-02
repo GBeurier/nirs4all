@@ -5,38 +5,22 @@
 \alias{nirs4all_conformal_metrics}
 \title{Prediction intervals of new samples}
 \usage{
-nirs4all_predict_calibrated(
-  calibration,
-  prediction,
-  sample_ids = NULL,
-  unit_ids = NULL,
-  groups = NULL
-)
+nirs4all_predict_calibrated(calibration, prediction)
 
-nirs4all_conformal_metrics(
-  prediction,
-  y_true,
-  sample_ids = NULL,
-  unit_ids = NULL,
-  groups = NULL
-)
+nirs4all_conformal_metrics(prediction, measured = NULL)
 }
 \arguments{
 \item{calibration}{What \code{\link[=nirs4all_calibrate]{nirs4all_calibrate()}} returned, or the \code{.n4a} file that holds it.}
 
-\item{prediction}{The result of \code{\link[=nirs4all_predict]{nirs4all_predict()}} for the new samples, or the predicted values.}
+\item{prediction}{The \link[=nirs4all_predictions]{predictions} of the new samples, from \code{\link[=nirs4all_predict]{nirs4all_predict()}} or another program. They must not
+be calibration samples. A calibration with a \code{unit} or \code{group_by} reads these columns in their metadata.}
 
-\item{sample_ids}{The names of the samples, when \code{prediction} has none. They must not be calibration samples.}
-
-\item{unit_ids}{The unit of each row, when the calibration has a \code{unit}.}
-
-\item{groups}{The columns of \code{group_by}, when the calibration has some.}
-
-\item{y_true}{The measured values, in the order of the predictions.}
+\item{measured}{The measured values, in the order of the predictions. By default those of the predictions.}
 }
 \value{
-\code{nirs4all_predict_calibrated()}: the prediction with \code{intervals}, a data frame with one row for each sample, target and
-coverage. \code{nirs4all_conformal_metrics()}: the coverage and the width of these intervals, one result for each coverage.
+\code{nirs4all_predict_calibrated()}: the same predictions with \code{intervals}, a data frame with one row for each sample, target and
+coverage, or \code{class_sets}. \code{nirs4all_conformal_metrics()}: the coverage and the width of these intervals, one result for each
+coverage.
 }
 \description{
 Prediction intervals of new samples

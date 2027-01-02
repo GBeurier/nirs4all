@@ -158,7 +158,7 @@ result_filtered = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nFiltered pipeline RMSE: {result_filtered.best_rmse:.4f}")
+print(f"\nFiltered pipeline RMSE: {result_filtered.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Section 4: Composite Filters
@@ -268,8 +268,8 @@ result_yes = nirs4all.run(
     verbose=0
 )
 
-print(f"\nWithout filtering: RMSE = {result_no.best_rmse:.4f}")
-print(f"With filtering:    RMSE = {result_yes.best_rmse:.4f}")
+print(f"\nWithout filtering: RMSE = {result_no.best.score('test.rmse'):.4f}")
+print(f"With filtering:    RMSE = {result_yes.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Summary

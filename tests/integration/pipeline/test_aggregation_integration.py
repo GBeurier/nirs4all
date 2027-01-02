@@ -20,6 +20,7 @@ from sklearn.preprocessing import MinMaxScaler
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines
 from tests.fixtures.data_generators import SyntheticNIRSDataGenerator
 from tests.fixtures.data_generators import TestDataManager as DataManager
 
@@ -94,24 +95,21 @@ class TestAggregationIntegration:
         result = nirs4all.run(
             pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0,
         )
-        predictions = result.predictions
 
-        (raw,) = predictions.filter_predictions(partition="val", fold_id="fold0")
-        (grouped,) = predictions.filter_predictions(partition="val", fold_id="fold0_agg")
+        (raw,) = lines(result, partition="cv", fold="fold0")
+        grouped = result.best.average_scans().predictions("cv", "fold0")
         labels, truth, points = _group_means(raw, _specimens(repeated_regression, "Mcal.csv.gz"))
-        assert len(labels) < len(raw["y_pred"])
-        np.testing.assert_allclose(np.ravel(grouped["y_true"]), truth, rtol=0, atol=1e-12)
-        np.testing.assert_allclose(np.ravel(grouped["y_pred"]), points, rtol=0, atol=1e-12)
+        assert len(labels) < len(raw["predicted"])
+        np.testing.assert_allclose(grouped.measured, truth, rtol=0, atol=1e-12)
+        np.testing.assert_allclose(grouped.predicted, points, rtol=0, atol=1e-12)
 
         # Verify we got predictions
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0
 
         # Verify the pipeline completed successfully
-        (best_pred,) = predictions.top(1, ascending=True, score_scope="folds")
-        assert best_pred['val_score'] is not None and np.isfinite(best_pred['val_score'])
-        # test_score is None when no test partition exists in the dataset
-        assert best_pred['test_score'] is None or np.isfinite(best_pred['test_score'])
-
+        assert np.isfinite(result.best.score())
+        # There is no test score when no test partition exists in the dataset
+        assert np.isnan(result.best.score(partition="test"))
 
     def test_spectro_dataset_aggregate_property(self):
         """Test SpectroDataset aggregate property setter and getter."""
@@ -146,17 +144,16 @@ class TestAggregationIntegration:
         result = nirs4all.run(
             pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0,
         )
-        predictions = result.predictions
 
-        (raw,) = predictions.filter_predictions(partition="val", fold_id="fold0")
-        points, truth = (np.ravel(raw[key]) for key in ("y_pred", "y_true"))
+        (raw,) = lines(result, partition="cv", fold="fold0")
+        points, truth = (np.ravel(raw[key]) for key in ("predicted", "measured"))
         assert len(points) == len(set(raw["sample_ids"]))
         expected = np.sqrt(np.mean(np.square(points - truth)))
-        assert raw["val_score"] == pytest.approx(expected, abs=1e-12)
-        assert not predictions.filter_predictions(fold_id="fold0_agg")
+        assert raw["score"] == pytest.approx(expected, abs=1e-12)
+        assert result.best.score_on("sample").score() == result.best.score()
 
         # Should work normally
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0
 
     def test_per_dataset_aggregate_settings(self, tmp_path):
         """Test that different datasets can have different aggregate settings."""
@@ -215,15 +212,14 @@ class TestRepetitionAutoAggregation:
         result = nirs4all.run(
             pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0,
         )
-        predictions = result.predictions
 
-        (raw,) = predictions.filter_predictions(partition="val", fold_id="fold0")
-        (grouped,) = predictions.filter_predictions(partition="val", fold_id="fold0_agg")
+        (raw,) = lines(result, partition="cv", fold="fold0")
+        grouped = result.best.average_scans().predictions("cv", "fold0")
         _, expected_truth, expected_points = _group_means(raw, _specimens(repeated_regression, "Mcal.csv.gz"))
-        assert len(expected_truth) < len(raw["y_true"])
-        np.testing.assert_allclose(np.ravel(grouped["y_true"]), expected_truth, rtol=0, atol=1e-12)
-        np.testing.assert_allclose(np.ravel(grouped["y_pred"]), expected_points, rtol=0, atol=1e-12)
-        assert predictions.num_predictions > 0
+        assert len(expected_truth) < len(raw["measured"])
+        np.testing.assert_allclose(grouped.measured, expected_truth, rtol=0, atol=1e-12)
+        np.testing.assert_allclose(grouped.predicted, expected_points, rtol=0, atol=1e-12)
+        assert len(result.models) > 0
 
     def test_repetition_config_dict_enables_aggregate(self, repeated_regression):
         """Setting repetition in config dict should also auto-enable aggregate."""
@@ -248,14 +244,13 @@ class TestRepetitionAutoAggregation:
         result = nirs4all.run(
             pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0,
         )
-        predictions = result.predictions
 
-        (raw,) = predictions.filter_predictions(partition="val", fold_id="fold0")
-        (grouped,) = predictions.filter_predictions(partition="val", fold_id="fold0_agg")
+        (raw,) = lines(result, partition="cv", fold="fold0")
+        grouped = result.best.average_scans().predictions("cv", "fold0")
         _, expected_truth, expected_points = _group_means(raw, _specimens(repeated_regression, "Mcal.csv.gz"))
-        assert len(expected_truth) < len(raw["y_true"])
-        np.testing.assert_allclose(np.ravel(grouped["y_true"]), expected_truth, rtol=0, atol=1e-12)
-        np.testing.assert_allclose(np.ravel(grouped["y_pred"]), expected_points, rtol=0, atol=1e-12)
+        assert len(expected_truth) < len(raw["measured"])
+        np.testing.assert_allclose(grouped.measured, expected_truth, rtol=0, atol=1e-12)
+        np.testing.assert_allclose(grouped.predicted, expected_points, rtol=0, atol=1e-12)
 
     def test_repetition_with_explicit_aggregate_override(self, repeated_regression):
         """The scores can join the scans by another column than the one that keeps them in one fold."""
@@ -285,18 +280,15 @@ class TestRepetitionAutoAggregation:
         result = nirs4all.run(
             pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0,
         )
-        predictions = result.predictions
 
         # The report override leaves the repetition constraint intact.
-        (raw,) = predictions.filter_predictions(partition="val", fold_id="fold0")
-        (grouped,) = predictions.top(
-            1, fold_id="fold0_agg", score_scope="folds", rank_metric="rmse", by_repetition="batch",
-        )
-        validated = pd.DataFrame({"batch": batches[raw["sample_indices"]], "true": np.ravel(raw["y_true"]), "predicted": np.ravel(raw["y_pred"])})
+        (raw,) = lines(result, partition="cv", fold="fold0")
+        grouped = result.best.average_scans("batch").predictions("cv", "fold0")
+        validated = pd.DataFrame({"batch": batches[raw["positions"]], "true": np.ravel(raw["measured"]), "predicted": np.ravel(raw["predicted"])})
         expected = validated.groupby("batch").mean()
-        assert len(expected) < len(set(metadata["sample_id"][raw["sample_indices"]]))
-        np.testing.assert_allclose(np.ravel(grouped["y_true"]), expected["true"], rtol=0, atol=1e-12)
-        np.testing.assert_allclose(np.ravel(grouped["y_pred"]), expected["predicted"], rtol=0, atol=1e-12)
+        assert len(expected) < len(set(metadata["sample_id"][raw["positions"]]))
+        np.testing.assert_allclose(grouped.measured, expected["true"], rtol=0, atol=1e-12)
+        np.testing.assert_allclose(grouped.predicted, expected["predicted"], rtol=0, atol=1e-12)
 
 
 def _specimens(folder, *files):
@@ -304,9 +296,9 @@ def _specimens(folder, *files):
 
 
 def _group_means(raw, specimens):
-    labels = specimens[np.asarray(raw["sample_indices"])]
+    labels = specimens[np.asarray(raw["positions"])]
     keys = np.unique(labels)
-    truth, points = (np.ravel(raw[field]) for field in ("y_true", "y_pred"))
+    truth, points = (np.ravel(raw[field]) for field in ("measured", "predicted"))
     return keys, np.asarray([truth[labels == key].mean() for key in keys]), np.asarray([points[labels == key].mean() for key in keys])
 
 
@@ -391,11 +383,7 @@ class TestAggregationEndToEnd:
         return pipeline
 
     def test_aggregated_score_differs_from_raw(self, repetition_data):
-        """Aggregated test_score must differ from raw test_score.
-
-        The scope "refit" gives the rows of the final model on the test samples,
-        so aggregation updates test_score from the aggregated test arrays.
-        """
+        """The test score by sample differs from the one by scan."""
         data_path, _, _, n_reps = repetition_data
 
         dataset_config = self._make_dataset_config(data_path)
@@ -404,49 +392,30 @@ class TestAggregationEndToEnd:
         result = nirs4all.run(
             pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0,
         )
-        predictions = result.predictions
 
-        top_raw = predictions.top(1, rank_metric='rmse', score_scope='refit', by_repetition=False)
-        top_agg = predictions.top(1, rank_metric='rmse', score_scope='refit', by_repetition='sample_id')
+        joined = result.best.average_scans("sample_id")
+        raw_test, agg_test = result.best.score_on("scan").score("test.rmse"), joined.score("test.rmse")
+        assert np.isfinite([raw_test, agg_test]).all() and agg_test != raw_test
 
-        assert len(top_raw) > 0, "Raw top() returned empty"
-        assert len(top_agg) > 0, "Aggregated top() returned empty"
-
-        # Refit entries carry test-partition arrays, so check test_score
-        raw_test = top_raw[0].get('test_score')
-        agg_test = top_agg[0].get('test_score')
-
-        assert raw_test is not None and np.isfinite(raw_test), f"Raw test_score invalid: {raw_test}"
-        assert agg_test is not None and np.isfinite(agg_test), f"Agg test_score invalid: {agg_test}"
-        assert agg_test != raw_test, (
-            f"Aggregated test_score ({agg_test}) must differ from raw ({raw_test}). "
-            f"Score recomputation after aggregation is broken."
-        )
-
-        raw, grouped = top_raw[0], top_agg[0]
-        positions = np.asarray(raw["sample_indices"])
+        (raw,), grouped = lines(result, partition="test", fold="refit"), joined.predictions("test")
+        positions = np.asarray(raw["positions"])
         assert len(set(raw["sample_ids"])) == len(positions) == 20
         expected = _expected_pls_refit(data_path)[positions - 60]
-        np.testing.assert_allclose(np.ravel(raw["y_pred"]), expected, rtol=0, atol=1e-6)
-        assert raw["y_pred"] is not None and grouped["y_pred"] is not None
-        assert len(grouped["y_pred"]) < len(raw["y_pred"])
-        assert len(grouped["y_pred"]) == len(raw["y_pred"]) // n_reps == 5
+        np.testing.assert_allclose(np.ravel(raw["predicted"]), expected, rtol=0, atol=1e-6)
+        assert len(grouped) == len(raw["predicted"]) // n_reps == 5
         keys, truth, points = _group_means(raw, _specimens(data_path, "Mcal.csv", "Mval.csv"))
         assert keys.tolist() == ["T000", "T001", "T002", "T003", "T004"]
-        np.testing.assert_allclose(np.ravel(grouped["y_pred"]), points, rtol=0, atol=1e-12)
-        np.testing.assert_allclose(np.ravel(grouped["y_true"]), truth, rtol=0, atol=1e-12)
-        assert raw_test == pytest.approx(np.sqrt(np.mean((np.ravel(raw["y_true"]) - expected) ** 2)), abs=1e-6)
+        np.testing.assert_allclose(grouped.predicted, points, rtol=0, atol=1e-12)
+        np.testing.assert_allclose(grouped.measured, truth, rtol=0, atol=1e-12)
+        assert raw_test == pytest.approx(np.sqrt(np.mean((np.ravel(raw["measured"]) - expected) ** 2)), abs=1e-6)
         assert agg_test == pytest.approx(np.sqrt(np.mean((truth - points) ** 2)), abs=1e-12)
 
-        (fold,) = predictions.filter_predictions(partition="val", fold_id="fold0")
-        (grouped_fold,) = predictions.top(
-            1, rank_metric="rmse", rank_partition="val", fold_id="fold0_agg",
-            score_scope="folds", by_repetition="sample_id",
-        )
+        (fold,) = lines(result, partition="cv", fold="fold0")
+        (scans,) = lines(result.models.score_on("scan"), partition="cv", fold="fold0")
         _, fold_truth, fold_points = _group_means(fold, _specimens(data_path, "Mcal.csv", "Mval.csv"))
         expected_score = np.sqrt(np.mean((fold_truth - fold_points) ** 2))
-        assert not np.isclose(expected_score, fold["val_score"], atol=1e-8, rtol=0)
-        assert grouped_fold["val_score"] == pytest.approx(expected_score, abs=1e-12)
+        assert not np.isclose(expected_score, scans["score"], atol=1e-8, rtol=0)
+        assert fold["score"] == pytest.approx(expected_score, abs=1e-12)
 
     def test_repetition_no_leakage_across_folds(self, repetition_data):
         """All repetitions of the same sample must stay in the same CV fold.
@@ -462,19 +431,18 @@ class TestAggregationEndToEnd:
         result = nirs4all.run(
             pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0,
         )
-        predictions = result.predictions
 
         labels = pd.read_csv(data_path / "Mcal.csv", sep=";")["sample_id"].to_numpy()
         specimens = np.asarray(list(dict.fromkeys(labels)))
         assert len(specimens) == n_train
         folds = ShuffleSplit(n_splits=3, test_size=0.25, random_state=42).split(specimens)
         for index, (train, validation) in enumerate(folds):
-            (train_row,) = predictions.filter_predictions(partition="train", fold_id=f"fold{index}")
-            (val_row,) = predictions.filter_predictions(partition="val", fold_id=f"fold{index}")
-            train_ids, val_ids = (labels[np.asarray(row["sample_indices"])] for row in (train_row, val_row))
+            (train_row,) = lines(result, partition="train", fold=f"fold{index}")
+            (val_row,) = lines(result, partition="cv", fold=f"fold{index}")
+            train_ids, val_ids = (labels[np.asarray(row["positions"])] for row in (train_row, val_row))
             assert set(train_ids) == set(specimens[train])
             assert set(val_ids) == set(specimens[validation])
             assert set(train_ids).isdisjoint(val_ids)
             assert all(np.sum(train_ids == sid) == n_reps for sid in specimens[train])
             assert all(np.sum(val_ids == sid) == n_reps for sid in specimens[validation])
-            assert all(len(set(row["sample_ids"])) == len(row["sample_indices"]) for row in (train_row, val_row))
+            assert all(len(set(row["sample_ids"])) == len(row["positions"]) for row in (train_row, val_row))

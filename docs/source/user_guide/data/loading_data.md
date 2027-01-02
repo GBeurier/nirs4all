@@ -95,10 +95,10 @@ What the validation rows do depends on the recipe:
 
 | Recipe | With `test_x` | Without `test_x` |
 |--------|---------------|------------------|
-| No splitter | They choose the model and give `cv_best_score` | The same, and there is no test score |
-| With a splitter | Not used, with a warning | They give `final_score`, like test rows |
+| No splitter | They choose the model and give `validation.rmse` | The same, and there is no test score |
+| With a splitter | Not used, with a warning | They are the test rows and give `test.rmse` |
 
-When the validation rows choose, DAG-ML uses them as one fixed holdout. Candidate
+When the validation rows choose, they are one fixed holdout. Candidate
 models and fitted preprocessing see only training rows. Selection compares
 the validation scores, then the final refit, when requested, uses the training
 rows again. It leaves validation out of training. The retained test partition
@@ -128,13 +128,13 @@ with (
     TemporaryDirectory() as workspace,
     nirs4all.run(pipeline, data, workspace_path=workspace, verbose=0) as result,
 ):
-    validation_rmse = result.cv_best_score
-    (test,) = result.predictions.filter_predictions(partition="test", fold_id="final")
+    validation_rmse = result.best.score("validation.rmse")
+    predicted = result.best.predictions("test").predicted
 
 model = Ridge(alpha=1.0).fit(X[:24], y[:24])
 expected_rmse = np.sqrt(np.mean((model.predict(X[24:30]) - y[24:30]) ** 2))
 np.testing.assert_allclose(validation_rmse, expected_rmse, atol=2e-6, rtol=0)
-np.testing.assert_allclose(np.ravel(test["y_pred"]), model.predict(X[30:]), atol=2e-6, rtol=0)
+np.testing.assert_allclose(predicted, model.predict(X[30:]), atol=2e-6, rtol=0)
 print(f"Validation RMSE: {validation_rmse:.4f}")
 ```
 
@@ -468,12 +468,8 @@ with TemporaryDirectory() as directory:
         pass
 
     with open_workspace(project) as workspace:
-        (run,) = workspace.runs()
-        (test,) = (
-            row for row in workspace.query_predictions(run["run_id"])
-            if row["partition"] == "test" and row["fold_id"] == "final"
-        )
-    assert test["sample_ids"] == ["0101", "0102"]
+        test = workspace.results().best.predictions("test")
+        assert list(test.scan_ids) == ["0101", "0102"]  # two scans of the specimen "1"
 ```
 
 ## Sample Aggregation
@@ -644,7 +640,7 @@ scores, and a warning gives their number. `nirs4all.predict(result, X)` gives th
 New samples without reference values can be the test partition: give `test_x` and no
 `test_y`. The run trains and refits on the training samples, warns that the test
 partition has no targets, and predicts these samples without a test score. Read the
-predictions with `result.predictions.filter_predictions(partition="test", fold_id="final")`. When
+predictions with `result.best.predictions("test")`. When
 only some values are known, write one row for each test sample and leave the unknown ones empty.
 
 An empty text (`""` or blanks) or the text `"nan"` in an array of targets is a missing

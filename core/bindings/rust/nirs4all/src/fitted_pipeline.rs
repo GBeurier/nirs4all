@@ -1,6 +1,7 @@
 //! The model of a recipe run, checked and opened once, that predicts any number of batches.
 use super::dsl_cut_target::{CUT_POINTS, CUT_TARGETS};
 use super::dsl_sources::NewRows;
+use super::fold_answers::Answering;
 use super::*;
 use crate::methods::{
     configure_methods_runtime_for_source, MethodsCohort, MethodsPredictor, MethodsRuntime,
@@ -11,23 +12,36 @@ use dag_ml_core::TrainingReplayOutcome;
 use dag_ml_core::{PredictorAnswer, RunId};
 
 /// A stored model whose record was validated, and whose fitted states are loaded.
-pub(crate) struct FittedPipeline(MethodsPredictor);
+pub(crate) struct FittedPipeline(MethodsPredictor, Answering);
 
 impl FittedPipeline {
-    /// Open the record `model` of a run.
+    /// Open the final model in the record `model` of a run.
     pub(crate) fn open(model: &Value, library: &Path, run_id: &str) -> Result<Self, String> {
+        Self::open_for(model, Some("refit"), library, run_id)
+    }
+
+    /// Open the models that answer for `predictor`, see [`Answering::of`].
+    pub(crate) fn open_for(
+        model: &Value,
+        predictor: Option<&str>,
+        library: &Path,
+        run_id: &str,
+    ) -> Result<Self, String> {
         // Methods is loaded once in a process, so the library of the user comes first.
         let runtime = configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
-        Self::with_runtime(validate_pipeline(model)?, runtime, run_id)
+        let package = validate_pipeline(model)?;
+        let answering = Answering::of(&package, predictor)?;
+        Self::with_runtime(package, answering, runtime, run_id)
     }
 
     fn with_runtime(
         package: PortablePredictorPackage,
+        answering: Answering,
         runtime: MethodsRuntime,
         run_id: &str,
     ) -> Result<Self, String> {
-        MethodsPredictor::open(package, runtime, &run(run_id)?)
-            .map(Self)
+        MethodsPredictor::open(package, runtime, &answering.folds, &run(run_id)?)
+            .map(|opened| Self(opened, answering))
             .map_err(replay_error)
     }
 
@@ -46,6 +60,10 @@ impl FittedPipeline {
         masked: Option<&str>,
     ) -> Result<PredictorAnswer, String> {
         let cohort = self.cohort(rows, run_id, false)?;
+        if !self.1.folds.is_empty() {
+            let answers = self.0.predict_folds(cohort, run(run_id)?, &self.1.folds);
+            return self.1.join(self.0.package(), answers.map_err(replay_error)?);
+        }
         self.0
             .predict(cohort, run(run_id)?, masked)
             .map_err(replay_error)
@@ -71,6 +89,7 @@ impl FittedPipeline {
     pub(crate) fn answer(&mut self, mut rows: NewRows, run_id: &str) -> Result<Value, String> {
         let mut warnings = std::mem::take(&mut rows.warnings);
         warnings.extend(self.0.warnings().iter().cloned());
+        warnings.extend(self.1.told.clone());
         let predicted = self.predict(rows, run_id, None)?;
         let mut answer = serde_json::json!({
             "phase": dag_ml_core::Phase::Predict,
@@ -80,6 +99,9 @@ impl FittedPipeline {
             "lineage": predicted.lineage,
             "warnings": warnings,
         });
+        if let Some(predictor) = &self.1.predictor {
+            answer["predictor"] = predictor.as_str().into();
+        }
         if !predicted.conformal_intervals.is_empty() {
             answer["conformal_intervals"] = serde_json::json!(predicted.conformal_intervals);
         }

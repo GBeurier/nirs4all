@@ -50,7 +50,7 @@ def test_snv_on_each_source_refuses_the_cell(value: float, tmp_path: Path) -> No
         dataset.add_samples([X[:, :20], X[:, 20:]], {"partition": "train"})
         dataset.add_targets(y)
         with nirs4all.run([KFold(4), roles.SNV(), _model()], dataset, workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-            return float(result.cv_best_score)
+            return float(result.best.score())
 
     X, y = _data(5.0)
     sources = [X[:, :20], X[:, 20:]]
@@ -67,7 +67,7 @@ def test_an_imputer_before_the_branches_gives_the_scores_of_scikit_learn(tmp_pat
     by_hand = make_pipeline(SimpleImputer(), make_union(snv, FunctionTransformer()), _model())
     held_out = cross_val_predict(by_hand, X, y, cv=KFold(4))
     with nirs4all.run([KFold(4), SimpleImputer(), *PLACES["branch"](), _model()], (X, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-5)
+        assert result.best.score() == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-5)
 
 
 @pytest.mark.parametrize("value", [np.nan, np.inf])
@@ -79,6 +79,6 @@ def test_a_stored_model_refuses_the_cell_in_new_data(value: float, tmp_path: Pat
     snv = make_pipeline(FunctionTransformer(lambda values: (values - values.mean(axis=1, keepdims=True)) / values.std(axis=1, keepdims=True)), _model()).fit(X, y)
     new, _ = _data(value)
     complete = np.delete(new, 4, axis=0)
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(path, complete).y_pred), snv.predict(complete), rtol=1e-6)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(path, complete).predicted), snv.predict(complete), rtol=1e-6)
     with pytest.raises(ValueError, match="missing values|infinite value"):
         nirs4all.predict(path, new)

@@ -18,7 +18,7 @@ use dag_ml_core::{
     DataProviderViewSpec, DataViewRequest, ExternalDataPlanEnvelope, FoldAssignment, FoldId,
     FoldPartitionMode, FoldSet, HandleKind, HandleRef, NumericMatrix, NumericView, NumericViewData,
     NumericViewRequest, Phase, RuntimeDataProvider, SampleId, SampleRelation, SampleRelationSet,
-    Shared, TrainingDataIdentity,
+    Shared, SplitFoldIndices, TrainingDataIdentity,
 };
 use dag_ml_data_crate::{
     CoordinatorDataMaterializationRequest, CoordinatorHandleKind, DataView, SampleId as IoSampleId,
@@ -38,9 +38,6 @@ pub(crate) fn listed_folds(
 
 /// How many rows without a prediction a warning names.
 const UNPLACED_ROWS_SHOWN: usize = 5;
-
-/// The training and validation row positions of each fold.
-type FoldPositions = Vec<(Vec<i64>, Vec<i64>)>;
 
 /// Some rows of the dataset, for every node, variant and fold that reads them in this phase.
 #[derive(Clone, Debug, PartialEq)]
@@ -766,18 +763,24 @@ impl DatasetPackageMethodsProvider {
 
     /// The listed folds as row positions in `order` (relation order by default),
     /// and their names.
-    pub(crate) fn listed_folds(&self, order: Option<&[String]>) -> (FoldPositions, Vec<FoldId>) {
+    pub(crate) fn listed_folds(
+        &self,
+        order: Option<&[String]>,
+    ) -> (Vec<SplitFoldIndices>, Vec<FoldId>) {
         let records = self.relations.records.iter();
         let order: Vec<_> = match order {
             Some(ids) => ids.iter().map(String::as_str).collect(),
             None => records.map(|row| row.sample_id.as_str()).collect(),
         };
-        let positions: BTreeMap<_, _> = order.into_iter().zip(0_i64..).collect();
+        let positions: BTreeMap<_, _> = order.into_iter().zip(0..).collect();
         let rows = |ids: &[SampleId]| ids.iter().map(|id| positions[id.as_str()]).collect();
         let sides = |fold: &FoldAssignment| {
-            let train = rows(&fold.train_sample_ids);
-            let validation = rows(&fold.validation_sample_ids);
-            ((train, validation), fold.fold_id.clone())
+            let places = SplitFoldIndices {
+                train: rows(&fold.train_sample_ids),
+                validation: rows(&fold.validation_sample_ids),
+                repetition: fold.repetition(),
+            };
+            (places, fold.fold_id.clone())
         };
         self.listed_folds.iter().map(sides).unzip()
     }
@@ -1464,8 +1467,8 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
             absent.is_some_and(|absent| absent.contains(id.as_str()))
         };
         Ok(cohort.map(|cohort| {
-            let ids = cohort.physical_sample_ids.into_iter();
-            ids.map(|id| (id.clone(), !lacks(&id))).collect()
+            let ids = cohort.physical_sample_ids.iter();
+            ids.map(|id| (id.clone(), !lacks(id))).collect()
         }))
     }
 

@@ -14,6 +14,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines
 from tests.fixtures.spectra import classification_dataset, regression_dataset
 
 AXIS = np.linspace(1000, 2500, 30)
@@ -44,15 +45,15 @@ def test_resampled_spectra_are_interpolated_on_the_declared_axis(tmp_path: Path,
     resampled = np.stack([np.interp(grid, AXIS, spectrum) for spectrum in x])
     with _run([operator, KFold(3), Ridge()], dataset, tmp_path / "workspace") as result:
         for fold, (fit, held) in enumerate(KFold(3).split(x[:24])):
-            (row,) = result.predictions.filter_predictions(partition="val", fold_id=f"fold{fold}")
-            ids = np.asarray(row["sample_indices"])
+            (row,) = lines(result, partition="cv", fold=f"fold{fold}")
+            ids = np.asarray(row["positions"])
             np.testing.assert_array_equal(np.sort(ids), held)
             expected = Ridge().fit(resampled[fit], y[fit]).predict(resampled[ids])
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, **TOLERANCE)
-        (final,) = result.predictions.filter_predictions(partition="test", fold_id="final")
+            np.testing.assert_allclose(np.ravel(row["predicted"]), expected, **TOLERANCE)
+        (final,) = lines(result, partition="test", fold="refit")
         assert final["n_features"] == len(grid)
         expected = Ridge().fit(resampled[:24], y[:24]).predict(resampled[24:])
-        np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, **TOLERANCE)
+        np.testing.assert_allclose(np.ravel(final["predicted"]), expected, **TOLERANCE)
 
 
 @pytest.mark.parametrize("task", ["regression", "classification"])
@@ -68,13 +69,13 @@ def test_dataset_runs_through_a_sklearn_recipe(tmp_path: Path, task: str) -> Non
     splitter = ShuffleSplit(n_splits=2, test_size=0.2, random_state=42)
     with _run([steps[0], splitter, steps[1]], dataset, tmp_path / "workspace") as result:
         for fold, (fit, held) in enumerate(splitter.split(x)):
-            (row,) = result.predictions.filter_predictions(partition="val", fold_id=f"fold{fold}")
-            ids = np.asarray(row["sample_indices"])
+            (row,) = lines(result, partition="cv", fold=f"fold{fold}")
+            ids = np.asarray(row["positions"])
             np.testing.assert_array_equal(np.sort(ids), np.sort(held))
             expected = np.ravel(make_pipeline(*steps).fit(x[fit], y[fit]).predict(x[ids]))
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=0, atol=1e-3 * np.std(y))
+            np.testing.assert_allclose(np.ravel(row["predicted"]), expected, rtol=0, atol=1e-3 * np.std(y))
         held_out = np.asarray(dataset.x(test, layout="2d"))
         if len(held_out):
-            (final,) = result.predictions.filter_predictions(partition="test", fold_id="final")
+            (final,) = lines(result, partition="test", fold="refit")
             expected = np.ravel(make_pipeline(*steps).fit(x, y).predict(held_out))
-            np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=0, atol=1e-3 * np.std(y))
+            np.testing.assert_allclose(np.ravel(final["predicted"]), expected, rtol=0, atol=1e-3 * np.std(y))

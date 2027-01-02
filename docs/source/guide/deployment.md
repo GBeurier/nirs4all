@@ -15,7 +15,8 @@ Imagine that a standardization learned a mean of 4 and a spread of 1.633 for one
 | File | Holds | Use it to |
 |---|---|---|
 | Recipe, `.json` or `.yaml` | The steps and their settings | Train another model |
-| Model, `.n4a` | The fitted steps, the final model, the recipe and the scores of the run | Predict, explain, retrain |
+| Model, `.n4a` | The fitted steps, the final model, the recipe and the scores, without your samples | Predict, explain, retrain |
+| Results, a folder or a `.zip` file | All the models of a run, their scores and their predictions | Read and compare again, give to a colleague |
 | Workspace, a folder | All the runs, their predictions and their models | Compare runs: {doc}`results` |
 | Workspace in one file, `.n4w` | The same | Move the work: {doc}`interop` |
 
@@ -35,7 +36,7 @@ import pandas as pd
 
 new = pd.read_csv("new.csv")
 prediction = nirs4all.predict("model.n4a", new.iloc[:, 2:].to_numpy(), sample_ids=list(new["sample_id"]))
-print(prediction.sample_ids, prediction.y_pred)
+print(prediction.table())
 ```
 
 :::
@@ -47,7 +48,7 @@ print(prediction.sample_ids, prediction.y_pred)
 library(nirs4all)
 
 new <- read.csv("new.csv", check.names = FALSE)
-nirs4all_predict("model.n4a", as.matrix(new[, -(1:2)]), sample_ids = new$sample_id)
+as.data.frame(nirs4all_predict("model.n4a", as.matrix(new[, -(1:2)]), sample_ids = new$sample_id))
 ```
 
 :::
@@ -60,7 +61,7 @@ rows = strsplit(strtrim(fileread('new.csv')), "\n"); rows = cellfun(@(row) strsp
 names = cellfun(@(row) row{1}, rows, 'UniformOutput', false);
 X = cell2mat(cellfun(@(row) str2double(row(3:end)), rows(:), 'UniformOutput', false));
 prediction = nirs4all.predict('model.n4a', X, 'sample_ids', names);
-[prediction.sample_ids(:), num2cell(prediction.y_pred)]
+[prediction.sample_ids(:), num2cell(prediction.predicted)]
 ```
 
 :::
@@ -74,7 +75,7 @@ import { predict } from 'nirs4all';
 
 const rows = (await readFile('new.csv', 'utf8')).trim().split('\n').slice(1).map((line) => line.split(','));
 const prediction = await predict('model.n4a', rows.map((row) => row.slice(2).map(Number)), { sample_ids: rows.map((row) => row[0]) });
-console.log(prediction.sample_ids, prediction.y_pred);
+console.log(await prediction.sample_ids, await prediction.predicted);
 ```
 
 :::

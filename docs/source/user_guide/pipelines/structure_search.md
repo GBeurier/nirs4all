@@ -29,12 +29,12 @@ pipeline = [
     PLSRegression(n_components=10),
 ]
 result = nirs4all.run(pipeline, data, random_state=1, verbose=0)
-for row in result.top(None):
-    print(row["preprocessings"] or "no preprocessing", round(row["val_score"], 2))
+for model in result.models.sort():
+    print(model.preprocessings or "no preprocessing", round(model.score("cv.rmse"), 2))
 ```
 
-`None` leaves the step out. The run makes six pipelines, and `top(None)` gives one row for each. Only the best one has a
-final model.
+`None` leaves the step out. The run makes six pipelines, and `result.models` has one model for each. Only the best one has a
+refit.
 
 A choice can also hold complete recipes of other shapes, such as a stack beside a simple model:
 
@@ -77,8 +77,8 @@ tuning = {
 }
 result = nirs4all.run(pipeline, data, tuning=tuning, random_state=1, verbose=0)
 
-print(result.tuning_best_params)
-print(result.tuning_best_value, result.best_rmse)
+print(result.best.params)
+print(result.best.score("cv.rmse"), result.best.score("test.rmse"))
 ```
 
 | In `space` | Meaning |
@@ -94,18 +94,16 @@ Without `sampler`, the search uses TPE: each trial learns from those before. `ra
 ## Read the trials
 
 ```python
-search = result.searches[0]
-best_first = sorted((trial for trial in search["trials"] if trial["status"] == "scored"), key=lambda trial: trial["score"])
-for trial in best_first[:3]:
-    print(round(trial["score"], 2), trial["params"])
+trials = result.searches                                   # one line for each trial
+trials[trials["state"] == "completed"].sort_values("score").head(3)
 ```
 
-A trial that failed or that was stopped never wins.
+A trial that failed or that was stopped never wins. `state` and `error` say what happened.
 
 ## What the scores mean
 
 The search looks at the validation rows of the folds to choose. The score of the winner is therefore a little too good,
-and more so with many trials and few samples. Keep test rows: no search reads them, and `result.best_rmse` is measured
+and more so with many trials and few samples. Keep test rows: no search reads them, and `test.rmse` is measured
 on them. `finetune_params` searches inside each training fold, so its cross-validation score does not have this problem.
 
 ## Stop and go on

@@ -4,9 +4,10 @@
 
 A fold set is a DAG-ML `FoldSet` with `partition_mode: resampled`: a sample can
 be validated several times, once or never. The anchors are direct Methods fits
-(`n4m.roles`), one per fold, checked against scikit-learn. The average of a
-sample is the plain mean over its validation visits, and the score is the RMSE
-of these averages.
+(`n4m.roles`), one per fold, checked against scikit-learn. `rmse` is the mean
+over the repetitions of the RMSE of all the predictions of each one. Folds that
+do not hold out every row once are one repetition. `average_rmse` is the RMSE of
+the mean prediction of each sample.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
+from derive_registry_scenarios import cv_rmse
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 
@@ -63,12 +65,14 @@ def main() -> None:
 
     for name, held in FOLDS.items():
         folds, visits, records = [], {}, {}
+        named = [i for i in range(ROWS) if i not in OUTSIDE.get(name, [])]
         for index, validation in enumerate(held):
-            train = [i for i in range(ROWS) if i not in validation and i not in OUTSIDE.get(name, [])]
+            train = [i for i in named if i not in validation]
             folds.append({
                 "fold_id": f"fold{index}",
                 "train_sample_ids": [ids[i] for i in train],
                 "validation_sample_ids": [ids[i] for i in validation],
+                **({"metadata": {"repetition": 1}} if name == "two_repeats" and index >= 3 else {}),
             })
             values = fit_predict(train, x[validation])
             records[f"fold{index}"] = {ids[i]: float(v) for i, v in zip(validation, values, strict=True)}
@@ -86,7 +90,8 @@ def main() -> None:
             },
             "folds": records,
             "average": {ids[i]: value for i, value in averages.items()},
-            "rmse": rmse([averages[i] - y[i] for i in averages]),
+            "rmse": cv_rmse(held, [list(records[fold].values()) for fold in records], y, named),
+            "average_rmse": rmse([averages[i] - y[i] for i in averages]),
             # Other ways to aggregate, stored to show that the scenario tells them apart.
             "other_scores": {
                 "pooled_visits": rmse([v - y[i] for i in visits for v in visits[i]]),
@@ -94,7 +99,7 @@ def main() -> None:
                     rmse([records[f"fold{k}"][ids[i]] - y[i] for i in held[k]]) for k in range(len(held))
                 ])),
             },
-            "replay": dict(zip(query["sample_ids"], map(float, fit_predict([i for i in range(ROWS) if i not in OUTSIDE.get(name, [])], asked)), strict=True)),
+            "replay": dict(zip(query["sample_ids"], map(float, fit_predict(named, asked)), strict=True)),
         }
         anchor["provenance"]["scikit_learn_max_abs"] = worst
         if name in OUTSIDE:

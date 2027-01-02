@@ -22,13 +22,13 @@ from tests.fixtures.data_generators import TestDataManager
 def _assert_refit_rows(result, data):
     if isinstance(data, DatasetConfigs):
         data = data.get_dataset_at(0)
-    final = result.final
-    indices = np.asarray(final["sample_indices"])
-    assert (final["partition"], final["fold_id"]) == ("test", "final")
+    final = result.best
+    indices = np.asarray(final.predictions("test").positions)
+    assert final.refitted
     np.testing.assert_array_equal(np.sort(indices), np.flatnonzero(np.asarray(data.index_column("partition")) == "test"))
-    assert len(set(final["sample_ids"])) == len(indices)
-    np.testing.assert_array_equal(np.asarray(final["y_true"]).ravel(), data.y({}).ravel()[indices])
-    assert np.isfinite(final["y_pred"]).all()
+    assert len(set(final.predictions("test").sample_ids)) == len(indices)
+    np.testing.assert_array_equal(np.asarray(final.predictions("test").measured).ravel(), data.y({}).ravel()[indices])
+    assert np.isfinite(final.predictions("test").predicted).all()
     return final, indices
 
 
@@ -180,7 +180,6 @@ class TestSpectraTransformerPipeline:
         ]
 
         with nirs4all.run(pipeline, dataset, save_artifacts=False, save_charts=False, verbose=0) as result:
-            predictions = result.predictions
             _assert_refit_rows(result, dataset)
 
         # Verify wavelengths were passed to transform (controller extracts from dataset)
@@ -198,7 +197,7 @@ class TestSpectraTransformerPipeline:
         np.testing.assert_array_equal(transform_wavelengths, fit_wavelengths)
 
         # Verify pipeline ran successfully
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0
 
     def test_spectra_transformer_with_standard_transformer(self, measured_spectra):
         """Test SpectraTransformerMixin mixed with standard sklearn transformers."""
@@ -215,7 +214,6 @@ class TestSpectraTransformerPipeline:
         ]
 
         with nirs4all.run(pipeline, dataset, save_artifacts=False, save_charts=False, verbose=0) as result:
-            predictions = result.predictions
             _assert_refit_rows(result, dataset)
 
         # Verify spectra transformer received wavelengths
@@ -225,7 +223,7 @@ class TestSpectraTransformerPipeline:
         np.testing.assert_allclose(transform_wavelengths, dataset.bands(), atol=2e-12, rtol=0)
 
         # Verify pipeline ran successfully
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0
 
     def test_wavelength_dependent_transformation(self, tmp_path):
         """Apply a unit-sensitive transform and independently check the final held-out predictions."""
@@ -252,13 +250,13 @@ class TestSpectraTransformerPipeline:
         without_axis_weight = PLSRegression(n_components=5, scale=False).fit(x[train], y[train]).predict(x[held])
         assert np.max(np.abs(oracle - without_axis_weight)) > 1e-2
         with nirs4all.run(pipeline, data, save_artifacts=False, save_charts=False, verbose=0) as result:
-            assert result.predictions.num_predictions > 0
+            assert len(result.models) > 0
             final, indices = _assert_refit_rows(result, data)
             archive = result.export(tmp_path / "model.n4a")
         # A matrix without names of bands gets the wavelengths of the training.
-        np.testing.assert_allclose(nirs4all.predict(archive, x[held]).y_pred.ravel(), oracle.ravel(), atol=1e-8, rtol=0)
-        assert final["sample_ids"] == [ids[i] for i in indices]
-        np.testing.assert_allclose(np.asarray(final["y_pred"]).ravel(), oracle[indices - 24], atol=1e-8, rtol=0)
+        np.testing.assert_allclose(nirs4all.predict(archive, x[held]).predicted.ravel(), oracle.ravel(), atol=1e-8, rtol=0)
+        assert list(final.predictions("test").sample_ids) == [ids[i] for i in indices]
+        np.testing.assert_allclose(final.predictions("test").predicted, oracle[indices - 24], atol=1e-8, rtol=0)
 
 
     def test_optional_wavelength_transformer(self, dataset_config):
@@ -270,11 +268,10 @@ class TestSpectraTransformerPipeline:
         ]
 
         with nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
-            predictions = result.predictions
             _assert_refit_rows(result, dataset_config)
 
         # Verify pipeline ran successfully
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0
 
     def test_multiple_spectra_transformers_in_pipeline(self, measured_spectra):
         """Test multiple SpectraTransformerMixin operators in sequence."""
@@ -292,7 +289,6 @@ class TestSpectraTransformerPipeline:
         ]
 
         with nirs4all.run(pipeline, dataset, save_artifacts=False, save_charts=False, verbose=0) as result:
-            predictions = result.predictions
             _assert_refit_rows(result, dataset)
 
         # Verify the last spectra transformer received wavelengths
@@ -302,7 +298,7 @@ class TestSpectraTransformerPipeline:
         np.testing.assert_allclose(transform_wavelengths, dataset.bands(), atol=2e-12, rtol=0)
 
         # Verify pipeline ran successfully
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0
 
 class TestSpectraTransformerBackwardCompatibility:
     """Tests ensuring backward compatibility with existing pipelines."""
@@ -327,11 +323,10 @@ class TestSpectraTransformerBackwardCompatibility:
         ]
 
         with nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
-            predictions = result.predictions
             _assert_refit_rows(result, dataset_config)
 
         # Verify pipeline ran successfully
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0
 
     def test_nirs4all_existing_transforms_unchanged(self, test_data_manager):
         """Test that existing nirs4all transforms work without changes."""
@@ -347,11 +342,10 @@ class TestSpectraTransformerBackwardCompatibility:
         ]
 
         with nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
-            predictions = result.predictions
             _assert_refit_rows(result, dataset_config)
 
         # Verify pipeline ran successfully
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0
 
 class TestEnvironmentalAugmentersPipeline:
     """Integration tests for environmental/scattering augmenters in pipelines."""
@@ -385,8 +379,7 @@ class TestEnvironmentalAugmentersPipeline:
         ]
 
         with nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
-            predictions = result.predictions
             _assert_refit_rows(result, dataset_config)
 
         # Verify pipeline ran successfully
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0

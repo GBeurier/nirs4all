@@ -1,0 +1,101 @@
+{
+ "provenance": {
+  "tool": "tools/derive_result_scenarios.py",
+  "method": "scikit-learn 'Ridge' on the declared folds, scores by definition"
+ },
+ "answers": {
+  "lab_rows": {
+   "table": {
+    "sample_ids": [
+     "k11",
+     "k09",
+     "k03",
+     "k12"
+    ],
+    "measured": [
+     0.5,
+     4.3,
+     -2.7,
+     0.5
+    ],
+    "predicted": [
+     1.0,
+     3.8,
+     -1.7000000000000002,
+     -0.5
+    ]
+   }
+  },
+  "lab_scores": {
+   "name": [
+    "lab"
+   ],
+   "test.rmse": [
+    0.7905694150420949
+   ],
+   "test.mae": [
+    0.75
+   ],
+   "test.bias": [
+    0.0
+   ],
+   "test.max_error": [
+    1.0
+   ]
+  },
+  "ranked": {
+   "test.rmse": [
+    0.7905694150420949,
+    2.787916128944669,
+    5.245543396934621
+   ]
+  },
+  "common": {
+   "rank": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "test.rmse": [
+    0.8660254037844386,
+    1.0,
+    3.216067701274138,
+    6.032986750416522
+   ]
+  },
+  "compared": {
+   "score_model": [
+    2.787916128944669,
+    0.7905694150420949,
+    1.0
+   ],
+   "score_reference": [
+    5.245543396934621,
+    5.245543396934621,
+    6.032986750416522
+   ],
+   "n": [
+    4,
+    4,
+    3
+   ],
+   "difference": [
+    -2.457627267989952,
+    -4.454973981892526,
+    -5.032986750416522
+   ]
+  },
+  "published": {
+   "name": [
+    "paper"
+   ],
+   "test.rmse": [
+    0.31
+   ]
+  },
+  "unknown_sample": {
+   "refused": "samples that the run does not know (k99)"
+  }
+ }
+}

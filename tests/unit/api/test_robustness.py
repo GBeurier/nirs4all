@@ -19,6 +19,7 @@ import nirs4all
 from nirs4all import open_workspace
 from nirs4all.api.core_run import record_of
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import numbers
 
 
 @pytest.fixture(scope="module")
@@ -133,7 +134,7 @@ def test_a_run_result_and_its_file_on_a_dataset(data, tmp_path):
         dataset.add_targets(y[rows])
     with nirs4all.run([KFold(3), Ridge()], dataset, verbose=0, workspace_path=tmp_path / "ws") as result:
         path = result.export(tmp_path / "model.n4a")
-        expected = np.ravel(nirs4all.predict(result, X[40:] + 0.5).y_pred)
+        expected = np.ravel(numbers(nirs4all.predict(result, X[40:] + 0.5).predicted))
         from_run = nirs4all.robustness(result, dataset, selector={"partition": "test"}, scenarios=[OFFSET])
         from_file = nirs4all.robustness(path, dataset, selector={"partition": "test"}, scenarios=[OFFSET])
         seen = nirs4all.robustness(result, dataset, selector={"partition": "train"})
@@ -166,7 +167,7 @@ def test_the_name_of_a_row_selects_this_row_alone(data):
         for selector in ({"partition": "test"}, {"late": True}):
             reference = nirs4all.robustness(result, dataset, selector=selector)["reference"]
             assert reference["metrics"][0]["n_samples"] == 20
-            assert score(reference) == pytest.approx(rmse(y[40:], nirs4all.predict(result, X[40:]).y_pred))
+            assert score(reference) == pytest.approx(rmse(y[40:], nirs4all.predict(result, X[40:]).predicted))
 
 
 def test_a_result_of_core_is_fitted_again(data):
@@ -199,9 +200,9 @@ def test_refusals_name_what_to_give(data):
 
 
 @pytest.mark.parametrize(("answer", "message"), [
-    (lambda y, names: nirs4all.PredictResult(y[::-1], sample_ids=names[::-1]), "another order than the rows"),
-    (lambda y, names: nirs4all.PredictResult(y[:1]), "1 predictions for 2 rows"),
-    (lambda y, names: nirs4all.PredictResult(np.repeat(y, 2)), "4 predictions for 2 rows"),
+    (lambda y, names: nirs4all.predictions(y[::-1], names[::-1]), "another order than the rows"),
+    (lambda y, names: y[:1], "1 predictions for 2 rows"),
+    (lambda y, names: np.repeat(y, 2), "4 predictions for 2 rows"),
 ])
 def test_predictions_that_do_not_follow_the_rows_are_refused(answer, message):
     rows = {"X": np.array([[1.0], [2.0]]), "y": np.array([1.5, 2.5]), "sample_ids": ["berry-B", "berry-A"]}

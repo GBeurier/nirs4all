@@ -52,12 +52,22 @@ pub(super) fn row_samples(record: &Value, unnamed: &BTreeSet<String>) -> Option<
     (!rows.is_empty()).then(|| (ROW_SAMPLES.into(), Value::Object(rows)))
 }
 
-/// Whether the model of a run or of a file trained on `dataset`: the same samples, with their
-/// names, values, targets and partitions.
+/// The fingerprint of the dataset in the record of a run. The file of a model has none.
+pub(crate) fn of_record(model: &Value) -> Option<&str> {
+    model["package"]["effective_plan"]["campaign"]["metadata"][IDENTITY]["fingerprint"].as_str()
+}
+
+/// Whether the model of a run trained on `dataset`: the same samples, with their names, values,
+/// targets and partitions.
 pub fn trained_on(model: &Value, dataset: &Value) -> Result<bool, String> {
-    let campaign = &model["package"]["effective_plan"]["campaign"];
+    is_dataset(of_record(model), dataset)
+}
+
+/// Whether `dataset` has the fingerprint `known`, which a file can leave out.
+pub(crate) fn is_dataset(known: Option<&str>, dataset: &Value) -> Result<bool, String> {
     let given = io::labelled_dataset_content_identity(dataset)?;
-    Ok(campaign["metadata"][IDENTITY] == given)
+    let known = known.ok_or("the file of this model does not say which dataset trained it. Ask the result of its run, or export the model again with the part `identity` in `contents`: a digest of the whole dataset, with which who has all its values but one can find this one")?;
+    Ok(given["fingerprint"] == known)
 }
 
 /// The dataset of the rows without names in the plan of a training.

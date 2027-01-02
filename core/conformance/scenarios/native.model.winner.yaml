@@ -1,13 +1,13 @@
 schema: nirs4all.test-scenario.v0
 id: native.model.winner
-title: Exporting a list selects the winner of validation
+title: The file of several runs holds the results of the best one
 families: [T05]
 origin:
   kind: new
   ref: Two penalties on the same folds
 route: native
 data: data/native_dense_14x3.json
-operations: [fit, winner]
+operations: [fit, export_results]
 recipe:
   datasets: 1
   run: {random_state: 3}
@@ -19,4 +19,5 @@ recipe:
 expect:
   outcome: run
   batch:
-    pipelines: [second]
+    runs: [second]
+    models: 1

@@ -1,9 +1,9 @@
 // Every command of Core, its charts and its runtimes.
-import { ask, call, fullPath, isPath, onPage } from './core.js';
+import { ask, call, fullPath, isPath } from './core.js';
 import { check_options, matrix, members } from './dataset.js';
-import { answered, exactJson, isAnswer, object, optional, textOf, tokens } from './json.js';
+import { answered, exactJson, object, optional, textOf, tokens } from './json.js';
+import { pictureFormat } from './question.js';
 import { recipeText } from './recipe.js';
-import { asModel, native_json } from './model.js';
 
 /** Run a command of Core by its name: `console.log(await command('help'))` lists them. The options `{ run_id: 'a' }`
  * are `--run-id a`. `record` is what the command reads in `--input`: a value, or JSON text. */
@@ -23,26 +23,23 @@ export async function compare_preprocessings(raw, preprocessed, options) {
   }, true));
 }
 
-/** A chart of a result or of a dataset, drawn by Core. `name` is the name of a chart, as `top_k`, or a
- * description that this function gave. The options are `result`, `dataset`, `renderer`, `file`, `format` and
- * those of the chart. The answer is the path, the SVG or HTML text, or without both the description.
+/** A chart of an explanation or of a dataset, drawn by Core. Results, models and predictions have their own method
+ * `chart`. `name` is the name of a chart, as `spectra`, or a description that this function gave. The options are
+ * `explanation`, also for the answer of `compare_preprocessings`, `dataset`, `renderer`, `file`, `format` and those of
+ * the chart. The answer is the path, the SVG or HTML text, or without both the description.
  * For `folds`, give a `dataset`, `pipeline` and optional `random_state` to read the assignments before training.
  * A page writes no file and starts no host program. */
-export async function chart(name, { result, dataset, file, format, ...rest } = {}) {
-  if (file && onPage()) throw new TypeError("A page writes no file: leave out `file`, and `format: 'svg'` gives the text of the picture");
-  if (format !== undefined && (file || !['svg', 'html'].includes(format))) throw new TypeError("`format` is 'svg' or 'html', the text of the picture; for a picture file, give the path in `file` alone");
-  if (onPage() && (rest.renderer !== undefined || format && name.renderer))
-    throw new TypeError("A page cannot start a chart renderer: use Node.js, or pass the description to your function in the page");
-  if (typeof rest.renderer === 'function') throw new TypeError("Name an exported renderer, as javascript:./draw.js#bars, in Node.js");
+export async function chart(name, { explanation, dataset, file, format, ...rest } = {}) {
+  const picture = pictureFormat({ file, format, renderer: rest.renderer ?? (format && name.renderer) });
   if (rest.pipeline !== undefined) rest.pipeline = tokens(await recipeText(rest.pipeline));
   const request = typeof name !== 'string' ? textOf(rest.renderer === undefined ? name : { ...name, renderer: rest.renderer }) : {
-    chart: optional(name), options: exactJson(rest, true),
-    result: result && native_json(isAnswer(result) ? result : await asModel(result)),
+    chart: optional(name), options: exactJson(rest, true), result: explanation && textOf(explanation),
     dataset: dataset === undefined || isPath(dataset) ? optional(dataset) : object(await members(dataset)),
   };
-  if (format) return (await ask('chart', request, { flags: { format } })).text;
-  if (!file) return call('chart', request);
-  const output = await fullPath(file);
-  await ask('chart', request, { output, flags: { format: /[^.]*$/.exec(output)[0].toLowerCase() } });
-  return output;
+  if (file) {
+    const output = await fullPath(file);
+    await ask('chart', request, { output, flags: { format: picture } });
+    return output;
+  }
+  return picture ? (await ask('chart', request, { flags: { format: picture } })).text : call('chart', request);
 }

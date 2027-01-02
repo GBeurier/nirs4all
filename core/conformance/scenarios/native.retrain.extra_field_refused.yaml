@@ -13,4 +13,4 @@ recipe:
   dsl:
     - {model: {class: 'n4m:models.regularized.ridge', params: {alpha: 1.0, scale_x: false}}}
 expect:
-  outcome: {refused: "retrain does not take `extra`"}
+  outcome: {refused: "the input of retrain has no `extra`"}

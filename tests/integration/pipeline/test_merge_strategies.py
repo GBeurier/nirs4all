@@ -20,6 +20,7 @@ from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.pipeline import make_pipeline, make_union
 
 import nirs4all
+from tests._core_reads import lines
 from tests.fixtures.spectra import regression_dataset
 
 
@@ -28,8 +29,8 @@ def assert_joined(result, dataset, transforms, model):
     train, test = {"partition": "train"}, {"partition": "test"}
     y = np.squeeze(dataset.y(train))
     expected = make_pipeline(make_union(*transforms), model).fit(dataset.x(train, layout="2d"), y).predict(dataset.x(test, layout="2d"))
-    (row,) = result.filter(partition="test", fold_id="final")
-    np.testing.assert_allclose(np.reshape(row["y_pred"], np.shape(expected)), expected, rtol=1e-6, atol=1e-8)
+    (row,) = lines(result, partition="test", fold="refit")
+    np.testing.assert_allclose(np.reshape(row["predicted"], np.shape(expected)), expected, rtol=1e-6, atol=1e-8)
 
 
 class TestMergeAutoDetectsBranchType:
@@ -84,8 +85,8 @@ class TestMergeAutoDetectsBranchType:
             }},
         ]
         result = nirs4all.run(pipeline=pipeline, dataset=simple_dataset, verbose=0)
-        assert {row["branch_name"] for row in result.predictions.filter_predictions()} == {"snv_pls", "msc_pls"}
-        assert np.isfinite(result.cv_best_score)
+        assert {row["branch"] for row in lines(result)} == {"snv_pls", "msc_pls"}
+        assert np.isfinite(result.best.score())
 
 
 class TestMergeModesCombination:
@@ -167,32 +168,32 @@ class TestMergeModesCombination:
         monkeypatch.setattr(Ridge, "fit", verify_fit)
         with nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
             name = "Ridge"
-            rows = [row for row in result.predictions.filter_predictions(partition="val")
-                    if row["model_name"] == name and row["fold_id"] in expected]
-            assert {row["fold_id"] for row in rows} == set(expected)
+            rows = [row for row in lines(result, partition="cv")
+                    if row["name"] == name and row["fold"] in expected]
+            assert {row["fold"] for row in rows} == set(expected)
             assert len(rows) == len(expected)
             for row in rows:
-                samples, values, truth_val = expected[row["fold_id"]]
-                actual_ids = list(row["sample_indices"])
+                samples, values, truth_val = expected[row["fold"]]
+                actual_ids = list(row["positions"])
                 assert set(actual_ids) == set(samples) and len(actual_ids) == len(samples)
                 indices = {sample_id: index for index, sample_id in enumerate(actual_ids)}
                 order = [indices[sample_id] for sample_id in samples]
-                np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel()[order], truth_val)
-                np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel()[order], values, rtol=1e-6, atol=1e-6)
-                assert row["val_score"] == pytest.approx(root_mean_squared_error(truth_val, values), abs=1e-6)
+                np.testing.assert_array_equal(np.asarray(row["measured"]).ravel()[order], truth_val)
+                np.testing.assert_allclose(np.asarray(row["predicted"]).ravel()[order], values, rtol=1e-6, atol=1e-6)
+                assert row["score"] == pytest.approx(root_mean_squared_error(truth_val, values), abs=1e-6)
             (final,) = [
-                row for row in result.predictions.filter_predictions(partition="test", fold_id="final")
-                if row["model_name"] == name
+                row for row in lines(result, partition="test", fold="refit")
+                if row["name"] == name
             ]
-            assert list(final["sample_indices"]) == test_ids
-            np.testing.assert_allclose(np.asarray(final["y_pred"]).ravel(), expected_final, atol=1e-6, rtol=1e-6)
-            assert final["test_score"] == pytest.approx(root_mean_squared_error(truth, expected_final), abs=1e-6)
+            assert list(final["positions"]) == test_ids
+            np.testing.assert_allclose(np.asarray(final["predicted"]).ravel(), expected_final, atol=1e-6, rtol=1e-6)
+            assert final["score"] == pytest.approx(root_mean_squared_error(truth, expected_final), abs=1e-6)
             archive = result.export(tmp_path / "stack.n4a")
 
         replay_ids = [f"sample-{index}" for index in reversed(test_ids)]
         replay = nirs4all.predict(archive, tests[::-1], sample_ids=replay_ids)
         assert list(replay.sample_ids) == replay_ids
-        np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected_final[::-1], rtol=1e-6, atol=1e-6)
+        np.testing.assert_allclose(np.asarray(replay.predicted).ravel(), expected_final[::-1], rtol=1e-6, atol=1e-6)
         assert seen == set(expected_fits)
 
     def test_features_and_predictions_merge(self, dataset, tmp_path, monkeypatch):
@@ -249,4 +250,4 @@ class TestMergeDictConfig:
             dataset=dataset,
             verbose=0,
         )
-        assert result.best_rmse == pytest.approx(selected_only.best_rmse)
+        assert result.best.score("test.rmse") == pytest.approx(selected_only.best.score("test.rmse"))

@@ -1,7 +1,7 @@
 """Balanced augmentation reaches its target inside each training scope, from that scope's own rows.
 
 The augmenter is SNV, so each child equals ``SNV(parent)`` and the fitted matrix reveals the parent of every row.
-Replaces 1.10.0 tests which asserted ``num_predictions >= 0``.
+Replaces 1.10.0 tests which asserted ``the number of predictions >= 0``.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from sklearn.model_selection import KFold
 from sklearn.tree import DecisionTreeClassifier
 
 import nirs4all
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -74,7 +75,7 @@ def test_balanced_children_come_from_the_training_rows_of_their_scope(name: str,
     folds = KFold(2)
     with nirs4all.run([folds, augment, model] if fold_local else [augment, folds, model], (x, y, {"train": TRAIN}),
                       workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(partition="val")
+        rows = lines(result, partition="cv")
 
     scopes = [*(train for train, _ in folds.split(x[:TRAIN])), np.arange(TRAIN)]
     assert len(fitted) == len(scopes)
@@ -101,6 +102,6 @@ def test_balanced_children_come_from_the_training_rows_of_their_scope(name: str,
             if name == "width-by-value":
                 shares = [sum(counts[index] for index in members[y[members] == level]) for level in np.unique(y[members])]
             assert max(shares) - min(shares) <= 1
-    validation = {str(row["fold_id"]): sorted(row["sample_indices"]) for row in rows}
+    validation = {str(row["fold"]): sorted(row["positions"]) for row in rows}
     for fold, (_, held_out) in enumerate(folds.split(x[:TRAIN])):
         assert validation[f"fold{fold}"] == list(held_out)  # Children are never scored.

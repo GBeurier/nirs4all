@@ -80,7 +80,7 @@ use projection::Layout;
 pub(crate) use projection::{reads_positions, NativeInputs};
 use row_branch::{RowBranch, RowLabels, RowUse};
 use run_notes::{FewerFits, RunNote};
-pub(crate) use shown_rows::{ModelWidth, ShownSteps, StepCopy, StepRows};
+pub(crate) use shown_rows::{Exclusion, ModelWidth, ShownSteps, StepCopy, StepRows};
 use source_columns::NodeSources;
 pub(crate) use step_columns::ReadColumns;
 pub(crate) use target::{admit_target_steps, target_state_index, target_unit};
@@ -862,7 +862,8 @@ struct SharedState {
     catalog: NativeCatalog,
     next_handle: AtomicU64,
     features: Mutex<BTreeMap<FeatureScope, ScopedFeatures>>,
-    exported: Mutex<BTreeMap<ArtifactId, StateBytes>>,
+    /// The fitted states that DAG-ML has not taken yet. They go with their variant.
+    exported: Mutex<BTreeMap<ArtifactId, (FeatureScope, StateBytes)>>,
     hydrated: Mutex<BTreeMap<u64, StateBytes>>,
     /// Steps of a saved model that a REFIT loads instead of fitting them.
     kept: OnceLock<KeptStates>,
@@ -961,6 +962,9 @@ impl Drop for MethodsRunLease {
             let released = store.remove(&self.scope);
             drop(store);
             drop(released);
+            let exported = self.shared.exported.lock();
+            let mut exported = exported.unwrap_or_else(|error| error.into_inner());
+            exported.retain(|_, (scope, _)| *scope != self.scope);
         }
     }
 }
@@ -1953,7 +1957,7 @@ impl MethodsEstimatorController {
             .exported
             .lock()
             .map_err(|_| lock_poisoned("N4ME export"))?
-            .insert(artifact.id.clone(), bytes);
+            .insert(artifact.id.clone(), (FeatureScope::from_task(task), bytes));
         Ok((artifact, self.handle(HandleKind::Model)))
     }
 
@@ -2368,6 +2372,14 @@ impl MethodsEstimatorController {
                     removed_ids.filter(|id| removed.contains(id) && !given.contains_key(*id));
                 let removed_sample_ids = removed_ids.cloned().collect::<Vec<_>>();
                 let node_id = task.node_plan.node_id.clone();
+                let of_dataset = removed_sample_ids.iter();
+                let exclusion = Exclusion {
+                    variant: task.variant_id.clone(),
+                    node: node_id.clone(),
+                    fold: task.fold_id.clone(),
+                    rows: of_dataset.filter(|id| !is_generated_sample_id(id)).count(),
+                };
+                RunNote::Exclusion(exclusion).add();
                 self.shared
                     .features
                     .lock()
@@ -3302,6 +3314,7 @@ impl RuntimeController for MethodsEstimatorController {
             Ok(dag_ml_core::SplitFoldIndices {
                 train: indices(fold.train)?,
                 validation: indices(fold.test)?,
+                repetition: 0,
             })
         });
         answer(folds.collect::<Result<_>>()?)
@@ -3462,7 +3475,8 @@ impl RuntimeController for MethodsEstimatorController {
             .exported
             .lock()
             .map_err(|_| lock_poisoned("N4ME export"))?
-            .remove(artifact_id))
+            .remove(artifact_id)
+            .map(|(_, state)| state))
     }
 
     fn refit_selected_feature_indices(&self, payload: &[u8]) -> Result<Option<Vec<i64>>> {
@@ -5407,6 +5421,7 @@ mod tests {
                     .map(|fold| dag_ml_core::SplitFoldIndices {
                         train: indices(fold.train),
                         validation: indices(fold.test),
+                        repetition: 0,
                     })
                     .collect(),
             })

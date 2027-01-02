@@ -8,10 +8,10 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import reads
 
 pytest.importorskip("sklearn")
 from nirs4all_core._native_pipeline import run_pipeline
-from nirs4all_core._run_result import RunResult
 from nirs4all_core._sklearn_host import SklearnHost
 from nirs4all_core._workspace import open_workspace
 from sklearn.base import BaseEstimator, RegressorMixin
@@ -44,18 +44,17 @@ def score(model, folds):
 
 
 def searched(model, options, *before, record=RECORD, **step):
-    pipeline = run_pipeline(record, [*before, {"model": model, "finetune_params": options, **step}], host=SklearnHost())
-    return pipeline, RunResult(pipeline).searches
+    result = run_pipeline(record, [*before, {"model": model, "finetune_params": options, **step}], host=SklearnHost())
+    return result, reads.searches(result)
 
 
-def check(searches, model, folds=INNER, given=None):
+def check(found, model, folds=INNER):
     """Every trial has the score that scikit-learn gives, and the first best one wins."""
-    assert len(searches) == len(folds)
-    for search, inner in zip(searches, folds, strict=True):
+    assert len(found) == len(folds)
+    for search, inner in zip(found, folds, strict=True):
         scores = [score(model(**trial["params"]), inner) for trial in search["trials"]]
         np.testing.assert_allclose([trial["score"] for trial in search["trials"]], scores, rtol=0, atol=1e-10)
-        # `given` has what every trial receives and the search does not choose.
-        assert search["params"] | (given or {}) == search["trials"][int(np.argmin([trial["score"] for trial in search["trials"]]))]["params"]
+        assert search["params"] == search["trials"][int(np.argmin([trial["score"] for trial in search["trials"]]))]["params"]
 
 
 class OpenRidge(RegressorMixin, BaseEstimator):
@@ -86,16 +85,16 @@ def test_a_class_that_takes_its_parameters_through_kwargs_is_searched():
 
 def test_the_default_engine_searches_a_host_model():
     options = {"n_trials": 12, "seed": 4, "model_params": {"alpha": ("float_log", 1e-3, 1e2), "fit_intercept": [True, False]}}
-    pipeline, searches = searched(Ridge(), options)
+    result, searches = searched(Ridge(), options)
     check(searches, Ridge)
-    assert {(one["engine"], one["sampler"], one["seed"], one["metric"], one["direction"]) for one in searches} == {("n4m", "tpe", 4, "rmse", "minimize")}
-    assert all(trial["elapsed_ns"] > 0 for trial in searches[0]["trials"])
-    predicted = np.ravel(pipeline.predict(X)["outputs"][0]["predictions"][0]["values"])
+    assert {(one["engine"], one["sampler"], one["seed"], one["metric"]) for one in searches} == {("n4m", "tpe", 4, "rmse")}
+    assert all(trial["seconds"] > 0 for trial in searches[0]["trials"])
+    predicted = result.best.predict(X).predicted
     np.testing.assert_allclose(predicted, Ridge(**searches[-1]["params"]).fit(X, Y).predict(X), rtol=0, atol=1e-9)
     # The same seed gives the same proposals and the same model.
     again, repeated = searched(Ridge(), options)
     assert [[trial["params"] for trial in one["trials"]] for one in repeated] == [[trial["params"] for trial in one["trials"]] for one in searches]
-    assert np.ravel(again.predict(X)["outputs"][0]["predictions"][0]["values"]).tolist() == predicted.tolist()
+    assert again.best.predict(X).predicted.tolist() == predicted.tolist()
 
 
 def test_test_rows_change_no_trial():
@@ -111,9 +110,8 @@ def test_test_rows_change_no_trial():
         options = {"engine": engine, "n_trials": 12, "model_params": {"alpha": (0.01, 10.0)}}
         (_, one), (_, other) = searched(Ridge(), options), searched(Ridge(), options, record=record)
         for search in [*one, *other]:
-            del search["run_id"]
             for trial in search["trials"]:
-                del trial["elapsed_ns"]
+                del trial["seconds"], trial["model"]
         assert one == other
 
 
@@ -121,8 +119,6 @@ def test_test_rows_change_no_trial():
     (DecisionTreeRegressor(random_state=0), {"max_depth": [None, 1, 2], "criterion": ["squared_error"]}, 3),
     (make_pipeline(PCA(2), Ridge()), {"ridge__alpha": [0.1, 1.0], "pca__n_components": [1, 2]}, 4),
     (make_pipeline(PCA(2), Ridge()), {"ridge": {"alpha": [0.1, 1.0]}, "pca": {"n_components": 1}}, 2),
-    # 1.0 is all the columns, and 1 is one of them.
-    (DecisionTreeRegressor(random_state=0), {"max_features": [1.0, 1]}, 2),
 ])
 def test_a_grid_takes_any_value_of_a_parameter(model, params, expected):
     from sklearn.base import clone
@@ -131,6 +127,17 @@ def test_a_grid_takes_any_value_of_a_parameter(model, params, expected):
     fixed = {"pca__n_components": 1} if "pca" in params else {}
     check(searches, lambda **trial: clone(model).set_params(**fixed, **trial))
     assert [len(one["trials"]) for one in searches] == [expected] * 4
+
+
+def test_a_search_keeps_a_decimal_number_apart_from_a_whole_one():
+    """1.0 is all the columns, and 1 is one of them."""
+    result, found = searched(DecisionTreeRegressor(random_state=0), {"sampler": "grid", "model_params": {"max_features": [1.0, 1]}})
+    assert len(found) == len(INNER)
+    for search, inner in zip(found, INNER, strict=True):
+        scores = [score(DecisionTreeRegressor(random_state=0, max_features=value), inner) for value in (1.0, 1)]
+        np.testing.assert_allclose([trial["score"] for trial in search["trials"]], scores, rtol=0, atol=1e-10)
+    chosen = result.best.search["params"]["max_features"]
+    assert type(chosen) is (float if scores[0] <= scores[1] else int)
 
 
 class Weighted(RegressorMixin, BaseEstimator):
@@ -151,25 +158,25 @@ def test_a_search_leaves_the_recipe_and_a_reader_leaves_the_search():
     step = {"model": PLSRegression(1), "train_params": {"max_iter": 400}, "refit_params": {"tol": 1e-7},
             "finetune_params": {"engine": "n4m", "sampler": "grid", "n_trials": 4, "model_params": {"scale": [True, False], "n_components": [2, 1]}}}
     asked = copy.deepcopy({name: value for name, value in step.items() if name != "model"})
-    result = RunResult(run_pipeline(RECORD, [step], host=SklearnHost()))
+    result = run_pipeline(RECORD, [step], host=SklearnHost())
     assert json.dumps({name: value for name, value in step.items() if name != "model"}) == json.dumps(asked)
     assert step["model"].get_params() == PLSRegression(1).get_params()
 
-    chosen = result.tuning_best_params
-    result.searches[-1]["params"]["n_components"] = 1000
-    result.searches[-1]["trials"].clear()
-    result.tuning_best_params["n_components"] = 1000
-    assert result.tuning_best_params == chosen and len(result.searches[-1]["trials"]) == 4
+    chosen = result.best.search["params"]
+    result.searches.drop(index=result.searches.index, inplace=True)
+    result.best.search["params"]["n_components"] = 1000
+    result.best.params["n_components"] = 1000
+    assert result.best.search["params"] == chosen and result.best.params["n_components"] == chosen["n_components"]
+    assert len(reads.searches(result)[-1]["trials"]) == 4
 
 
 def test_a_dictionary_and_the_parameters_of_the_trials_and_of_the_final_model():
     options = {"sampler": "grid", "model_params": {"settings": {"alpha": [0.1, 5.0]}}, "train_params": {"rounds": 2, "verbose": 0}}
-    pipeline, searches = searched(Weighted({"alpha": 1.0, "fit_intercept": True}), options, refit_params={"rounds": 3})
-    check(searches, lambda settings__alpha, rounds=1: Weighted({"alpha": settings__alpha, "fit_intercept": True}, rounds), given={"rounds": 2})
+    result, searches = searched(Weighted({"alpha": 1.0, "fit_intercept": True}), options, refit_params={"rounds": 3})
+    check(searches, lambda settings__alpha, rounds=1: Weighted({"alpha": settings__alpha, "fit_intercept": True}, rounds))
     assert all(trial["params"]["rounds"] == 2 for search in searches for trial in search["trials"])
     final = Weighted({"alpha": searches[-1]["params"]["settings__alpha"], "fit_intercept": True}, 3).fit(X, Y)
-    predicted = np.ravel(pipeline.predict(X)["outputs"][0]["predictions"][0]["values"])
-    np.testing.assert_allclose(predicted, final.predict(X), rtol=0, atol=1e-9)
+    np.testing.assert_allclose(result.best.predict(X).predicted, final.predict(X), rtol=0, atol=1e-9)
 
 
 def test_one_held_out_part_is_that_of_scikit_learn():
@@ -234,7 +241,7 @@ def test_an_optuna_study_has_phases_a_first_trial_and_a_pruner(pruner, alone):
                 break
         study.tell(trial, None if stopped else np.mean(scores), state=getattr(optuna.trial.TrialState, "PRUNED" if stopped else "COMPLETE"))
         assert found["params"] == params
-        assert found["status"] == ("pruned" if stopped else "scored")
+        assert found["state"] == ("pruned" if stopped else "completed")
 
 
 class Ends(Ridge):
@@ -259,8 +266,8 @@ def test_a_trial_that_its_model_ends_is_pruned_and_not_failed(engine):
     options = {"engine": engine, "sampler": "grid", "model_params": {"alpha": [0.9, 0.2, 0.5, 0.6]}}
     _, searches = searched(Ends(), options)
     for search in searches:
-        found = {trial["params"]["alpha"]: (trial["status"], trial.get("score") is None) for trial in search["trials"]}
-        assert found == {0.9: ("pruned", True), 0.2: ("scored", False), 0.5: ("failed", True), 0.6: ("failed", True)}
+        found = {trial["params"]["alpha"]: (trial["state"], np.isnan(trial["score"])) for trial in search["trials"]}
+        assert found == {0.9: ("pruned", True), 0.2: ("completed", False), 0.5: ("failed", True), 0.6: ("failed", True)}
         assert search["params"] == {"alpha": 0.2}
     assert optuna.logging.get_verbosity() == optuna.logging.INFO
 
@@ -283,12 +290,11 @@ def test_a_workspace_keeps_the_trials_when_the_final_fit_fails(engine, tmp_path)
     with pytest.raises((RuntimeError, ValueError), match="no final fit"):
         run_pipeline(RECORD, recipe, host=SklearnHost(), workspace=tmp_path / "runs")
     with open_workspace(tmp_path / "runs") as workspace:
-        run, = workspace.find_runs()
-    assert run["status"] == "failed" and "no final fit" in run["error"]
-    assert len(run["trials"]) == 4
-    for trial in run["trials"]:
-        assert trial["status"] == "scored" and set(trial["params"]) >= {"model__alpha"}
-    plain = [trial["score"] for trial in run["trials"] if trial["params"]["model__alpha"] == 0.1]
+        results = workspace.results()
+    assert results.runs["status"].tolist() == ["failed"] and "no final fit" in results.failures["message"][0]
+    trials = results.searches
+    assert trials["state"].tolist() == ["completed"] * 4
+    plain = trials["score"][trials["params.model__alpha"] == 0.1]
     expected = [score(model, FOLDS) for model in (make_pipeline(StandardScaler(), Ridge(0.1)), make_pipeline(MinMaxScaler(), Ridge(0.1)))]
     np.testing.assert_allclose(sorted(plain), sorted(expected), rtol=0, atol=1e-10)
 
@@ -300,13 +306,13 @@ def test_a_search_chooses_a_step_and_its_parameters(engine):
     recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"name": "scale", "class": StandardScaler}, {"model": Ridge()}]}
     recipe["tuning"] = {"engine": engine, "n_trials": 16, "sampler": "random"}
     recipe["tuning"]["space"] = {"scale": ["passthrough", StandardScaler(), MinMaxScaler], "model.alpha": (0.01, 10.0)}
-    result = RunResult(run_pipeline(RECORD, recipe, host=SklearnHost()))
-    search, = result.searches
+    result = run_pipeline(RECORD, recipe, host=SklearnHost())
+    search, = reads.searches(result)
     scalers = {"StandardScaler": StandardScaler, "MinMaxScaler": MinMaxScaler}
     seen = set()
     for trial in search["trials"]:
-        steps = [str(choice["operator"]) for choice in trial["choices"]]
-        scaler = next((scalers[name] for name in scalers if name in " ".join(steps)), None)
+        before = result.models.get(trial["model"]).preprocessings or ""
+        scaler = next((scalers[name] for name in scalers if name in before), None)
         seen.add(scaler)
         assert (trial["params"]["scale"] == "passthrough") == (scaler is None)
         model = Ridge(**{"alpha": trial["params"]["model.alpha"]})
@@ -332,11 +338,10 @@ def test_a_search_chooses_the_steps_of_a_pipeline(engine):
         return Pipeline([("scale", made[scale["class"]]()), ("est", made[est["class"]](**own))])
 
     model = Pipeline([("scale", StandardScaler()), ("est", PLSRegression())])
-    pipeline, searches = searched(model, {"engine": engine, "n_trials": 16, "sampler": "random", "seed": 3, "model_params": space})
+    result, searches = searched(model, {"engine": engine, "n_trials": 16, "sampler": "random", "seed": 3, "model_params": space})
     check(searches, by_hand)
     assert len({(trial["params"]["scale"]["class"], trial["params"]["est"]["class"]) for trial in searches[-1]["trials"]}) == 4
-    predicted = np.ravel(pipeline.predict(X)["outputs"][0]["predictions"][0]["values"])
-    np.testing.assert_allclose(predicted, np.ravel(by_hand(**searches[-1]["params"]).fit(X, Y).predict(X)), rtol=0, atol=1e-9)
+    np.testing.assert_allclose(result.best.predict(X).predicted, np.ravel(by_hand(**searches[-1]["params"]).fit(X, Y).predict(X)), rtol=0, atol=1e-9)
 
 
 FITS = []
@@ -357,7 +362,7 @@ def test_a_search_continues_from_its_checkpoint(engine, tmp_path):
         FITS.clear()
         recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"model": Counted()}]}
         recipe["tuning"] = {"engine": engine, "n_trials": trials, "seed": 6, "space": {"model.alpha": ("float_log", 1e-3, 1e2)}}
-        search, = RunResult(run_pipeline(RECORD, recipe, host=SklearnHost(), **options)).searches
+        search, = reads.searches(run_pipeline(RECORD, recipe, host=SklearnHost(), **options))
         return [(trial["params"], trial["score"]) for trial in search["trials"]], search["params"], len(FITS)
 
     trials, params, fitted = run(15)
@@ -406,17 +411,15 @@ class Recorder(RegressorMixin, BaseEstimator):
 
 def test_a_search_returns_nonfinite_parameters_as_numbers():
     params = {"rate": [np.nan], "batch": [np.inf], "epochs": [-np.inf]}
-    pipeline, _ = searched(Recorder(), {"sampler": "grid", "model_params": params})
-    result = RunResult(pipeline)
-    for chosen in (result.best["best_params"], result.tuning_best_params):
+    result, _ = searched(Recorder(), {"sampler": "grid", "model_params": params})
+    for chosen in (result.best.params, result.best.search["params"]):
         assert np.isnan(chosen["rate"])
         assert chosen["batch"] == np.inf and chosen["epochs"] == -np.inf
 
 
 def test_a_search_returns_tuples_as_tuples():
-    pipeline, _ = searched(Recorder(), {"sampler": "grid", "model_params": {"cfg": [(0, 1)]}})
-    result = RunResult(pipeline)
-    assert result.tuning_best_params == {"cfg": (0, 1)} and result.best["best_params"]["cfg"] == (0, 1)
+    result, _ = searched(Recorder(), {"sampler": "grid", "model_params": {"cfg": [(0, 1)]}})
+    assert result.best.search["params"] == {"cfg": (0, 1)} and result.best.params["cfg"] == (0, 1)
 
 
 @pytest.mark.parametrize("engine", ["n4m", "optuna"])
@@ -542,5 +545,5 @@ def test_each_choice_in_a_search_reads_its_own_parameters():
     recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"model": {"_or_": [Ridge(), PLSRegression()]}}]}
     space = {"model.alpha": [0.1, 1.0], "model.n_components": [1, 2]}
     recipe["tuning"] = {"sampler": "random", "n_trials": 12, "seed": 3, "space": space}
-    search, = RunResult(run_pipeline(RECORD, recipe, host=SklearnHost())).searches
+    search, = reads.searches(run_pipeline(RECORD, recipe, host=SklearnHost()))
     assert {tuple(trial["params"]) for trial in search["trials"]} == {("model.alpha",), ("model.n_components",)}

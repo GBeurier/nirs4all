@@ -20,6 +20,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from tests._core_reads import lines
 
 RNG = np.random.default_rng(12)
 X = RNG.normal(size=(60, 14)).cumsum(axis=1) / 4 + 3
@@ -124,15 +125,15 @@ def test_the_copies_of_the_training_rows_equal_scikit_learn(case: str, tmp_path:
     recipe, oracle = CASES[case]
     x, y = X[:TRAIN], Y[:TRAIN]
     with nirs4all.run(recipe, (X, Y, {"train": TRAIN}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        rows = {(row["partition"], row["fold_id"]): row for row in result.predictions.filter_predictions()}
+        rows = {(row["partition"], row["fold"]): row for row in lines(result)}
         archive = result.export(tmp_path / "model.n4a")
     for fold, (train, held_out) in enumerate(CV.split(x)):
-        found = rows["val", f"fold{fold}"]
-        np.testing.assert_array_equal(np.sort(found["sample_indices"]), held_out)
-        np.testing.assert_allclose(np.ravel(found["y_pred"]), oracle(x[train], y[train], X[found["sample_indices"]]), rtol=1e-9)
+        found = rows["cv", f"fold{fold}"]
+        np.testing.assert_array_equal(np.sort(found["positions"]), held_out)
+        np.testing.assert_allclose(np.ravel(found["predicted"]), oracle(x[train], y[train], X[found["positions"]]), rtol=1e-9)
     final = oracle(x, y, X[TRAIN:])
-    np.testing.assert_allclose(np.ravel(rows["test", "final"]["y_pred"]), final, rtol=1e-9)
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X[TRAIN:], verbose=0).y_pred), final, rtol=1e-9)
+    np.testing.assert_allclose(np.ravel(rows["test", "refit"]["predicted"]), final, rtol=1e-9)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X[TRAIN:], verbose=0).predicted), final, rtol=1e-9)
 
 
 @pytest.mark.parametrize("before", [True, False])
@@ -146,7 +147,7 @@ def test_a_choice_beside_an_augmentation_keeps_the_best_error(before: bool, tmp_
             predicted[held_out] = oracle(X[train], Y[train], X[held_out])
         errors.append(np.sqrt(np.mean((predicted - Y[:TRAIN]) ** 2)))
     with nirs4all.run([*steps, CV, MODEL], (X, Y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        assert result.cv_best_score == pytest.approx(min(errors), rel=1e-9)
+        assert result.best.score() == pytest.approx(min(errors), rel=1e-9)
 
 
 def test_a_noise_of_methods_draws_again_for_each_row_and_the_run_repeats_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

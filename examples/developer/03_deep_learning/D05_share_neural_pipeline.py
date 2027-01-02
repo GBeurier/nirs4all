@@ -43,9 +43,9 @@ def main():
             "sample_ids": [f"unseen-{i}" for i in range(16)], "input_representation": "raw",
         }
         predictions = nirs4all.predict(path, data)
-        expected = nirs4all.predict(result, x[64:]).y_pred
-        np.testing.assert_allclose(predictions.y_pred, expected, atol=2e-6, rtol=0)
-        print(predictions.to_dataframe())
+        expected = result.predict(x[64:]).predicted
+        np.testing.assert_allclose(predictions.predicted, expected, atol=2e-6, rtol=0)
+        print(predictions.table())
 
 
 if __name__ == "__main__":

@@ -9,10 +9,12 @@ In Octave and MATLAB, each name starts with `nirs4all.`, as `nirs4all.run`. In J
 | Task | Python | R | Octave / MATLAB | JavaScript |
 |---|---|---|---|---|
 | Train, compare and select | `nirs4all.run` | `nirs4all_run` | `run` | `run` |
-| Read the scores and the predictions | `result.top`, `result.report`, `result.predictions` | `nirs4all_results` | `results` | `results` |
+| Read the scores and the predictions | `result.models`, `result.best` | `result$models`, `result$best` | `result.models`, `result.best` | `result.models`, `result.best` |
 | Predict | `nirs4all.predict` | `nirs4all_predict` | `predict` | `predict` |
 | See the rows after the fitted steps | `nirs4all.transform` | `nirs4all_transform` | `transform` | `transform` |
-| Write the model | `result.export` | `nirs4all_export` | `export` | `export` |
+| Write the model | `result.export` | `result$export` | `result.export` | `result.export` |
+| Keep a result, and open it again | `result.save`, `nirs4all.open_results` | `result$save`, `nirs4all_open_results` | `result.save`, `open_results` | `result.save`, `open_results` |
+| Use the predictions of another program | `nirs4all.predictions` | `nirs4all_predictions` | `predictions` | `predictions` |
 | Learn again on new data | `nirs4all.retrain` | `nirs4all_retrain` | `retrain` | `retrain` |
 | Explain predictions | `nirs4all.explain` | `nirs4all_explain` | `explain` | `explain` |
 | Make intervals | `nirs4all.calibrate`, `nirs4all.predict_calibrated` | `nirs4all_calibrate`, `nirs4all_predict_calibrated` | `calibrate`, `predict_calibrated` | `calibrate`, `predict_calibrated` |
@@ -21,7 +23,8 @@ In Octave and MATLAB, each name starts with `nirs4all.`, as `nirs4all.run`. In J
 | See the variants of a recipe | `nirs4all.expand_recipe` | `nirs4all_expand_recipe` | `expand_recipe` | `expand_recipe` |
 | Open the folder that keeps the runs | `nirs4all.open_workspace` | `nirs4all_open_workspace` | `open_workspace` | `open_workspace`, in Node.js |
 | Read a dataset without a run | `nirs4all.data.DatasetConfigs` | `nirs4all_dataset` | `dataset` | `dataset` |
-| Draw a chart | {doc}`/user_guide/visualization/prediction_charts` | `nirs4all_chart` | `chart` | `chart` |
+| Draw a chart of the results | `result.best.chart` | `result$best$chart` | `result.best.chart` | `result.best.chart` |
+| Draw a chart of a dataset or of an explanation | `nirs4all.chart` | `nirs4all_chart` | `chart` | `chart` |
 
 The [table of functions by language](https://github.com/GBeurier/nirs4all/blob/main/core/docs/SDK_API_PARITY.md) has the others, with the limits of each language.
 
@@ -47,8 +50,8 @@ y = X[:, 0] - 0.5 * X[:, 2] + 0.1 * rng.normal(size=40)
 
 recipe = [KFold(4), {"model": roles.PLSRegression(n_components=3)}]
 result = nirs4all.run(recipe, (X, y))
-print(result.cv_best_score)
-print(nirs4all.predict(result, X[:1]).y_pred)
+print(result.best.score("cv.rmse"))
+print(result.predict(X[:1]).predicted)
 ```
 
 :::
@@ -67,8 +70,8 @@ recipe <- list(
   list(split = "kfold", params = list(n_splits = 4)),
   list(model = nirs4all_operator("n4m:models.pls.pls_regression", n_components = 3)))
 result <- nirs4all_run(recipe, list(X = X, y = y))
-print(nirs4all_results(result, "best")$cv$val_score)
-nirs4all_predict(result, X[1, , drop = FALSE])$y_pred
+print(result$best$score("cv.rmse"))
+result$predict(X[1, , drop = FALSE])$predicted
 ```
 
 :::
@@ -83,8 +86,8 @@ y = X(:, 1) - 0.5 * X(:, 3) + 0.1 * randn(40, 1);
 recipe = {struct('split', 'kfold', 'params', struct('n_splits', 4)), ...
     struct('model', nirs4all.operator('n4m:models.pls.pls_regression', 'n_components', 3))};
 result = nirs4all.run(recipe, struct('X', X, 'y', y));
-best = nirs4all.results(result, 'best'); disp(best.cv.val_score)
-prediction = nirs4all.predict(result, X(1, :)); disp(prediction.y_pred)
+disp(result.best.score('cv.rmse'))
+prediction = result.predict(X(1, :)); disp(prediction.predicted)
 ```
 
 :::
@@ -93,7 +96,7 @@ prediction = nirs4all.predict(result, X(1, :)); disp(prediction.y_pred)
 :sync: javascript
 
 ```javascript
-import { operator, run, results, predict } from 'nirs4all';
+import { operator, run } from 'nirs4all';
 
 const X = Array.from({ length: 40 }, (_, i) => Array.from({ length: 6 }, (_, j) => Math.sin(i * (j + 1) * 0.7)));
 const y = X.map((row, i) => row[0] - 0.5 * row[2] + 0.1 * Math.sin(i * 9));
@@ -102,8 +105,8 @@ const recipe = [
   { split: 'kfold', params: { n_splits: 4 } },
   { model: operator('n4m:models.pls.pls_regression', { n_components: 3 }) }];
 const result = await run(recipe, { X, y });
-console.log((await results(result, 'best')).cv.val_score);
-console.log((await predict(result, X.slice(0, 1))).y_pred);
+console.log(await result.best.score('cv.rmse'));
+console.log(await (await result.predict(X.slice(0, 1))).predicted);
 ```
 
 :::
@@ -117,22 +120,23 @@ A row is an observation, and a column is a feature. Check these points:
 | Python | One new spectrum is a row of a matrix: `X[:1]`, not `X[0]` |
 | R | Keep one row as a matrix: `X[1, , drop = FALSE]` |
 | Octave, MATLAB | Write a recipe that has `_or_` or `_range_` as JSON text: these words are no names of fields there |
-| JavaScript | Options have names such as `random_state`, and the answers have the names that Core gives, such as `y_pred` |
+| JavaScript | What you read from a result needs `await`. Options have names such as `random_state` |
 
 ## In a web page
 
-The same JavaScript functions run in a page, with Core and Methods compiled to WebAssembly. A page has no folder: give arrays, or the text of a recipe, and keep the bytes of the `.n4a` file. `predict` reads these bytes. A recipe that takes its model from a file (`.n4a`, `.onnx`) needs Node.js.
+The same JavaScript functions run in a page, with Core and Methods compiled to WebAssembly. A page has no folder: give arrays, or the text of a recipe, and keep the bytes of the `.n4a` file. `load_model` reads these bytes. A recipe that takes its model from a file (`.n4a`, `.onnx`) needs Node.js.
 
 <!-- docs-test: page -->
 ```javascript
-import { run, predict, export as save } from 'nirs4all';
+import { run, load_model } from 'nirs4all';
 
 const X = Array.from({ length: 30 }, (_, i) => Array.from({ length: 5 }, (_, j) => Math.sin(i * (j + 1) * 0.7)));
 const y = X.map((row) => 2 * row[0] - row[1]);
 
-const model = await run([{ model: { class: 'n4m:models.regularized.ridge', params: { alpha: 0.1 } } }], { X, y });
-const bytes = await save(model); // for a download, or for IndexedDB
-const prediction = await predict(bytes, X.slice(0, 2));
+const result = await run([{ model: { class: 'n4m:models.regularized.ridge', params: { alpha: 0.1 } } }], { X, y });
+const bytes = await result.export(); // for a download, or for IndexedDB
+const model = await load_model(bytes);
+const prediction = await model.predict(X.slice(0, 2));
 ```
 
 [Pipelines in a web page](https://github.com/GBeurier/nirs4all/blob/main/core/docs/browser-native-pipeline.md) lists what needs Node.js.

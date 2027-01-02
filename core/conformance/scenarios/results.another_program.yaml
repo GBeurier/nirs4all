@@ -1,0 +1,39 @@
+schema: nirs4all.test-scenario.v0
+id: results.another_program
+title: "Predictions of other programs beside the models of a run"
+families: [T05]
+origin:
+  kind: new
+  ref: "tools/derive_result_scenarios.py"
+route: calls
+data: data/results_16x2.json
+operations: [run, predictions]
+recipe:
+  pipeline:
+    schema: dag-ml.pipeline-dsl.v1
+    dsl:
+      - model:
+          _or_:
+            - {class: "n4m:models.regularized.ridge", params: {alpha: 0.5, scale_x: false}}
+            - {class: "n4m:models.regularized.ridge", params: {alpha: 60.0, scale_x: false}}
+  steps:
+    # Measured value plus 0.5, -0.5, 1 and -1, in another order than the one of the dataset.
+    - {call: predictions, args: {predicted: [-0.5, 1.0, -1.7, 3.8], sample_ids: [k12, k11, k03, k09]}, keep: lab_rows}
+    - {from: results, chain: [{name: add, args: {predictions: {kept: lab_rows}, name: lab}}], keep: with_lab}
+    - {from: with_lab, chain: [{name: models}, {name: filter, args: {conditions: {name: lab}}}, {name: table, args: {columns: [name, test.rmse, test.mae, test.bias, test.max_error]}}], answer: lab_scores}
+    - {from: with_lab, chain: [{name: models}, {name: filter, args: {conditions: {name: lab}}}, {name: predictions, args: {partition: [test]}}], answer: lab_rows}
+    - {from: with_lab, chain: [{name: models}, {name: sort, args: {by: test.rmse}}, {name: table, args: {columns: [test.rmse]}}], answer: ranked}
+    # No prediction of k11.
+    - {call: predictions, args: {predicted: [-3.7, 1.5, 5.3], sample_ids: [k03, k12, k09]}, keep: old_rows}
+    - {from: with_lab, chain: [{name: add, args: {predictions: {kept: old_rows}, name: old}}], keep: all}
+    - {from: all, chain: [{name: models}, {name: sort, args: {by: test.rmse}}, {name: table, args: {columns: [rank, test.rmse]}}], answer: common}
+    - {from: all, chain: [{name: models}, {name: compare, args: {score: test.rmse}}], answer: compared}
+    # A published score without its predictions.
+    - {from: results, chain: [{name: add, args: {predictions: null, name: paper, scores: {test.rmse: 0.31}}}, {name: models}, {name: filter, args: {conditions: {name: paper}}}, {name: table, args: {columns: [name, test.rmse]}}], answer: published}
+    - {call: predictions, args: {predicted: [1.0], sample_ids: [k99]}, keep: unknown}
+    - {from: results, chain: [{name: add, args: {predictions: {kept: unknown}, name: other}}], refusal: true, answer: unknown_sample}
+expect:
+  outcome: run
+  anchor: anchors/results.another_program.json
+  atol: 1.0e-9
+  cross_host: {numeric_atol: 1.0e-9}

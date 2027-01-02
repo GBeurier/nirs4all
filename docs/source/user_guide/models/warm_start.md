@@ -25,7 +25,7 @@ pipeline = [
     },
 ]
 result = nirs4all.run(pipeline, (X, y), random_state=1, verbose=0)
-print(result.cv_best_score)
+print(result.best.score("cv.rmse"))
 result.export("network.n4a")
 ```
 

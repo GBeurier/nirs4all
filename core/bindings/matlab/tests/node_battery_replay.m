@@ -6,7 +6,7 @@ for i = 1:numel(listed)
     prefix = fullfile(directory, listed(i).name(1:end-4)); query = load([prefix '.mat']); found = struct();
     if ~isempty(query.fitted), found.record = attempt(@() applied(query));
     else
-        found.record = attempt(@() predicted([prefix '.json'], query));
+        found.record = attempt(@() predicted([prefix '.model.n4a'], query));
     end
     if exist([prefix '.n4a'], 'file') == 2, found.archive = attempt(@() fromArchive(prefix, query)); end
     save('-v7', [prefix '.replayed.mat'], '-struct', 'found');
@@ -24,7 +24,8 @@ reply = nirs4all.command('role-apply', struct('methods_library', getenv('N4M_LIB
 end
 
 function values = predicted(file, query)
-reply = nirs4all.predict(nirs4all.load_model(file), query.xTest, 'sample_ids', query.idsTest); values = reply.y_pred;
+reply = nirs4all.predict(nirs4all.load_model(file), query.xTest, 'sample_ids', query.idsTest); values = reply.predicted;
+if iscell(values), values = str2double(values); end   % a model of classes gives their names, and the battery their numbers
 end
 
 function values = fromArchive(prefix, query)

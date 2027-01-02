@@ -11,6 +11,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from tests._core_reads import numbers
 
 xgboost = pytest.importorskip("xgboost")
 pytestmark = pytest.mark.sklearn
@@ -29,4 +30,4 @@ def test_the_classes_keep_their_numbers(names: list[int], nested: bool, tmp_path
     with nirs4all.run([KFold(3), steps], (x, y, {"train": 45}), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
         archive = result.export(tmp_path / "model.n4a")
     found = nirs4all.predict(archive, x[45:])
-    np.testing.assert_array_equal(np.ravel(found.y_pred), np.array(names)[alone.predict(x[45:])])
+    np.testing.assert_array_equal(numbers(found.predicted), np.array(names)[alone.predict(x[45:])])

@@ -21,7 +21,9 @@ use crate::n4a_owner_portable::{read_stored_training, StoredFit};
 use crate::pipeline_robustness::{prediction_rows, Callback};
 use crate::pipeline_workflow::dsl_repetitions::one_row_per_sample;
 use crate::pipeline_workflow::dsl_sources::{new_rows, with_unread};
-use crate::pipeline_workflow::{parent_of_plan, samples_of_plan, unnamed_of_plan, FittedPipeline};
+use crate::pipeline_workflow::{
+    parent_of_plan, samples_of_plan, unnamed_of_plan, FittedPipeline, PARENT,
+};
 use crate::run_folder::ModelPlace;
 
 /// Calibrate the model of a run on the rows of `dataset`, or apply `calibration` to them.
@@ -180,6 +182,11 @@ impl<'a> Model<'a> {
         }
     }
 
+    /// The dataset of the rows without names that trained the model.
+    pub(crate) fn parent(&self) -> Option<&Value> {
+        self.trained.as_ref()?.parent.as_ref()
+    }
+
     /// See [`Trained::known`]. `None` also when nobody names the samples of the training.
     pub(crate) fn known(&self, rows: &impl NamedRows, same: bool) -> Option<BTreeSet<String>> {
         self.trained.as_ref()?.known(rows, same)
@@ -202,7 +209,7 @@ impl ModelCalibration {
         unit_of_scans(&mut options, &record, &self.repetition);
         let rows = points.rows(&record, None, &mut options, &[])?.rows;
         options.training_ids = points.named_training(options.training_ids.as_ref());
-        let same = rows.row_identity.is_of(parent_of_plan(pipeline.plan()));
+        let same = rows.row_identity.is_of(pipeline.parent());
         if let Some(trained) = &pipeline.trained {
             trained.tell(&mut options, &rows, Some(&record), same);
         }
@@ -339,6 +346,8 @@ pub(crate) struct Trained {
     samples: BTreeMap<String, String>,
     /// The metadata columns of these samples: one can be the unit of a calibration.
     columns: BTreeMap<String, BTreeSet<String>>,
+    /// The dataset of the rows that nobody named, when the run says it.
+    parent: Option<Value>,
 }
 
 /// Whether a row has the name that IO gives to one without a name. The results of a run do not
@@ -400,6 +409,7 @@ impl Trained {
             unnamed: unnamed_of_plan(&package.effective_plan),
             samples,
             columns: BTreeMap::new(),
+            parent: parent_of_plan(&package.effective_plan).cloned(),
         })
     }
 
@@ -409,7 +419,10 @@ impl Trained {
         if samples.names.is_empty() {
             return None;
         }
-        let mut trained = Self::default();
+        let mut trained = Self {
+            parent: run.run.extra.get(PARENT).cloned(),
+            ..Self::default()
+        };
         for row in learned_rows(run) {
             let name = &samples.names[row];
             trained.names.insert(name.clone());

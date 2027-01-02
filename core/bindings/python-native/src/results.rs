@@ -6,11 +6,12 @@ use dag_ml_core::NumericMatrix;
 use nirs4all::ask::read_frame;
 use nirs4all::conformal_rows::PredictionCalibration;
 use nirs4all::given_results::of_frame;
+use nirs4all::native_workspace::{self, Pins};
 use nirs4all::open_model::{OpenModel, Retrained};
 use nirs4all::open_results::OpenResults;
 use nirs4all::runs::RunError;
 use pyo3::{buffer::PyBuffer, prelude::*, types::PyBytes};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::methods::{fill_matrices, parse_strict_value, serialize_json};
 
@@ -44,6 +45,19 @@ impl ResultsHandle {
     fn predictions(frame: &[u8]) -> PyResult<Self> {
         let store = of_frame(&read_frame(frame).map_err(refused)?).map_err(refused)?;
         Ok(Self(OpenResults::of_predictions(store)))
+    }
+
+    /// The predictions that a workspace keeps under `name`. `pins`, as JSON, is the state of the
+    /// workspace that the reader saw.
+    #[staticmethod]
+    fn saved_predictions(path: PathBuf, pins: &str, name: &str) -> PyResult<Self> {
+        let pins: Pins = serde_json::from_str(pins).map_err(refused)?;
+        let found = native_workspace::load_predictions(&path, &pins, name).map_err(refused)?;
+        let store = found
+            .stores
+            .first()
+            .ok_or_else(|| refused("no predictions"))?;
+        Ok(Self(OpenResults::of_predictions((**store).clone())))
     }
 
     #[staticmethod]
@@ -94,8 +108,7 @@ impl ResultsHandle {
         self.0.with_measured(&measured).map(Self).map_err(refused)
     }
 
-    /// These predictions with the intervals of a calibration: its answer as JSON, or the path of
-    /// the `.n4a` that holds it as a JSON text.
+    /// These predictions with the intervals of a calibration, as JSON.
     fn calibrated(&self, calibration: &str) -> PyResult<Self> {
         let calibration = parse_strict_value(calibration, "calibration")?;
         let calibration = PredictionCalibration::open(calibration).map_err(refused)?;
@@ -156,7 +169,8 @@ impl ModelHandle {
     }
 
     /// Calibrate the intervals of this model. With `destination`, its `.n4a` file holds them.
-    #[pyo3(signature = (request, library, run_id, destination = None, hosts = Vec::new()))]
+    #[pyo3(signature = (request, library, run_id, destination = None, hosts = Vec::new(), matrices = Vec::new()))]
+    #[allow(clippy::too_many_arguments)]
     fn calibrate(
         &self,
         py: Python<'_>,
@@ -165,15 +179,17 @@ impl ModelHandle {
         run_id: &str,
         destination: Option<PathBuf>,
         hosts: Vec<Bound<'_, PyAny>>,
+        matrices: Vec<PyBuffer<f64>>,
     ) -> PyResult<String> {
-        let request = parse_strict_value(request, "calibration request")?;
+        let mut request = parse_strict_value(request, "calibration request")?;
+        fill_matrices(py, &mut request, &matrices)?;
         let destination = destination.as_deref();
         let ask = || self.0.calibrate(request, destination, &library, run_id);
         serialize_json(&crate::host::attempt(py, hosts, ask)?.map_err(refused)?)
     }
 
     /// How the predictions of this model change with its spectra, as JSON.
-    #[pyo3(signature = (request, library, run_id, hosts = Vec::new()))]
+    #[pyo3(signature = (request, library, run_id, hosts = Vec::new(), matrices = Vec::new()))]
     fn robustness(
         &self,
         py: Python<'_>,
@@ -181,8 +197,10 @@ impl ModelHandle {
         library: PathBuf,
         run_id: &str,
         hosts: Vec<Bound<'_, PyAny>>,
+        matrices: Vec<PyBuffer<f64>>,
     ) -> PyResult<String> {
-        let request = parse_strict_value(request, "robustness request")?;
+        let mut request = parse_strict_value(request, "robustness request")?;
+        fill_matrices(py, &mut request, &matrices)?;
         let ask = || self.0.robustness(request, &library, run_id);
         serialize_json(&crate::host::attempt(py, hosts, ask)?.map_err(refused)?)
     }
@@ -203,7 +221,8 @@ impl ModelHandle {
         })
     }
 
-    #[pyo3(signature = (request, library, run_id, hosts = Vec::new()))]
+    /// Explain the predictions of the rows of `request`, given as for `predict`.
+    #[pyo3(signature = (request, library, run_id, hosts = Vec::new(), matrices = Vec::new()))]
     fn explain(
         &self,
         py: Python<'_>,
@@ -211,10 +230,21 @@ impl ModelHandle {
         library: PathBuf,
         run_id: &str,
         hosts: Vec<Bound<'_, PyAny>>,
+        matrices: Vec<PyBuffer<f64>>,
     ) -> PyResult<String> {
-        self.rows_through(py, request, hosts, Vec::new(), |request, _| {
+        self.rows_through(py, request, hosts, matrices, |mut request, x| {
+            if let Some(x) = x {
+                request["x"] = x.values.chunks(x.cols.max(1)).collect();
+            }
             self.0.explain(request, &library, run_id)
         })
+    }
+
+    /// The columns of sources that the training rows had. `request` has the sources `given`,
+    /// without their values.
+    fn training_columns(&self, request: &str) -> PyResult<String> {
+        let request = parse_strict_value(request, "sources of a dataset")?;
+        serialize_json(&self.0.training_columns(request).map_err(refused)?)
     }
 
     /// Whether the run of this model trained on `dataset`, a record as JSON.
@@ -268,9 +298,15 @@ impl ModelHandle {
         Ok(state.map(|state| PyBytes::new(py, &state)))
     }
 
-    /// The fitted model without the other steps, as its host stored it.
-    fn fitted_model<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
-        let state = self.0.fitted_model().map_err(refused)?;
+    /// The fitted model without the other steps, as its host stored it. `fold` names the model of
+    /// one fold.
+    #[pyo3(signature = (fold = None))]
+    fn fitted_model<'py>(
+        &self,
+        py: Python<'py>,
+        fold: Option<&str>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let state = self.0.fitted_model(fold).map_err(refused)?;
         Ok(PyBytes::new(py, &state))
     }
 }
@@ -291,13 +327,14 @@ impl ModelHandle {
     }
 }
 
-/// A request, with the one of `matrices` that is its `x`.
+/// A request with the `matrices` of its dataset, and the one that is its `x`.
 fn given_rows(
     py: Python<'_>,
     request: &str,
     matrices: &[PyBuffer<f64>],
 ) -> PyResult<(Value, Option<NumericMatrix>)> {
-    let request = parse_strict_value(request, "rows for a model")?;
+    let mut request = parse_strict_value(request, "rows for a model")?;
+    fill_matrices(py, &mut request, matrices)?;
     let x = match request["x"]["matrix"].as_u64() {
         Some(number) => {
             let matrix = matrices.get(number as usize);
@@ -321,6 +358,9 @@ fn given_rows(
 /// does not have, one for each language. `progress` receives each finished task, and `trials` the
 /// finished trials of a search after each new one. `matrices` are the sources whose `values` are
 /// `{"matrix": number}`, as rows of float64.
+///
+/// The second answer is a JSON text with what is of this call only: the descriptions of its chart
+/// steps by run, and its warnings. The results do not keep them.
 #[pyfunction]
 #[pyo3(signature = (request, source_id, library, run_id, hosts = Vec::new(), progress = None, matrices = Vec::new(), trials = None))]
 #[allow(clippy::too_many_arguments)]
@@ -334,19 +374,50 @@ pub(crate) fn run_pipeline(
     progress: Option<Py<PyAny>>,
     matrices: Vec<PyBuffer<f64>>,
     trials: Option<Py<PyAny>>,
-) -> PyResult<ResultsHandle> {
+) -> PyResult<(ResultsHandle, String)> {
     let mut record = parse_strict_value(request, "pipeline request")?;
     fill_matrices(py, &mut record, &matrices)?;
     let run = || nirs4all::pipeline_workflow::run(&record, source_id, Path::new(library), run_id);
-    let (output, states) = crate::host::run_watched(py, hosts, progress, trials, || {
+    let (mut output, states) = crate::host::run_watched(py, hosts, progress, trials, || {
         let (output, states) = nirs4all::run_states::beside(Vec::new(), run);
         Ok((output?, states))
     })?;
-    Ok(ResultsHandle(OpenResults::of_run(output, states)))
+    let warnings = match output.record["runs"].is_array() {
+        true => output.record["warnings"].clone(),
+        false => json!([]),
+    };
+    let runs = match output.record.get_mut("runs").and_then(Value::as_array_mut) {
+        Some(runs) => runs.iter_mut().collect::<Vec<_>>(),
+        None => vec![&mut output.record],
+    };
+    let charts = runs.into_iter().enumerate().filter_map(|(at, run)| {
+        let charts = run.get_mut("charts")?.take();
+        let id = output.stores.get(at).map(|store| json!(store.run.id));
+        Some(json!({"run": id.unwrap_or_else(|| run["run_id"].clone()), "charts": charts}))
+    });
+    let call = json!({"charts": charts.collect::<Vec<_>>(), "warnings": warnings});
+    let results = ResultsHandle(OpenResults::of_run(output, states));
+    Ok((results, serialize_json(&call)?))
+}
+
+/// The library of Methods for the questions of this process.
+#[pyfunction]
+fn use_library(path: PathBuf) -> PyResult<()> {
+    let made = nirs4all::methods::configure_methods_runtime_for_source(&path);
+    made.map(|_| ()).map_err(refused)
+}
+
+/// The calibration of a `.n4a` file, as JSON.
+#[pyfunction]
+fn read_calibration(path: PathBuf) -> PyResult<String> {
+    let calibration = PredictionCalibration::open(json!(path)).map_err(refused)?;
+    serialize_json(&calibration)
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<ResultsHandle>()?;
     module.add_class::<ModelHandle>()?;
+    module.add_function(wrap_pyfunction!(use_library, module)?)?;
+    module.add_function(wrap_pyfunction!(read_calibration, module)?)?;
     module.add_function(wrap_pyfunction!(run_pipeline, module)?)
 }

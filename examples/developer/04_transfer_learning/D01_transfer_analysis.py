@@ -70,8 +70,8 @@ print("-" * 60)
 candidates = [roles.SNV(), roles.MSC(), StandardScaler(), roles.FirstDerivative()]
 raw = run()
 chosen = run({"auto_transfer_preproc": {"preprocessing_spec": candidates, "n_components": 4}})
-print(f"\n  Without preprocessing: RMSE {raw.best_rmse:.3f}")
-print(f"  With the chosen steps: RMSE {chosen.best_rmse:.3f}")
+print(f"\n  Without preprocessing: RMSE {raw.best.score('test.rmse'):.3f}")
+print(f"  With the chosen steps: RMSE {chosen.best.score('test.rmse'):.3f}")
 
 # =============================================================================
 # Section 3: Let the folds compare the best chains
@@ -85,7 +85,7 @@ chains with the targets of the training rows. `depth: 2` also tries two steps in
 """)
 
 several = run({"auto_transfer_preproc": {"preprocessing_spec": candidates, "n_components": 4, "depth": 2, "top_k": 3}})
-print(f"  Best of three chains: RMSE {several.best_rmse:.3f}")
+print(f"  Best of three chains: RMSE {several.best.score('test.rmse'):.3f}")
 
 print("""
 Keep in mind:

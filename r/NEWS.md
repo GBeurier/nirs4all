@@ -1,5 +1,13 @@
 # nirs4all (development version)
 
+- The results are objects, the same in every language. `result$best` and `result$models` give models, which filter, sort and compare. A model has `$score("cv.rmse")`, `$scores()`, `$folds()`, `$predictions("test")`, `$chart()`, `$predict()` and `$export()`. Predictions have `$predicted`, `$measured`, `$residuals`, `$intervals`, `$filter()` and `$score()`. See `?nirs4all_results`, `?nirs4all_models` and `?nirs4all_predictions`.
+- They replace `nirs4all_results(result, what)`, `nirs4all_model()`, `nirs4all_diagnostics()`, `nirs4all_scoring_targets()` and the fields `y_pred`, `outcome` and `run` of a result. Measured values that the recipe cuts into classes are cut by `predictions$with_measured()`.
+- `nirs4all_predictions()` takes the predictions of another program, and `result$add()` puts them beside the models of a run.
+- A metric can be an R function of the measured and the predicted values, in `selection`, `refit`, `tuning` and `$score()`.
+- `result$save()` writes a folder, a `.zip` or an `.html` page, and `nirs4all_open_results()` opens the first two. They replace `nirs4all_save_experiment()` and `nirs4all_open_experiment()`.
+- `result$export(contents = )` chooses what the `.n4a` holds. By default it has the model and its scores, without the samples of the laboratory.
+- `keep_models = "all"` keeps the models of the folds, `predictor` chooses the one that predicts, and `$export_model()` writes the fitted R model alone.
+- `nirs4all_open_workspace()` gives an object with `$results()`, `$add()`, `$save_recipe()`, `$projects()`, `$export()` and the others. `nirs4all_create_workspace()` and `nirs4all_import_workspace()` make one.
 - A recipe uses a trained model or transformation without training it: `list(model = "forest.rds")`, `list(preprocessing = "network.onnx")`, or `nirs4all_trained(object)` for an R object. The exported `.n4a` holds it.
 - `nirs4all_predict()` accepts an `.onnx` file, an `.rds` file and `nirs4all_trained()`.
 - A recipe without a model runs on spectra alone. Each step learns from the training rows and the answer has the rows after each step. Only a model, or a method that reads the targets, needs them.

@@ -40,8 +40,8 @@ def evaluate(name, estimator, dataset, preprocessing=()):
         save_artifacts=False,
         verbose=0,
     ) as result:
-        print(f"{name:<22} {result.cv_best_score:.5f}")
-        return result.cv_best_score
+        print(f"{name:<22} {result.best.score('cv.rmse'):.5f}")
+        return result.best.score("cv.rmse")
 
 
 print("Regression validation RMSE")

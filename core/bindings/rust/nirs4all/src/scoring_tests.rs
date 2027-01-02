@@ -247,6 +247,7 @@ fn arrays_and_robustness_match_sklearn() {
             let rows = dag_ml_core::ScoredRows {
                 truth: &codes(truth),
                 predicted: &codes(predicted),
+                classes: None,
                 class_labels: Some(&labels),
                 mask: None,
                 width: 1,

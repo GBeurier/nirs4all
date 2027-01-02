@@ -31,16 +31,48 @@ pub(crate) const CALL: &str = "call.json";
 pub(crate) const RUN: &str = "run.json";
 
 #[derive(Debug, Default, Deserialize, Serialize)]
-struct Call {
+pub(crate) struct Call {
     /// The folders of the runs, in the order of the call.
-    runs: Vec<String>,
+    pub runs: Vec<String>,
     /// The recipes that failed.
     #[serde(default)]
-    failed: Vec<Value>,
+    pub failed: Vec<Value>,
     #[serde(default)]
-    warnings: Vec<String>,
+    pub warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    selection: Option<CallSelection>,
+    pub selection: Option<CallSelection>,
+}
+
+impl Call {
+    /// What a call of `run` says of its runs, without their folders.
+    pub fn of(output: &RunOutput) -> Self {
+        let answer = &output.record;
+        let mut call = Self {
+            selection: output.results().call,
+            ..Self::default()
+        };
+        if let Some(failed) = answer["failed"].as_array() {
+            call.failed.clone_from(failed);
+            let warnings = answer["warnings"].as_array().into_iter().flatten();
+            let warnings = warnings.filter_map(|text| Some(text.as_str()?.to_owned()));
+            call.warnings = warnings.collect();
+        }
+        call
+    }
+
+    /// The failures and the warnings of another call too.
+    pub fn add(&mut self, other: Self) {
+        for failed in other.failed {
+            if !self.failed.contains(&failed) {
+                self.failed.push(failed);
+            }
+        }
+        for warning in other.warnings {
+            if !self.warnings.contains(&warning) {
+                self.warnings.push(warning);
+            }
+        }
+    }
 }
 
 /// The name of the file of a model in the folder of its run.
@@ -109,16 +141,7 @@ pub fn files_of(output: &RunOutput) -> Result<Files, String> {
     if let [only] = output.stores.as_slice() {
         return files(records(answer)[0], only);
     }
-    let mut call = Call {
-        selection: output.results().call,
-        ..Call::default()
-    };
-    if let Some(failed) = answer["failed"].as_array() {
-        call.failed.clone_from(failed);
-        let warnings = answer["warnings"].as_array().into_iter().flatten();
-        let warnings = warnings.filter_map(|text| Some(text.as_str()?.to_owned()));
-        call.warnings = warnings.collect();
-    }
+    let mut call = Call::of(output);
     let mut all = Vec::new();
     for (record, store) in records(answer).into_iter().zip(&output.stores) {
         let name = run_name(&store.run.id);
@@ -134,16 +157,16 @@ pub fn files_of(output: &RunOutput) -> Result<Files, String> {
 /// The files of runs that were put together: each run with its model files, by the id of the model.
 pub(crate) fn files_of_runs(
     runs: Vec<(Arc<RunStore>, Files)>,
-    selection: Option<CallSelection>,
+    mut call: Call,
 ) -> Result<Files, String> {
     let single = runs.len() == 1;
-    let mut call = Call {
-        selection,
-        ..Call::default()
-    };
     let mut all = Vec::new();
     for (store, models) in runs {
-        let name = run_name(&store.run.id);
+        // Predictions of one name on the same samples have one id.
+        let id = run_name(&store.run.id);
+        let names = std::iter::once(id.clone()).chain((2..).map(|at| format!("{id}-{at}")));
+        let mut names = names.skip_while(|name| call.runs.contains(name));
+        let name = names.next().expect("a number that no folder has");
         let folder = match single {
             true => String::new(),
             false => format!("{name}/"),
@@ -153,12 +176,6 @@ pub(crate) fn files_of_runs(
             .map(|(id, bytes)| (model_file(&id), bytes));
         let own = store.files(&Parts::all())?.into_iter().chain(models);
         all.extend(own.map(|(file, bytes)| (format!("{folder}{file}"), bytes)));
-        if call.runs.contains(&name) {
-            return Err(format!(
-                "two of these runs have the id `{}`: save them apart",
-                store.run.id
-            ));
-        }
         call.runs.push(name);
     }
     if !single {
@@ -260,13 +277,12 @@ impl Folder {
         Ok(Arc::new(store?))
     }
 
-    /// The results: those of one run or of one call. Their predictions are read when a question
-    /// needs them.
-    pub fn results(&self) -> Result<Results, String> {
+    /// What the call of these runs says, with the folder of each run: empty for a single run.
+    pub(crate) fn call(&self) -> Result<Call, String> {
         if self.has(RUN) {
-            return Ok(Results {
-                stores: vec![self.store("")?],
-                call: None,
+            return Ok(Call {
+                runs: vec![String::new()],
+                ..Call::default()
             });
         }
         if !self.has(CALL) {
@@ -278,10 +294,19 @@ impl Folder {
                 Self::Files(_) => format!("these files are not results: they have no {RUN}"),
             });
         }
-        let call: Call = serde_json::from_slice(&self.read(CALL)?)
+        let mut call: Call = serde_json::from_slice(&self.read(CALL)?)
             .map_err(|error| format!("{CALL}: {error}"))?;
-        let runs = call.runs.iter();
-        let stores = runs.map(|name| self.store(&format!("{}/", run_name(name))));
+        for name in &mut call.runs {
+            *name = format!("{}/", run_name(name));
+        }
+        Ok(call)
+    }
+
+    /// The results: those of one run or of one call. Their predictions are read when a question
+    /// needs them.
+    pub fn results(&self) -> Result<Results, String> {
+        let call = self.call()?;
+        let stores = call.runs.iter().map(|folder| self.store(folder));
         Ok(Results {
             stores: stores.collect::<Result<_, _>>()?,
             call: call.selection,
@@ -297,13 +322,9 @@ impl Folder {
             Some(id) => id.to_owned(),
             None => effective(&results)?,
         };
-        for store in &results.stores {
+        for (store, folder) in results.stores.iter().zip(self.call()?.runs) {
             let Some(model) = store.models.iter().find(|model| model.id == id) else {
                 continue;
-            };
-            let folder = match self.has(RUN) {
-                true => String::new(),
-                false => format!("{}/", run_name(&store.run.id)),
             };
             let file = |id: &str| {
                 Some(format!("{folder}{}", model_file(id))).filter(|name| self.has(name))

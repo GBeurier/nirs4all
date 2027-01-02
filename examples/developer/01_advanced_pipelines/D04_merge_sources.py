@@ -76,7 +76,7 @@ def train(name, *steps):
         save_charts=args.plots or args.show,
         plots_visible=args.show,
     )
-    print(f"{name}: RMSECV {result.cv_best_score:.4f}, test RMSE {result.best_rmse:.4f}")
+    print(f"{name}: RMSECV {result.best.score('cv.rmse'):.4f}, test RMSE {result.best.score('test.rmse'):.4f}")
     return result
 
 
@@ -147,8 +147,8 @@ result = train("compared_models", by_source, join, {"branch": {
     "pls": [PLSRegression(n_components=5)],
     "pls_more": [PLSRegression(n_components=10)],
 }})
-for row in result.top(2):
-    print(f"  {row['branch_name']}: RMSECV {row['scores']['val']['rmse']:.4f}")
+for model in result.models.top(2):
+    print(f"  {model.branch}: RMSECV {model.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Summary

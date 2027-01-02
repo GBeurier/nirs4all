@@ -292,15 +292,13 @@ Use the names of the base models in `source_models`. To validate every row, use 
 1. **Check result properties**:
    ```python
    result = nirs4all.run(pipeline, "path/to/data/", name="Stacking")
-   print(f"Best RMSE: {result.best_rmse:.4f}")
-   print(f"Best R²: {result.best_r2:.4f}")
+   print(result.best.score("cv.rmse"), result.best.score("test.rmse"))
    ```
 
-2. **Inspect top models**:
+2. **Look at the base models**:
    ```python
-   # After run
-   for entry in result.top(5):
-       print(f"{entry['model_name']}, fold {entry['fold_id']}: {entry['val_score']:.4f}")
+   for base in result.best.inputs:
+       print(base.name, base.score("cv.rmse"))
    ```
 
 3. **Export best model**:

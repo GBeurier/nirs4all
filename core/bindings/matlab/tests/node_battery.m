@@ -4,8 +4,8 @@ function results = node_battery(declarations, directory, selection)
 %   fixtures/ and hosts/octave.json below DECLARATIONS (default: NIRS4ALL_NODE_BATTERY,
 %   then conformance/batteries of this checkout). Each case is fitted by the
 %   +n4m binding with every declared default, then by nirs4all.run with
-%   the case parameters only. The model is saved as the record of a run, and n4a-produce
-%   trains it into a .n4a file; a new process predicts the held-out rows from both files.
+%   the case parameters only. nirs4all.export saves this model, and n4a-produce trains another
+%   .n4a file; a new process predicts the held-out rows from both files.
 %   Out-of-fold values are joined by sample ID. Every comparison is exact unless
 %   hosts/octave.json gives a tolerance and its cause.
 %
@@ -80,10 +80,10 @@ end
 if result.difference > 0, result.stage = 'pipeline'; result.message = 'out-of-fold values differ'; end
 xTest = data.x(data.test, :); idsTest = data.ids(data.test); %#ok<NASGU>
 fitted = []; %#ok<NASGU>
-if isempty(model.blocks)
-    nirs4all.export(model, [prefix '.json']);
+if isempty(model.transformed)
+    nirs4all.export(model, [prefix '.model.n4a']);
 else   % unscored operation: its refit block carries the fitted state
-    blocks = nirs4all.internal.parts(nirs4all.internal.member(nirs4all.native_json(model), 'blocks'));
+    blocks = nirs4all.internal.parts(nirs4all.internal.member(nirs4all.native_json(model.rows), 'blocks'));
     fitted = nirs4all.internal.member(blocks{end}, 'fitted'); %#ok<NASGU>
 end
 save('-v7', [prefix '.mat'], 'xTest', 'idsTest', 'fitted');
@@ -360,23 +360,21 @@ text = nirs4all.internal.toJSON(struct('schema', 'nirs4all.dataset.v1', 'schema_
 end
 
 function out = outOfFold(model)
-if ~isempty(model.blocks)
-    blocks = asCells(model.blocks); out.ids = {}; out.values = [];
+if ~isempty(model.transformed)
+    blocks = asCells(model.transformed); out.ids = {}; out.values = [];
     for i = 1:numel(blocks) - 1
         out.ids = [out.ids; blocks{i}.sample_ids(:)]; out.values = [out.values; blocks{i}.values];
     end
     return;
 end
-averages = asCells(model.outcome.oof_averages);
-for i = 1:numel(averages)
-    p = averages{i}.predictions;
-    if strcmp(p.partition, 'validation') && strcmp(p.fold_id, 'avg'), out.ids = p.unit_ids(:); out.values = p.values; end
+found = model.best.predictions('partition', {'cv', 'validation'}, 'predictor', 'average'); out.ids = found.sample_ids(:); out.values = numbered(found.predicted);
+rows = model.fold_samples; folds = unique(rows.fold, 'stable').'; of_role = @(fold, role) sort(rows.sample_ids(strcmp(rows.fold, fold) & strcmp(rows.role, role)));
+out.folds = cellfun(@(fold) {of_role(fold, 'learned'), of_role(fold, 'predicted')}, folds, 'UniformOutput', false);
 end
-if isstruct(out.ids), out.ids = {out.ids.id}.'; end
-folds = asCells(model.outcome.effective_plan.fold_set.folds); out.folds = cell(1, numel(folds));
-for i = 1:numel(folds)
-    out.folds{i} = {sort(folds{i}.train_sample_ids(:)), sort(folds{i}.validation_sample_ids(:))};
-end
+
+function values = numbered(values)
+% A model of classes gives their names, and the battery their numbers.
+if iscell(values), values = str2double(values); end
 end
 
 function values = joined(got, ids)
@@ -428,7 +426,7 @@ assert(gap(values, leak.oof) > 1e-6, 'a fit on held-out rows must be visible');
 assert(gap(values([2:end 1], :), good.oof) > 1e-6, 'shuffled identities must be visible');
 other = directCase(node, item, data, downstream, struct('n_components', 1));
 assert(gap(values, other.oof) > 1e-6, 'another parameter must be visible');
-replayed = nirs4all.predict(model, data.x(data.test, :)); replayed = replayed.y_pred;
+replayed = nirs4all.predict(model, data.x(data.test, :)); replayed = replayed.predicted;
 assert(gap(replayed, good.test) == 0 && gap(replayed, other.test) > 1e-6, 'another fitted state must be visible');
 fprintf('Negative controls: leak, shuffled rows, parameter and fitted state are all detected.\n');
 end

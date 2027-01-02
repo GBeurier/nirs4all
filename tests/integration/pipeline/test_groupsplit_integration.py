@@ -20,6 +20,7 @@ from sklearn.pipeline import make_pipeline
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from tests._core_reads import lines
 from tests.fixtures.data_generators import TestDataManager as DataManager
 
 
@@ -41,32 +42,32 @@ def _check_grouped_run(pipeline, folder, workspace, *, charts=0):
         pipeline, folder, workspace_path=workspace, save_artifacts=bool(charts),
         save_charts=bool(charts), verbose=0, plots_visible=False,
     ) as result:
-        assert {row["model_name"] for row in result.predictions.to_dicts(load_arrays=False)} == {name for name, _ in models}
+        assert {row["name"] for row in lines(result)} == {name for name, _ in models}
         for name, model in models:
-            matched = result.predictions.filter_predictions(model_name=name)
+            matched = lines(result, name=name)
             assert {
-                str(row["fold_id"]) for row in matched
-                if row["partition"] == "val" and str(row["fold_id"]).removeprefix("fold").isdigit()
+                str(row["fold"]) for row in matched
+                if row["partition"] == "cv" and str(row["fold"]).removeprefix("fold").isdigit()
             } == {f"fold{fold}" for fold in range(len(folds))}
             validation_ids = []
             for fold_id, (fit_ids, val_ids) in enumerate(folds):
-                train_row, = [r for r in matched if r["partition"] == "train" and r["fold_id"] == f"fold{fold_id}"]
-                val_row, = [r for r in matched if r["partition"] == "val" and r["fold_id"] == f"fold{fold_id}"]
-                np.testing.assert_array_equal(train_row["sample_indices"], fit_ids)
-                np.testing.assert_array_equal(val_row["sample_indices"], val_ids)
+                train_row, = [r for r in matched if r["partition"] == "train" and r["fold"] == f"fold{fold_id}"]
+                val_row, = [r for r in matched if r["partition"] == "cv" and r["fold"] == f"fold{fold_id}"]
+                np.testing.assert_array_equal(train_row["positions"], fit_ids)
+                np.testing.assert_array_equal(val_row["positions"], val_ids)
                 assert set(groups[fit_ids]).isdisjoint(groups[val_ids])
                 validation_ids.extend(val_ids)
                 oracle = make_pipeline(*(clone(op) for op in [*operators, model]))
                 oracle.fit(x[fit_ids], y[fit_ids])
                 points = oracle.predict(x[val_ids]).ravel()
-                np.testing.assert_array_equal(np.asarray(val_row["y_true"]).ravel(), y[val_ids])
+                np.testing.assert_array_equal(np.asarray(val_row["measured"]).ravel(), y[val_ids])
                 if isinstance(model, RandomForestClassifier):
-                    np.testing.assert_array_equal(np.asarray(val_row["y_pred"]).ravel(), points)
-                    np.testing.assert_allclose(val_row["y_proba"], oracle.predict_proba(x[val_ids]), atol=1e-12, rtol=0)
-                    assert val_row["val_score"] == pytest.approx(balanced_accuracy_score(y[val_ids], points))
+                    np.testing.assert_array_equal(np.asarray(val_row["predicted"]).ravel(), points)
+                    np.testing.assert_allclose(val_row["probabilities"], oracle.predict_proba(x[val_ids]), atol=1e-12, rtol=0)
+                    assert val_row["score"] == pytest.approx(balanced_accuracy_score(y[val_ids], points))
                 else:
-                    np.testing.assert_allclose(np.asarray(val_row["y_pred"]).ravel(), points, atol=1e-6, rtol=1e-6)
-                    assert val_row["val_score"] == pytest.approx(np.sqrt(np.mean(np.square(points - y[val_ids]))), abs=1e-6)
+                    np.testing.assert_allclose(np.asarray(val_row["predicted"]).ravel(), points, atol=1e-6, rtol=1e-6)
+                    assert val_row["score"] == pytest.approx(np.sqrt(np.mean(np.square(points - y[val_ids]))), abs=1e-6)
             assert sorted(validation_ids) == list(range(len(x)))
         if charts:
             assert len({path.stem for path in (Path(workspace) / "charts").rglob("*.*") if path.is_file()}) == charts
@@ -193,11 +194,11 @@ class TestGroupSplitIntegration:
         monkeypatch.setattr(RandomForestClassifier, "fit", capture_fit)
         expected_fit_rows = [sorted(map(tuple, features))]  # Full refit.
         with nirs4all.run(pipeline, dataset_folder, save_artifacts=False, verbose=0) as result:
-            rows = result.predictions.filter_predictions()
+            rows = lines(result)
             validated = []
             for fold in ("fold0", "fold1"):
-                train, = [r["sample_indices"] for r in rows if str(r["fold_id"]) == fold and r["partition"] == "train"]
-                valid, = [r["sample_indices"] for r in rows if str(r["fold_id"]) == fold and r["partition"] == "val"]
+                train, = [r["positions"] for r in rows if str(r["fold"]) == fold and r["partition"] == "train"]
+                valid, = [r["positions"] for r in rows if str(r["fold"]) == fold and r["partition"] == "cv"]
                 assert len(train) and len(valid)
                 assert sorted([*train, *valid]) == list(range(len(groups)))
                 assert set(groups[train]).isdisjoint(groups[valid])

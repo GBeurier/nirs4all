@@ -116,7 +116,7 @@ for (number in seq_along(libraries)) local({
   test_that(paste(operator, if (classes) "with classes" else "with numbers", "runs in the folds, and its file predicts"), {
     skip_without_core()
     for (package in packages) skip_if_not_installed(package)
-    # A run orders the classes by their names, and its rows have their positions from zero.
+    # A run orders the classes by their names.
     if (classes) y <- factor(as.character(y))
     run <- example_run(do.call(nirs4all_operator, c(list(operator), case$params)), y, random_state = 7L)
     expected <- suppressWarnings(case$direct(example$X, y, example$new, NULL))
@@ -125,17 +125,19 @@ for (number in seq_along(libraries)) local({
     nirs4all_export(run, file)
     found <- suppressWarnings(nirs4all_predict(file, example$new))
     held <- seq_len(36L) %% 3L == 0L
-    fold <- Filter(function(row) row$fold_id == "fold1", nirs4all_results(run, "query", filters = list(partition = "val")))[[1L]]
+    fold <- run$best$predictions("cv", "fold1")
+    expect_setequal(fold$sample_ids, example$ids[held])
+    fold <- fold$predicted[match(example$ids[held], fold$sample_ids)]
     alone <- suppressWarnings(case$direct(example$X[!held, ], y[!held], example$X[held, ], NULL))
     if (!classes) {
-      expect_equal(as.numeric(found$y_pred), as.numeric(expected), tolerance = 1e-12)
-      expect_equal(as.numeric(fold$y_pred), as.numeric(alone), tolerance = 1e-12)
+      expect_equal(as.numeric(found$predicted), as.numeric(expected), tolerance = 1e-12)
+      expect_equal(as.numeric(fold), as.numeric(alone), tolerance = 1e-12)
     } else {
       winner <- function(values) if (is.character(values)) values else levels(y)[max.col(values, ties.method = "first")]
-      expect_identical(as.character(found$y_pred), winner(expected))
-      expect_identical(levels(y)[as.integer(fold$y_pred) + 1L], winner(alone))
+      expect_identical(as.character(found$predicted), winner(expected))
+      expect_identical(as.character(fold), winner(alone))
       if (!is.character(expected))
-        expect_equal(unname(found$y_proba[, levels(y)]), unname(expected), tolerance = 1e-12)
+        expect_equal(unname(found$probabilities[, levels(y)]), unname(expected), tolerance = 1e-12)
     }
   })
 })

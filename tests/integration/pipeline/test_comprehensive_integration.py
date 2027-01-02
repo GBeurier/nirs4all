@@ -21,6 +21,7 @@ from sklearn.svm import SVR
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from tests._core_reads import lines
 from tests.fixtures.data_generators import TestDataManager
 
 
@@ -58,24 +59,22 @@ class TestNirs4allIntegration:
         dataset_config = DatasetConfigs(dataset_folder)
 
         result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
-        predictions = result.predictions
 
         # Verify predictions were generated
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0
 
         # Test top functionality
-        top_models = predictions.top(
-            n=2, rank_metric="rmse", score_scope="refit", partition="test",
-        )
-        assert top_models
-        for row in top_models:
-            residuals = np.asarray(row["y_pred"]).ravel() - np.asarray(row["y_true"]).ravel()
-            assert row["test_score"] == pytest.approx(np.sqrt(np.mean(np.square(residuals))), abs=1e-8)
+        top_models = result.models.filter(refitted=True).top(2, by="test.rmse")
+        assert len(top_models)
+        for model in top_models:
+            test = model.predictions("test")
+            residuals = test.predicted - test.measured
+            assert model.score("test.rmse") == pytest.approx(np.sqrt(np.mean(np.square(residuals))), abs=1e-8)
         assert len(top_models) <= 2
 
         # Verify metrics are reasonable for regression
         for pred in top_models:
-            assert 0 < pred["scores"]["test"]["rmse"] < np.inf
+            assert 0 < pred.score("test.rmse") < np.inf
 
 
     def test_q2_style_multiple_models(self, test_data_manager):
@@ -97,14 +96,12 @@ class TestNirs4allIntegration:
         dataset_config = DatasetConfigs(dataset_folder)
 
         result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
-        predictions = result.predictions
 
         # Should have predictions from multiple models
-        assert predictions.num_predictions >= 4
+        assert len(result.models) >= 4
 
         # Test that different models produce different results
-        all_preds = predictions.filter_predictions()
-        model_names = {pred['model_name'] for pred in all_preds}
+        model_names = {model.name for model in result.models}
         assert len(model_names) >= 4
 
     def test_preprocessing_transformations(self, test_data_manager):
@@ -131,12 +128,11 @@ class TestNirs4allIntegration:
             dataset_config = DatasetConfigs(dataset_folder)
 
             result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
-            predictions = result.predictions
 
-            assert predictions.num_predictions > 0, f"No predictions for {transform.__class__.__name__}"
+            assert len(result.models) > 0, f"No predictions for {transform.__class__.__name__}"
 
             # Verify preprocessing was applied
-            assert len(result.report()[0]["steps"]) == 1
+            assert len(result.best.steps) == 1
 
     def test_q7_style_classification_from_regression(self, test_data_manager):
         """Test Q7-style classification by converting regression targets."""
@@ -155,13 +151,12 @@ class TestNirs4allIntegration:
         dataset_config = DatasetConfigs(dataset_folder)
 
         result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
-        predictions = result.predictions
 
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0
 
         # Verify classification metrics are used
         best_pred = result.best
-        assert 0 <= best_pred['val_score'] <= 1  # Validation score should be between 0 and 1
+        assert 0 <= best_pred.score() <= 1  # Validation score should be between 0 and 1
 
     def test_native_classification_data(self, test_data_manager):
         """Test classification pipeline with native classification data."""
@@ -178,15 +173,14 @@ class TestNirs4allIntegration:
         dataset_config = DatasetConfigs(dataset_folder)
 
         result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
-        predictions = result.predictions
 
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0
 
         # Verify classification metrics
         best_pred = result.best
-        assert 'val_score' in best_pred
-        assert 0 <= best_pred['val_score'] <= 1  # Validation score should be between 0 and 1
-        unique_pred_values = np.unique(best_pred['y_pred'])
+        assert np.isfinite(best_pred.score())
+        assert 0 <= best_pred.score() <= 1  # Validation score should be between 0 and 1
+        unique_pred_values = np.unique(best_pred.predictions("test").predicted)
         assert len(unique_pred_values) <= 10  # Should be a small number for classification
 
 
@@ -210,26 +204,25 @@ class TestNirs4allIntegration:
             dataset_config = DatasetConfigs(dataset_folder)
 
             result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
-            predictions = result.predictions
 
-            assert predictions.num_predictions > 0
+            assert len(result.models) > 0
             data = dataset_config.get_dataset_at(0)
             x = data.x({"partition": "train"})
             y = data.y({"partition": "train"}).ravel()
             training_ids = np.asarray(data.index_column("sample", {"partition": "train"}))
-            validation = predictions.filter_predictions(partition="val")
+            validation = lines(result, partition="cv")
             for fold, (fit_positions, val_positions) in enumerate(cv.split(x, y)):
-                row, = (entry for entry in validation if str(entry["fold_id"]) == f"fold{fold}")
-                positions = np.asarray(row["sample_indices"])
+                row, = (entry for entry in validation if str(entry["fold"]) == f"fold{fold}")
+                positions = np.asarray(row["positions"])
                 np.testing.assert_array_equal(np.sort(positions), np.sort(training_ids[val_positions]))
                 assert len(set(row["sample_ids"])) == len(val_positions)
                 oracle_positions = {key: i for i, key in enumerate(training_ids[val_positions])}
                 held = [oracle_positions[key] for key in positions]
                 scaler = MinMaxScaler().fit(x[fit_positions])
                 oracle = PLSRegression(n_components=3).fit(scaler.transform(x[fit_positions]), y[fit_positions])
-                np.testing.assert_array_equal(np.ravel(row["y_true"]), y[val_positions][held])
+                np.testing.assert_array_equal(np.ravel(row["measured"]), y[val_positions][held])
                 np.testing.assert_allclose(
-                    np.ravel(row["y_pred"]), np.ravel(oracle.predict(scaler.transform(x[val_positions])))[held],
+                    np.ravel(row["predicted"]), np.ravel(oracle.predict(scaler.transform(x[val_positions])))[held],
                     rtol=0, atol=1e-8,
                 )
 
@@ -252,14 +245,12 @@ class TestNirs4allIntegration:
         dataset_config = DatasetConfigs(dataset_folder)
 
         result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
-        predictions = result.predictions
 
         # Should have multiple predictions from different augmentations
-        assert predictions.num_predictions >= 2
+        assert len(result.models) >= 2
 
         # Verify different preprocessing combinations
-        all_preds = predictions.filter_predictions()
-        preprocessing_sets = {str(pred['preprocessings']) for pred in all_preds}
+        preprocessing_sets = {model.preprocessings for model in result.models}
         assert len(preprocessing_sets) > 1
 
     def test_predictions_analysis_functionality(self, test_data_manager):
@@ -277,14 +268,13 @@ class TestNirs4allIntegration:
         dataset_config = DatasetConfigs(dataset_folder)
 
         result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
-        predictions = result.predictions
 
         # Test Predictions functionality
-        assert predictions.num_predictions > 0
+        assert len(result.models) > 0
 
         # Test top
-        top_3 = predictions.top(n=3, rank_metric='rmse')
-        assert len(top_3) <= 6
+        top_3 = result.models.top(3, by="cv.rmse")
+        assert len(top_3) == 3
 
         # Test get_best
         best = result.best
@@ -315,13 +305,12 @@ class TestNirs4allIntegration:
             dataset_config = DatasetConfigs(dataset_folder)
 
             result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
-            predictions = result.predictions
 
-            assert predictions.num_predictions > 0, f"No predictions for {model.__class__.__name__}"
+            assert len(result.models) > 0, f"No predictions for {model.__class__.__name__}"
 
             # Verify model produces reasonable results
             best_pred = result.best
-            assert np.isfinite(best_pred['test_score']), f"Invalid RMSE for {model.__class__.__name__}"
+            assert np.isfinite(best_pred.score(partition="test")), f"Invalid RMSE for {model.__class__.__name__}"
 
     def test_data_shape_validation(self, test_data_manager):
         """Test that the synthetic data has expected properties."""

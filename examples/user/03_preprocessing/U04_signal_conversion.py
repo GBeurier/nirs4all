@@ -290,9 +290,9 @@ result_km = nirs4all.run(
 )
 
 print("\nComparison of signal representations:")
-rmse_r = result_r.best_rmse
-rmse_a = result_a.best_rmse
-rmse_km = result_km.best_rmse
+rmse_r = result_r.best.score("test.rmse")
+rmse_a = result_a.best.score("test.rmse")
+rmse_km = result_km.best.score("test.rmse")
 print(f"   Reflectance:   RMSE = {rmse_r:.4f}" if not np.isnan(rmse_r) else "   Reflectance:   RMSE = (see detailed metrics)")
 print(f"   Absorbance:    RMSE = {rmse_a:.4f}" if not np.isnan(rmse_a) else "   Absorbance:    RMSE = (see detailed metrics)")
 print(f"   Kubelka-Munk:  RMSE = {rmse_km:.4f}" if not np.isnan(rmse_km) else "   Kubelka-Munk:  RMSE = (see detailed metrics)")

@@ -6,7 +6,7 @@ This page is for people with scripts written for nirs4all 1.6. Two versions chan
   each of them.
 - 1.11 runs every recipe with Core. Read {doc}`python_1_11` after this page: it has the options of `run`, the results,
   the workspace, the charts and the command line. Its column "1.10" is also true for 1.6, unless this page says
-  something else.
+  something else. The results changed again after 1.11: read {doc}`from_1_11` last.
 
 The column "Same values" compares 1.6.1 with n4m 1.11 on the same simulated spectra. "Yes" means a relative difference below
 0.00001 %.
@@ -282,14 +282,14 @@ The class `TransferPreprocessingSelector` and its tables and figures are gone: s
 | `TransferMetricsComputer(n_components=3).compute(X_1, X_2)` | `procedure_outputs(roles.TransferMetrics(n_components=3), X_1, target=X_2)`, from `nirs4all.core.procedures`. Other values: the two matrices now share one PCA |
 | `compute_pca_projection` of `nirs4all.analysis` | `PCA(n_components=2).fit_transform(X)`, from `sklearn.decomposition` |
 | `get_base_preprocessings`, `apply_pipeline`, `generate_stacked_pipelines` and the other functions of `nirs4all.analysis`, and its projections, distances and descriptors for interactive pages | Removed |
-| `plot_pipeline_diagram(...)` | `nirs4all.chart("pipeline_diagram", result)`, or `nirs4all.chart("pipeline_diagram", pipeline=recipe, dataset=(X, y))` before a run |
+| `plot_pipeline_diagram(...)` | `result.best.chart("pipeline_diagram")`, or `nirs4all.chart("pipeline_diagram", pipeline=recipe, dataset=(X, y))` before a run |
 | `DagRunCancelled` | An error of your own in `progress`: it stops the run, and you catch the same error |
 | `EvaluationProgress`, `MultiLevelProgress` | `nirs4all.run(..., progress=function)`: Core calls the function after each fold |
 | `explain_preflight`, `generate_preflight` | Remove them: the functions check their arguments |
 | `SignalTypeDetector().detect(X)` | `detect_signal_type(X)` of `nirs4all.data` |
 | `RepetitionSpec`, `RepresentationPlan`, `MergeReport`, `build_relation_replay_manifest` | `repetitions` in the dataset: see {doc}`/user_guide/data/repetitions_by_source` |
 | `FileConfig`, `ColumnConfig`, `PartitionConfig`, `LoadingParams`, `parse_config`, `DiagnosticBuilder`, `ValidationResult` of `nirs4all.data` | The same options in a dictionary or a file. `nirs4all dataset-check` checks it |
-| `PredictionResult`, `PredictionResultsList`, `TaskType` of `nirs4all.data` | The rows of `result.top()` are dictionaries, and `dataset.task_type` has the task |
+| `PredictionResult`, `PredictionResultsList`, `TaskType` of `nirs4all.data` | The objects of `result.models`, see {doc}`from_1_11`. `dataset.task_type` has the task |
 | `normalize_header_unit`, `normalize_layout` | Removed |
 | `ArrayStore`, `ChainBuilder`, `replay_chain` | `nirs4all.open_workspace(path)`, and `nirs4all.predict("model.n4a", X)` |
 | `Predictor`, `Explainer`, `Retrainer` and the other classes of `nirs4all.pipeline` | `nirs4all.predict`, `explain` and `retrain` |

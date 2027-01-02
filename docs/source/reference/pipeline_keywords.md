@@ -59,7 +59,7 @@ from sklearn.ensemble import RandomForestRegressor
 ```
 
 Each fold makes its own search on its training rows, and the final model makes one on all training rows. The rows that
-measure a fold never choose its parameters. `result.searches` has the trials. {doc}`/user_guide/models/hyperparameter_tuning`
+measure a fold never choose its parameters. `result.searches` is the table of the trials. {doc}`/user_guide/models/hyperparameter_tuning`
 describes the spaces, the samplers and the pruners, and `run(tuning=...)`, which searches the parameters of several steps.
 
 (three-training-parameter-scopes)=
@@ -221,7 +221,7 @@ Branches receive disjoint subsets of samples.
 - Until a merge, the steps after a branch run on each of its lists.
 - Duplication branches are typically followed by `{"merge": "predictions"}` for stacking.
 - Separation branches are typically followed by `{"merge": "concat"}` to reassemble samples.
-- A `by_metadata` model branch without a merge keeps one line of scores per group in `result.predictions`. `result.cv_best_score` and `result.best_score` cover the held-out rows of all groups, as after `{"merge": "concat"}`.
+- A `by_metadata` model branch without a merge makes one model of the result. Its scores cover the held-out rows of all groups, as after `{"merge": "concat"}`. `result.best.inputs` has the model of each group, with its own scores.
 - A `by_metadata` model branch followed by `{"merge": "concat"}` can be exported as a `.n4a` bundle. Replaying it requires the same metadata column for every input row, for example `nirs4all.predict(bundle, {"X": X, "metadata": {"site": sites}})`; unseen partition values raise an error.
 - A named duplication branch can also end the pipeline without a merge. Each branch model is trained and scored independently; prediction rows retain their `branch_name`.
 - For a multi-source dataset, `by_source` model branches can end with `{"merge": "auto"}`. Core trains each source-local model on that source's features and reports its predictions separately. Source names in `steps` must match the dataset's source names: `source_0`, `source_1`, ... in the order of the sources. Your own names need a `MultimodalDataset`.

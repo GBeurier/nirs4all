@@ -69,12 +69,12 @@ result = nirs4all.run(
 # Section 3: Read the errors
 # =============================================================================
 print("\nThe error of the model (RMSE, in the unit of the target):")
-print(f"   in cross-validation: {result.cv_best_score:.2f}")
-print(f"   on the test rows:    {result.best_rmse:.2f}   R2: {result.best_r2:.2f}")
+print(f"   in cross-validation: {result.best.score('cv.rmse'):.2f}")
+print(f"   on the test rows:    {result.best.score('test.rmse'):.2f}   R2: {result.best.score('test.r2'):.2f}")
 
 best = result.best
-print(f"\nThe final model: {best['model_name']} after {best['preprocessings']}")
-print(f"   learned from the {result.cv_best['n_samples']} training rows of the dataset `{best['dataset']}`")
+print(f"\nThe final model: {best.name} after {best.preprocessings}")
+print(f"   learned from the {best.n_train} training rows of the dataset `{best.dataset}`")
 
 # =============================================================================
 # Section 4: Save the model and predict
@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory() as folder:
     new_spectra = np.loadtxt("sample_data/regression/Xval.csv.gz", delimiter=";")
     prediction = nirs4all.predict(model, new_spectra)
     print(f"\nPredictions of the saved model for {len(prediction)} spectra, the first three:")
-    print("  ", prediction.y_pred[:3].round(1))
+    print("  ", prediction.predicted[:3].round(1))
 
 print("""
 What we learned:

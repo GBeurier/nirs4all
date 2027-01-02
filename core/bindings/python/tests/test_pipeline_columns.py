@@ -1,8 +1,8 @@
 """What the Python host declares about the columns of its operators, compared with a real fit."""
 
-from nirs4all_core import _native_pipeline, _pipeline_columns, _sklearn_host
 import numpy as np
 import pytest
+from nirs4all_core import _native_pipeline, _pipeline_columns, _sklearn_host
 
 pytest.importorskip("sklearn")
 from sklearn.base import BaseEstimator, TransformerMixin
@@ -116,9 +116,9 @@ def test_a_run_has_the_columns_that_were_said(step, form, columns):
     assert row["gives"] == ({"form": form} if columns is None else {"form": form, "columns": columns})
     assert _pipeline_columns.pipeline_columns(WIDTH, recipe, host=host)["steps"][0]["reads"] == row["reads"]
 
-    shapes = _native_pipeline.run_pipeline(data, recipe, host=host)._record["results"]["manifest"]["run"]["shapes"]
-    (rows, given), = shapes.values()
-    assert rows == ROWS
+    model = _native_pipeline.run_pipeline(data, recipe, host=host).best
+    given = model.n_features
+    assert model.n_train == ROWS and given
     assert columns is None or (given == columns if form == "exact" else given <= columns)
 
 
@@ -128,8 +128,8 @@ def test_a_recipe_that_runs_is_not_refused():
     pls = {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 4}}
     recipe, host = [KFold(3), FastICA(n_components=2, whiten=False), {"model": pls}], _sklearn_host.SklearnHost()
     assert _pipeline_columns.pipeline_columns(WIDTH, recipe, host=host)["refusal"] is None
-    shapes = _native_pipeline.run_pipeline(_data(), recipe, host=host)._record["results"]["manifest"]["run"]["shapes"]
-    assert list(shapes.values()) == [[ROWS, WIDTH]]
+    model = _native_pipeline.run_pipeline(_data(), recipe, host=host).best
+    assert (model.n_train, model.n_features) == (ROWS, WIDTH)
 
 
 def test_a_width_is_a_whole_number_and_needs_no_table():
@@ -146,5 +146,5 @@ def test_too_many_components_are_refused_before_the_first_fit():
     recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"class": "n4m:preprocessing.scatter.snv"}, {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 50}}}]}
     refusal = _pipeline_columns.pipeline_columns({"nir": 20}, recipe)["refusal"]
     assert refusal.endswith("receives 20 columns, and n_components upper bound is 20; got 50")
-    with pytest.raises(RuntimeError, match="receives 8 columns, and n_components upper bound is 8; got 50"):
+    with pytest.raises(ValueError, match="receives 8 columns, and n_components upper bound is 8; got 50"):
         _native_pipeline.run_pipeline(_data(), recipe)

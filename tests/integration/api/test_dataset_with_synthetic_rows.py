@@ -10,6 +10,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -40,10 +41,10 @@ def _direct(fit: np.ndarray, query: np.ndarray, count: int, alpha: float = 1.0) 
 
 
 def _final(result, model: str | None = None) -> np.ndarray:
-    rows = [row for row in result.predictions.filter_predictions(partition="test", fold_id="final") if model is None or row["model_name"] == model]
+    rows = [row for row in lines(result, partition="test", fold="refit") if model is None or row["name"] == model]
     assert len(rows) == 1
-    np.testing.assert_array_equal(rows[0]["sample_indices"], np.arange(TRAIN, TOTAL))
-    return np.ravel(rows[0]["y_pred"])
+    np.testing.assert_array_equal(rows[0]["positions"], np.arange(TRAIN, TOTAL))
+    return np.ravel(rows[0]["predicted"])
 
 
 @pytest.mark.parametrize("processings", [["raw"], "raw"])
@@ -62,10 +63,10 @@ def test_synthetic_rows_stay_in_the_training_side_of_their_origin(tmp_path, coun
         oof = np.empty(TRAIN)
         for fold, (fit, validation) in enumerate(KFold(3).split(X[:TRAIN])):
             oof[validation] = _direct(fit, validation, count)
-            (row,) = result.predictions.filter_predictions(partition="val", fold_id=f"fold{fold}")
-            np.testing.assert_array_equal(row["sample_indices"], validation)
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), oof[validation], rtol=0, atol=2e-6)
-        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((oof - Y[:TRAIN]) ** 2)), abs=2e-6)
+            (row,) = lines(result, partition="cv", fold=f"fold{fold}")
+            np.testing.assert_array_equal(row["positions"], validation)
+            np.testing.assert_allclose(np.ravel(row["predicted"]), oof[validation], rtol=0, atol=2e-6)
+        assert result.best.score() == pytest.approx(np.sqrt(np.mean((oof - Y[:TRAIN]) ** 2)), abs=2e-6)
         np.testing.assert_allclose(_final(result), _direct(np.arange(TRAIN), np.arange(TRAIN, TOTAL), count), rtol=0, atol=2e-6)
 
 
@@ -92,12 +93,12 @@ def test_declared_validation_rows_beside_synthetic_rows_choose_the_model_and_nev
     with nirs4all.run(recipe, _dataset(validation=True), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         errors = {alpha: np.sqrt(np.mean((_direct(np.arange(24), held, 2, alpha) - Y[held]) ** 2)) for alpha in (0.01, 200.0)}
         chosen = min(errors, key=errors.get)
-        assert result.cv_best_score == pytest.approx(errors[chosen], abs=2e-6)
+        assert result.best.score() == pytest.approx(errors[chosen], abs=2e-6)
         expected = _direct(np.arange(24), tested, 2, chosen)
         np.testing.assert_allclose(_final(result), expected, rtol=0, atol=2e-6)
-        assert result.best_rmse == pytest.approx(np.sqrt(np.mean((expected - Y[TRAIN:]) ** 2)), abs=2e-6)
-        for row in result.predictions.filter_predictions():
-            assert (row["partition"] == "val") == (set(row["sample_indices"]) == set(held))
+        assert result.best.score("test.rmse") == pytest.approx(np.sqrt(np.mean((expected - Y[TRAIN:]) ** 2)), abs=2e-6)
+        for row in lines(result):
+            assert (row["partition"] == "cv") == (set(row["positions"]) == set(held))
     assert NotedRidge.learned and not any(learned & set(Y[held]) for learned in NotedRidge.learned)
 
 
@@ -108,9 +109,9 @@ def test_a_splitter_leaves_the_declared_validation_rows_out_with_a_warning(tmp_p
         nirs4all.run([KFold(3), StandardScaler(), {"model": Ridge()}], _dataset(validation=True), workspace_path=tmp_path, save_charts=False, verbose=0) as result,
     ):
         np.testing.assert_allclose(_final(result), _direct(np.arange(24), np.arange(TRAIN, TOTAL), 2), rtol=0, atol=2e-6)
-        for row in result.predictions.filter_predictions():
-            assert not set(range(24, TRAIN)) & set(row["sample_indices"])
-            np.testing.assert_allclose(np.ravel(row["y_true"]), Y[row["sample_indices"]])
+        for row in lines(result):
+            assert not set(range(24, TRAIN)) & set(row["positions"])
+            np.testing.assert_allclose(np.ravel(row["measured"]), Y[row["positions"]])
 
 
 def test_successive_models_share_folds_of_observed_rows(tmp_path) -> None:
@@ -118,8 +119,8 @@ def test_successive_models_share_folds_of_observed_rows(tmp_path) -> None:
     with nirs4all.run(recipe, _dataset(), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         for name, alpha in [("weak", 1.0), ("strong", 20.0)]:
             np.testing.assert_allclose(_final(result, name), _direct(np.arange(TRAIN), np.arange(TRAIN, TOTAL), 2, alpha), rtol=0, atol=2e-6)
-        for row in result.predictions.filter_predictions(partition="val"):
-            assert max(row["sample_indices"]) < TOTAL
+        for row in lines(result, partition="cv"):
+            assert max(row["positions"]) < TOTAL
 
 
 def test_a_copy_of_a_row_that_does_not_train_is_refused_before_training(tmp_path, monkeypatch) -> None:
@@ -144,8 +145,8 @@ def test_an_augmentation_step_copies_the_measured_rows_beside_the_synthetic_ones
 
     with nirs4all.run(recipe, _dataset(), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         for fold, (fit, held) in enumerate(KFold(3).split(X[:TRAIN])):
-            (row,) = result.predictions.filter_predictions(partition="val", fold_id=f"fold{fold}")
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), direct(fit, held), rtol=0, atol=2e-6)
+            (row,) = lines(result, partition="cv", fold=f"fold{fold}")
+            np.testing.assert_allclose(np.ravel(row["predicted"]), direct(fit, held), rtol=0, atol=2e-6)
         np.testing.assert_allclose(_final(result), direct(np.arange(TRAIN), np.arange(TRAIN, TOTAL)), rtol=0, atol=2e-6)
 
 
@@ -155,10 +156,10 @@ def test_the_training_predictions_are_those_of_the_measured_rows(tmp_path, split
     folds = [fit for fit, _ in KFold(3).split(X[:TRAIN])] if splitter else [np.arange(TRAIN)]
     with nirs4all.run([*splitter, StandardScaler(), {"model": Ridge()}], _dataset(), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         for fold, fit in enumerate(folds):
-            (row,) = result.predictions.filter_predictions(partition="train", fold_id=f"fold{fold}" if splitter else "final")
-            np.testing.assert_array_equal(row["sample_indices"], fit)
-            np.testing.assert_allclose(np.ravel(row["y_true"]), Y[fit])
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), _direct(fit, fit, 2), rtol=0, atol=2e-6)
+            (row,) = lines(result, partition="train", fold=f"fold{fold}" if splitter else "refit")
+            np.testing.assert_array_equal(row["positions"], fit)
+            np.testing.assert_allclose(np.ravel(row["measured"]), Y[fit])
+            np.testing.assert_allclose(np.ravel(row["predicted"]), _direct(fit, fit, 2), rtol=0, atol=2e-6)
 
 
 def test_the_groups_of_the_measured_rows_make_the_folds(tmp_path) -> None:
@@ -172,8 +173,8 @@ def test_the_groups_of_the_measured_rows_make_the_folds(tmp_path) -> None:
     data.augment_samples(NOISY[copied, 0], "noise", count=copied.astype(int).tolist())
     with nirs4all.run([{"split": GroupKFold(3), "group_by": "plot"}, Ridge()], data, workspace_path=tmp_path) as result:
         for fold, (fit, validation) in enumerate(GroupKFold(3).split(X[:TRAIN], groups=plots)):
-            row, = result.filter(partition="val", fold_id=f"fold{fold}")
-            assert sorted(row["sample_indices"]) == sorted(validation)
+            row, = lines(result, partition="cv", fold=f"fold{fold}")
+            assert sorted(row["positions"]) == sorted(validation)
             parents = fit[copied[fit]]
             model = Ridge().fit(np.concatenate([X[fit], NOISY[parents, 0]]), np.concatenate([Y[fit], Y[parents]]))
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), model.predict(X[row["sample_indices"]]), rtol=0, atol=1e-9)
+            np.testing.assert_allclose(np.ravel(row["predicted"]), model.predict(X[row["positions"]]), rtol=0, atol=1e-9)

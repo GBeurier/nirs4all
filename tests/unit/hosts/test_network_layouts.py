@@ -107,7 +107,7 @@ def test_a_saved_network_predicts_and_learns_again_on_the_same_channels(tmp_path
     SEEN.clear()
     found = nirs4all.predict(file, X[NEW])
     np.testing.assert_allclose(SEEN[-1], STACKED, atol=1e-5)
-    np.testing.assert_array_equal(np.ravel(found.y_pred), np.ravel(nirs4all.predict(result, X[NEW]).y_pred))
+    np.testing.assert_array_equal(np.ravel(found.predicted), np.ravel(nirs4all.predict(result, X[NEW]).predicted))
     SEEN.clear()
     nirs4all.retrain(file, (X[:20], Y[:20]))
     assert {rows.shape[1:] for rows in SEEN} == {(3, 10)}

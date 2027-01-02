@@ -19,7 +19,8 @@ nirs4all_load_session(path)
 \item{path}{A \code{.n4a} file. It can hold R objects, which run code: open only a file that you trust.}
 }
 \value{
-The session. \code{session$run(dataset)} trains its recipe, and \code{session$model} is the last model.
+The session. \code{session$run(dataset)} trains its recipe, and \code{session$model} has the last \link[=nirs4all_results]{results}, or the
+model of the file.
 }
 \description{
 \code{\link[=nirs4all_run]{nirs4all_run()}}, \code{\link[=nirs4all_retrain]{nirs4all_retrain()}} and the other functions take a session. A run of the session keeps its

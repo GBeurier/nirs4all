@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 from sklearn.model_selection import KFold
 
+from tests._core_reads import numbers
+
 pytest.importorskip("dag_ml")
 
 
@@ -24,10 +26,10 @@ def test_tensorflow_customizable_decon_run_export_replay(tmp_path, monkeypatch) 
     pipeline = [KFold(n_splits=2, shuffle=True, random_state=1), {"model": customizable_decon, "model_params": {"dense_units2": 16}, "train_params": {"epochs": 1, "batch_size": 4}}]
 
     result = nirs4all.run(pipeline, (x, y), save_charts=False)
-    assert np.isfinite(result.cv_best_score)
+    assert np.isfinite(result.best.score())
 
     archive = result.export(tmp_path / "tensorflow_decon.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).y_pred), np.ravel(result.final["y_pred"]), rtol=1e-6, atol=1e-6)
+    np.testing.assert_allclose(numbers(nirs4all.predict(archive, x).predicted), numbers(result.best.predictions("test").predicted), rtol=1e-6, atol=1e-6)
     result.close()
 
 
@@ -48,10 +50,10 @@ def test_jax_customizable_decon_run_export_replay(tmp_path, monkeypatch) -> None
     pipeline = [KFold(n_splits=2, shuffle=True, random_state=1), {"model": customizable_decon, "model_params": {"dense_units2": 16}, "train_params": {"epochs": 1, "batch_size": 4}}]
 
     result = nirs4all.run(pipeline, (x, y), save_charts=False)
-    assert np.isfinite(result.cv_best_score)
+    assert np.isfinite(result.best.score())
 
     archive = result.export(tmp_path / "jax_decon.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).y_pred), np.ravel(result.final["y_pred"]), rtol=1e-6, atol=1e-6)
+    np.testing.assert_allclose(numbers(nirs4all.predict(archive, x).predicted), numbers(result.best.predictions("test").predicted), rtol=1e-6, atol=1e-6)
     result.close()
 
 
@@ -72,14 +74,14 @@ def test_a_ready_classifier_has_an_output_for_each_class(library, tmp_path, monk
     x += (y == 7)[:, None] * 2.0 - (y == 9)[:, None] * 2.0
     steps = [KFold(2, shuffle=True, random_state=1), {"model": factory, "model_params": {"dense_units2": 16}, "train_params": {"epochs": 60, "batch_size": 6}}]
     with nirs4all.run(steps, (x, y, {"train": 15}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        shares = np.asarray(result.final["y_proba"])
+        shares = np.asarray(result.best.predictions("test").probabilities)
         assert shares.shape == (3, 3)
         np.testing.assert_allclose(shares.sum(axis=1), 1, atol=1e-6)
         labels = np.array([4, 7, 9])[shares.argmax(axis=1)]
-        np.testing.assert_array_equal(np.ravel(result.final["y_pred"]), labels)
+        np.testing.assert_array_equal(numbers(result.best.predictions("test").predicted), labels)
         answer = nirs4all.predict(result.export(tmp_path / "model.n4a"), x)
-    np.testing.assert_array_equal(np.ravel(answer.y_pred)[15:], labels)
-    assert np.mean(np.ravel(answer.y_pred) == y) > 0.6
+    np.testing.assert_array_equal(numbers(answer.predicted)[15:], labels)
+    assert np.mean(numbers(answer.predicted) == y) > 0.6
 
 
 @pytest.mark.tensorflow
@@ -97,6 +99,6 @@ def test_raw_tensorflow_model_retrains_from_its_file(tmp_path, monkeypatch) -> N
     pipeline = [KFold(3), {"model": model, "train_params": {"epochs": 2, "batch_size": 6, "verbose": 0}}]
     data, options = (x, y, {"train": 12}), {"verbose": 0, "random_state": 0}
     with nirs4all.run(pipeline, data, save_charts=False, **options) as result:
-        archive, score = result.export(tmp_path / "network.n4a"), result.best_score
+        archive, score = result.export(tmp_path / "network.n4a"), result.best.score(partition="test")
     with nirs4all.retrain(archive, data, mode="full", **options) as again:
-        assert again.best_score == pytest.approx(score, rel=1e-5)
+        assert again.best.score(partition="test") == pytest.approx(score, rel=1e-5)

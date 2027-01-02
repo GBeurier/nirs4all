@@ -131,8 +131,8 @@ pipeline = [
 with tempfile.TemporaryDirectory() as workspace:
     result = nirs4all.run(pipeline, dataset, 
                          workspace_path=workspace, save_charts=False, verbose=0)
-    print("CV validation score:", result.cv_best_score)
-    print("Selected model test RMSE:", result.best_rmse)
+    print("Cross-validation RMSE:", result.best.score("cv.rmse"))
+    print("Test RMSE:", result.best.score("test.rmse"))
     result.close()
 ```
 :::

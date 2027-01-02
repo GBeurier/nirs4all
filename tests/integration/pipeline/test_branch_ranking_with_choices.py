@@ -31,8 +31,8 @@ def test_a_choice_inside_a_branch_keeps_the_best_branch(branches: dict[str, Any]
     held_out = np.concatenate([np.ravel(model.fit(x[fit], y[fit]).predict(x[rows])) for fit, rows in folds.split(x[:TRAIN])])
     with nirs4all.run([folds, {"branch": branches}], (x, y, {"train": TRAIN}), workspace_path=tmp_path / "workspace",
                       save_charts=False, verbose=0) as result:
-        assert result.best["branch_name"] == "a"
-        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - y[:TRAIN]) ** 2)), abs=1e-5)
+        assert result.best.branch == ["a"]
+        assert result.best.score() == pytest.approx(np.sqrt(np.mean((held_out - y[:TRAIN]) ** 2)), abs=1e-5)
         archive = result.export(tmp_path / "best.n4a")
     expected = model.fit(x[:TRAIN], y[:TRAIN]).predict(x[TRAIN:])
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[TRAIN:]).y_pred), np.ravel(expected), rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[TRAIN:]).predicted), np.ravel(expected), rtol=1e-5, atol=1e-5)

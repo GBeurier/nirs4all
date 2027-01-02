@@ -13,6 +13,7 @@ from sklearn.preprocessing import Normalizer, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import lines
 
 pytestmark = pytest.mark.sklearn
 
@@ -60,12 +61,12 @@ def test_every_source_fits_the_shared_steps_on_its_own_block(merge, blocks, tmp_
     sources, y = blocks
     with nirs4all.run([SPLITTER, _by_source(FIXED), *merge], _dataset(sources, y),
                       workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        finals = result.predictions.filter_predictions(partition="test", fold_id="final")
-    assert sorted(row["branch_name"] for row in finals) == ["source_0", "source_1"]
+        finals = lines(result, partition="test", fold="refit")
+    assert sorted(row["branch"] for row in finals) == ["source_0", "source_1"]
     for row in finals:
-        block = sources[int(row["branch_name"][-1])]
+        block = sources[int(row["branch"][-1])]
         expected = make_pipeline(StandardScaler(), PLSRegression(5)).fit(block[:TRAIN], y[:TRAIN]).predict(block[TRAIN:])
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), np.ravel(expected), rtol=2e-6, atol=2e-6)
+        np.testing.assert_allclose(np.ravel(row["predicted"]), np.ravel(expected), rtol=2e-6, atol=2e-6)
 
 
 def test_the_first_source_keeps_the_parameter_with_the_lowest_validation_error(blocks, tmp_path) -> None:
@@ -73,11 +74,11 @@ def test_the_first_source_keeps_the_parameter_with_the_lowest_validation_error(b
     steps = {"source_0": [StandardScaler(), _components(3, 5, 7)], "source_1": FIXED}
     with nirs4all.run([SPLITTER, _by_source(steps)], _dataset(sources, y), workspace_path=tmp_path,
                       save_artifacts=False, save_charts=False, verbose=0) as result:
-        final, = [row for row in result.predictions.filter_predictions(partition="test", fold_id="final")
-                  if row["branch_name"] == "source_0"]
+        final, = [row for row in lines(result, partition="test", fold="refit")
+                  if row["branch"] == "source_0"]
     best = min((3, 5, 7), key=lambda count: _validation_error(make_pipeline(StandardScaler(), PLSRegression(count)), sources[0], y))
     expected = make_pipeline(StandardScaler(), PLSRegression(best)).fit(sources[0][:TRAIN], y[:TRAIN]).predict(sources[0][TRAIN:])
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), np.ravel(expected), rtol=2e-6, atol=2e-6)
+    np.testing.assert_allclose(np.ravel(final["predicted"]), np.ravel(expected), rtol=2e-6, atol=2e-6)
 
 
 SCALED = [make_pipeline(StandardScaler(), PLSRegression(5)), make_pipeline(Normalizer(), PLSRegression(5))]
@@ -97,15 +98,15 @@ def test_every_source_keeps_the_choice_with_its_own_lowest_validation_error(step
     sources, y = blocks
     with nirs4all.run([SPLITTER, _by_source(steps), CONCAT], _dataset(sources, y),
                       workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        finals = result.predictions.filter_predictions(partition="test", fold_id="final")
-        archives = [result.export(tmp_path / f"{row['branch_name']}.n4a", source=row) for row in finals]
-    assert sorted(row["branch_name"] for row in finals) == ["source_0", "source_1"]
+        finals = lines(result, partition="test", fold="refit")
+        archives = [row["model"].export(tmp_path / f"{row['branch']}.n4a") for row in finals]
+    assert sorted(row["branch"] for row in finals) == ["source_0", "source_1"]
     for row, archive in zip(finals, archives, strict=True):
-        index = int(row["branch_name"][-1])
+        index = int(row["branch"][-1])
         errors = [_validation_error(model, sources[index], y) for model in candidates[index]]
         best = candidates[index][int(np.argmin(errors))]
         expected = np.ravel(best.fit(sources[index][:TRAIN], y[:TRAIN]).predict(sources[index][TRAIN:]))
-        assert row["val_score"] == pytest.approx(min(errors), abs=2e-6)
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=2e-6, atol=2e-6)
+        assert row["score"] == pytest.approx(min(errors), abs=2e-6)
+        np.testing.assert_allclose(np.ravel(row["predicted"]), expected, rtol=2e-6, atol=2e-6)
         replay = nirs4all.predict(archive, {"X": [block[TRAIN:] for block in sources]})
-        np.testing.assert_allclose(np.ravel(replay.y_pred), expected, rtol=2e-6, atol=2e-6)
+        np.testing.assert_allclose(np.ravel(replay.predicted), expected, rtol=2e-6, atol=2e-6)

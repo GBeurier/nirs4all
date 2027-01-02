@@ -238,7 +238,7 @@ Perfect first examples for understanding nirs4all basics.
 | [U03: Basic Classification](https://github.com/GBeurier/nirs4all/blob/main/examples/user/01_getting_started/U03_basic_classification.py) | ★★☆☆☆ | Classification pipelines and confusion matrices |
 | [U04: Visualization](https://github.com/GBeurier/nirs4all/blob/main/examples/user/01_getting_started/U04_visualization.py) | ★★☆☆☆ | Heatmaps and charts of the best models |
 
-**Key APIs**: `nirs4all.run()`, `chart`, `RunResult`
+**Key APIs**: `nirs4all.run()`, `result.models`, `result.best`
 
 ---
 

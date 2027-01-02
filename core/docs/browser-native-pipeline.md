@@ -6,17 +6,18 @@ Methods compiled to WebAssembly. The recipes, the folds, the choice of the varia
 other languages, and the model file is the same `.n4a`.
 
 ```js
-import { run, results, predict, export as save } from 'nirs4all';
+import { run, predict } from 'nirs4all';
 
 const recipe = [
   { class: 'n4m:preprocessing.scaling.standard_scale' },
   { split: 'n4m:splitters.spxy_fold', params: { n_splits: 3 } },
   { model: { class: 'n4m:models.regularized.ridge', params: { alpha: { _or_: [0.1, 1] } } } },
 ];
-const model = await run(recipe, { X, y }, { random_state: 3 });
-const [best] = await results(model);
-const bytes = await save(model); // a .n4a file, for a download or for IndexedDB
+const result = await run(recipe, { X, y }, { random_state: 3 });
+console.log(result.best.name, await result.best.score('cv.rmse'));
+const bytes = await result.export(); // a .n4a file, for a download or for IndexedDB
 const prediction = await predict(bytes, X.slice(0, 2));
+console.log(await prediction.predicted);
 ```
 
 The page needs `@nirs4all/methods`, `dag-ml-wasm` and `@nirs4all/io-wasm`. When your bundler gives the module of
@@ -47,7 +48,7 @@ Use `dataset(file)` for a JCAMP-DX spectrum. Parquet needs Node.js.
 | --- | --- |
 | `storage` of `tuning`, which saves a search and resumes it | run the whole search on the page |
 | paths of files, `workspace_path`, `checkpoint`, `results_path` | give values, and keep the bytes of `export` |
-| `open_workspace` and `workspace` | `open_experiment(files)` with the files of one experiment |
+| `open_workspace` and `workspace` | `open_results(bytes)` with the `.zip` file of some results: see [workspace and browser transport](WORKSPACE_BROWSER_TRANSPORT.md#read-results-in-a-browser) |
 | `calibrate(..., { archive })`, which writes a file | `calibrate` without `archive`; the answer holds the calibration, and `native_json` its text. A page reads a file that holds one |
 | `chart(..., { file })` | `chart(..., { format: 'svg' })`, which gives the text of the picture. A page draws no PNG |
 | several workers | no replacement yet |
@@ -59,7 +60,7 @@ seed. `progress_callback` receives the finished trials after each new one, and i
 does not answer while a run computes: run it in a worker.
 
 ```js
-import { run, explain, chart } from 'nirs4all';
+import { run } from 'nirs4all';
 
 const search = [
   { split: 'kfold', params: { n_splits: 4 } },
@@ -68,9 +69,10 @@ const search = [
 const tuning = {
   n_trials: 20, metric: 'rmse', space: { 'ridge.alpha': { type: 'float', low: 0.001, high: 10, log: true } },
 };
-const best = await run(search, { X, y }, { random_state: 3, tuning });
-const values = await explain(best, X.slice(0, 5), { method: 'linear' });
-const svg = await chart('observed_predicted', { result: best, format: 'svg' });
+const found = await run(search, { X, y }, { random_state: 3, tuning });
+const trials = await found.searches;
+const values = await found.explain(X.slice(0, 5), { method: 'linear' });
+const svg = await found.best.chart('measured_predicted', { format: 'svg' });
 ```
 
 ## Copies of training rows

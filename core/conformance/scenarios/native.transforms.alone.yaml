@@ -19,6 +19,6 @@ recipe:
 expect:
   outcome: run
   batch:
-    pipelines: [transforms]
+    runs: [transforms]
     rows: anchors/native.transforms.alone.json
     atol: 1.0e-12

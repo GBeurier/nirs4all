@@ -9,6 +9,7 @@ pytest.importorskip("sklearn")
 from nirs4all_core._dataset import dataset
 from nirs4all_core._native_pipeline import run_pipeline
 from nirs4all_core._sklearn_host import SklearnHost
+from reads import held_out
 from sklearn.base import BaseEstimator
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
@@ -64,12 +65,6 @@ class Recorded(Ridge):
         return super().fit(X, y, sample_weight)
 
 
-def held_out(result):
-    blocks = [entry["predictions"] for entry in result.outcome["oof_averages"]]
-    block = next(block for block in blocks if block["fold_id"] == "avg")
-    return {unit["id"]: value[0] for unit, value in zip(block["unit_ids"], block["values"], strict=True)}
-
-
 @pytest.mark.parametrize("keyword", ["tag", "exclude"])
 def test_a_filter_learns_from_the_measured_rows_and_all_their_targets(keyword):
     SEEN.clear()
@@ -98,14 +93,14 @@ def test_a_group_counts_the_rows_that_an_exclusion_leaves(values):
         for site in "BC":
             scaled[sites == site] = StandardScaler().fit(X[fit][sites[fit] == site]).transform(X[sites == site])
         expected |= dict(zip([NAMES[row] for row in held], Ridge().fit(scaled[fit], Y[fit]).predict(scaled[held]), strict=True))
-    found = held_out(result)
+    found = held_out(result.best)
     assert set(found) == set(expected)
     np.testing.assert_allclose([found[name] for name in expected], list(expected.values()), rtol=0, atol=1e-9)
     # A new training reads the exclusion of the run, and counts in the same way.
     query = X[kept]
     metadata = {"site": sites[kept].tolist(), "remark": [None] * len(kept)}
     new = dataset({"spectra": query}, sample_ids=[f"n{row}" for row in kept], metadata=metadata).to_dict()
-    values = [np.ravel(model.predict(dataset=new)["outputs"][0]["predictions"][0]["values"]) for model in (result, result.retrain(data))]
+    values = [model.predict(new).predicted for model in (result, result.retrain(data))]
     np.testing.assert_allclose(*values, rtol=0, atol=1e-9)
 
 
@@ -123,7 +118,7 @@ def test_the_missing_scans_of_a_sample_reach_an_imputer():
     keep = np.arange(30) != 2
     data = dataset({"spectra": X[keep]}, y=np.repeat(Y[::3], 3)[keep], sample_ids=np.array(NAMES)[keep].tolist(), metadata={"plant": np.array(plant)[keep].tolist()})
     steps = [{"rep_to_sources": {"column": "plant", "on_unequal": "pad"}}, KFold(5), SimpleImputer(), {"model": Ridge()}]
-    found = held_out(run_pipeline(data.to_dict(), steps, host=SklearnHost()))
+    found = held_out(run_pipeline(data.to_dict(), steps, host=SklearnHost()).best)
     wide = X.reshape(10, 12).copy()
     wide[0, 8:] = np.nan
     for fit, held in KFold(5).split(wide):

@@ -6,7 +6,7 @@
 | Train everything again | `nirs4all.retrain(model, (X, y))` | Fitted on the new rows | Fitted on the new rows |
 | Keep the preprocessing | `nirs4all.retrain(model, (X, y), mode="transfer")` | As fitted | Fitted on the new rows |
 
-`model` is a result of `nirs4all.run`, one of its rows, or a `.n4a` file of version 1.11 or later. The new data need the
+`model` is a result of `nirs4all.run`, one of its models, or a `.n4a` file of this version. The new data need the
 same columns, in the same order and unit, and the targets.
 
 ## Train everything again
@@ -21,22 +21,24 @@ result = nirs4all.run([StandardScaler(), KFold(3), Ridge()], (X_train, y_train))
 result.export("model.n4a")
 
 season = nirs4all.retrain("model.n4a", (X_new, y_new))
-season.cv_best_score
+season.best.score("cv.rmse")
 season.export("new_season.n4a")
 ```
 
-The recipe of the model runs again on the new rows: folds, scores and a final model. The parameters that a search chose
+The recipe of the model runs again on the new rows, and the answer is a result like the one of `nirs4all.run`: folds, scores and a
+final model. The parameters that a search chose
 stay. To search again, call `nirs4all.run` with the recipe. `random_state=3` gives another seed to the new run.
 
 ## Keep the preprocessing
 
 ```python
 adapted = nirs4all.retrain("model.n4a", (X_new, y_new), mode="transfer")
-adapted.predict(X_test)
+adapted.predict(X_test).with_measured(y_test).score("rmse")
 adapted.export("adapted.n4a")
 ```
 
-The new model has no scores: measure it on labelled rows that it did not see. `new_model` replaces the model:
+The answer is one model. It has no scores of its own: measure it on labelled rows that it did not see, as above. `new_model` replaces
+the model:
 
 ```python
 from sklearn.ensemble import RandomForestRegressor

@@ -91,10 +91,10 @@ test_that("calibration follows the names on each table", {
     truth[[1]] <- truth[[1]] + 1
     truth[[2]] <- truth[[2]] + 10
     cal <- nirs4all_calibrate_predictions(truth[2:1], p, ids, coverages = .75, training_ids = "other")
-    found <- nirs4all_predict_calibrated(cal, p[1:2, 2:1], c("a", "b"))
+    found <- nirs4all_predict_calibrated(cal, nirs4all_predictions(p[1:2, 2:1], c("a", "b")))
     limits <- found$intervals
-    expect_equal(limits$upper[limits$target == 1], 111:112)
-    expect_equal(limits$upper[limits$target == 2], 2:3)
+    expect_equal(limits$upper[limits$target == columns[[1L]]], 111:112)
+    expect_equal(limits$upper[limits$target == columns[[2L]]], 2:3)
     scores <- nirs4all_conformal_metrics(found, truth[1:2, ])
     expect_equal(vapply(scores, function(s) s$unit_coverage, 0), c(1, 1))
   }

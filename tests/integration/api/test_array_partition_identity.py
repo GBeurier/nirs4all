@@ -12,6 +12,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from tests._core_reads import lines
 
 
 @pytest.mark.parametrize("partition", [
@@ -45,7 +46,7 @@ def test_the_targets_of_a_table_are_paired_by_position(tmp_path: Path) -> None:
     scores = []
     for form, (spectra, targets) in enumerate([(x, y), (x, pd.Series(y, index=index)), (x, pd.DataFrame({"y": y}, index=index))]):
         with nirs4all.run([KFold(2), Ridge()], (spectra, targets, {"train": 14}), workspace_path=tmp_path / str(form), save_charts=False, verbose=0) as result:
-            scores.append((result.cv_best_score, result.best_score))
+            scores.append((result.best.score(), result.best.score(partition="test")))
     expected = Ridge().fit(x[:14], y[:14]).predict(x[14:]) - y[14:]
     np.testing.assert_allclose(scores[0][1], np.sqrt(np.mean(expected**2)), rtol=1e-9)
     np.testing.assert_allclose(scores[1:], [scores[0]] * 2, rtol=1e-12)
@@ -59,9 +60,9 @@ def test_boolean_prefix_uses_only_the_unseen_suffix_for_scoring(tmp_path: Path) 
         [StandardScaler(), KFold(2), Ridge(4.0)], (x, y, {"train": mask}),
         workspace_path=tmp_path, save_charts=False, verbose=0,
     )
-    assert isinstance(result, nirs4all.RunResult)
+    assert isinstance(result, nirs4all.Results)
     with result:
-        test, = result.predictions.filter_predictions(partition="test", fold_id="final")
+        test, = lines(result, partition="test", fold="refit")
         expected = make_pipeline(StandardScaler(), Ridge(4.0)).fit(x[mask], y[mask]).predict(x[~mask])
-        np.testing.assert_allclose(np.ravel(test["y_true"]), y[~mask])
-        np.testing.assert_allclose(np.ravel(test["y_pred"]), expected, rtol=0, atol=1e-6)
+        np.testing.assert_allclose(np.ravel(test["measured"]), y[~mask])
+        np.testing.assert_allclose(np.ravel(test["predicted"]), expected, rtol=0, atol=1e-6)

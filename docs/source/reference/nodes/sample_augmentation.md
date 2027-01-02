@@ -181,7 +181,7 @@ Take `dataset.json` and `spectra.csv` of {doc}`/guide/start`. After the Python t
 import nirs4all
 
 result = nirs4all.run(pipeline, "dataset.json", random_state=17)
-print(result.cv_best_score)
+print(result.best.score("cv.rmse"))
 ```
 
 **Expected result:** the RMSE of the cross-validation.

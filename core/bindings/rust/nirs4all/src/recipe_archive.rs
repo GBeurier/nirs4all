@@ -13,7 +13,7 @@ use crate::pipeline_workflow::dsl_pipeline::{
 use crate::pipeline_workflow::dsl_repetitions::sources_before;
 use crate::pipeline_workflow::dsl_rows::{recipe_for_rows, EXCLUDED_ROWS};
 use crate::pipeline_workflow::dsl_unscored::OUTPUTS;
-use crate::pipeline_workflow::{recipe_of_file, run, tell, IDENTITY, PARENT};
+use crate::pipeline_workflow::{recipe_of_file, run, tell};
 use crate::run_states::stored_record;
 use crate::run_store::{RANDOM_STATE, TRANSFER_CHOICE};
 use dag_ml_core::{
@@ -29,13 +29,11 @@ fn untrained(error: impl std::fmt::Display) -> NativeActionError {
 }
 
 /// What the campaign keeps in a file: what a prediction or a new training reads. The other entries
-/// name the samples of the training.
+/// name the samples of the training, or are digests of their values.
 const KEPT_METADATA: &[&str] = &[
     CLASS_VALUES,
     "native_pipeline_target_names",
     "raw_source_schema",
-    IDENTITY,
-    PARENT,
     UNNAMED_TARGETS,
     LEARNED_TASK,
     CUT_POINTS,

@@ -9,6 +9,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all import open_workspace
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines, numbers
 
 DOCUMENTED = {"sources": {"strategy": "concat", "sources": ["source_0", "source_1"], "output_name": "spectra_and_markers", "preserve_source_info": True}}
 
@@ -38,13 +39,13 @@ def test_source_merge_matches_independent_fold_local_oracle(tmp_path, merge, mon
             predicted = model.predict(np.hstack([first.transform(X[validation, :3]), val_second]))
             expected_errors.extend((predicted - y[validation]) ** 2)
         # cv_best's avg entry scores the pooled OOF rows, not a mean of RMSEs.
-        np.testing.assert_allclose(result.cv_best_score, np.sqrt(np.mean(expected_errors)), rtol=1e-5, atol=1e-6)
-        assert result.num_predictions > 0
+        np.testing.assert_allclose(result.best.score(), np.sqrt(np.mean(expected_errors)), rtol=1e-5, atol=1e-6)
+        assert len(result.models) > 0
         # All feature sources feed one fitted model and one set of scores.
-        points = result.predictions.to_dicts(load_arrays=False)
-        assert len({(row["partition"], row["fold_id"]) for row in points}) == len(points)
+        points = lines(result)
+        assert len({(row["partition"], row["fold"]) for row in points}) == len(points)
         with open_workspace(tmp_path) as workspace:
-            assert len(workspace.predictions(result.run_id).filter_predictions()) == len(points)
+            assert len(lines(workspace.results(run=result.run_id))) == len(points)
 
         archive = result.export(tmp_path / "sources.n4a")
         first, second = StandardScaler().fit(X[:, :3]), MinMaxScaler().fit(X[:, 3:])
@@ -53,12 +54,12 @@ def test_source_merge_matches_independent_fold_local_oracle(tmp_path, merge, mon
         final_model = Ridge().fit(final_X, y)
         expected_final = final_model.predict(final_X)
         predicted_final = nirs4all.predict(archive, dataset)
-        np.testing.assert_allclose(np.asarray(predicted_final.y_pred).ravel(), expected_final, rtol=1e-5, atol=1e-6)
+        np.testing.assert_allclose(np.asarray(predicted_final.predicted).ravel(), expected_final, rtol=1e-5, atol=1e-6)
         unseen_X = np.random.default_rng(83).normal(size=(7, 8)).astype(np.float32)
         unseen_second = second.transform(unseen_X[:, 3:])
         expected_unseen = final_model.predict(np.hstack([first.transform(unseen_X[:, :3]), unseen_second]))
         predicted_unseen = nirs4all.predict(archive, {"X": [unseen_X[:, :3], unseen_X[:, 3:]]})
-        np.testing.assert_allclose(np.asarray(predicted_unseen.y_pred).ravel(), expected_unseen, rtol=1e-5, atol=1e-6)
+        np.testing.assert_allclose(np.asarray(predicted_unseen.predicted).ravel(), expected_unseen, rtol=1e-5, atol=1e-6)
     finally:
         result.close()
 
@@ -95,7 +96,7 @@ def test_source_prefix_joined_selector_and_phase_controls(tmp_path, monkeypatch)
         scoped.setattr(Ridge, "fit", observe)
         with nirs4all.run(pipeline, data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as trained:
             assert fits == [((24, 3), 3.0)] * 3 + [((36, 3), 7.0)]
-            assert {row["model_name"] for row in trained.predictions.to_dicts()} == {"joined"}
+            assert {row["name"] for row in lines(trained)} == {"joined"}
             artifact = trained.export(tmp_path / "joined.n4a")
     left = make_pipeline(StandardScaler(with_mean=False), StandardScaler(with_std=False))
     right = make_pipeline(StandardScaler(with_mean=False), MinMaxScaler(feature_range=(2, 4)))
@@ -104,7 +105,7 @@ def test_source_prefix_joined_selector_and_phase_controls(tmp_path, monkeypatch)
     probe = x[::-1] + 1
     expected = model.predict(np.hstack([left.transform(probe[:, :3]), right.transform(probe[:, 3:])]))
     cold = nirs4all.predict(artifact, {"X": [probe[:, :3], probe[:, 3:]]})
-    np.testing.assert_allclose(np.ravel(cold.y_pred), expected, rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(numbers(cold.predicted), expected, rtol=1e-5, atol=1e-6)
 
 
 def test_source_merge_before_target_processing_matches_hand_fits(tmp_path):
@@ -122,7 +123,7 @@ def test_source_merge_before_target_processing_matches_hand_fits(tmp_path):
     data.add_targets(y)
     pipeline = [Normalizer(), {"merge_sources": "concat"}, Normalizer("max"), {"y_processing": MinMaxScaler()}, KFold(3), {"model": Ridge()}]
     with nirs4all.run(pipeline, data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        score = result.cv_best_score
+        score = result.best.score()
     rows = np.hstack([part / np.linalg.norm(part, axis=1, keepdims=True) for part in (x[:, :3], x[:, 3:])])
     rows /= np.abs(rows).max(axis=1, keepdims=True)
     held_out = cross_val_predict(TransformedTargetRegressor(Ridge(), transformer=MinMaxScaler()), rows, y, cv=KFold(3))
@@ -205,9 +206,9 @@ def test_joined_sources_keep_the_class_probabilities():
     result = nirs4all.run(pipeline, dataset, verbose=0, save_artifacts=False, save_charts=False, plots_visible=False)
     # Scaling each source by itself equals scaling the joined matrix column by column.
     oracle = make_pipeline(StandardScaler(), LogisticRegression())
-    row, = result.predictions.filter_predictions(partition="test", fold_id="final")
-    np.testing.assert_allclose(row["y_proba"], oracle.fit(X[:36], y[:36]).predict_proba(X[36:]), atol=1e-4)
+    row, = lines(result, partition="test", fold="refit")
+    np.testing.assert_allclose(row["probabilities"], oracle.fit(X[:36], y[:36]).predict_proba(X[36:]), atol=1e-4)
     for fold, (train, validation) in enumerate(KFold(3).split(X[:36])):
-        row, = result.predictions.filter_predictions(partition="val", fold_id=f"fold{fold}")
+        row, = lines(result, partition="cv", fold=f"fold{fold}")
         expected = dict(zip(validation, oracle.fit(X[train], y[train]).predict_proba(X[validation]), strict=True))
-        np.testing.assert_allclose(row["y_proba"], [expected[int(i)] for i in row["sample_indices"]], atol=1e-4)
+        np.testing.assert_allclose(row["probabilities"], [expected[int(i)] for i in row["positions"]], atol=1e-4)

@@ -17,8 +17,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError, RwLock};
 
 use nirs4all::n4a::{
-    open_owned_n4a_bytes, parse_n4a_manifest, write_n4a_bytes, N4aError, N4aMemberInput,
-    N4aMemoryBudget, N4aWriteRequest, OwnedN4a,
+    parse_n4a_manifest, write_n4a_bytes, N4aError, N4aMemberInput, N4aMemoryBudget, N4aWriteRequest,
 };
 use nirs4all::n4a_file::{
     open_n4a_file as core_open_n4a_file, write_n4a_file as core_write_n4a_file, N4aFile,
@@ -77,18 +76,6 @@ fn materialize<'py>(
         buffer.copy_from_slice(data);
         Ok(())
     })
-}
-
-/// Copy caller-supplied archive bytes into an owned buffer (admitted, fallible)
-/// and let the owner validate it once.
-fn open_caller_bytes(bytes: &[u8], budget: N4aMemoryBudget) -> Result<OwnedN4a, N4aError> {
-    budget.admit(bytes.len() as u64)?;
-    let mut copy = Vec::new();
-    copy.try_reserve_exact(bytes.len()).map_err(|error| {
-        N4aError::Memory(format!("cannot allocate {} bytes: {error}", bytes.len()))
-    })?;
-    copy.extend_from_slice(bytes);
-    open_owned_n4a_bytes(copy.into_boxed_slice(), budget)
 }
 
 fn member_reader(file: &N4aFile, path: &str) -> PyResult<N4aMemberReader> {

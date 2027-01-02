@@ -18,6 +18,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 import nirs4all
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor, TensorPCA
 from nirs4all.operators.transforms import RaggedSeriesEncoder
+from tests._core_reads import numbers
 
 TRAIN = 12
 QUIET: dict[str, Any] = {"random_state": 19, "save_charts": False, "verbose": 0}
@@ -74,17 +75,17 @@ def test_every_encoder_learns_from_the_training_rows_of_its_fold(tmp_path: Path,
     result = _run(cohort, tmp_path)
     folds = [sorted(train.tolist()) for train, _ in GroupKFold(3).split(np.zeros((TRAIN, 1)), groups=np.asarray(cohort.groups)[:TRAIN])]
     assert sorted(fits) == sorted([*folds, list(range(TRAIN))])
-    assert np.isfinite(result.cv_best_score) and np.isfinite(result.final_score)
+    assert np.isfinite(result.best.score()) and np.isfinite(result.best.score(partition="test"))
 
 
 def test_another_process_predicts_new_samples_whatever_the_order_of_their_sources(tmp_path: Path) -> None:
     file = _run(_cohort(), tmp_path / "workspace").export(tmp_path / "model.n4a")
     new = _cohort(new=True)
-    expected = np.ravel(nirs4all.predict(file, new).y_pred)
+    expected = numbers(nirs4all.predict(file, new).predicted)
     reordered = MultimodalDataset(dict(reversed(new.sources.items())), sample_ids=new.sample_ids[::-1], partitions=new.partitions)
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(file, reordered).y_pred), expected[::-1], rtol=1e-12)
+    np.testing.assert_allclose(numbers(nirs4all.predict(file, reordered).predicted), expected[::-1], rtol=1e-12)
 
-    script = "import sys, numpy, nirs4all\nfrom tests.integration.api.test_multimodal_sources import _cohort\nnumpy.save(sys.argv[2], numpy.ravel(nirs4all.predict(sys.argv[1], _cohort(new=True)).y_pred))"
+    script = "import sys, numpy, nirs4all\nfrom tests.integration.api.test_multimodal_sources import _cohort\nnumpy.save(sys.argv[2], nirs4all.predict(sys.argv[1], _cohort(new=True)).predicted)"
     subprocess.run([sys.executable, "-c", script, str(file), str(tmp_path / "values.npy")], check=True, timeout=90)
     np.testing.assert_allclose(np.load(tmp_path / "values.npy"), expected, rtol=1e-12)
 
@@ -114,7 +115,7 @@ def test_a_classifier_answers_with_the_classes_of_the_user(classes: list[Any], t
     cohort = _cohort(y=np.array(classes)[np.arange(TRAIN + 4) % 3], task_type="classification")
     model = MultimodalClassifier(_transforms(), LogisticRegression(C=0.3, max_iter=300))
     predicted = nirs4all.predict(_run(cohort, tmp_path / "workspace", model).export(tmp_path / "model.n4a"), _cohort(new=True))
-    assert set(np.ravel(predicted.y_pred)) <= set(classes)
+    assert set(numbers(predicted.predicted)) <= set(classes)
 
 
 def test_values_hidden_behind_an_absent_source_change_nothing(tmp_path: Path) -> None:
@@ -128,7 +129,7 @@ def test_values_hidden_behind_an_absent_source_change_nothing(tmp_path: Path) ->
         values[~present] = hidden
         model = MultimodalRegressor(_transforms(), Ridge(0.2), missing_source_policy="zero_with_indicator")
         result = _run(_with(cohort, image=replace(image, values=values, presence_mask=present)), tmp_path / str(hidden), model)
-        scores.append((result.cv_best_score, result.final_score))
+        scores.append((result.best.score(), result.best.score(partition="test")))
     assert scores[0] == scores[1]
 
 
@@ -151,7 +152,7 @@ def test_series_of_other_lengths_are_learned_and_predicted(tmp_path: Path) -> No
     for name, steps, form in (("series", [lane], lambda cohort: cohort), ("table", [], summarized)):
         result = nirs4all.run([GroupKFold(3), *steps, {"model": model}], form(ragged(_cohort(), 2)), workspace_path=tmp_path / name, **QUIET)
         file = result.export(tmp_path / f"{name}.n4a")
-        answers.append((result.cv_best_score, np.ravel(nirs4all.predict(file, form(ragged(_cohort(new=True), 9))).y_pred)))
+        answers.append((result.best.score(), np.ravel(nirs4all.predict(file, form(ragged(_cohort(new=True), 9))).predicted)))
     assert answers[0][0] == pytest.approx(answers[1][0], rel=1e-9)
     np.testing.assert_allclose(answers[0][1], answers[1][1], rtol=1e-9)
     assert len(answers[0][1]) == 5
@@ -172,6 +173,6 @@ def test_a_source_that_nothing_reads_can_be_absent(steps: list[Any], tmp_path: P
     with nirs4all.run([KFold(3), *steps], data, workspace_path=tmp_path, **QUIET) as result:
         alone = MultimodalDataset({"z": source(slice(3), slice(2))}, sample_ids=ids[:3], partitions=["predict"] * 3)
         for model in (result, result.export(tmp_path / "z.n4a")):
-            np.testing.assert_allclose(np.ravel(nirs4all.predict(model, alone).y_pred), expected)
+            np.testing.assert_allclose(numbers(nirs4all.predict(model, alone).predicted), expected)
     with pytest.raises(ValueError, match='"a" has no row for 10 sample'):
         nirs4all.run([KFold(3), MultimodalRegressor({"z": None, "a": None}, Ridge())], data, workspace_path=tmp_path, **QUIET)

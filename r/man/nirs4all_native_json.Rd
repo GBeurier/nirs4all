@@ -2,18 +2,18 @@
 % Please edit documentation in R/command.R
 \name{nirs4all_native_json}
 \alias{nirs4all_native_json}
-\title{The exact JSON that Core wrote for a result}
+\title{The exact JSON that Core wrote for an answer}
 \usage{
 nirs4all_native_json(object)
 }
 \arguments{
-\item{object}{A result of a function of this package.}
+\item{object}{An answer of a function of this package.}
 }
 \value{
 One JSON text.
 }
 \description{
-A result is an R list. R cannot keep every distinction of JSON: a list of one number and a
+An answer, as an explanation or a calibration, is an R list. R cannot keep every distinction of JSON: a list of one number and a
 number, or an integer above 2^53. This function returns the unchanged text of Core, for storage
 or exchange.
 }

@@ -10,8 +10,9 @@ from sklearn.model_selection import GroupShuffleSplit, ShuffleSplit
 from sklearn.neighbors import KNeighborsClassifier
 
 import nirs4all
-from nirs4all import RunResult
+from nirs4all import Results
 from nirs4all.data import SpectroDataset
+from tests._core_reads import lines, numbers
 
 
 @pytest.mark.sklearn
@@ -50,45 +51,45 @@ def test_repeated_classification_selects_by_mean_probability(tmp_path: Path, ref
     ]
     archive = tmp_path / "winner.n4a"
     result = nirs4all.run(pipeline, data, verbose=0, workspace_path=tmp_path / "workspace", refit=refit)
-    assert isinstance(result, RunResult)
+    assert isinstance(result, Results)
     with result:
-        entries = result.predictions.to_dicts()
-        assert result.cv_best_score == pytest.approx(scores[winner], abs=1e-14)
+        best = result.best.score_on("scan")
+        entries = lines(result.models.score_on("scan"))
+        assert best.score() == pytest.approx(scores[winner], abs=1e-14)
         for k in (1, 3):
-            own = [r for r in entries if r["params"]["n_neighbors"] == k]
-            rows = {(row["fold_id"], row["partition"]): row for row in own}
+            own = [r for r in entries if r["model"].params["n_neighbors"] == k]
+            rows = {(row["fold"], row["partition"]): row for row in own}
             assert len(rows) == len(own)
-            assert (("final", "test") in rows) == (refit and k == winner)
+            assert (("refit", "test") in rows) == (refit and k == winner)
             for i, (train, val) in enumerate(folds):
                 if k == winner:  # The other candidates have validation rows only.
-                    assert set(rows[f"fold{i}", "train"]["sample_indices"]) == set(train)
-                assert set(rows[f"fold{i}", "val"]["sample_indices"]) == set(val)
-            row = rows["avg", "val"]
-            ids = row["sample_indices"]
+                    assert set(rows[f"fold{i}", "train"]["positions"]) == set(train)
+                assert set(rows[f"fold{i}", "cv"]["positions"]) == set(val)
+            row = rows["folds", "cv"]
+            ids = row["positions"]
             assert sorted(ids) == sorted(expected[k])
             labels = [expected[k][sample] for sample in ids]
-            np.testing.assert_array_equal(row["y_true"], y[ids])
-            np.testing.assert_array_equal(row["y_pred"], labels)
-            metrics = row["scores"]["val"]
-            assert metrics["accuracy"] == pytest.approx(accuracy_score(y[ids], labels), abs=1e-14)
-            assert metrics["balanced_accuracy"] == pytest.approx(scores[k], abs=1e-14)
+            np.testing.assert_array_equal(row["measured"], y[ids])
+            np.testing.assert_array_equal(row["predicted"], labels)
+            assert row["model"].score("cv.accuracy") == pytest.approx(accuracy_score(y[ids], labels), abs=1e-14)
+            assert row["score"] == pytest.approx(scores[k], abs=1e-14)
 
         if not refit:
-            assert all(row["fold_id"] != "final" for row in entries)
+            assert all(row["fold"] != "refit" for row in entries)
             return
         fitted = KNeighborsClassifier(winner).fit(X[:24], y[:24])
-        test, = [r for r in entries if r["fold_id"] == "final" and r["partition"] == "test"]
-        ids = test["sample_indices"]
+        test, = [r for r in entries if r["fold"] == "refit" and r["partition"] == "test"]
+        ids = test["positions"]
         assert sorted(ids) == list(range(24, 30))
         held_out = fitted.predict(X[ids])
-        np.testing.assert_array_equal(test["y_true"], y[ids])
-        np.testing.assert_array_equal(test["y_pred"], held_out)
-        assert result.final_score == pytest.approx(balanced_accuracy_score(y[ids], held_out), abs=1e-14)
+        np.testing.assert_array_equal(test["measured"], y[ids])
+        np.testing.assert_array_equal(test["predicted"], held_out)
+        assert best.score(partition="test") == pytest.approx(balanced_accuracy_score(y[ids], held_out), abs=1e-14)
         result.export(archive)
 
     fresh = rng.normal(size=(7, 4))
     replay = nirs4all.predict(archive, fresh)
-    np.testing.assert_array_equal(replay.values.ravel(), fitted.predict(fresh))
+    np.testing.assert_array_equal(numbers(replay.predicted), fitted.predict(fresh))
 
 
 @pytest.mark.sklearn
@@ -120,7 +121,7 @@ def test_folds_average_probabilities_after_a_methods_step(tmp_path: Path) -> Non
 
     pipeline = [roles.Gaussian(), splitter, {"_or_": [{"model": KNeighborsClassifier(k)} for k in neighbours]}]
     with nirs4all.run(pipeline, data, verbose=0, save_charts=False, workspace_path=tmp_path, random_state=0) as result:
-        assert isinstance(result, RunResult)
-        measured = [row["val_score"] for row in result.predictions.filter_predictions(partition="val", fold_id="avg")]
+        assert isinstance(result, Results)
+        measured = [row["score"] for row in lines(result, partition="cv", fold="folds")]
         assert sorted(measured) == pytest.approx(sorted(scores["mean"]), abs=1e-12)
-        assert result.cv_best_score == pytest.approx(max(scores["mean"]), abs=1e-12)
+        assert result.best.score() == pytest.approx(max(scores["mean"]), abs=1e-12)

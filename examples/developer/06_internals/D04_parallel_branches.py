@@ -41,7 +41,7 @@ result = nirs4all.run(
     verbose=2,
 )
 
-print(f"\nBest RMSE: {result.best_rmse:.4f}")
+print(f"\nTest RMSE: {result.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Example 2: Explicit n_jobs Control
@@ -68,7 +68,7 @@ result = nirs4all.run(
     verbose=2,
 )
 
-print(f"\nBest RMSE: {result.best_rmse:.4f}")
+print(f"\nTest RMSE: {result.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Example 3: Named preprocessing branches with a common split
@@ -91,7 +91,7 @@ result = nirs4all.run(
     verbose=2,
 )
 
-print(f"\nBest RMSE: {result.best_rmse:.4f}")
+print(f"\nTest RMSE: {result.best.score('test.rmse'):.4f}")
 
 # =============================================================================
 # Example 4: Budget inner parallelism for the estimator
@@ -109,8 +109,8 @@ for workers in (1, 2):
         dataset=DATASET_PATH,
         verbose=0,
     )
-    print(f"Forest ({workers} workers) RMSECV: {run.cv_best_score:.4f}")
+    print(f"Forest ({workers} workers) RMSECV: {run.best.score('cv.rmse'):.4f}")
     if workers == 1:
-        baseline = run.cv_best_score
+        baseline = run.best.score("cv.rmse")
     else:
-        assert abs(baseline - run.cv_best_score) < 1e-10
+        assert abs(baseline - run.best.score("cv.rmse")) < 1e-10

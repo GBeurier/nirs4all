@@ -13,6 +13,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
+from tests._core_reads import lines
 from tests.fixtures.failing_operators import FailingModel, FailingTransform
 
 X = np.random.default_rng(0).normal(size=(24, 8))
@@ -48,8 +49,8 @@ def _run(recipe, path=None, **options):
 
 def _content(result):
     """The predictions, byte for byte, and the scores of all variants."""
-    rows = result.predictions.filter_predictions()
-    return sorted((str(row["fold_id"]), row["partition"], np.asarray(row["y_pred"]).tobytes(), repr(row["val_score"])) for row in rows)
+    rows = lines(result)
+    return sorted((str(row["fold"]), row["partition"], np.asarray(row["predicted"]).tobytes(), repr(row["score"])) for row in rows)
 
 
 def _dag_ml(bad, *others):
@@ -100,7 +101,7 @@ def test_a_model_that_fails_in_one_fold(form, how):
     result, texts = _run(recipe(FailingModel(how, without=ROW), A, B))
     assert len(texts) == 1 and ERRORS[how] in texts[0] and "campaign:1)" in texts[0]
     assert _content(result) == _content(_run(recipe(A, B))[0])
-    assert result.best["model_name"] == "RandomForestRegressor"
+    assert result.best.name == "RandomForestRegressor"
 
 
 @pytest.mark.parametrize("model", [PLSRegression, roles.PLSRegression], ids=["scikit-learn", "n4m"])
@@ -116,7 +117,7 @@ def test_a_grid_with_too_many_components(model, position):
 def test_a_range_names_its_parameter():
     result, (text,) = _run([FOLDS, {"model": PLSRegression(), "param": "n_components", "_range_": [2, 35, 33]}])
     assert text.startswith("1 of 2 variants") and '"n_components":35}' in text
-    assert len({row["variant_id"] for row in result.predictions.filter_predictions()}) == 1
+    assert len({row["variant"] for row in lines(result)}) == 1
 
 
 def _by_source(choices):
@@ -171,8 +172,8 @@ def test_too_little_memory_and_a_wrong_recipe_stop_the_run():
 def test_a_model_that_fails_only_in_the_final_fit_keeps_its_cross_validation():
     result, texts = _run([FOLDS, {"_or_": [{"model": FailsOnAllRows("ok")}, {"model": FailsOnAllRows("ok", alpha=1.0)}]}])
     assert any("no final fit" in text for text in texts)
-    assert np.isfinite(result.cv_best_score)
-    assert not [row for row in result.predictions.filter_predictions() if row["fold_id"] == "final"]
+    assert np.isfinite(result.best.score())
+    assert not [row for row in lines(result) if row["fold"] == "refit"]
 
 
 @LOOPS

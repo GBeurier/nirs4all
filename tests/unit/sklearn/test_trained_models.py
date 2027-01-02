@@ -104,7 +104,7 @@ def test_the_text_of_an_estimator_names_its_model_and_classes(regression):
 def test_a_closed_run_and_an_unknown_parameter_are_refused(kind):
     with _train(Ridge(), X[:, 0]) as closed:
         pass
-    with pytest.raises(ValueError, match="no predictions"):
+    with pytest.raises(ValueError, match="are closed"):
         kind.from_result(closed)
     with pytest.raises(ValueError, match="'depth'"):
         kind().set_params(depth=3)

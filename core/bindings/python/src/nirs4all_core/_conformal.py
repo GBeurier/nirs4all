@@ -2,15 +2,14 @@
 from __future__ import annotations
 
 import math
-import warnings
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from ._dataset import dataset
-from ._native_pipeline import NativePipeline, _hosts, _invoke, _library, _warned
-from ._run_result import RunResult
+from ._models import Model
+from ._native_pipeline import _hosts, _invoke, _library, _record, _warned
+from ._results import Results
 
 
 def _column(values: Any) -> Any:
@@ -95,30 +94,26 @@ def _apply(calibration: Any, y_pred: Any, sample_ids: Any, *, view: str = "cells
 def _on_dataset(model: Any, data: Any, selector: dict[str, Any] | None, host: Any, cli: Any, library: Any,
                 archive: Any = None, command: str = "calibrate", **request: Any) -> dict[str, Any]:
     """The answer of a command that reads rows with a model, whose warnings are shown."""
-    pipeline = model.pipeline if isinstance(model, RunResult) else model
-    request |= {"dataset": dataset(data).to_dict(), "selector": selector}
-    source = None
-    if isinstance(pipeline, NativePipeline):
+    if isinstance(model, Results):
+        model = model._shortcut
+    request |= {"dataset": _record(data), "selector": selector}
+    source, answers = None, list[Any]()
+    if isinstance(model, Model):
         if archive is not None:
             raise ValueError("export the model to a .n4a file, and give this file with `archive`")
-        request["model"] = pipeline._record
-        host, cli, library = host or pipeline._hosts, cli or pipeline._cli, library or pipeline._methods_library_path
-    elif callable(pipeline):
+        return _warned(model._answer(command, request))
+    if callable(model):
         request["callback"] = 0
     else:
-        source = Path(pipeline).resolve()
-    answers = []
+        source = Path(model).resolve()
     run_id = f"run:{command}:" + uuid4().hex
     while True:
         answer = _invoke(cli, command, request, hosts=_hosts(host), archive=source, destination=archive,
                          methods_library=_library(library), run_id=run_id)
         if "predict" not in answer:
-            break
-        answers.extend(pipeline(batch) for batch in answer["predict"])
+            return _warned(answer)
+        answers.extend(model(batch) for batch in answer["predict"])
         request["callback"] = answer.get("next", answers)
-    for message in answer.get("warnings") or []:
-        warnings.warn(message, UserWarning, stacklevel=3)
-    return answer
 
 
 def _options(coverages: Any = (0.9,), unit: str | None = None, group_by: Any = (), multi_target_policy: str = "marginal",
@@ -129,7 +124,7 @@ def _options(coverages: Any = (0.9,), unit: str | None = None, group_by: Any = (
             "training_unit_ids": _column(training_unit_ids), "training_ids": _column(training_ids)}
 
 
-def calibrate_pipeline(model: NativePipeline | RunResult | str | Path | Callable[[dict[str, Any]], dict[str, Any]], data: Any, *, coverages: Any = (0.9,),
+def calibrate_pipeline(model: Model | Results | str | Path | Callable[[dict[str, Any]], dict[str, Any]], data: Any, *, coverages: Any = (0.9,),
                        multi_target_policy: str = "marginal", small_sample_policy: str = "error",
                        unit: str | None = None, group_by: Any = (), selector: dict[str, Any] | None = None,
                        training_ids: Any = None, training_unit_ids: Any = None, archive: str | Path | None = None,

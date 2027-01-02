@@ -14,8 +14,8 @@ from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all import chart
 from nirs4all.data import DatasetConfigs
+from tests._core_reads import lines
 from tests.fixtures.data_generators import TestDataManager
 
 
@@ -53,21 +53,19 @@ class TestClassificationIntegration:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Verify predictions were generated
-        assert result.num_predictions > 0
+        assert len(result.models) > 0
 
         # Test top models by accuracy
-        top_models = result.top(3)
+        top_models = result.models.top(3)
         assert len(top_models) <= 3
 
         # Verify classification metrics
         for pred in top_models:
-            assert 'val_score' in pred
-            assert 0 <= pred['val_score'] <= 1  # Accuracy should be between 0 and 1
-            assert np.isfinite(pred['val_score'])
+            assert 0 <= pred.score() <= 1  # Accuracy should be between 0 and 1
 
         # Verify predictions are discrete classes
         best_pred = result.best
-        unique_classes = np.unique(best_pred['y_pred'])
+        unique_classes = np.unique(best_pred.predictions("test").predicted)
         assert len(unique_classes) >= 2  # Should have at least 2 classes
 
     def test_feature_augmentation_classification(self, test_data_manager):
@@ -91,11 +89,10 @@ class TestClassificationIntegration:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Should have multiple predictions from different augmentations
-        assert result.num_predictions >= 3
+        assert len(result.models) >= 3
 
         # Each prediction should have different preprocessing
-        all_preds = result.predictions.filter_predictions()
-        preprocessing_sets = {str(pred['preprocessings']) for pred in all_preds}
+        preprocessing_sets = {model.preprocessings for model in result.models}
         assert len(preprocessing_sets) >= 2  # At least 2 different preprocessing combinations
 
     def test_multiple_max_depth_classification(self, test_data_manager):
@@ -120,11 +117,10 @@ class TestClassificationIntegration:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Should have predictions from all models
-        assert result.num_predictions >= 3
+        assert len(result.models) >= 3
 
         # Verify different models exist
-        all_preds = result.predictions.filter_predictions()
-        model_names = {pred['model_name'] for pred in all_preds}
+        model_names = {model.name for model in result.models}
         # Should have at least 2 different models (could be more with CV folds)
         assert len(model_names) >= 2
 
@@ -145,8 +141,8 @@ class TestClassificationIntegration:
 
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        assert len(result.top(2)) == 2
-        assert chart("confusion_matrix", result).save(test_data_manager.get_temp_directory() / "confusion.svg").exists()
+        assert len(result.models.top(2)) == 2
+        assert result.models.chart("confusion_matrix").save(test_data_manager.get_temp_directory() / "confusion.svg").exists()
 
     def test_spxy_splitter_classification(self, test_data_manager):
         """Test SPXYSplitter with classification data."""
@@ -163,11 +159,10 @@ class TestClassificationIntegration:
 
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        assert result.num_predictions > 0
+        assert len(result.models) > 0
 
         # Verify partitions exist
-        best_pred = result.best
-        assert 'partition' in best_pred
+        assert {"cv", "test"} <= {line["partition"] for line in lines(result)}
 
     def test_classification_with_cv_and_split(self, test_data_manager):
         """Test classification with both SPXY split and cross-validation."""
@@ -186,7 +181,7 @@ class TestClassificationIntegration:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Should have predictions from both CV splits
-        assert result.num_predictions >= 2
+        assert len(result.models) >= 2
 
 
     @pytest.mark.xdist_group("gpu")
@@ -216,12 +211,12 @@ class TestClassificationIntegration:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Verify TensorFlow model trained
-        assert result.num_predictions > 0
+        assert len(result.models) > 0
 
         best_pred = result.best
-        assert 'val_score' in best_pred
-        assert 0 <= best_pred['val_score'] <= 1
-        assert np.isfinite(best_pred['val_score'])
+        assert np.isfinite(best_pred.score())
+        assert 0 <= best_pred.score() <= 1
+        assert np.isfinite(best_pred.score())
 
     def test_classification_minimal_pipeline(self, test_data_manager):
         """Test minimal classification pipeline."""
@@ -236,9 +231,9 @@ class TestClassificationIntegration:
 
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        assert result.num_predictions > 0
+        assert len(result.models) > 0
         best_pred = result.best
-        assert 'val_score' in best_pred
+        assert np.isfinite(best_pred.score())
 
     def test_classification_unbalanced_classes_cv(self):
         """Test classification with unbalanced classes across CV folds.
@@ -274,5 +269,5 @@ class TestClassificationIntegration:
             verbose=0,
         )
 
-        assert result.num_predictions > 0
-        assert np.isfinite(result.cv_best_score)
+        assert len(result.models) > 0
+        assert np.isfinite(result.best.score())

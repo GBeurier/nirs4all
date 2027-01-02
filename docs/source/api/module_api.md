@@ -50,8 +50,9 @@ pls = [KFold(3), PLSRegression(5)]
 forest = [KFold(3), RandomForestRegressor(20, random_state=0)]
 result = nirs4all.run([pls, forest], [dataset, dataset], verbose=0)
 
-for run in result.runs:                                 # 2 recipes x 2 datasets
-    print(run.best["dataset"], run.best["model_name"], run.cv_best_score)
+result.runs                                             # one line for each of the 2 recipes x 2 datasets
+result.models.table(columns=["dataset", "name", "cv.rmse"])
+result.models.top(1, each="dataset")                    # the best model of each dataset
 ```
 
 ## Train and use
@@ -92,7 +93,11 @@ records in a workspace.
 | `framework("pytorch")` | Mark a function that builds a network: see {doc}`/user_guide/models/deep_learning` |
 | `is_gpu_available()`, `is_tensorflow_available()` | What this computer has |
 | `generate(choices)` | Combine lists of parameter values |
-| `save_experiment(...)`, `open_experiment(path)` | Keep a result in a folder of its own |
+| `open_results(path)` | Open the folder or the `.zip` file that `result.save(path)` wrote |
+| `load_model(path)` | Open the model of a `.n4a` file |
+| `export(model, path, contents="model")` | The same as `model.export(path, contents)` |
+| `predictions(predicted, sample_ids=None, *, measured=None, ...)` | Scores and charts for the values of another program |
+| `open_workspace(path)`, `create_workspace(path)`, `import_workspace(archive, path)` | The folder that keeps the runs: see {doc}`/reference/storage` |
 
 ## Read an archive member
 
@@ -169,9 +174,9 @@ prediction = nirs4all.predict("dense.n4a", {
     "profile": "onnx-neural-regression@1", "X": X_new,
     "feature_names": bands, "input_representation": "raw", "sample_ids": ids,
 })
-assert prediction.sample_ids == ids
-expected = nirs4all.predict(result, X_new).y_pred
-np.testing.assert_allclose(prediction.y_pred, expected, rtol=0, atol=2e-6)
+assert list(prediction.sample_ids) == ids
+expected = result.predict(X_new).predicted
+np.testing.assert_allclose(prediction.predicted, expected, rtol=0, atol=2e-6)
 ```
 
 The same exporter accepts the complete graph as ONNX bytes. The supported

@@ -44,7 +44,7 @@ result = nirs4all.run([
     KFold(n_splits=5),
     {"model": PLSRegression(n_components=10)}
 ], dataset="data/")
-print(f"RMSE: {result.best_rmse:.4f}")
+print(f"RMSECV: {result.best.score('cv.rmse'):.4f}")
 ```
 
 ## Built-in NIRS Models

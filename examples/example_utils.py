@@ -138,20 +138,19 @@ def print_output_location(path: str | Path, description: str = "Output") -> None
 def validate_result(
     result: Any,
     name: str = "",
-    allow_nan_ratio: float = 0.0,
-    min_predictions: int = 1,
+    allow_missing_ratio: float = 0.0,
+    min_models: int = 1,
     exit_on_failure: bool = True,
 ) -> bool:
-    """Validate a nirs4all run result for common issues.
+    """Check that a run is complete.
 
-    This function should be called after nirs4all.run() in examples to ensure
-    that the pipeline executed correctly and produced valid results.
+    Call this function after nirs4all.run() in an example.
 
     Args:
-        result: RunResult from nirs4all.run().
+        result: The results of nirs4all.run().
         name: Optional name for the result (for error messages).
-        allow_nan_ratio: Accepted part of the scores that are not numbers (0.0-1.0).
-        min_predictions: Minimum number of predictions expected.
+        allow_missing_ratio: Accepted share of missing predictions (0.0-1.0).
+        min_models: Smallest number of models expected.
         exit_on_failure: If True, exit with code 1 on validation failure.
 
     Returns:
@@ -161,23 +160,13 @@ def validate_result(
         >>> result = nirs4all.run(pipeline, dataset)
         >>> validate_result(result, "MyPipeline")  # Exits if issues found
     """
-    prefix = f"[{name}] " if name else ""
-    issues = []
-
-    # Check for empty predictions
-    num_predictions = getattr(result, 'num_predictions', 0)
-    if num_predictions < min_predictions:
-        issues.append(f"Expected at least {min_predictions} prediction(s), got {num_predictions}")
-
-    if num_predictions:
-        values = [row[f"{part}_score"] for row in result.filter() for part in ("train", "val", "test") if row.get(f"{part}_score") is not None]
-        nan_ratio = sum(np.isnan(values)) / max(len(values), 1)
-        if nan_ratio > allow_nan_ratio:
-            issues.append(f"{nan_ratio:.1%} of the scores are not numbers (accepted: {allow_nan_ratio:.1%})")
+    issues = [check["message"] for check in result.validate(threshold=allow_missing_ratio)["checks"] if not check["valid"]]
+    if len(result.models) < min_models:
+        issues.append(f"Expected at least {min_models} model(s), got {len(result.models)}")
 
     if issues:
         print(f"\n{'=' * 60}")
-        print(f"VALIDATION FAILED: {prefix.strip() if prefix else 'Result'}")
+        print(f"VALIDATION FAILED: {f'[{name}]' if name else 'Result'}")
         print("=" * 60)
         for issue in issues:
             print(f"  ✗ {issue}")
@@ -192,17 +181,17 @@ def validate_result(
 def validate_results(
     results: list[Any],
     names: list[str] | None = None,
-    allow_nan_ratio: float = 0.0,
-    min_predictions: int = 1,
+    allow_missing_ratio: float = 0.0,
+    min_models: int = 1,
     exit_on_failure: bool = True,
 ) -> bool:
     """Validate multiple nirs4all run results.
 
     Args:
-        results: List of RunResult objects from nirs4all.run().
+        results: The results of several calls of nirs4all.run().
         names: Optional list of names for each result.
-        allow_nan_ratio: Maximum allowed ratio of predictions with NaN metrics.
-        min_predictions: Minimum number of predictions expected per result.
+        allow_missing_ratio: Accepted share of missing predictions (0.0-1.0).
+        min_models: Smallest number of models expected in each result.
         exit_on_failure: If True, exit with code 1 on any validation failure.
 
     Returns:
@@ -216,8 +205,8 @@ def validate_results(
         if not validate_result(
             result,
             name=name,
-            allow_nan_ratio=allow_nan_ratio,
-            min_predictions=min_predictions,
+            allow_missing_ratio=allow_missing_ratio,
+            min_models=min_models,
             exit_on_failure=False,  # Don't exit on individual failures
         ):
             all_valid = False

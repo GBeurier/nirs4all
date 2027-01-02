@@ -10,6 +10,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.operators.models import MetaModel
+from tests._core_reads import lines
 
 _LIST = [[PLSRegression(2)], [Ridge(alpha=10.0)]]
 _NAMED = {"pls": [{"model": PLSRegression(2)}], "ridge": [{"model": Ridge(alpha=10.0)}]}
@@ -23,10 +24,10 @@ def _run(tmp_path: Any, *steps: Any) -> tuple[set[str], np.ndarray]:
     result = nirs4all.run([KFold(3), *steps], (x, y, {"train": 36}), workspace_path=tmp_path,
                           save_artifacts=False, save_charts=False, verbose=0)
     try:
-        rows = result.predictions.filter_predictions()
-        names = {row["model_name"] for row in rows}
-        assert set(result.get_models()) == names
-        return names, np.sort(np.concatenate([np.ravel(row["y_pred"]) for row in rows if row["partition"] == "test"]))
+        rows = lines(result)
+        names = {row["name"] for row in rows}
+        assert {model.name for model in result.models} == names
+        return names, np.sort(np.concatenate([np.ravel(row["predicted"]) for row in rows if row["partition"] == "test"]))
     finally:
         result.close()
 

@@ -98,3 +98,7 @@ export const first = {
   async fit(x, y) { return new Map([['first', y.values[0]]]); },
   async predict(state, x) { return Array(x.rows).fill(state.get('first')); },
 };
+
+/** The columns as the targets, and the mean of a target. */
+export const same = { multi_output: true, fit: () => 0, predict: (_, x) => Array.from({ length: x.rows }, (_, i) => Array.from(x.values.slice(i * x.cols, (i + 1) * x.cols))) };
+export const level = { fit: (x, y) => y.values.reduce((sum, value) => sum + value, 0) / y.rows, predict: (mean, x) => Array(x.rows).fill(mean) };

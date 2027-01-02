@@ -80,8 +80,8 @@ result = nirs4all.run(
     name="MultiModel"
 )
 
-print(f"Models tested: {len(result.top(100, fold_id='avg'))}")
-print(f"Best RMSE: {result.best_score:.4f}")
+print(f"Models tested: {len(result.models)}")
+print(f"RMSECV of the best: {result.best.score('cv.rmse'):.4f}")
 ```
 
 ### Using _or_ Generator Syntax
@@ -125,11 +125,8 @@ pipeline = [
 ### Viewing Results
 
 ```python
-# Top 10 configurations
-for i, pred in enumerate(result.top(10), 1):
-    preproc = pred.get('preprocessings', 'N/A')
-    model = pred.get('model_name', 'Unknown')
-    print(f"{i}. {preproc} + {model}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
+# The ten best models
+result.models.top(10).table(columns=["name", "preprocessings", "cv.rmse"])
 ```
 
 ---
@@ -436,7 +433,7 @@ result = nirs4all.run(pipeline=[
 ], dataset="sample_data/regression.yaml")
 
 # Analyze component selection
-chart("top_models", result, k=4).save("components.svg")
+result.models.chart("top_models", n=4, file="components.svg")
 ```
 
 ### Optimal Component Selection
@@ -540,7 +537,7 @@ result = nirs4all.run(pipeline=[
 ], dataset="sample_data/regression.yaml")
 
 # Visualize comparison
-chart("top_models", result, k=4).save("models.svg")
+result.models.chart("top_models", n=4, file="models.svg")
 ```
 
 ---

@@ -70,6 +70,17 @@ Architecture, operators, and contribution guidelines.
 {bdg-danger}`Advanced` {bdg-info}`Contribute`
 :::
 
+:::{grid-item-card} From 1.11 to this version
+:link: ../migration/from_1_11
+:link-type: doc
+:class-card: sd-bg-light
+
+The new names of the results, the predictions, the charts and the workspace: old call, new call.
+
++++
+{bdg-warning}`Migration`
+:::
+
 :::{grid-item-card} From 1.10 to 1.11
 :link: ../migration/python_1_11
 :link-type: doc
@@ -97,6 +108,7 @@ Old imports, results that change, new default settings and saved work for Python
 ../developer/index
 ../examples/index
 ../api/modules
+../migration/from_1_11
 ../migration/python_1_11
 ../migration/python_1_6
 ```
@@ -120,7 +132,7 @@ result = nirs4all.run(
     verbose=1
 )
 
-print(f"Best RMSE: {result.best_rmse:.4f}")
+print(f"RMSE in cross-validation: {result.best.score('cv.rmse'):.4f}")
 result.export("best_model.n4a")
 ```
 
@@ -135,7 +147,7 @@ result = nirs4all.run(
     pipeline=[MinMaxScaler(), {"model": PLSRegression(10)}],
     dataset="sample_data/regression.yaml"
 )
-print(f"RMSE: {result.best_rmse:.4f}")
+print(f"RMSE in cross-validation: {result.best.score('cv.rmse'):.4f}")
 ```
 
 :::{tip}

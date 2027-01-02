@@ -15,7 +15,7 @@ model.score(X_test, y_test)                     # R2
 ```
 
 The model takes raw spectra: it applies the fitted steps of the recipe. Its methods use the final model, which learned
-from all training rows. `from_result(result, source=row)` takes the model of another row.
+from all training rows. `from_result(result, result.models[1])` takes another model of the result, when it has a final fit.
 
 For classes, `NIRSPipelineClassifier` has `predict_proba`, `classes_`, and the accuracy as `score`:
 

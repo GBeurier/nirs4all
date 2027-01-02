@@ -3,24 +3,20 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as n4a from '../src/index.js';
 import { batteryRuntime } from './node-battery-runtime.mjs';
-import { byId } from './node-battery-cases.mjs';
+import { byId, rowsById } from './node-battery-cases.mjs';
 
 const directory = process.argv[2], { methods } = await batteryRuntime();
 n4a.use_wasm({ methods });
 // Loading a saved model must never fit one.
 for (const kind of ['RolePipeline', 'NativeEstimator']) methods[kind].prototype.fit = () => { throw new Error('a replay must not fit'); };
 const attempt = async (call) => { try { return { values: await call() }; } catch (error) { return { error: String(error?.message ?? error) }; } };
-const predicted = async (model, query) => {
-  const [{ sample_ids: ids, values }] = (await n4a.predict(model, query)).outputs[0].predictions;
-  return byId(ids, values);
-};
+const predicted = async (model, query) => rowsById(await n4a.predict(model, query));
 
 for (const name of readdirSync(directory).filter((file) => file.endsWith('.test.json'))) {
   const prefix = join(directory, name.slice(0, -'.test.json'.length)), query = readFileSync(join(directory, name), 'utf8'), answers = {};
-  if (existsSync(`${prefix}.pipeline.json`)) answers.pipeline = await attempt(async () => predicted(await n4a.load_model(readFileSync(`${prefix}.pipeline.json`, 'utf8')), query));
   if (existsSync(`${prefix}.n4a`)) answers.archive = await attempt(async () => predicted(new Uint8Array(readFileSync(`${prefix}.n4a`)), query));
   // A recipe without a model gives the state of its steps, which the page has no public function for.
-  if (existsSync(`${prefix}.fitted.json`)) answers.pipeline = await attempt(() => {
+  if (existsSync(`${prefix}.fitted.json`)) answers.steps = await attempt(() => {
     const { recipe, states } = JSON.parse(readFileSync(`${prefix}.fitted.json`, 'utf8')), { sample_ids: ids, sources: [{ array }] } = JSON.parse(query).dataset;
     const model = methods.RolePipeline.fromStates(recipe.pipeline, states.map(({ n4me_base64: text }) => Uint8Array.from(Buffer.from(text, 'base64'))));
     const { data, cols } = model.predict({ data: Float64Array.from(array.values.flat()), rows: ids.length, cols: array.shape[1] });

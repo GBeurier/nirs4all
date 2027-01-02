@@ -62,7 +62,7 @@ result = nirs4all.run(
 )
 
 # Get best model info
-print(f"Best RMSE: {result.best_rmse:.4f}")
+print(f"RMSECV: {result.best.score('cv.rmse'):.4f}")
 ```
 
 ### Exporting and Predicting
@@ -79,7 +79,8 @@ result.export("my_model.n4a")
 ```python
 # Predict using the exported bundle
 new_predictions = nirs4all.predict("my_model.n4a", "path/to/new_data")
-print(f"Predictions shape: {new_predictions.shape}")
+print(f"Predicted samples: {len(new_predictions)}")
+new_predictions.table()
 ```
 
 ### Prediction on NumPy Arrays
@@ -88,7 +89,7 @@ print(f"Predictions shape: {new_predictions.shape}")
 import numpy as np
 
 # One row per sample, with the wavelengths of the training data in the same order
-X_new = np.random.randn(10, result.best["n_features"])
+X_new = np.random.randn(10, result.best.n_features)
 
 # Predict directly from array
 predictions = nirs4all.predict("my_model.n4a", X_new)
@@ -163,7 +164,7 @@ Bundles are designed to be portable:
 ### What You'll Learn
 
 - Opening the workspace of a run
-- Listing runs and scores
+- Listing the runs and their models
 - Exporting a stored model
 
 ### Reading a Workspace
@@ -172,12 +173,13 @@ Bundles are designed to be portable:
 from nirs4all import open_workspace
 
 with open_workspace("workspace") as workspace:
-    runs = workspace.find_runs()
-    best = workspace.predictions().top(5)
+    stored = workspace.results()
+    print(stored.runs)
+    print(stored.models.top(5, each="dataset").table())
 ```
 
-{doc}`/user_guide/predictions/analyzing_results` shows the queries, and
-{doc}`/user_guide/predictions/exporting_models` the export of a stored model.
+{doc}`/reference/storage` shows the other methods of a workspace, and
+{doc}`/user_guide/predictions/exporting_models` the export of a model.
 
 ---
 
@@ -250,7 +252,7 @@ import nirs4all
 preds = nirs4all.predict("my_model.n4a", test_dataset)
 
 # Verify against predictions that you saved after training
-assert np.allclose(preds.values[:5], reference_preds[:5])
+assert np.allclose(preds.predicted[:5], reference_preds[:5])
 ```
 
 ### 2. Document Model Requirements
@@ -259,11 +261,8 @@ assert np.allclose(preds.values[:5], reference_preds[:5])
 # Export with descriptive naming
 result.export("sugar_model_snv_pls.n4a")
 
-# Training metadata is automatically included in the bundle:
-# - Pipeline configuration
-# - Training metrics (RMSE, R2)
-# - Dataset information
-# - Library versions
+# The file also holds the recipe, the scores and the versions of the libraries.
+# It holds no spectra and no measured values, unless you ask for them with `contents`.
 ```
 
 ### 3. Version Your Models
@@ -280,7 +279,7 @@ result.export("sugar_model_v2.1.0.n4a")
 import logging
 
 logger = logging.getLogger("nirs4all.predictions")
-logger.info(f"Prediction batch: n={len(preds.values)}, mean={preds.values.mean():.2f}")
+logger.info(f"Prediction batch: n={len(preds)}, mean={preds.predicted.mean():.2f}")
 ```
 
 ---
@@ -301,9 +300,9 @@ logger.info(f"Prediction batch: n={len(preds.values)}, mean={preds.values.mean()
 from nirs4all import open_workspace
 
 with open_workspace("workspace") as workspace:
-    best = workspace.predictions().top(1)[0]
-    workspace.save_recipe("wheat", from_run=best["run_id"], tags=["nir"])
-    recipe = workspace.recipe("wheat")["pipeline"]["dsl"]
+    best = workspace.results(dataset="wheat").models.top(1)[0]
+    workspace.save_recipe("wheat", from_run=best.run, tags=["nir"])
+    recipe = workspace.recipe("wheat")["pipeline"]
 
 other = nirs4all.run(recipe, "sample_data/regression_2")
 ```
@@ -328,7 +327,7 @@ other = nirs4all.run(recipe, "sample_data/regression_2")
 calibrated = nirs4all.calibrate(result, (X_calibration, y_calibration, names), coverages=[0.8, 0.95])
 prediction = nirs4all.predict(result, X_new, sample_ids=[f"new{i}" for i in range(len(X_new))])
 intervals = nirs4all.predict_calibrated(calibrated, prediction)
-lower, upper = intervals.interval(0.95).lower, intervals.interval(0.95).upper
+intervals.intervals          # the lower and the upper limit of each sample, for each coverage
 ```
 
 {doc}`/user_guide/models/calibration_and_robustness` says what a coverage promises.

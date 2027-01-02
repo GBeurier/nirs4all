@@ -33,58 +33,35 @@ SCENARIOS = {
     "native.stack.new_rows.mean": "pipeline",
     "native.sources.named": "pipeline",
     "native.workspace.shared": "workspace",
-    "native.model.folder": "experiment",
+    "native.model.folder": "results",
 }
 
 
-def walk(document):
-    """Every object of a JSON document, the outer ones first."""
-    if isinstance(document, dict):
-        yield document
-        if isinstance(document.get("payload_json"), str):  # a workspace record keeps the text of its host
-            yield from walk(json.loads(document["payload_json"]))
-        document = list(document.values())
-    if isinstance(document, list):
-        for value in document:
-            yield from walk(value)
+# What a folder of results or a workspace keeps of a run, as the writer and the reader see it.
+KEPT = ("models", "ranking", "scores", "folds", "predictions", "average", "fold_samples")
 
 
-def cells(block: dict):
-    """The (sample ID, target name, value) cells of one prediction block."""
-    values = block.get("values", block.get("y_pred"))
-    names = block.get("target_names") or ["y"]
-    width = 1 if len(names) == 1 else len(names)
-    if values and not isinstance(values[0], list):
-        values = [values[i : i + width] for i in range(0, len(values), width)]
-    for sample, row in zip(block["sample_ids"], values, strict=True):
-        for name, value in zip(names, row, strict=True):
-            yield sample, name, value
+def score_lines(answers: dict) -> dict:
+    """Each score by what it measures."""
+    table = answers["scores"]
+    names = ("target", "partition", "basis", "fold", "class", "metric")
+    keys = zip(*(table[name] for name in names if name in table), strict=True)
+    lines: dict = {}
+    for key, value in zip(keys, table["value"], strict=True):
+        lines.setdefault(key, []).append(value)
+    return lines
 
 
-def blocks(document) -> list[dict]:
-    return [item for item in walk(document) if isinstance(item.get("sample_ids"), list) and item.get("values", item.get("y_pred"))]
+def foreign_scores(file: dict, run: dict) -> list[str]:
+    """The scores of a model file that the run does not have."""
+    held, own = score_lines(file), score_lines(run)
+    if not held:
+        return ["the file holds no score"]
 
+    def known(value, values):
+        return any(value == one or None not in (value, one) and abs(value - one) <= 1e-12 for one in values)
 
-def stored(document) -> dict:
-    """The out-of-fold averages that a result keeps, by model and sample ID."""
-    table: dict = {}
-    for block in blocks(document):
-        if block.get("fold_id") == "avg" and str(block.get("partition")).startswith("val"):
-            model = block.get("config_name") or block.get("variant_id")
-            for sample, name, value in cells(block):
-                table.setdefault(f"{model} {name}", {}).setdefault(sample, value)
-    return table
-
-
-def scores(document) -> dict:
-    """The primary metric of every score report, by target, variant, partition and fold."""
-    table = {}
-    for report in walk(document):
-        metrics = report.get("metrics")
-        if isinstance(metrics, dict) and "partition" in report and "fold_id" in report:
-            key = "+".join(report.get("target_names") or ["y"]), report.get("variant_id"), report["partition"], report["fold_id"]
-            table.setdefault(" ".join(map(str, key)), metrics.get("rmse", metrics.get("accuracy")))
-    return table
+    return [f"score {key}: {value}" for key, values in held.items() for value in values if not known(value, own.get(key, []))]
 
 
 def differences(expected, observed, atol: float, where: str = "") -> list[str]:
@@ -108,8 +85,8 @@ def prepare(folder, case, work):
     (work / "files").mkdir(parents=True)
     plan = {"id": case["id"], "route": "archive", "kind": case["kind"], "recipe": None,
             "operations": [name for name in ("open", "predict") if name in case]}
-    if "run_id" in case:
-        plan["run_id"] = case["run_id"]
+    if "columns" in case:
+        plan["columns"] = case["columns"]
     for name in ("file", "query"):
         if name in case:
             source, target = folder / case[name], work / "files" / Path(case[name]).name
@@ -132,7 +109,7 @@ def classifier(folder):
     result.export(folder / "python_classes.n4a")
     (folder / "query.json").write_text(json.dumps(query.to_dict()))
     case = {"kind": "host", "file": "python_classes.n4a", "query": "query.json", "open": {}, "predict": {}}
-    return case, {"sample_ids": predicted.sample_ids, "values": np.ravel(predicted.y_pred).tolist()}
+    return case, {"predict": {"table": {"sample_ids": list(predicted.sample_ids), "predicted": np.ravel(predicted.predicted).tolist()}}}
 
 
 def observation(work, host):
@@ -149,7 +126,7 @@ def write(root, host):
         scenario = PACK / "scenarios" / f"{name}.yaml"
         plan = json.loads(subprocess.check_output([os.getenv("N4T_VERIFY", "n4t-verify"), "plan", scenario]))
         if kind == "pipeline":
-            plan["operations"] = ["write", "predict"]
+            plan["operations"] = ["export", "predict"]
         (work / "plan.json").write_text(json.dumps(plan))
     subprocess.run([*CLIENTS[host], root, *SCENARIOS], check=True)
 
@@ -165,21 +142,13 @@ def exchanges(root, reads):
             suffix = "n4a" if kind == "pipeline" else kind
             key = f"{writer}.{name}"
             case = {"id": key, "kind": kind, "file": f"{writer}.{suffix}", "open": {}, "predict": {},
-                    "query": plan["query"] or plan["query_record"]}
+                    "query": plan["query"] or plan["query_record"], "columns": plan["columns"]}
             if kind == "workspace":
-                saved = result["replay"][writer]
-                case["run_id"] = saved["catalog"]["runs"][0]["run_id"]
-                expected = {"stored": stored(saved)}
                 del case["predict"], case["query"]
+                expected = {"open": result["replay"][writer]}
             else:
-                replay = result["replay"]
-                expected = {key: replay[key] for key in ("sample_ids", "target_names", "y_pred")}
-                for field in ("class_names", "y_proba"):
-                    if field in replay:
-                        expected[field] = replay[field]
-            if kind in ("workspace", "experiment"):
-                expected["scores"] = scores(result["fit"])
-            if not all(expected.values()):
+                expected = {"open": {"results": result["fit"]}, "predict": result["replay"]}
+            if not all(expected["open"]["results"][name] for name in KEPT) or not all(expected.values()):
                 raise SystemExit(f"{key}: the writer returned empty values")
             prepare(work, case, reads / key)
             yield key, kind, expected
@@ -191,22 +160,26 @@ def exchanges(root, reads):
 
 
 def compare(host, kind, expected, seen):
-    opened = seen["open"]
+    opened, errors = seen["open"], []
     if opened["status"] != "ok":
         return [opened["message"]]
-    if kind == "workspace":
-        actual = {"stored": stored(opened["value"]), "scores": scores(opened["value"])}
-    else:
+    if kind != "workspace":
         replay = seen["predict"]
         if kind == "host" and host != "python":
             refused = replay["status"] == "refused" and "needs a `python` host" in replay["message"]
             return [] if refused else [f"expected a refusal without a Python host: {replay}"]
         if replay["status"] != "ok":
             return [replay["message"]]
-        actual = replay["value"] if kind == "host" else replay["value"]["prediction"]
-        if kind == "experiment":
-            actual["scores"] = scores(opened["value"])
-    return differences(expected, actual, 1e-12)
+        errors = differences(expected["predict"], replay["value"], 1e-12)
+    if kind == "host":
+        return errors
+    run, found = expected["open"], opened["value"]
+    if kind == "pipeline":
+        return errors + foreign_scores(found, run["results"])
+    if kind == "workspace":
+        errors += differences(run["recipe"], found["recipe"], 0)
+        found = found["results"]
+    return errors + differences({name: run["results"][name] for name in KEPT}, found, 1e-12)
 
 
 def main():

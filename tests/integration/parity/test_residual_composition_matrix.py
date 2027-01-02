@@ -10,6 +10,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models.residual import ResidualModel
+from tests._core_reads import lines
 
 
 @pytest.mark.parity
@@ -48,13 +49,13 @@ def test_residual_choices_after_prefix_refit_and_replay(tmp_path, prefix: str) -
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
     try:
         names = {f"Residual_{base}+{learner}" for base in ("PLSRegression", "Ridge") for learner in ("Ridge", "ElasticNet")}
-        scores = {row["model_name"]: row["val_score"] for row in native.filter(partition="val", fold_id="avg") if row["model_name"] in names}
+        scores = {row["name"]: row["score"] for row in lines(native, partition="cv", fold="folds") if row["name"] in names}
         assert scores.keys() == names and np.isfinite(list(scores.values())).all()
-        assert native.final["model_name"] == min(scores, key=scores.__getitem__)
-        assert np.isfinite(native.best_rmse)
+        assert native.best.name == min(scores, key=scores.__getitem__)
+        assert np.isfinite(native.best.score("test.rmse"))
         archive = native.export(tmp_path / "residual_composition.n4a")
-        predicted = np.asarray(nirs4all.predict(archive, features[30:]).y_pred).ravel()
-        assert np.sqrt(np.mean((targets[30:] - predicted) ** 2)) == pytest.approx(native.best_rmse, abs=1e-5)
+        predicted = np.asarray(nirs4all.predict(archive, features[30:]).predicted).ravel()
+        assert np.sqrt(np.mean((targets[30:] - predicted) ** 2)) == pytest.approx(native.best.score("test.rmse"), abs=1e-5)
     finally:
         native.close()
 
@@ -86,10 +87,10 @@ def test_residual_after_target_and_prediction_feature_join_keeps_pls_fit_scope(t
     native = nirs4all.run(pipeline(), dataset(), refit=True,
                           workspace_path=tmp_path / "native_join", save_artifacts=False, save_charts=False, verbose=0)
     try:
-        assert np.isfinite(native.cv_best_score)
+        assert np.isfinite(native.best.score())
         archive = native.export(tmp_path / "residual_prediction_join_small.n4a")
-        predicted = np.asarray(nirs4all.predict(archive, features[30:]).y_pred).ravel()
-        assert np.sqrt(np.mean((targets[30:] - predicted) ** 2)) == pytest.approx(native.best_rmse, abs=1e-5)
+        predicted = np.asarray(nirs4all.predict(archive, features[30:]).predicted).ravel()
+        assert np.sqrt(np.mean((targets[30:] - predicted) ** 2)) == pytest.approx(native.best.score("test.rmse"), abs=1e-5)
     finally:
         native.close()
 

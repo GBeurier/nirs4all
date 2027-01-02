@@ -1,45 +1,31 @@
-# Predictions
+# Results and Predictions
 
-Predictions are the core output of nirs4all. A run gives one row for each model, fold and partition, with its scores and its predicted values. The workspace keeps these rows and the final model.
-
-## The Prediction Lifecycle
+A run gives one object, the results. It holds the models, and each model holds its scores, its predictions and its settings.
 
 ```
-Train               Store                    Query              Export             Predict
-nirs4all.run() ---> workspace             -> result.top(n) ---> result.export() -> nirs4all.predict()
-                    (scores, arrays,         result.filter()    "model.n4a"        (new data)
-                     final model)
+result                 the answer of nirs4all.run
+  result.models        all the models, to filter, sort and compare
+    model              one model: its steps, its scores, what it predicts
+      predictions      measured and predicted values, by the names of the samples
 ```
 
-1. **Train** -- `nirs4all.run()` executes your pipeline, fits models on each fold, and evaluates on train/val/test partitions.
-2. **Store** -- Scores, predictions and the final model are saved in a workspace. See {doc}`/reference/storage`.
-3. **Query** -- Use `result.top(n)`, `result.filter()`, `result.best_rmse`, etc. to find the best models.
-4. **Export** -- Export the best model as a `.n4a` bundle for sharing or deployment.
-5. **Predict** -- Apply the trained model to new data with `nirs4all.predict()`.
-
-## Quick Start
+## First steps
 
 ```python
 import nirs4all
-from sklearn.preprocessing import MinMaxScaler
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold
+from sklearn.preprocessing import MinMaxScaler
 
-# 1. Train
-result = nirs4all.run(
-    pipeline=[MinMaxScaler(), PLSRegression(10)],
-    dataset="sample_data/regression.yaml",
-)
+result = nirs4all.run([MinMaxScaler(), KFold(5), PLSRegression(10)], "sample_data/regression.yaml", random_state=1)
 
-# 2. Check results
-print(f"Best RMSE: {result.best_rmse:.4f}")
-print(f"Best R2: {result.best_r2:.4f}")
+print(result.text())                       # what to read first
+result.best.score("cv.rmse")               # the error of the cross-validation, which chose the model
+result.best.score("test.rmse")             # the error on the test samples
 
-# 3. Export best model
-result.export("best_model.n4a")
-
-# 4. Predict on new data
-preds = nirs4all.predict(model="best_model.n4a", data=X_new)
-print(preds.values)
+result.best.export("best_model.n4a")       # one file with the model
+prediction = nirs4all.predict("best_model.n4a", X_new)
+print(prediction.predicted)
 ```
 
 ## Pages
@@ -48,21 +34,26 @@ print(preds.values)
 :maxdepth: 1
 
 understanding_predictions
-making_predictions
 analyzing_results
+compare_models
+custom_metrics
+making_predictions
 exporting_models
+saving_results
 ```
 
-| Page | Content |
+| Page | What you learn |
 | --- | --- |
-| {doc}`understanding_predictions` | What a row is: model, partition, fold and scores |
-| {doc}`making_predictions` | Predict new data with a result, a `.n4a` file or a stored run |
-| {doc}`analyzing_results` | Rank, filter and draw the results |
-| {doc}`exporting_models` | Write a model to a file |
-| {doc}`/reference/api/session` | Train, use and save one recipe with a session |
-| {doc}`/user_guide/deployment/retrain_transfer` | Train a saved model on new data |
+| {doc}`understanding_predictions` | The words: partition, fold, refit, score, and which predictions a run keeps |
+| {doc}`analyzing_results` | Read the scores and the table of models, choose a model, look at its errors |
+| {doc}`compare_models` | Say how much better a model is, with its uncertainty |
+| {doc}`custom_metrics` | Score and choose the models by your own measure |
+| {doc}`making_predictions` | Predict new samples |
+| {doc}`exporting_models` | Write a model to a file, and decide what this file holds |
+| {doc}`saving_results` | Keep the results, open them later, add those of another program |
 
 ## See Also
 
-- {doc}`/reference/predictions_api` -- API reference for PredictResult and RunResult
-- {doc}`/reference/pipeline_syntax` -- Pipeline syntax reference
+- {doc}`/reference/predictions_api` - Every field and method
+- {doc}`/user_guide/scoring_and_refit` - How the scores are computed
+- {doc}`/migration/from_1_11` - The former names and the new ones

@@ -62,34 +62,29 @@ def test_random_forest_equals_scikit_learn(tmp_path):
         return RandomForestRegressor(n_estimators=10, random_state=0)
 
     result = nirs4all.run([folds, model()], data, workspace_path=tmp_path / "project", verbose=0, save_charts=False)
-    rows = {
-        (row["partition"], row["fold_id"]): row
-        for row in result.predictions.filter_predictions()
-    }
+    validated = result.best.predictions("cv")
 
     # 1. Each fold: same rows, same predictions.
     for fold, (fit, validation) in enumerate(folds.split(x[:45])):
-        row = rows["val", f"fold{fold}"]
-        order = np.asarray(row["sample_indices"])
-        assert sorted(order) == sorted(validation)
-        expected = model().fit(x[fit], y[fit]).predict(x[order])
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=1e-6)
+        own = validated.filter(fold=f"fold{fold}")
+        assert sorted(own.positions) == sorted(validation)
+        expected = model().fit(x[fit], y[fit]).predict(x[own.positions])
+        np.testing.assert_allclose(own.predicted, expected, rtol=1e-6)
 
     # 2. The refit uses all training rows and no test row.
     refit = model().fit(x[:45], y[:45])
-    row = rows["test", "final"]
-    order = np.asarray(row["sample_indices"])
-    np.testing.assert_allclose(np.ravel(row["y_pred"]), refit.predict(x[order]), rtol=1e-6)
+    tested = result.best.predictions("test")
+    np.testing.assert_allclose(tested.predicted, refit.predict(x[tested.positions]), rtol=1e-6)
 
     # 3. The archive predicts the same values.
     archive = result.export(tmp_path / "model.n4a")
     predicted = nirs4all.predict(archive, x[45:])
-    np.testing.assert_allclose(np.ravel(predicted.y_pred), refit.predict(x[45:]), rtol=1e-6)
+    np.testing.assert_allclose(predicted.predicted, refit.predict(x[45:]), rtol=1e-6)
 ```
 
 What makes this test useful:
 
-- Predictions are joined by `sample_indices`. Two arrays can have the same values in
+- Predictions are joined by `positions`, the number of each row in the data. Two arrays can have the same values in
   another order and still give a good score.
 - The test rows are on another scale. A leak changes the result.
 - The random state is fixed in the model and in the reference.

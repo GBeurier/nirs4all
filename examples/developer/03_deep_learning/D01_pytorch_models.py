@@ -43,7 +43,7 @@ import nirs4all
 
 def branch_names(result):
     """The names of the branches of a run."""
-    return sorted({row["branch_name"] for row in result.filter() if row.get("branch_name")})
+    return sorted({model.branch for model in result.models if model.branch})
 
 
 # Parse command-line arguments
@@ -143,8 +143,8 @@ if TORCH_AVAILABLE:
         plots_visible=args.show
     )
 
-    print(f"\nNICON predictions: {result.num_predictions}")
-    print(f"Best score: {result.best_score:.4f}")
+    print(f"\nNICON models: {len(result.models)}")
+    print(f"Best RMSE in cross-validation: {result.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 2: The @framework Decorator
@@ -246,8 +246,8 @@ Custom models work like any model, using 'model' + 'train_params':
         plots_visible=args.show
     )
 
-    print(f"\nCustom model predictions: {result.num_predictions}")
-    print(f"Best score: {result.best_score:.4f}")
+    print(f"\nModels: {len(result.models)}")
+    print(f"Best RMSE in cross-validation: {result.best.score('cv.rmse'):.4f}")
 
 # =============================================================================
 # Section 4: Training Configuration
@@ -400,7 +400,7 @@ Compare architectures using branching:
         plots_visible=args.show
     )
 
-    print(f"\nModel comparison predictions: {result.num_predictions}")
+    print(f"\nCompared models: {len(result.models)}")
     branches = branch_names(result)
     print(f"Branches: {branches}")
 

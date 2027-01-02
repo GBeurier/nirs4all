@@ -12,7 +12,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from tests._core_reads import predict_stored, score_set
+from tests._core_reads import lines, predict_stored
 
 
 @pytest.mark.parametrize("separate", [False, True], ids=["linear", "metadata"])
@@ -44,9 +44,9 @@ def test_fold_and_refit_populations_survive_validation_perturbation(monkeypatch,
         steps = [{"branch": {"by_metadata": "group", "steps": body}}, {"merge": "concat"}] if separate else body
         fits.clear()
         result = nirs4all.run([KFold(3), *steps, {"model": Ridge()}], data, workspace_path=tmp_path / run, verbose=0)
-        assert isinstance(result, nirs4all.RunResult)
+        assert isinstance(result, nirs4all.Results)
         with result:
-            assert score_set(result)
+            assert np.isfinite(result.best.score())
         expected = []
         scopes = [*(a for a, _ in folds), train]
         if separate:  # each group learns its own rows: a, b, a, b...
@@ -81,9 +81,9 @@ def test_branch_transform_fits_only_declared_training_populations(monkeypatch, t
     merge = [{"merge": {"predictions": [{"branch": i, "select": "best", "metric": "rmse"} for i in range(2)]} if selected else "all"}]
     pipeline = [KFold(3), {"branch": branches}, *merge, {"model": Ridge()}]
     result = nirs4all.run(pipeline, (X, X[:, 0] + 10, {"train": 12}), workspace_path=tmp_path, verbose=0)
-    assert isinstance(result, nirs4all.RunResult)
+    assert isinstance(result, nirs4all.Results)
     try:
-        assert score_set(result)
+        assert np.isfinite(result.best.score())
         train = frozenset(range(12))
         outer = [frozenset(rows) for rows, _ in KFold(3).split(X[:12])]
         assert train in fits
@@ -94,18 +94,18 @@ def test_branch_transform_fits_only_declared_training_populations(monkeypatch, t
         if not selected:
             from nirs4all import open_workspace
 
-            held, = [row for row in result.predictions.filter_predictions(partition="test", fold_id="final") if row["model_id"] == result.cv_best["model_id"]]
-            np.testing.assert_array_equal(held["sample_indices"], [12, 13, 14, 15])
+            held, = [row for row in lines(result, partition="test", fold="refit") if row["id"] == result.best.id]
+            np.testing.assert_array_equal(held["positions"], [12, 13, 14, 15])
             with open_workspace(tmp_path) as workspace:
-                run, = workspace.runs()
-                assert run["model_retained"] is True
-                assert workspace.experiment(run["run_id"]).view["score_set"] == score_set(result)
-                rows = workspace.query_predictions(run["run_id"])
+                stored = workspace.results(run=result.best.run)
+                assert stored.best.refitted
+                assert stored.best.score() == result.best.score()
+                rows = lines(stored)
                 for index, (_, validation) in enumerate(KFold(3).split(X[:12])):
-                    matching = [r for r in rows if r["partition"] == "val" and r["fold_id"] == f"fold{index}"]
+                    matching = [r for r in rows if r["partition"] == "cv" and r["fold"] == f"fold{index}"]
                     assert len(matching) == 3
                     for row in matching:
-                        np.testing.assert_array_equal(row["sample_indices"], validation)
+                        np.testing.assert_array_equal(row["positions"], validation)
     finally:
         result.close()
     if not selected:
@@ -114,5 +114,5 @@ def test_branch_transform_fits_only_declared_training_populations(monkeypatch, t
 
         monkeypatch.setattr(Ridge, "fit", unexpected_fit)
         monkeypatch.setattr(StandardScaler, "fit", unexpected_fit)
-        replay = predict_stored(tmp_path, run["run_id"], X[12:][::-1])
-        np.testing.assert_allclose(np.ravel(replay.y_pred), np.ravel(held["y_pred"])[::-1], atol=1e-5, rtol=1e-6)
+        replay = predict_stored(tmp_path, held["run"], X[12:][::-1])
+        np.testing.assert_allclose(np.ravel(replay.predicted), np.ravel(held["predicted"])[::-1], atol=1e-5, rtol=1e-6)

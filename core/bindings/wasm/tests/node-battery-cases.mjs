@@ -2,6 +2,7 @@
 // calls, and the same case as a browser pipeline. The pack README defines both.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { foldsOf } from './folds.mjs';
 
 export const pack = process.env.NIRS4ALL_NODE_BATTERY;
 export const read = (...path) => JSON.parse(readFileSync(join(pack, ...path), 'utf8'));
@@ -158,16 +159,21 @@ export function pipelineCase(node, item, downstream) {
 
 export const byId = (ids, values) => Object.fromEntries(ids.map((id, i) => [id, values[i]]));
 
+/** The predictions by sample ID, a row of numbers for each one. Classes come back as their names, which are numbers here. */
+export async function rowsById(predictions) {
+  const [ids, predicted] = await Promise.all([predictions.sample_ids, predictions.predicted]);
+  const columns = ArrayBuffer.isView(predicted) || Array.isArray(predicted) ? [predicted] : Object.values(predicted);
+  return byId(ids, ids.map((_, row) => columns.map((cells) => Number(cells[row]))));
+}
+
 /** What the pipeline reports: out-of-fold predictions and folds, by sample ID. */
-export function reported(model) {
-  if (model.blocks) {
-    const held = model.blocks.filter((block) => block.fold_id != null);
+export async function reported(model) {
+  if (model.transformed) {
+    const held = model.transformed.filter((block) => block.fold_id != null);
     return { oof: Object.assign({}, ...held.map((block) => byId(block.sample_ids, block.values))) };
   }
-  const { oof_averages: averages, effective_plan: plan } = model.outcome;
-  const { predictions } = averages.find((entry) => entry.predictions.partition === 'validation' && entry.predictions.fold_id === 'avg');
-  return { oof: byId(predictions.unit_ids.map((unit) => unit.id ?? unit), predictions.values),
-    folds: plan.fold_set.folds.map((fold) => [[...fold.train_sample_ids].sort(), [...fold.validation_sample_ids].sort()]) };
+  return { oof: await rowsById(model.best.predictions(['cv', 'validation'], 'average')),
+    folds: (await foldsOf(model)).map(([learned, predicted]) => [learned.sort(), predicted.sort()]) };
 }
 
 /** Sample IDs that are missing, extra or not equal in every bit (or within the declared tolerance). */

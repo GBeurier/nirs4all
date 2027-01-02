@@ -10,6 +10,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
+from tests._core_reads import searches
 from tests.fixtures.failing_operators import FailingModel
 
 X = np.random.default_rng(0).normal(size=(24, 8))
@@ -33,13 +34,13 @@ def _search(model, values, **options):
 def test_a_failed_trial_is_marked_and_the_search_goes_on(engine, how, error):
     values = {"alpha": [0.1, 10.0], "how": ["ok", how]}
     result, texts = _run([FOLDS, _search(FailingModel("ok"), values, **engine)])
-    assert len(result.searches) == 4  # One for each fold and one for the final model.
+    assert len(searches(result)) == 4  # One for each fold and one for the final model.
     messages = iter(texts)
-    for search in result.searches:
-        failed = [trial for trial in search["trials"] if trial["status"] == "failed"]
+    for search in searches(result):
+        failed = [trial for trial in search["trials"] if trial["state"] == "failed"]
         assert [trial["params"]["how"] for trial in failed] == [how] * len(failed)
-        assert {trial["params"]["how"] for trial in search["trials"] if trial["status"] == "scored"} == {"ok"}
-        assert not any("score" in trial for trial in failed)
+        assert {trial["params"]["how"] for trial in search["trials"] if trial["state"] == "completed"} == {"ok"}
+        assert all(np.isnan(trial["score"]) for trial in failed)
         if failed:  # Each search with a failed trial says so once.
             text = next(messages)
             assert f"{len(failed)} of {len(search['trials'])} trials failed" in text
@@ -47,16 +48,16 @@ def test_a_failed_trial_is_marked_and_the_search_goes_on(engine, how, error):
     assert texts and not list(messages)
     clean, texts = _run([FOLDS, _search(FailingModel("ok"), {"alpha": [0.1, 10.0], "how": ["ok"]}, **engine)])
     assert not texts
-    for found, expected in zip(result.searches, clean.searches, strict=True):
+    for found, expected in zip(searches(result), searches(clean), strict=True):
         assert (found["params"], found["score"]) == (expected["params"], expected["score"])
-    np.testing.assert_array_equal(clean.final["y_pred"], result.final["y_pred"])
+    np.testing.assert_array_equal(clean.best.predictions("test").predicted, result.best.predictions("test").predicted)
 
 
 @pytest.mark.parametrize("model", [PLSRegression, roles.PLSRegression], ids=["scikit-learn", "n4m"])
 def test_a_search_with_too_many_components(model):
     result, texts = _run([FOLDS, _search(model(), {"n_components": [2, 3, 35]})])
-    for search, text in zip(result.searches, texts, strict=True):
-        (trial,) = (trial for trial in search["trials"] if trial["status"] == "failed")
+    for search, text in zip(searches(result), texts, strict=True):
+        (trial,) = (trial for trial in search["trials"] if trial["state"] == "failed")
         assert dict(trial["params"]) == {"n_components": 35}
         assert '"n_components":35' in text and "upper bound is 8" in text
 
@@ -76,4 +77,4 @@ def test_a_search_without_a_trial_that_works_leaves_its_variant_out():
     result, _ = _run([FOLDS, {"_or_": [dead, {"model": Ridge(1.0)}, {"model": Ridge(2.0)}]}])
     (text,) = result.warnings
     assert text.startswith("1 of 3 variants failed") and "no fit today" in text
-    assert result.best["model_name"] == "Ridge"
+    assert result.best.name == "Ridge"

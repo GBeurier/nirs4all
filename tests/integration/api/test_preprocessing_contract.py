@@ -16,6 +16,7 @@ import nirs4all
 from nirs4all import open_workspace
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.inputs import read_dataset
+from tests._core_reads import lines
 
 
 def _dataset(sources=1):
@@ -30,11 +31,11 @@ def _dataset(sources=1):
 
 
 def _assert_cv_test_mean(result, expected, archive, *, rtol=1e-7):
-    rows = result.predictions.filter_predictions(partition="test")
-    (average,) = [row for row in rows if row["fold_id"] == "avg"]
-    np.testing.assert_array_equal(average["sample_indices"], np.arange(24, 30))
-    np.testing.assert_allclose(average["y_pred"].ravel(), expected, rtol=rtol, atol=1e-6)
-    with pytest.raises(RuntimeError, match="no fitted model|several sources"):
+    rows = lines(result, partition="test")
+    (average,) = [row for row in rows if row["fold"] == "average"]
+    np.testing.assert_array_equal(average["positions"], np.arange(24, 30))
+    np.testing.assert_allclose(average["predicted"].ravel(), expected, rtol=rtol, atol=1e-6)
+    with pytest.raises(ValueError, match="has no refit"):
         result.export(archive)
     assert not archive.exists()
 
@@ -175,36 +176,36 @@ def test_multisource_merge_cv_matches_independent_fold_oracle_and_replays(tmp_pa
     with nirs4all.run(
         stages + [KFold(3), Ridge()], dataset, workspace_path=project, save_charts=False, verbose=0, refit=refit,
     ) as result:
-        validation = result.predictions.filter_predictions(partition="val")
-        measured = [record for record in validation if record["fold_id"] not in ("avg", "w_avg", "final")]
+        validation = lines(result, partition="cv")
+        measured = [record for record in validation if record["fold"] != "folds"]
         assert len(measured) == 3
-        assert {str(record["fold_id"]) for record in measured} == {"fold0", "fold1", "fold2"}
+        assert {str(record["fold"]) for record in measured} == {"fold0", "fold1", "fold2"}
         for record in measured:
-            _, fold_ids = folds[int(record["fold_id"].removeprefix("fold"))]
-            indices = np.asarray(record["sample_indices"])
+            _, fold_ids = folds[int(record["fold"].removeprefix("fold"))]
+            indices = np.asarray(record["positions"])
             np.testing.assert_array_equal(np.sort(indices), fold_ids)
-            np.testing.assert_allclose(record["y_pred"].ravel(), expected_oof[indices], rtol=1e-5, atol=1e-6)
+            np.testing.assert_allclose(record["predicted"].ravel(), expected_oof[indices], rtol=1e-5, atol=1e-6)
         assert sorted(fit_calls) == sorted(expected_fits)
         archive = tmp_path / "sources.n4a"
         if not refit:
             # The old runner could also cold-replay the fold ensemble from
             # this archive. Native CV exposes the same measured mean and
             # explicitly refuses export when no REFIT state was captured.
-            assert not any(row["fold_id"] == "final" for row in result.predictions.to_dicts(load_arrays=False))
+            assert not any(row["fold"] == "refit" for row in lines(result))
             _assert_cv_test_mean(result, expected, archive, rtol=1e-5)
             return
-        (final,) = [row for row in result.predictions.filter_predictions(partition="test") if row["fold_id"] == "final"]
-        np.testing.assert_array_equal(np.sort(final["sample_indices"]), held_out)
-        np.testing.assert_allclose(final["y_pred"].ravel(), expected[np.asarray(final["sample_indices"]) - 24], rtol=1e-5, atol=1e-6)
+        (final,) = [row for row in lines(result, partition="test") if row["fold"] == "refit"]
+        np.testing.assert_array_equal(np.sort(final["positions"]), held_out)
+        np.testing.assert_allclose(final["predicted"].ravel(), expected[np.asarray(final["positions"]) - 24], rtol=1e-5, atol=1e-6)
         archive = result.export(archive)
         selection = result.best
 
     permutation = [3, 0, 5, 1, 4, 2]
     raw = {"X": [source[held_out][permutation] for source in sources]}
     cold = nirs4all.predict(archive, raw)
-    np.testing.assert_allclose(cold.y_pred.ravel(), expected[permutation], rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(cold.predicted.ravel(), expected[permutation], rtol=1e-5, atol=1e-6)
     replay = nirs4all.predict(model=selection, data=raw)
-    np.testing.assert_allclose(replay.y_pred.ravel(), expected[permutation], rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(replay.predicted.ravel(), expected[permutation], rtol=1e-5, atol=1e-6)
     assert sorted(fit_calls) == sorted(expected_fits)
 
 
@@ -231,7 +232,7 @@ def test_source_concat_applies_a_non_idempotent_prefix_once(tmp_path):
         archive = result.export(tmp_path / "non-idempotent-prefix.n4a")
     raw = {"X": [source[24:] for source in sources]}
     replay = nirs4all.predict(archive, raw)
-    np.testing.assert_allclose(replay.y_pred.ravel(), expected, rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(replay.predicted.ravel(), expected, rtol=1e-5, atol=1e-6)
 
 
 @pytest.mark.parametrize("learned_before", [False, True])
@@ -254,10 +255,10 @@ def test_augmentation_after_learning_is_fold_local(tmp_path, learned_before):
     with nirs4all.run(prefix + [KFold(3), Ridge()], dataset, workspace_path=tmp_path,
                       refit=False, verbose=0, save_charts=False) as result:
         seen = []
-        for record in result.predictions.filter_predictions(partition="val"):
-            if record["fold_id"] not in ("avg", "w_avg"):
-                seen.extend(record["sample_indices"])
-                np.testing.assert_allclose(record["y_pred"].ravel(), expected[record["sample_indices"]], atol=1e-6)
+        for record in lines(result, partition="cv"):
+            if record["fold"] != "folds":
+                seen.extend(record["positions"])
+                np.testing.assert_allclose(record["predicted"].ravel(), expected[record["positions"]], atol=1e-6)
         assert sorted(seen) == list(range(24))
         _assert_cv_test_mean(result, np.mean(test, axis=0), tmp_path / "augmentation.n4a")
 
@@ -273,7 +274,7 @@ def test_augmentation_after_learning_is_fold_local(tmp_path, learned_before):
     ) as result:
         archive = result.export(tmp_path / "augmentation-refit.n4a")
     replay = nirs4all.predict(archive, X[24:])
-    np.testing.assert_allclose(replay.y_pred.ravel(), expected_refit, atol=1e-6)
+    np.testing.assert_allclose(replay.predicted.ravel(), expected_refit, atol=1e-6)
 
 
 @pytest.mark.parametrize("per_source", [False, True])
@@ -294,30 +295,30 @@ def test_supervised_source_branch_routing_fits_only_fold_training_rows(tmp_path,
         features = np.hstack([selector.transform(source) for selector, source in zip(selectors, x, strict=True)])
         assert features.shape == (30, 6)
         model = Ridge().fit(features[train], y[train])
-        expected[f"fold{fold}", "val"] = (val, model.predict(features[val]))
+        expected[f"fold{fold}", "cv"] = (val, model.predict(features[val]))
         expected[f"fold{fold}", "test"] = (heldout, model.predict(features[heldout]))
     unsafe = np.hstack([SelectKBest(f_regression, k=3).fit_transform(source, y) for source in x])
     assert any(
-        np.max(np.abs(Ridge().fit(unsafe[train], y[train]).predict(unsafe[val]) - expected[f"fold{fold}", "val"][1])) > 1e-3
+        np.max(np.abs(Ridge().fit(unsafe[train], y[train]).predict(unsafe[val]) - expected[f"fold{fold}", "cv"][1])) > 1e-3
         for fold, (train, val) in enumerate(splitter.split(y[:24]))
     ), "the witness must distinguish leakage through a globally fitted selector"
 
     with nirs4all.run(
         pipeline, dataset, workspace_path=tmp_path, refit=False, verbose=0, save_charts=False,
     ) as result:
-        run_id = result.run_id
-        attached = {(row["fold_id"], row["partition"]): row for row in result.predictions.filter_predictions() if (row["fold_id"], row["partition"]) in expected}
+        run_id = result.best.run
+        attached = {(row["fold"], row["partition"]): row for row in lines(result) if (row["fold"], row["partition"]) in expected}
         assert attached.keys() == expected.keys()
         for key, (ids, values) in expected.items():
             row = attached[key]
-            np.testing.assert_allclose(np.ravel(row["y_pred"])[np.argsort(row["sample_indices"])], values, rtol=1e-5, atol=1e-6)
-            np.testing.assert_array_equal(np.sort(row["sample_indices"]), ids)
+            np.testing.assert_allclose(np.ravel(row["predicted"])[np.argsort(row["positions"])], values, rtol=1e-5, atol=1e-6)
+            np.testing.assert_array_equal(np.sort(row["positions"]), ids)
 
     with open_workspace(tmp_path) as workspace:
-        kept = {(row["fold_id"], row["partition"]): row for row in workspace.predictions(run_id).filter_predictions()}
+        kept = {(row["fold"], row["partition"]): row for row in lines(workspace.results(run=run_id))}
     for key, row in attached.items():
-        assert kept[key]["sample_ids"] == row["sample_ids"]
-        np.testing.assert_array_equal(kept[key]["y_pred"], row["y_pred"])
+        assert list(kept[key]["sample_ids"]) == list(row["sample_ids"])
+        np.testing.assert_array_equal(kept[key]["predicted"], row["predicted"])
     for actual, original in zip(dataset.x({}, concat_source=False), before.x({}, concat_source=False), strict=True):
         np.testing.assert_array_equal(actual, original)
     np.testing.assert_array_equal(dataset.y({}), before.y({}))
@@ -335,10 +336,10 @@ def test_augmentation_before_preprocessing_keeps_fold_children_local(tmp_path):
         expected_oof[val] = model.predict(X[0][val])
     with nirs4all.run(stages, dataset, workspace_path=tmp_path, refit=False, verbose=0, save_charts=False) as result:
         seen = []
-        for record in result.predictions.filter_predictions(partition="val"):
-            if record["fold_id"] not in ("avg", "w_avg", "final"):
-                seen.extend(record["sample_indices"])
-                np.testing.assert_allclose(record["y_pred"].ravel(), expected_oof[record["sample_indices"]], rtol=1e-5, atol=1e-6)
+        for record in lines(result, partition="cv"):
+            if record["fold"] != "folds":
+                seen.extend(record["positions"])
+                np.testing.assert_allclose(record["predicted"].ravel(), expected_oof[record["positions"]], rtol=1e-5, atol=1e-6)
     assert sorted(seen) == list(range(24))
 
 
@@ -368,10 +369,10 @@ def test_cv_exclusion_fits_and_removes_only_training_rows(tmp_path):
     stages = [{"exclude": [roles.YOutlierFilter(method="iqr", threshold=0.5)]}, KFold(3), Ridge()]
     with nirs4all.run(stages, data, workspace_path=tmp_path, refit=False, verbose=0, save_charts=False) as result:
         seen = []
-        for record in result.predictions.filter_predictions(partition="val"):
-            if record["fold_id"] not in ("avg", "w_avg"):
-                seen.extend(record["sample_indices"])
-                np.testing.assert_allclose(record["y_pred"].ravel(), expected[record["sample_indices"]], atol=1e-6)
+        for record in lines(result, partition="cv"):
+            if record["fold"] != "folds":
+                seen.extend(record["positions"])
+                np.testing.assert_allclose(record["predicted"].ravel(), expected[record["positions"]], atol=1e-6)
         assert sorted(seen) == list(range(24))
 
 
@@ -393,10 +394,10 @@ def test_cv_branch_feature_merge_matches_fold_fits_and_replay(tmp_path, selectio
     stages = [{"branch": [[first], [StandardScaler()]]}, {"merge": "features"}, KFold(3), Ridge()]
     with nirs4all.run(stages, data, workspace_path=tmp_path, refit=refit, verbose=0, save_charts=False) as result:
         seen = []
-        for record in result.predictions.filter_predictions(partition="val"):
-            if record["fold_id"] not in ("avg", "w_avg"):
-                seen.extend(record["sample_indices"])
-                np.testing.assert_allclose(record["y_pred"].ravel(), expected[record["sample_indices"]], atol=1e-6)
+        for record in lines(result, partition="cv"):
+            if record["fold"] != "folds":
+                seen.extend(record["positions"])
+                np.testing.assert_allclose(record["predicted"].ravel(), expected[record["positions"]], atol=1e-6)
         assert sorted(seen) == list(range(24))
         if not refit:
             _assert_cv_test_mean(result, np.mean(test, axis=0), tmp_path / "branches.n4a")
@@ -405,8 +406,8 @@ def test_cv_branch_feature_merge_matches_fold_fits_and_replay(tmp_path, selectio
         expected_test = Ridge().fit(features[:24], y[:24]).predict(features[24:])
         archive = result.export(tmp_path / "branches.n4a")
         replay = nirs4all.predict(result.best, X[24:])
-    np.testing.assert_allclose(nirs4all.predict(archive, X[24:]).y_pred.ravel(), expected_test, atol=1e-6)
-    np.testing.assert_allclose(replay.y_pred.ravel(), expected_test, atol=1e-6)
+    np.testing.assert_allclose(nirs4all.predict(archive, X[24:]).predicted.ravel(), expected_test, atol=1e-6)
+    np.testing.assert_allclose(replay.predicted.ravel(), expected_test, atol=1e-6)
 
 
 def test_cv_target_scaler_fits_only_training_rows_and_replays(tmp_path, monkeypatch):
@@ -425,10 +426,10 @@ def test_cv_target_scaler_fits_only_training_rows_and_replays(tmp_path, monkeypa
     with nirs4all.run(stages, dataset, workspace_path=tmp_path, refit=False, verbose=0, save_charts=False) as result:
         assert seen == [16, 16, 16]
         folds = list(KFold(3).split(y[:24]))
-        for row in result.predictions.filter_predictions(partition="val"):
-            if row["fold_id"] not in ("avg", "w_avg"):
-                train, _ = folds[int(row["fold_id"].removeprefix("fold"))]
-                np.testing.assert_allclose(row["y_pred"], np.mean(y[train]), atol=1e-6)
+        for row in lines(result, partition="cv"):
+            if row["fold"] != "folds":
+                train, _ = folds[int(row["fold"].removeprefix("fold"))]
+                np.testing.assert_allclose(row["predicted"], np.mean(y[train]), atol=1e-6)
         _assert_cv_test_mean(result, np.full(6, np.mean(y[:24])), tmp_path / "targets.n4a")
 
     seen.clear()
@@ -439,4 +440,4 @@ def test_cv_target_scaler_fits_only_training_rows_and_replays(tmp_path, monkeypa
         assert seen == [16, 16, 16, 24]
         archive = result.export(tmp_path / "target-refit.n4a")
     predicted = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
-    np.testing.assert_allclose(predicted.y_pred, np.mean(y[:24]), atol=1e-6)
+    np.testing.assert_allclose(predicted.predicted, np.mean(y[:24]), atol=1e-6)

@@ -183,8 +183,8 @@ result4 = nirs4all.run(
 print("\n📊 Model trained on resampled data:")
 print("   Original features: ~125 wavelengths")
 print("   Resampled features: 50 wavelengths")
-print(f"   Best RMSE: {result4.best_rmse:.4f}")
-r2_value = result4.best_r2
+print(f"   Test RMSE: {result4.best.score('test.rmse'):.4f}")
+r2_value = result4.best.score("test.r2")
 print(f"   Best R²: {r2_value:.4f}" if not np.isnan(r2_value) else "   Best R²: (see test metrics)")
 
 # =============================================================================

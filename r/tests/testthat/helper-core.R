@@ -24,10 +24,17 @@ example_folds <- lapply(1:3, function(k) {
 })
 
 quiet_run <- function(pipeline, dataset, ...)
-  suppressWarnings(nirs4all_run(pipeline, dataset, save_artifacts = FALSE, save_charts = FALSE, ...))
+  suppressWarnings(nirs4all_run(pipeline, dataset, save_artifacts = FALSE, save_charts = FALSE, verbose = 0, ...))
 
 example_run <- function(model, y = example$y, ..., before = list(), metadata = NULL)
   quiet_run(c(before, list(list(model = model))), nirs4all_dataset(example$X, y, example$ids, metadata, folds = example_folds), ...)
+
+# The rows that each fold predicts, or learns.
+fold_rows <- function(run, role = "predicted") {
+  rows <- run$fold_samples
+  rows <- rows[rows$role == role, ]
+  unname(split(if (is.null(rows$scan_ids)) rows$sample_ids else rows$scan_ids, factor(rows$fold, unique(rows$fold))))
+}
 
 ridge <- function(alpha = 1) nirs4all_operator("n4m:models.regularized.ridge", alpha = alpha)
 

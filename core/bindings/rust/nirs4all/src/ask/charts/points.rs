@@ -91,12 +91,16 @@ impl Shown<'_> {
             else {
                 continue;
             };
+            let predicted = rows.predicted[line][self.column];
+            if predicted.is_nan() {
+                continue;
+            }
             points.measured.push(*measured);
-            points.predicted.push(rows.predicted[line][self.column]);
+            points.predicted.push(predicted);
             points.names.push(name);
         }
         match points.names.is_empty() {
-            true => Err(format!("no row of `{partition}` has a measured value")),
+            true => Err(format!("no row of `{partition}` has a measured value and a prediction")),
             false => Ok(points),
         }
     }

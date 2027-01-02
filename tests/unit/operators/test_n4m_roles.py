@@ -15,6 +15,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
+from tests._core_reads import lines
 
 roles = pytest.importorskip("n4m.roles")
 
@@ -57,21 +58,21 @@ def test_native_regressor_matches_sklearn(data, tmp_path):
         expected[validation] = PLSRegression(n_components=3).fit(x_fit[train], y_fit[train]).predict(x_fit[validation]).ravel()
     rmse = np.sqrt(np.mean((expected - y_fit) ** 2))
     with run([KFold(3), {"model": PLSRegression(n_components=3)}], data) as host:
-        np.testing.assert_allclose(host.cv_best_score, rmse, rtol=1e-6)
-        host_score = host.cv_best_score
+        np.testing.assert_allclose(host.best.score(), rmse, rtol=1e-6)
+        host_score = host.best.score()
     with run([KFold(3), {"model": roles.PLSRegression(n_components=3)}], data) as native:
-        np.testing.assert_allclose(native.cv_best_score, host_score, rtol=1e-6)
-        np.testing.assert_allclose(native.cv_best_score, rmse, rtol=1e-6)
+        np.testing.assert_allclose(native.best.score(), host_score, rtol=1e-6)
+        np.testing.assert_allclose(native.best.score(), rmse, rtol=1e-6)
         for index, (_, validation) in enumerate(folds):
-            row, = native.predictions.filter_predictions(partition="val", fold_id=f"fold{index}")
-            np.testing.assert_array_equal(row["sample_indices"], validation)
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), expected[validation], rtol=1e-6, atol=1e-8)
+            row, = lines(native, partition="cv", fold=f"fold{index}")
+            np.testing.assert_array_equal(row["positions"], validation)
+            np.testing.assert_allclose(np.ravel(row["predicted"]), expected[validation], rtol=1e-6, atol=1e-8)
         archive = native.export(tmp_path / "pls.n4a")
 
     x_test = (x_fit[:6] + 0.1).astype(np.float32).astype(float)
     expected_final = PLSRegression(n_components=3).fit(x_fit, y_fit).predict(x_test).ravel()
     prediction = nirs4all.predict(archive, x_test)
-    np.testing.assert_allclose(np.ravel(prediction.y_pred), expected_final, rtol=1e-6, atol=1e-8)
+    np.testing.assert_allclose(np.ravel(prediction.predicted), expected_final, rtol=1e-6, atol=1e-8)
 
 
 @pytest.mark.parametrize(
@@ -86,16 +87,16 @@ def test_native_regressor_matches_sklearn(data, tmp_path):
 def test_roles_run_in_pipelines(data, steps):
     """The node battery runs the other steps on every host."""
     with run([*steps, {"model": roles.CPPLS(n_components=3)}], data) as result:
-        assert np.isfinite(result.cv_best_score)
-        rows = [result.predictions.filter_predictions(partition="val", fold_id=f"fold{index}") for index in range(3)]
+        assert np.isfinite(result.best.score())
+        rows = [lines(result, partition="cv", fold=f"fold{index}") for index in range(3)]
         assert all(len(fold) == 1 for fold in rows)
-        ids = np.concatenate([fold[0]["sample_indices"] for fold in rows])
+        ids = np.concatenate([fold[0]["positions"] for fold in rows])
         assert len(set(ids)) == len(ids)
         assert set(ids) <= set(range(len(data[0])))
         for (row,) in rows:
-            assert row["model_name"] == "cppls"
-            assert np.asarray(row["y_pred"]).size == len(row["sample_indices"]) > 0
-            assert np.isfinite(row["y_pred"]).all()
+            assert row["name"] == "cppls"
+            assert np.asarray(row["predicted"]).size == len(row["positions"]) > 0
+            assert np.isfinite(row["predicted"]).all()
 
 
 @pytest.mark.parametrize("seed", [None, 11])
@@ -109,7 +110,7 @@ def test_each_augmented_row_has_its_own_draw_and_a_seed_repeats_them(data, seed,
         fits.clear()
         steps = [{"sample_augmentation": {"transformers": [roles.LinearDrift()], "count": 1}}, KFold(3), {"model": Ridge()}]
         result = nirs4all.run(steps, data, random_state=random_state, verbose=0, save_artifacts=False, save_charts=False)
-        return result.random_state["seed"], max(fits, key=len)[len(X):] - X
+        return result.random_state, max(fits, key=len)[len(X):] - X
 
     used, drift = added(seed)
     assert len({row.tobytes() for row in drift}) == len(X)
@@ -136,12 +137,12 @@ def test_json_recipe_of_role_tokens_runs(data, tmp_path):
         {"model": roles.CPPLS(n_components=3)},
     ]
     with run(str(path), data) as token_run, run(direct, data) as instance_run:
-        np.testing.assert_allclose(token_run.cv_best_score, instance_run.cv_best_score, rtol=1e-12)
+        np.testing.assert_allclose(token_run.best.score(), instance_run.best.score(), rtol=1e-12)
         for index in range(3):
-            token_row, = token_run.predictions.filter_predictions(partition="val", fold_id=f"fold{index}")
-            instance_row, = instance_run.predictions.filter_predictions(partition="val", fold_id=f"fold{index}")
-            np.testing.assert_array_equal(token_row["sample_indices"], instance_row["sample_indices"])
-            np.testing.assert_array_equal(token_row["y_pred"], instance_row["y_pred"])
+            token_row, = lines(token_run, partition="cv", fold=f"fold{index}")
+            instance_row, = lines(instance_run, partition="cv", fold=f"fold{index}")
+            np.testing.assert_array_equal(token_row["positions"], instance_row["positions"])
+            np.testing.assert_array_equal(token_row["predicted"], instance_row["predicted"])
 
 
 def test_default_filter_runs_in_by_filter_branch(data, monkeypatch):
@@ -158,13 +159,13 @@ def test_default_filter_runs_in_by_filter_branch(data, monkeypatch):
     monkeypatch.setattr(roles.SNV, "fit", forbidden)
     monkeypatch.setattr(roles.HighLeverageFilter, "fit", forbidden)
     with run(pipeline, data) as result, run([roles.SNV(), KFold(3), {"model": PLSRegression(n_components=2)}], data) as shared:
-        assert np.isfinite(result.cv_best_score)
-        assert result.cv_best_score == shared.cv_best_score
+        assert np.isfinite(result.best.score())
+        assert result.best.score() == shared.best.score()
         for index in range(3):
-            row, = result.predictions.filter_predictions(partition="val", fold_id=f"fold{index}")
-            reference, = shared.predictions.filter_predictions(partition="val", fold_id=f"fold{index}")
-            np.testing.assert_array_equal(row["sample_indices"], reference["sample_indices"])
-            np.testing.assert_array_equal(row["y_pred"], reference["y_pred"])
+            row, = lines(result, partition="cv", fold=f"fold{index}")
+            reference, = lines(shared, partition="cv", fold=f"fold{index}")
+            np.testing.assert_array_equal(row["positions"], reference["positions"])
+            np.testing.assert_array_equal(row["predicted"], reference["predicted"])
 
 
 @pytest.mark.parametrize(("method", "params"), [("models.local.lw_pls", {"n_neighbors": 20}), ("models.specialized.gpr_pls", {})])
@@ -179,7 +180,7 @@ def test_model_that_keeps_training_rows_needs_consent(data, method, params, tmp_
     with run([KFold(3), {"model": model, "allow_training_rows_in_artifact": True}], data) as result:
         archive = result.export(tmp_path / "model.n4a")
     expected = roles.method_class(method)(n_components=2, **params).fit(X, y).predict(X[:5])
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(str(archive), X[:5]).y_pred), np.ravel(expected), rtol=1e-6)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(str(archive), X[:5]).predicted), np.ravel(expected), rtol=1e-6)
 
 
 def test_unseeded_drift_differs_between_rows(data, monkeypatch):
@@ -244,7 +245,7 @@ def test_a_splitter_reads_every_target_and_the_names_of_the_groups(data, method)
 
     step = {"split": splitter, "group_by": "lot"} if grouped else splitter
     with run([step, {"model": Ridge()}], stored) as result:
-        folds = {row["fold_id"]: np.sort(row["sample_indices"]).tolist() for row in result.predictions.filter_predictions(partition="val", load_arrays=True)}
+        folds = {row["fold"]: np.sort(row["positions"]).tolist() for row in lines(result, partition="cv")}
     assert [folds[f"fold{index}"] for index in range(3)] == alone(targets) != alone(y)
 
 
@@ -265,11 +266,11 @@ def test_reference_partition_reaches_every_fit():
     model = roles.method_class("models.transfer.di_pls")
     with run([KFold(3), {"model": model(n_components=2), "fit_inputs": {"target_partition": "new instrument"}}], stored) as result:
         for index, (train, validation) in enumerate(KFold(3).split(x[:30])):
-            row, = result.predictions.filter_predictions(partition="val", fold_id=f"fold{index}")
+            row, = lines(result, partition="cv", fold=f"fold{index}")
             expected = model(n_components=2).fit(x[train], targets[train], X_target=x[30:]).predict(x[validation])
-            order = np.argsort(row["sample_indices"])
-            np.testing.assert_array_equal(np.sort(row["sample_indices"]), validation)
-            np.testing.assert_allclose(np.ravel(row["y_pred"])[order], np.ravel(expected), rtol=1e-12)
+            order = np.argsort(row["positions"])
+            np.testing.assert_array_equal(np.sort(row["positions"]), validation)
+            np.testing.assert_allclose(np.ravel(row["predicted"])[order], np.ravel(expected), rtol=1e-12)
     with pytest.raises(Exception, match="separate target reference partition"):
         run([KFold(3), {"model": model(n_components=2), "fit_inputs": {"target_partition": "test"}}], stored)
 
@@ -292,6 +293,6 @@ def test_a_recipe_names_a_class_of_methods(tmp_path):
 
     assert not np.allclose(expected(groups), expected(np.sort(groups)), atol=1e-3)
     for trained in (result, result.export(tmp_path / "model.n4a")):
-        np.testing.assert_allclose(nirs4all.predict(trained, x).y_pred, expected(groups), rtol=1e-10)
+        np.testing.assert_allclose(nirs4all.predict(trained, x).predicted, expected(groups), rtol=1e-10)
     with pytest.raises(ValueError, match="`n4m.roles.PLSX`, which n4m does not have"):
         run([{"model": {"class": "n4m.roles.PLSX"}}], (x, y))
